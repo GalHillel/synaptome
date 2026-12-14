@@ -1,13 +1,8 @@
 # Synaptome
 
-**One intelligence layer. Every capability. Always evolving.**
+Synaptome is a local tool for discovering and reviewing skills, agents and MCP servers for AI coding hosts such as Claude Code. It quarantines discovered content, records audit results in a local registry, and suggests a short list of capabilities for a task. A suggestion is not an installation: approval, installation and host activation are separate steps.
 
-Synaptome is a local-first capability layer for AI coding hosts such as Claude Code. It finds skills, agents and MCP
-servers in public sources, audits each one as untrusted input before anything can run, keeps one registry on your
-machine, installs only what you approve (into a sandbox copy of the host first, always with rollback), and routes each
-task to the few capabilities that fit it, so a host reads short summaries instead of everything you have installed.
-
-Everything runs on your machine: one SQLite database, one snapshot store, and three interfaces over the same state.
+The terminal, browser dashboard and CLI share a local SQLite database and a store for rollback snapshots. Discovery and configured model providers can make network requests.
 
 | Interface | Start it with | For |
 |---|---|---|
@@ -17,18 +12,18 @@ Everything runs on your machine: one SQLite database, one snapshot store, and th
 
 ## Status
 
-**Pre-release (0.2.0, on npm).** Windows is the tested platform, including a clean install from npm; on macOS and
-Linux the test suite passes in CI, and a real install there is not yet verified. What works and what does not, per subsystem and with evidence:
-[`docs/ACCEPTANCE_MATRIX.md`](docs/ACCEPTANCE_MATRIX.md). Known limits include: executable capability content always
-needs a person's approval (no isolation provider for dynamic tests), most model providers other than headless Claude
-Code are not yet verified by a live call, and a host may or may not load a capability it was offered.
+**Pre-release: [v0.2.1](https://github.com/GalHillel/synaptome/releases/tag/v0.2.1).** This hotfix protects user-owned project files during cleanup and verifies recovery from failed upgrades. If you are on 0.2.0, read the release notes and upgrade before running cleanup on projects with edited bridge files.
+
+Windows is the tested platform, including a clean npm install. On macOS and Linux the tests pass in CI, but a real install on either platform is not yet verified. The [acceptance matrix](docs/ACCEPTANCE_MATRIX.md) documents what was tested and what is still partial or blocked.
+
+Executable content requires manual approval; dynamic isolation is not verified. Explicit invocation is supported for the tested Claude Code workflow. In the measured sessions, Claude Code did not automatically load an offered capability. Most providers other than headless Claude Code have not been verified with a live call.
 
 ## Install
 
 Requires Node.js 24 or later.
 
 ```
-npm install -g synaptome
+npm install -g synaptome@0.2.1
 synaptome init
 ```
 
@@ -61,10 +56,10 @@ Approved is not installed. Installed is not activated. Each stage has its own re
 
 ## Safety
 
-- Downloaded content is quarantined, never executed by Synaptome and never read as instructions.
+- Discovered content is treated as untrusted and quarantined. The audit does not run downloaded executable content.
 - A capability that fails the audit is blocked from routing and installation; executable content needs a person.
-- Installs never overwrite content Synaptome did not create; edits made after an install are never discarded silently.
-- Global Claude Code configuration is never changed; connecting a project writes only into that project.
+- Installs and cleanup track file ownership. The 0.2.1 cleanup fixes preserve user-owned and edited files when disconnecting a project.
+- The Claude Code project bridge writes configuration inside the selected project rather than changing global Claude Code settings.
 - The local dashboard listens on loopback, needs a per-start token sent in a header, and refuses foreign origins and
   Host names.
 
