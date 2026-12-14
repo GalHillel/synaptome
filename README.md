@@ -14,9 +14,13 @@ The terminal, browser dashboard and CLI share a local SQLite database and a stor
 
 **Pre-release: [v0.2.1](https://github.com/GalHillel/synaptome/releases/tag/v0.2.1).** This hotfix protects user-owned project files during cleanup and verifies recovery from failed upgrades. If you are on 0.2.0, read the release notes and upgrade before running cleanup on projects with edited bridge files.
 
-Windows is the tested platform, including a clean npm install. On macOS and Linux the tests pass in CI, but a real install on either platform is not yet verified. The [acceptance matrix](docs/ACCEPTANCE_MATRIX.md) documents what was tested and what is still partial or blocked.
+The release notes and [acceptance matrix](docs/ACCEPTANCE_MATRIX.md) describe the historical Windows verification. The [December 14 CI run](https://github.com/GalHillel/synaptome/actions/runs/49246398950) failed, so do not treat the current branch as green. A real install on macOS and Linux is not yet verified.
 
 Executable content requires manual approval; dynamic isolation is not verified. Explicit invocation is supported for the tested Claude Code workflow. In the measured sessions, Claude Code did not automatically load an offered capability. Most providers other than headless Claude Code have not been verified with a live call.
+
+## Reviewer route: recommendation is not execution
+
+Start with the [acceptance matrix](docs/ACCEPTANCE_MATRIX.md) to separate verified behavior from planned or partial support. The useful demo is one local fixture: inspect the reasoning behind a suggestion, show where human approval is required, and point to rollback behavior. Use the [packaged black-box test guide](tests/blackbox/README.md) for repeatable checks rather than installing third-party capabilities for a demo.
 
 ## Install
 
