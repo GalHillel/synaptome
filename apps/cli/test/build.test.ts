@@ -35,7 +35,13 @@ const NPM_CLI = npmCliScript() ?? (() => { throw new Error('npm-cli.js not found
 const exec = (args: string[], cwd: string, env = cleanEnv()) => new Promise<{ status: number; stdout: string; stderr: string }>((resolve) => execFile(process.execPath, args, { cwd, env, encoding: 'utf8', maxBuffer: 32 << 20 }, (e: any, stdout, stderr) => resolve({ status: e ? (typeof e.code === 'number' ? e.code : 1) : 0, stdout, stderr })));
 const npm = (args: string[], cwd: string) => exec([NPM_CLI, ...args], cwd, cleanEnv({ npm_config_update_notifier: 'false' }));
 
+let gitHead = '';
+let gitDirty = false;
 beforeAll(async () => {
+  const { execFileSync } = await import('node:child_process');
+  gitHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+  // Same rule as the build: tracked content differs from HEAD (not file status, which npm's bin links disturb).
+  gitDirty = execFileSync('git', ['diff', '--name-only', 'HEAD', '--'], { cwd: ROOT, encoding: 'utf8' }).trim() !== '';
   out = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-dist-'));
   const r = await exec(['--disable-warning=ExperimentalWarning', '--import', 'tsx', path.join(ROOT, 'scripts', 'build.ts'), out], ROOT, { ...process.env } as Record<string, string>);
   if (r.status !== 0) throw new Error(`build failed: ${r.stderr || r.stdout}`);
@@ -48,13 +54,23 @@ afterAll(() => {
 
 describe('built distribution', () => {
   it('contains only JavaScript, the web assets and a build record, with no TypeScript, no tsx and no repository path', () => {
-    const files = fs.readdirSync(out, { recursive: true }).map(String).map((f) => f.replace(/\\/g, '/')).sort();
-    expect(files).toEqual(['LICENSE', 'NOTICE', 'README.md', 'THIRD_PARTY_LICENSES.md', 'build-info.json', 'cli.mjs', 'package.json', `${PRODUCT.bin}.mjs`, 'web', 'web/app.css', 'web/app.js']);
+    // hook/ holds the small per-prompt bundle: an entry and chunks whose names carry content hashes.
+    const all = fs.readdirSync(out, { recursive: true }).map(String).map((f) => f.replace(/\\/g, '/')).sort();
+    const files = all.filter((f) => !/^hook\/chunk-[\w-]+\.mjs$/.test(f));
+    expect(files).toEqual(['LICENSE', 'NOTICE', 'README.md', 'THIRD_PARTY_LICENSES.md', 'build-info.json', 'cli.mjs', 'hook', 'hook/index.mjs', 'package.json', `${PRODUCT.bin}.mjs`, 'web', 'web/app.css', 'web/app.js']);
+    expect(all.filter((f) => f.startsWith('hook/chunk-')).length).toBeGreaterThan(0);
+    // The hook bundle stays small: no validation library, installers or discovery code (they cost start-up time).
+    const hookBytes = all.filter((f) => f.startsWith('hook/') && f.endsWith('.mjs')).reduce((n, f) => n + fs.statSync(path.join(out, f)).size, 0);
+    expect(hookBytes).toBeLessThan(150_000);
     const cli = fs.readFileSync(path.join(out, 'cli.mjs'), 'utf8');
     expect(cli).not.toMatch(/from ["']tsx/);
     for (const p of [ROOT, ROOT.replace(/\\/g, '/'), ROOT.replace(/\\/g, '\\\\'), os.homedir()]) expect(cli.includes(p), `absolute path ${p} in the bundle`).toBe(false);
     const info = JSON.parse(fs.readFileSync(path.join(out, 'build-info.json'), 'utf8'));
     expect(info).toMatchObject({ name: PRODUCT.name, version: PRODUCT.version, node: '>=24' });
+    // Provenance (D-074): the full commit, and whether the tree that was built differed from it. Before, a build from
+    // uncommitted changes recorded the previous commit with no warning, and an export without git recorded nothing.
+    expect(info.commit).toBe(gitHead);
+    expect(info.sourceDirty).toBe(gitDirty);
     expect(Object.keys(info.bundledPackages)).toEqual(expect.arrayContaining(['commander', 'ink', 'react']));
     expect(Object.keys(info.bundledPackages)).not.toContain('esbuild');
   });
@@ -102,7 +118,7 @@ describe('built distribution', () => {
     const p = await npm(['pack', '--json', '--pack-destination', dest], out);
     expect(p.status, p.stderr).toBe(0);
     const [pack] = JSON.parse(p.stdout);
-    expect(pack.files.map((f: any) => f.path.replace(/\\/g, '/')).sort()).toEqual(['LICENSE', 'NOTICE', 'README.md', 'THIRD_PARTY_LICENSES.md', 'build-info.json', 'cli.mjs', 'package.json', `${PRODUCT.bin}.mjs`, 'web/app.css', 'web/app.js']);
+    expect(pack.files.map((f: any) => f.path.replace(/\\/g, '/')).filter((f: string) => !/^hook\/chunk-/.test(f)).sort()).toEqual(['LICENSE', 'NOTICE', 'README.md', 'THIRD_PARTY_LICENSES.md', 'build-info.json', 'cli.mjs', 'hook/index.mjs', 'package.json', `${PRODUCT.bin}.mjs`, 'web/app.css', 'web/app.js']);
     const manifest = JSON.parse(fs.readFileSync(path.join(out, 'package.json'), 'utf8'));
     expect(manifest).toMatchObject({ name: PRODUCT.bin, version: PRODUCT.version, license: 'Apache-2.0', engines: { node: '>=24' }, bin: { [PRODUCT.bin]: `${PRODUCT.bin}.mjs` } });
     expect(manifest.dependencies).toBeUndefined();

@@ -1,8 +1,8 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { type AppContext, Button, type ConfirmOptions, Ctx, DataTable, KV, type LiveEvent, Loaded, Mark, Quality, type Selection, Tier, call, openEventStream, useApp, useDebounced, useQuery, when } from './lib';
+import { type AppContext, Button, type ConfirmOptions, Ctx, DataTable, KV, type LiveEvent, Loaded, Mark, PageHeader, Quality, type Selection, Tier, call, openEventStream, useApp, useDebounced, useQuery, when } from './lib';
 import { Graph } from './graph';
-import { GetStarted, Agents, EvalLab, EvalSetInspector, Integrations, Notifications, SourceInspector, Sources } from './screens';
+import { GetStarted, Agents, EvalLab, EvalSetInspector, HostIntegration, Policy, Integrations, Notifications, SessionInspector, Sessions, SourceInspector, Sources } from './screens';
 import { Activity, Decision, Discovery, Forge, Library, Overview, Queue, Routing, RunInspector, Security, Settings, Workflows } from './views';
 
 const VIEWS = [
@@ -19,6 +19,10 @@ const VIEWS = [
   { id: 'workflows', title: 'Workflows', group: 'Intelligence' },
   { id: 'agents', title: 'Agents', group: 'Intelligence' },
   { id: 'evals', title: 'Evaluation Lab', group: 'Intelligence' },
+  { id: 'sessions', title: 'Sessions', group: 'System' },
+  { id: 'autonomy', title: 'Autonomous Operations', group: 'System' },
+  { id: 'host', title: 'Host integration', group: 'System' },
+  { id: 'policy', title: 'Standing grants', group: 'System' },
   { id: 'notifications', title: 'Notifications', group: 'System' },
   { id: 'integrations', title: 'Integrations', group: 'System' },
   { id: 'activity', title: 'Activity', group: 'System' },
@@ -96,6 +100,97 @@ const GateChecks = ({ gate }: { gate: any }) =>
     <p className="muted">The promotion gate has not been evaluated for this capability.</p>
   );
 
+/** D-075: what the policy engine may do, and what it decided and why. The Web may stop it; it cannot loosen it. */
+function AutonomyOps() {
+  const { run, confirm } = useApp();
+  const o = useQuery('autonomy.overview', {}, { live: true });
+  const log = useQuery('autonomy.log', { limit: 50 }, { live: true });
+  return (
+    <>
+      <PageHeader title="Autonomous Operations" actions={<Button kind="primary" onClick={async () => { const ok = await confirm({ title: 'Emergency stop?', consequences: ['Nothing is authorized or installed automatically', 'Only the owner resumes it, in a terminal or the Terminal Workbench'], confirmLabel: 'Stop', danger: true }); if (ok) await run('autonomy.stop', { reason: 'stopped from the Command Center' }, 'Autonomy stopped'); }}>Emergency stop</Button>}>
+        Decisions are made by the policy engine within the owner's scope and recorded with their reasons. Changing the scope is the owner's, in an interactive terminal.
+      </PageHeader>
+      <Loaded q={o} rows={4}>
+        {(d: any) => (
+          <>
+            <KV items={[['Mode', `${d.state.mode} (effective: ${d.state.effective})${d.state.emergencyStop ? ' — EMERGENCY STOP' : ''}${d.state.tripped ? ' — circuit breaker tripped' : ''}`], ['Scope', `host installs ${d.state.localInventory ? 'yes' : 'no'}; publishers ${d.state.publishers.join(', ') || 'none'}; install roots ${d.state.installRoots.join(', ') || 'none'}`], ['Budgets', `${d.state.allowedToday}/${d.state.dailyBudget} today, ${d.state.perTaskBudget} per task`], ['Decision log', d.log.ok ? `${d.log.entries} entries, chain intact` : `chain broken at entry ${d.log.brokenAt}`]]} />
+            <KV items={[['Discovered', String(d.discovered)], ['Evaluated', String(d.evaluated)], ['Auto-authorized', String(d.autoAuthorized)], ['Installed', String(d.installed)], ['Loaded', String(d.loaded)], ['Applied', String(d.applied)], ['Rejected', String(d.rejected)], ['Quarantined', String(d.quarantined)], ['Rolled back', String(d.rolledBack)]]} />
+          </>
+        )}
+      </Loaded>
+      <h3>Recent decisions</h3>
+      <Loaded q={log} rows={6}>
+        {(rows: any[]) => <DataTable label="Autonomy decisions" rows={rows} rowKey={(r: any) => String(r.id)} cols={[{ key: 'w', title: 'When', width: '130px', render: (r: any) => <span className="muted num">{when(r.at)}</span> }, { key: 'a', title: 'Action', width: '90px', render: (r: any) => r.action }, { key: 'd', title: 'Decision', width: '110px', render: (r: any) => <Mark s={r.decision === 'ALLOW' ? 'pass' : r.decision === 'DENY' || r.decision === 'ROLLBACK' ? 'fail' : 'warn'} label={r.decision} /> }, { key: 'c', title: 'Capability', render: (r: any) => <span className="mono">{r.capabilityId ?? '—'}</span> }, { key: 'r', title: 'Why', render: (r: any) => <span className="muted">{r.reasons.join('; ')} ({r.actor} via {r.origin})</span> }]} />}
+      </Loaded>
+    </>
+  );
+}
+
+/** D-070: the owner's review of a host install, and the approval that is bound to it. */
+function HostReviewPanel({ id, name }: { id: string; name: string }) {
+  const { run, confirm } = useApp();
+  const q = useQuery('hostReview.get', { id });
+  return (
+    <Loaded q={q} rows={8}>
+      {(r: any) => {
+        const approve = async () => {
+          let acceptLicence: string | undefined;
+          if (r.licence.compatible !== 'yes' && !r.licence.accepted) {
+            const ok = await confirm({ title: `Licence of ${name}`, body: <p>Licence {r.licence.spdx} ({r.licence.compatible === 'no' ? 'not on the allow list' : 'not established'}). Accepting it is for local use only.</p>, confirmLabel: 'Continue', input: { label: 'State why you accept it for local use', required: true } });
+            if (!ok) return;
+            acceptLicence = ok.input;
+          }
+          if (r.risk.executable) {
+            const ok = await confirm({ title: `${name} contains executable content`, consequences: [...r.risk.reasons.slice(0, 4), 'Approval still does not permit running it: the host asks its own permission for every command'], confirmLabel: 'I acknowledge this' });
+            if (!ok) return;
+          }
+          const ok = await confirm({
+            title: `Approve ${name}?`,
+            body: <p>Approval is bound to fingerprint <span className="mono">{r.fingerprint.slice(0, 12)}…</span>. Any later change to its files, links or location suspends it.</p>,
+            consequences: [...r.permits.map((p: string) => `Permits: ${p}`), ...r.doesNotPermit.map((p: string) => `Does not permit: ${p}`)],
+            confirmLabel: 'Approve',
+            input: { label: 'Type the first 12 characters of the fingerprint', required: true },
+          });
+          if (ok) await run('hostReview.approve', { id, fingerprint: r.fingerprint, confirm: ok.input, acceptLicence, acknowledgeExecutable: r.risk.executable }, `${name} approved`);
+          q.reload();
+        };
+        return (
+          <>
+            <div className="note">Being installed on this host is not approval. Review what it is and what approval would permit; nothing on the host is changed.</div>
+            <KV
+              items={[
+                ['Installed at', <span className="mono">{r.source.path}{r.source.rootIsLink ? ` → ${r.source.realPath}` : ''}</span>],
+                ['Local origin', r.source.plugin ? `plugin ${r.source.plugin}` : r.source.origin],
+                ['Code holder', r.codeHolder ?? 'not established (local files; no verified identity)'],
+                ...(r.declared ? ([['Plugin declares', <>{[r.declared.plugin, r.declared.version].filter(Boolean).join(' ')}{r.declared.repository ? <> · <span className="mono">{r.declared.repository}</span></> : null}{r.declared.licence ? ` · licence ${r.declared.licence}` : ''} <span className="muted">(its manifest's claim; not verified)</span></>]] as [string, ReactNode][]) : []),
+                ['Provenance', r.provenance],
+                ['Security', <><Tier t={r.security.tier} /> {r.security.critical} critical, {r.security.high} high</>],
+                ['Licence', <><span className="mono">{r.licence.spdx}</span> <Mark s={r.licence.compatible === 'yes' ? 'pass' : r.licence.compatible === 'no' ? 'fail' : 'warn'} label={r.licence.compatible} />{r.licence.accepted ? <span className="muted"> accepted: {r.licence.accepted}</span> : null}</>],
+                ['Executable content', r.risk.executable ? <Mark s="warn" label={`yes: ${[...r.risk.executables, ...r.risk.frontmatterKeys].slice(0, 4).join(', ')}`} /> : 'no'],
+                ['External access', r.risk.externalAccess ? <Mark s="warn" label={r.risk.permissions.join(', ')} /> : 'no'],
+                ['Symbolic links', r.links.length ? r.links.map((l: any) => `${l.path} → ${l.target}`).join(', ') : 'none'],
+                ['Fingerprint', <span className="mono">{r.fingerprint}</span>],
+              ]}
+            />
+            {r.security.findings.length ? <Findings items={r.security.findings} /> : null}
+            <h3>Approval permits</h3>
+            <ul>{r.permits.map((p: string) => <li key={p}>{p}</li>)}</ul>
+            <h3>Approval does not permit</h3>
+            <ul>{r.doesNotPermit.map((p: string) => <li key={p}>{p}</li>)}</ul>
+            {r.approval.current ? (
+              <div className="note ok">Approved by {r.approval.current.approvedBy} at {when(r.approval.current.approvedAt)} (fingerprint <span className="mono">{r.approval.current.fingerprint.slice(0, 12)}</span>).</div>
+            ) : r.approval.approvable ? (
+              <Button kind="primary" onClick={approve}>Approve…</Button>
+            ) : (
+              <div className="note danger">Cannot be approved: {r.approval.blockers.join('; ')}</div>
+            )}
+          </>
+        );
+      }}
+    </Loaded>
+  );
+}
+
 function CapabilityInspector({ id }: { id: string }) {
   const { run, confirm } = useApp();
   const [tab, setTab] = useState('Summary');
@@ -124,7 +219,9 @@ function CapabilityInspector({ id }: { id: string }) {
               <>
                 {c.status === 'registered' && c.origin !== 'host-inventory' ? <Button kind="primary" onClick={approve}>Approve…</Button> : null}
                 {c.status === 'registered' && c.origin !== 'host-inventory' ? <Button onClick={async () => { const ok = await confirm({ title: `Reject ${c.name}?`, consequences: ['It will not be routed or installed.'], confirmLabel: 'Reject', danger: true, input: { label: 'Reason', placeholder: 'optional' } }); if (ok) await run('capabilities.reject', { id, reason: ok.input }, `${c.name} rejected`); }}>Reject…</Button> : null}
-                {c.status === 'approved' && !managed.length ? <Button kind="primary" onClick={() => run('capabilities.install', { id }, (x: any) => `Staged in sandbox: ${x.targetPath}`)}>Install to sandbox</Button> : null}
+                {c.origin === 'host-inventory' && c.status === 'registered' ? <Button kind="primary" onClick={() => setTab('Review')}>Review…</Button> : null}
+                {c.origin === 'host-inventory' && c.status === 'approved' ? <Button onClick={async () => { const ok = await confirm({ title: `Revoke the approval of ${c.name}?`, consequences: ['It is offered again only as not approved', 'Its reviewed snapshot is no longer served', 'Nothing on the host is changed'], confirmLabel: 'Revoke', danger: true, input: { label: 'Reason', required: true } }); if (ok) await run('hostReview.revoke', { id, reason: ok.input }, `Approval of ${c.name} revoked`); }}>Revoke approval…</Button> : null}
+                {c.status === 'approved' && !managed.length && c.origin !== 'host-inventory' ? <Button kind="primary" onClick={() => run('capabilities.install', { id }, (x: any) => `Staged in sandbox: ${x.targetPath}`)}>Install to sandbox</Button> : null}
                 {managed.map((i: any) => (
                   <Button key={i.id} onClick={async () => { const ok = await confirm({ title: `Roll back ${c.name}?`, consequences: [`Removes ${i.targetPath}`, i.previousId ? 'Restores the previous version' : 'The capability stays approved', i.scope === 'real' ? 'This changes a real host directory' : 'Sandbox host only'], confirmLabel: 'Roll back', danger: true }); if (ok) await run('installations.rollback', { id: i.id }, 'Rolled back'); }}>
                     Roll back {i.scope}…
@@ -133,13 +230,13 @@ function CapabilityInspector({ id }: { id: string }) {
               </>
             }
           >
-            <Tabs tabs={['Summary', 'Evidence', 'Security', 'Gate', 'History', 'Content']} value={tab} onChange={setTab} />
+            <Tabs tabs={c.origin === 'host-inventory' ? ['Summary', 'Review', 'Evidence', 'Security', 'Gate', 'History', 'Content'] : ['Summary', 'Evidence', 'Security', 'Gate', 'History', 'Content']} value={tab} onChange={setTab} />
             <div className="insp-body" role="tabpanel">
               {tab === 'Summary' ? (
                 <>
                   <p>{c.description}</p>
                   {c.status === 'blocked' ? <div className="note danger">Blocked by the security audit. It is excluded from routing and cannot be approved.</div> : null}
-                  {c.origin === 'host-inventory' ? <div className="note">Already on this host before Synaptome. Indexed read-only; Synaptome does not manage or remove it.</div> : null}
+                  {c.origin === 'host-inventory' ? <div className="note">Already on this host before Synaptome. Indexed read-only; Synaptome does not manage or remove it. {c.status === 'approved' ? 'Approved by its owner after review: its reviewed snapshot is served as guidance.' : 'Not approved: open Review to approve it.'}</div> : null}
                   <KV
                     items={[
                       ['Kind / domain', `${c.kind} / ${c.domain}`],
@@ -178,6 +275,7 @@ function CapabilityInspector({ id }: { id: string }) {
               ) : null}
               {tab === 'Security' ? d.audit ? <><p className="muted">{d.audit.summary}</p><Findings items={d.audit.findings} /></> : <p className="muted">No audit recorded.</p> : null}
               {tab === 'Gate' ? <GateChecks gate={d.gate} /> : null}
+              {tab === 'Review' ? <HostReviewPanel id={id} name={c.name} /> : null}
               {tab === 'History' ? (
                 <>
                   <h3>Installations</h3>
@@ -405,6 +503,8 @@ function App() {
   const [rev, setRev] = useState(0);
   const [events, setEvents] = useState<LiveEvent[]>([]);
   const [online, setOnline] = useState(true);
+  // When the live connection was lost: shown so a person knows how old the page's data may be (M3, stale state).
+  const [offlineSince, setOfflineSince] = useState<string | null>(null);
   const [authLost, setAuthLost] = useState(false);
   const [toasts, setToasts] = useState<{ id: number; message: string; detail?: string; error?: boolean }[]>([]);
   const [dialog, setDialog] = useState<{ o: ConfirmOptions; resolve(r: false | { input: string }): void } | null>(null);
@@ -440,7 +540,24 @@ function App() {
     setView(v);
     setParams(p);
     setNavOpen(false);
-    history.replaceState(null, '', `#${v}`);
+    // One history entry per screen, so Back and Forward move between screens (not out of the app).
+    if (location.hash !== `#${v}`) history.pushState(null, '', `#${v}`);
+  }, []);
+  // Back, Forward, an edited address and links to `#view` all change the screen.
+  useEffect(() => {
+    const follow = () => {
+      const v = location.hash.slice(1);
+      if (!VIEWS.some((x) => x.id === v)) return;
+      setView(v);
+      setParams({});
+      setNavOpen(false);
+    };
+    window.addEventListener('hashchange', follow);
+    window.addEventListener('popstate', follow);
+    return () => {
+      window.removeEventListener('hashchange', follow);
+      window.removeEventListener('popstate', follow);
+    };
   }, []);
   const toast = useCallback((message: string, detail?: string, error?: boolean) => {
     const id = Date.now() + Math.random();
@@ -474,7 +591,10 @@ function App() {
         clearTimeout(timer);
         timer = setTimeout(() => setRev((x) => x + 1), 250);
       },
-      onStatus: setOnline,
+      onStatus: (up: boolean) => {
+        setOnline(up);
+        setOfflineSince((was) => (up ? null : was ?? new Date().toISOString()));
+      },
       onAuthLost: () => setAuthLost(true),
     });
     return () => (close(), clearTimeout(timer));
@@ -501,7 +621,7 @@ function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [palette, help, dialog, selection, go, cycleTheme]);
 
-  const ctx: AppContext = { rev, events, online, view, params, go, selection, open: setSelection, toast, confirm, run };
+  const ctx: AppContext = { rev, events, online, offlineSince, view, params, go, selection, open: setSelection, toast, confirm, run };
   return (
     <Ctx.Provider value={ctx}>
       <Shell {...{ view, navOpen, setNavOpen, searchRef, theme, cycleTheme, setPalette, setHelp, setTheme, authLost }} />
@@ -541,7 +661,7 @@ function PaletteHost({ onClose, setTheme }: { onClose(): void; setTheme(t: strin
 }
 
 function Shell({ view, navOpen, setNavOpen, searchRef, theme, cycleTheme, setPalette, setHelp, setTheme, authLost }: any) {
-  const { go, selection, params, events, online } = useApp();
+  const { go, selection, params, events, online, offlineSince } = useApp();
   const o = useQuery('system.overview');
   const diag = useQuery('system.diagnostics', {}, { live: false });
   const counts: Record<string, [number, boolean]> = o.data ? { library: [o.data.capabilities.total, false], discovery: [o.data.candidates.byState.queued ?? 0, false], queue: [o.data.pendingApproval, o.data.pendingApproval > 0], security: [o.data.security.blocked, false], routing: [o.data.routing.openGaps, false], forge: [o.data.forge.candidates, false] } : {};
@@ -568,7 +688,7 @@ function Shell({ view, navOpen, setNavOpen, searchRef, theme, cycleTheme, setPal
         <button className="btn" onClick={cycleTheme} aria-label={`Theme: ${theme}. Activate to change`}><span className="hide-sm">Theme: </span>{theme}</button>
         <button className="btn quiet hide-sm" onClick={() => setHelp(true)} aria-label="Keyboard shortcuts">?</button>
       </div>
-      <div className="banner">{authLost ? <div className="offline" role="alert">This page belongs to an earlier start of the service and can no longer receive updates. <button className="btn quiet" onClick={() => location.reload()}>Reload</button></div> : !online ? <div className="offline" role="alert">The local service is not responding. What you see may be stale. Restart it with <span className="mono">synaptome dashboard</span>, then reload this page.</div> : null}</div>
+      <div className="banner">{authLost ? <div className="offline" role="alert">This page belongs to an earlier start of the service and can no longer receive updates. <button className="btn quiet" onClick={() => location.reload()}>Reload</button></div> : !online ? <div className="offline" role="alert">{offlineSince ? `The local service has not responded since ${new Date(offlineSince).toLocaleTimeString()}` : 'The local service is not responding'}. What you see is from before then and may be stale; nothing updates until it is back. Restart it with <span className="mono">synaptome dashboard</span>, then reload this page.</div> : null}</div>
       <nav className={`nav ${navOpen ? 'open' : ''}`} aria-label="Primary">
         {groups.map((g) => (
           <div key={g}>
@@ -585,11 +705,11 @@ function Shell({ view, navOpen, setNavOpen, searchRef, theme, cycleTheme, setPal
       </nav>
       <div className={`main ${selection ? 'with-inspector' : ''}`}>
         <main id="main" className="view" tabIndex={-1}>
-          {view === 'overview' ? <Overview /> : view === 'start' ? <GetStarted /> : view === 'library' ? <Library /> : view === 'graph' ? <Graph /> : view === 'discovery' ? <Discovery /> : view === 'queue' ? <Queue /> : view === 'security' ? <Security /> : view === 'routing' ? <Routing /> : view === 'forge' ? <Forge /> : view === 'workflows' ? <Workflows /> : view === 'agents' ? <Agents /> : view === 'evals' ? <EvalLab /> : view === 'sources' ? <Sources /> : view === 'notifications' ? <Notifications /> : view === 'integrations' ? <Integrations /> : view === 'activity' ? <Activity /> : <Settings theme={theme} setTheme={setTheme} />}
+          {view === 'overview' ? <Overview /> : view === 'start' ? <GetStarted /> : view === 'library' ? <Library /> : view === 'graph' ? <Graph /> : view === 'discovery' ? <Discovery /> : view === 'queue' ? <Queue /> : view === 'security' ? <Security /> : view === 'routing' ? <Routing /> : view === 'forge' ? <Forge /> : view === 'workflows' ? <Workflows /> : view === 'agents' ? <Agents /> : view === 'evals' ? <EvalLab /> : view === 'sources' ? <Sources /> : view === 'sessions' ? <Sessions /> : view === 'autonomy' ? <AutonomyOps /> : view === 'host' ? <HostIntegration /> : view === 'policy' ? <Policy /> : view === 'notifications' ? <Notifications /> : view === 'integrations' ? <Integrations /> : view === 'activity' ? <Activity /> : <Settings theme={theme} setTheme={setTheme} />}
         </main>
         {selection ? (
           <aside className="inspector" aria-label="Inspector">
-            {selection.type === 'capability' ? <CapabilityInspector key={selection.id} id={selection.id} /> : selection.type === 'candidate' ? <CandidateInspector key={selection.id} id={selection.id} /> : selection.type === 'forge' ? <ForgeInspector key={selection.id} id={selection.id} /> : selection.type === 'run' ? <RunInspector key={selection.id} id={selection.id} /> : selection.type === 'source' ? <SourceInspector key={selection.id} id={selection.id} /> : selection.type === 'evalset' ? <EvalSetInspector key={selection.id} id={selection.id} /> : <DecisionInspector key={selection.id} id={selection.id} />}
+            {selection.type === 'capability' ? <CapabilityInspector key={selection.id} id={selection.id} /> : selection.type === 'candidate' ? <CandidateInspector key={selection.id} id={selection.id} /> : selection.type === 'forge' ? <ForgeInspector key={selection.id} id={selection.id} /> : selection.type === 'run' ? <RunInspector key={selection.id} id={selection.id} /> : selection.type === 'source' ? <SourceInspector key={selection.id} id={selection.id} /> : selection.type === 'evalset' ? <EvalSetInspector key={selection.id} id={selection.id} /> : selection.type === 'session' ? <SessionInspector key={selection.id} id={selection.id} /> : <DecisionInspector key={selection.id} id={selection.id} />}
           </aside>
         ) : null}
       </div>

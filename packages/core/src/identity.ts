@@ -5,7 +5,7 @@
 export const PRODUCT = {
   name: 'Synaptome',
   bin: 'synaptome',
-  version: '0.2.1',
+  version: '0.3.0-beta.2',
   tagline: 'One intelligence layer. Every capability. Always evolving.',
   /** Environment variables are `${envPrefix}_<NAME>`. */
   envPrefix: 'SYNAPTOME',

@@ -46,8 +46,8 @@ export function Overview() {
                   rowKey={(s: any) => s.id}
                   cols={[
                     { key: 'id', title: 'Source', render: (s: any) => <span className="name">{s.title}</span> },
-                    { key: 'h', title: 'Health', width: '120px', render: (s: any) => <Mark s={s.health} /> },
-                    { key: 'l', title: 'Last scan', width: '110px', render: (s: any) => <span className="muted">{ago(s.last_scan_at)}</span> },
+                    { key: 'h', title: 'Connectivity', width: '120px', render: (s: any) => <Mark s={s.health} /> },
+                    { key: 'l', title: 'Last complete scan', width: '140px', render: (s: any) => (s.last_complete_at ? <span className="muted">{ago(s.last_complete_at)}</span> : <strong>never scanned</strong>) },
                   ]}
                 />
                 <p className="muted">
@@ -201,9 +201,9 @@ export function Discovery() {
             rowKey={(x) => x.id}
             cols={[
               { key: 't', title: 'Source', width: '210px', render: (x) => <span className="name">{x.title}</span> },
-              { key: 'h', title: 'Health', width: '120px', render: (x) => <Mark s={x.health} /> },
+              { key: 'h', title: 'Connectivity', width: '120px', render: (x) => <Mark s={x.health} /> },
               { key: 'c', title: 'Candidates', width: '90px', cls: 'r', render: (x) => <span className="num">{x.candidates}</span> },
-              { key: 'l', title: 'Last scan', width: '110px', render: (x) => <span className="muted">{ago(x.lastScanAt)}</span> },
+              { key: 'l', title: 'Last complete scan', width: '140px', render: (x) => (x.lastCompleteAt ? <span className="muted">{ago(x.lastCompleteAt)}</span> : <strong>never scanned</strong>) },
               { key: 'd', title: 'Detail', cls: 'hide-sm', render: (x) => <span className="muted">{x.healthDetail ?? x.description}</span> },
             ]}
           />
@@ -433,17 +433,21 @@ export function Security() {
               <Empty title="No critical findings recorded">Audits run automatically when a candidate is evaluated or the host inventory is indexed.</Empty>
             )}
             <h2 className="sect">Recent audits</h2>
-            <DataTable
-              label="Recent audits"
-              rows={d.recentAudits}
-              rowKey={(a: any) => String(a.id)}
-              cols={[
-                { key: 'w', title: 'When', width: '128px', render: (a: any) => <span className="muted num">{when(a.created_at)}</span> },
-                { key: 'n', title: 'Subject', width: '24%', render: (a: any) => a.name ?? a.subject_id },
-                { key: 't', title: 'Tier', width: '48px', render: (a: any) => <Tier t={a.tier} /> },
-                { key: 's', title: 'Summary', cls: 'hide-sm', render: (a: any) => <span className="muted">{a.summary}</span> },
-              ]}
-            />
+            {d.recentAudits?.length ? (
+              <DataTable
+                label="Recent audits"
+                rows={d.recentAudits}
+                rowKey={(a: any) => String(a.id)}
+                cols={[
+                  { key: 'w', title: 'When', width: '128px', render: (a: any) => <span className="muted num">{when(a.created_at)}</span> },
+                  { key: 'n', title: 'Subject', width: '24%', render: (a: any) => a.name ?? a.subject_id },
+                  { key: 't', title: 'Tier', width: '48px', render: (a: any) => <Tier t={a.tier} /> },
+                  { key: 's', title: 'Summary', cls: 'hide-sm', render: (a: any) => <span className="muted">{a.summary}</span> },
+                ]}
+              />
+            ) : (
+              <Empty title="No discovered candidate audited yet">Skills already on this machine are audited when the inventory is indexed: their tiers are above, and their findings under Critical findings and in each capability's dossier.</Empty>
+            )}
           </>
         )}
       </Loaded>
@@ -663,7 +667,7 @@ export function Activity() {
   const q = useQuery('system.events', { limit: 200, type: useDebounced(type) });
   return (
     <>
-      <PageHeader title="Activity">Append-only event log shared by the CLI, the terminal workbench and this page.</PageHeader>
+      <PageHeader title="Activity">Append-only event log shared by the CLI, the terminal workbench and this page. Evidence: OBSERVED = reported by the host; RECORDED = Synaptome's own action.</PageHeader>
       <div className="toolbar">
         <input className="field grow" type="search" aria-label="Filter by event type" placeholder="Filter by type prefix, e.g. scan. install. route. forge." value={type} onChange={(e) => setType(e.target.value)} />
       </div>
@@ -679,6 +683,7 @@ export function Activity() {
                 { key: 'w', title: 'When', width: '150px', render: (x) => <span className="muted num">{x.ts.slice(0, 19).replace('T', ' ')}</span> },
                 { key: 't', title: 'Event', width: '210px', render: (x) => <span className="mono">{x.type}</span> },
                 { key: 'o', title: 'Via', width: '64px', render: (x) => <span className="muted">{x.origin}</span> },
+                { key: 'v', title: 'Evidence', width: '96px', render: (x) => <span className={x.provenance === 'OBSERVED' ? '' : 'muted'} title={x.provenance === 'OBSERVED' ? 'reported by the host' : x.provenance === 'RECORDED' ? 'an action of Synaptome itself, written when it happened' : x.provenance === 'INFERRED' ? 'derived, not seen directly' : 'cannot be observed from here'}>{x.provenance}</span> },
                 { key: 's', title: 'Subject', width: '22%', render: (x) => x.subject },
                 { key: 'p', title: 'Detail', cls: 'hide-sm', render: (x) => <span className="mono faint">{x.payload ? JSON.stringify(x.payload) : ''}</span> },
               ]}

@@ -5,18 +5,23 @@ import http from 'node:http';
 import path from 'node:path';
 import {
   AcquisitionError, type Deps, applyUpdate, approve, capabilityDossier, evaluateCandidate, evaluateQueue, ingestInventory, inspectUpdate, install, latestGate, listInstallations,
-  readCapabilityEntry, reject, rollback, uninstall,
-} from '@synaptome/acquisition';
+  readCapabilityEntry, reject, rollback, uninstall, PolicyError, listGrants, listLedger, revokeGrant, undoDecision,
+  adoptHostCapability, reviewHostCapability, revokeHostApproval, verifyHostApprovals,
+  autonomyOverview, emergencyStop, listAutonomyLog, resumeAutonomy, runAutonomy, setAutonomyProfile } from '@synaptome/acquisition';
+import { AuthorityError, assertMayChangeSetting, assertOwner } from '@synaptome/core';
 import { UNSUPPORTED_HOSTS, buildAdapterRegistry } from '@synaptome/adapters';
 import { buildConnectorRegistry } from '@synaptome/connectors';
-import { MIGRATIONS, type ModelProvider, PRODUCT, type Sys, env, eventsSince, listNotifications, markNotificationsRead, facets, getCandidate, getSettings, listCandidates, listCapabilities, overview, pj, recentEvents, setOrigin, setSetting, watchEvents } from '@synaptome/core';
-import { type ScanReport, checkSourceHealth, checkUpdates, evaluationQueue, listSources, scan, scanHistory, schedulePlan, setSourceBudget, setSourceEnabled, sourceChecks, sourceGate, syncSources } from '@synaptome/discovery';
+import { inspectHost } from '@synaptome/host-doctor';
+import { MIGRATIONS, type ModelProvider, PRODUCT, type Sys, collectHostEvents, env, getHostSession, listHostSessions, eventsSince, listNotifications, markNotificationsRead, facets, getCandidate, getSettings, listCandidates, listCapabilities, overview, pj, recentEvents, setOrigin, setSetting, watchEvents } from '@synaptome/core';
+import { type ScanReport, checkSourceHealth, checkUpdates, evaluationQueue, listSources, scan, scanHistory, schedulePlan, setSourceBudget, setSourceEnabled, sourceChecks, sourceGate, sourceSyncState, syncSources, watchStatus } from '@synaptome/discovery';
 import { claudeCliProvider, evalSetSummary, listEvalCases, listEvals } from '@synaptome/evaluation';
 import { ForgeError, forgeAuthor, forgeCheck, forgeDecide, forgeNew, getForge, listForge } from '@synaptome/forge';
 import { SPECIALISTS, agentRunner, trace } from '@synaptome/agents';
 import { buildProviders, checkProvider, providerStatus } from '@synaptome/providers';
 import { WorkflowError, approveStep, cancelRun, defaultRunners, findWorkflow, getRun, listRuns, runHistory, runWorkflow, startRun, loadWorkflows } from '@synaptome/workflow';
-import { ActivationError, explain, getDecision, listActivations, listDecisions, listGaps, routeTask } from '@synaptome/router';
+import { ActivationError, autonomyForTask, explain, getDecision, listActivations, listDecisions, listGaps, routeTask } from '@synaptome/router';
+
+export * from './operations';
 
 /* =====================================================================
  * Diagnostics (shared by `synaptome doctor`, the TUI and the Web UI)
@@ -37,6 +42,45 @@ const onPath = (bin: string) => {
  * `full: false` skips the two slow checks (a whole-database integrity scan, about 0.4 s at 34 MB, and asking `gh` for a
  * token, a process start) so a screen that refreshes often can show the rest without blocking. `doctor` runs them all.
  */
+/**
+ * Windows packaged apps (MSIX, e.g. the Claude desktop app) redirect what their processes write under AppData into
+ * `%LOCALAPPDATA%\Packages\<package>\LocalCache\{Local,Roaming}\…`, and show those processes a merged view. A home under
+ * AppData can then exist twice: the copy a normal terminal sees and the package's copy, which Claude Code in that app,
+ * its hooks and its MCP servers see. SQLite then pairs one copy's main file with the other's write-ahead log and reports
+ * a malformed database. Read-only: lists the package copies of `home`; with `probe` (a file just written in the home),
+ * also tells whether this process's own writes are redirected.
+ */
+export function appContainerCopies(home: string, o: { probe?: string; platform?: string; localAppData?: string; appData?: string } = {}) {
+  const out: { redirected: boolean; copies: { package: string; path: string }[] } = { redirected: false, copies: [] };
+  if ((o.platform ?? process.platform) !== 'win32') return out;
+  const local = o.localAppData ?? process.env.LOCALAPPDATA;
+  const roaming = o.appData ?? process.env.APPDATA;
+  if (!local) return out;
+  const abs = path.resolve(home);
+  const under = (root: string | undefined) => {
+    if (!root) return null;
+    const rel = path.relative(path.resolve(root), abs);
+    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : null;
+  };
+  const relLocal = under(local);
+  const relRoaming = under(roaming);
+  if (relLocal == null && relRoaming == null) return out;
+  if (relLocal?.split(path.sep)[0].toLowerCase() === 'packages') return out; // the home already is a package folder
+  let pkgs: string[] = [];
+  try {
+    pkgs = fs.readdirSync(path.join(local, 'Packages'));
+  } catch {
+    return out;
+  }
+  for (const pkg of pkgs) {
+    const p = relLocal != null ? path.join(local, 'Packages', pkg, 'LocalCache', 'Local', relLocal) : path.join(local, 'Packages', pkg, 'LocalCache', 'Roaming', relRoaming!);
+    if (!fs.existsSync(p)) continue;
+    out.copies.push({ package: pkg.replace(/_[a-z0-9]{13}$/, ''), path: p });
+    if (o.probe && fs.existsSync(path.join(p, o.probe))) out.redirected = true;
+  }
+  return out;
+}
+
 export function runDiagnostics(sys: Sys, opts: { full?: boolean } = {}): Diagnostic[] {
   const full = opts.full !== false;
   const d: Diagnostic[] = [];
@@ -54,8 +98,14 @@ export function runDiagnostics(sys: Sys, opts: { full?: boolean } = {}): Diagnos
   try {
     const probe = path.join(sys.home, `.write-probe-${process.pid}`);
     fs.writeFileSync(probe, 'x');
+    const virt = appContainerCopies(sys.home, { probe: path.basename(probe) });
     fs.rmSync(probe);
     d.push({ id: 'home', label: 'Home directory writable', status: 'ok', detail: sys.home });
+    if (virt.copies.length)
+      d.push({
+        id: 'home-virtualized', label: 'Home seen the same everywhere', status: 'warn',
+        detail: `${virt.redirected ? 'this program runs inside the app package' : 'the app package'} ${virt.copies.map((c) => c.package).join(', ')} keeps its own copy of this home (${virt.copies.map((c) => c.path).join(', ')}): programs it starts (Claude Code in that app, its hooks and MCP servers) see a different database than a normal terminal. Use a home outside AppData for both, e.g. --home "%USERPROFILE%\\.synaptome", and connect projects with that home`,
+      });
   } catch (e: any) {
     d.push({ id: 'home', label: 'Home directory writable', status: 'fail', detail: e.message });
   }
@@ -96,6 +146,17 @@ const need = <T>(v: T | null | undefined, what: string): T => {
   if (v == null) throw new ApiError(404, 'not-found', `No ${what}`);
   return v;
 };
+/** A row limit from the caller: a whole number from 1 to `max`; anything else falls back to `fallback` (never reaches SQL as a fraction or a huge number). */
+const lim = (v: unknown, fallback: number, max = 1000): number => {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) && n >= 1 ? Math.min(max, n) : fallback;
+};
+/** An optional text argument: absent or empty is undefined; anything that is not text is refused. */
+const optStr = (v: unknown, name: string): string | undefined => {
+  if (v == null || v === '') return undefined;
+  if (typeof v !== 'string') throw new ApiError(400, 'invalid', `"${name}" must be text`);
+  return v;
+};
 const str = (v: unknown, name: string): string => {
   if (typeof v !== 'string' || !v.trim()) throw new ApiError(400, 'invalid', `"${name}" is required`);
   return v;
@@ -108,7 +169,7 @@ export interface CommandDef {
   run(args: any): unknown | Promise<unknown>;
 }
 
-export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string; model?: ModelProvider } = {}) {
+export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string; model?: ModelProvider; versions?: () => Promise<unknown> } = {}) {
   const claudeRoot = opts.claudeRoot ?? env('CLAUDE_ROOT');
   const connectors = buildConnectorRegistry(sys, { claudeRoot });
   syncSources(sys, connectors);
@@ -125,8 +186,14 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     /* ---- queries ---- */
     'system.overview': { kind: 'query', title: 'System overview', run: () => ({ product: PRODUCT, home: sys.home, ...overview(sys) }) },
     'system.diagnostics': { kind: 'query', title: 'Run diagnostics', run: (a) => runDiagnostics(sys, { full: a?.full !== false }) },
-    'system.events': { kind: 'query', title: 'Recent events', run: (a) => (a?.after != null ? eventsSince(sys.db, Number(a.after), Math.min(500, Number(a.limit) || 200)) : recentEvents(sys.db, Math.min(500, Number(a?.limit) || 100), a?.type || undefined)) },
+    'system.events': { kind: 'query', title: 'Recent events', run: (a) => (a?.after != null ? eventsSince(sys.db, Number(a.after), lim(a.limit, 200, 500)) : recentEvents(sys.db, lim(a?.limit, 100, 500), optStr(a?.type, 'type'))) },
     'system.settings': { kind: 'query', title: 'Settings', run: () => getSettings(sys.db) },
+    // Host sessions (M3): what connected Claude Code sessions reported through the bridge's hooks. Collects the spool
+    // first, so an answer is never older than the last hook that ran.
+    // Host integration map (M3, read-only): hooks, MCP servers, plugins, skills, status line and findings, by scope.
+    'host.report': { kind: 'query', title: 'Host integration report', run: (a) => inspectHost({ claudeHome: claudeRoot, project: a?.project || sys.settings().hosts.claudeProject || null, claudeJson: env('CLAUDE_JSON') }) },
+    'sessions.list': { kind: 'query', title: 'Host sessions', run: (a) => (collectHostEvents(sys), listHostSessions(sys, lim(a?.limit, 30, 200))) },
+    'sessions.get': { kind: 'query', title: 'One host session', run: (a) => (collectHostEvents(sys), need(getHostSession(sys, str(a?.id, 'id')), `session "${a?.id}"`)) },
     'system.adapters': { kind: 'query', title: 'Host adapters', run: () => [...deps.adapters.list().map((x) => ({ id: x.id, title: x.title, status: x.status, evidence: x.statusEvidence, kinds: x.supportedKinds, detected: x.detect() })), ...UNSUPPORTED_HOSTS.map((h) => ({ id: h.id, title: h.title, status: h.status, evidence: h.reason, kinds: [], detected: { present: false, detail: h.reason } }))] },
     'system.schedule': { kind: 'query', title: 'Schedule plan', run: () => ({ registered: false, plan: schedulePlan('synaptome', sys.settings()) }) },
     'capabilities.list': { kind: 'query', title: 'List capabilities', run: (a = {}) => listCapabilities(sys, { q: a.q || undefined, kind: a.kind || undefined, domain: a.domain || undefined, status: a.status || undefined, trust: a.trust || undefined, tier: a.tier || undefined, origin: a.origin || undefined, installed: a.installed === true ? true : a.installed === false ? false : undefined, minQuality: a.minQuality != null && a.minQuality !== '' ? Number(a.minQuality) : undefined, sort: a.sort || undefined, limit: Math.min(200, Number(a.limit) || 60), offset: Number(a.offset) || 0 }) },
@@ -134,10 +201,17 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     'capabilities.get': { kind: 'query', title: 'Capability dossier', run: (a) => { const d = need(capabilityDossier(sys, str(a?.id, 'id')), `capability "${a.id}"`); return { ...d, entry: a.content ? readCapabilityEntry(sys, a.id) : null }; } },
     'candidates.list': { kind: 'query', title: 'List candidates', run: (a = {}) => { const r = listCandidates(sys, { state: a.state || undefined, source: a.source || undefined, kind: a.kind || undefined, q: a.q || undefined, sort: a.sort || undefined, limit: 500 }); const items = a.source || a.includeLocal ? r.items : r.items.filter((c) => c.sourceId !== 'local-claude'); return { total: items.length, items: items.slice(0, Math.min(200, Number(a.limit) || 80)) }; } },
     'candidates.get': { kind: 'query', title: 'Candidate detail', run: (a) => { const c = need(getCandidate(sys, str(a?.id, 'id')), `candidate "${a.id}"`); const au = sys.db.get<any>('SELECT * FROM audits WHERE subject_id=? ORDER BY id DESC LIMIT 1', c.id); return { ...c, audit: au ? { id: au.id, tier: au.tier, trust: au.trust, summary: au.summary, findings: pj(au.findings, []), licence: pj(au.license, null), at: au.created_at } : null }; } },
-    'candidates.queue': { kind: 'query', title: 'Evaluation queue', run: (a) => evaluationQueue(sys, Number(a?.limit) || 30) },
-    'sources.list': { kind: 'query', title: 'Discovery sources', run: () => listSources(sys, connectors).map((s) => ({ ...s, gate: sourceGate(sys, connectors.get(s.id)) })) },
-    'sources.checks': { kind: 'query', title: 'Recent checks of one source', run: (a) => sourceChecks(sys, str(a?.id, 'id'), Math.min(100, Number(a?.limit) || 20)) },
-    'sources.setEnabled': { kind: 'action', title: 'Enable or disable a source', run: (a) => (setSourceEnabled(sys, knownSource(a?.id), a?.enabled === true), { ok: true }) },
+    'candidates.queue': { kind: 'query', title: 'Evaluation queue', run: (a) => evaluationQueue(sys, lim(a?.limit, 30)) },
+    'policy.grants': { kind: 'query', title: 'Standing grants', run: () => listGrants(sys, { all: true }).map((g) => ({ ...g, usedToday: sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM decision_ledger WHERE rule=? AND substr(at,1,10)=? AND undone_at IS NULL', g.id, new Date().toISOString().slice(0, 10))!.n, state: g.revokedAt ? 'revoked' : Date.parse(g.expiresAt) < Date.now() ? 'expired' : 'active' })) },
+    'policy.ledger': { kind: 'query', title: 'Decision ledger', run: (a) => listLedger(sys, { limit: lim(a?.limit, 50, 500), capabilityId: optStr(a?.capabilityId, 'capabilityId') }) },
+    'policy.revoke': { kind: 'action', title: 'Revoke a standing grant', run: (a) => (revokeGrant(sys, str(a?.id, 'id'), origin, str(a?.reason, 'reason')), { ok: true }) },
+    'policy.undo': { kind: 'action', title: 'Undo an automatic decision', run: (a) => undoDecision(sys, lim(a?.id, 0, Number.MAX_SAFE_INTEGER), origin) },
+    'watch.status': { kind: 'query', title: 'Continuous discovery (discover watch)', run: () => watchStatus(sys, connectors) },
+    // The version panel (M9) is computed by the CLI, which knows where it is installed; it passes the provider in.
+    'versions.panel': { kind: 'query', title: 'Versions in play', run: async () => (opts.versions ? await opts.versions() : { unavailable: 'the version panel is shown when the Command Center is started by the synaptome command (synaptome dashboard or service run)' }) },
+    'sources.list': { kind: 'query', title: 'Discovery sources', run: () => { const sync = sourceSyncState(sys, connectors); return listSources(sys, connectors).map((s) => ({ ...s, gate: sourceGate(sys, connectors.get(s.id)), sync: sync.get(s.id) ?? null })); } },
+    'sources.checks': { kind: 'query', title: 'Recent checks of one source', run: (a) => sourceChecks(sys, str(a?.id, 'id'), lim(a?.limit, 20, 100)) },
+    'sources.setEnabled': { kind: 'action', title: 'Enable or disable a source', run: (a) => (a?.enabled === true && assertOwner(origin, 'Re-enabling a source'), setSourceEnabled(sys, knownSource(a?.id), a?.enabled === true), { ok: true }) },
     'sources.setBudget': {
       kind: 'action', title: 'Set a source budget',
       run: (a) => {
@@ -151,16 +225,16 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     },
     'notifications.list': { kind: 'query', title: 'Notifications', run: (a = {}) => listNotifications(sys, { unreadOnly: a.all !== true, limit: Math.min(200, Number(a.limit) || 50) }) },
     'notifications.read': { kind: 'action', title: 'Mark notifications read', run: (a = {}) => ({ marked: markNotificationsRead(sys, a.id != null ? Number(a.id) : undefined) }) },
-    'scans.list': { kind: 'query', title: 'Scan history', run: (a) => scanHistory(sys, Number(a?.limit) || 30) },
+    'scans.list': { kind: 'query', title: 'Scan history', run: (a) => scanHistory(sys, lim(a?.limit, 30)) },
     'queue.get': { kind: 'query', title: 'Installation queue', run: () => ({ pendingApproval: listCapabilities(sys, { status: 'registered', origin: 'discovered', limit: 200, sort: 'quality' }).items.map((c) => ({ ...c, gate: latestGate(sys, c.id) })), forgePending: listCapabilities(sys, { status: 'registered', origin: 'forge', limit: 50 }).items, approvedNotInstalled: listCapabilities(sys, { status: 'approved', installed: false, limit: 200 }).items, installations: listInstallations(sys, { managedOnly: true }), realBudget: { used: sys.db.get<{ n: number }>("SELECT COUNT(DISTINCT capability_id) n FROM installations WHERE scope='real' AND status='installed'")!.n, limit: sys.settings().hosts.realInstallBudget } }) },
     'security.get': { kind: 'query', title: 'Security overview', run: () => ({ blockedCandidates: listCandidates(sys, { state: 'blocked', limit: 200 }).items, blockedCapabilities: listCapabilities(sys, { status: 'blocked', limit: 200 }).items, trust: facets(sys).trust, tiers: facets(sys).tier, recentAudits: sys.db.all<any>('SELECT a.id, a.subject_type, a.subject_id, a.tier, a.trust, a.critical, a.summary, a.created_at, COALESCE(c.name, k.name) AS name FROM audits a LEFT JOIN candidates c ON c.id = a.subject_id LEFT JOIN capabilities k ON k.id = a.subject_id WHERE a.subject_type != \'inventory\' ORDER BY a.id DESC LIMIT 40'), criticalAudits: sys.db.all<any>('SELECT a.id, a.subject_type, a.subject_id, a.tier, a.summary, a.findings, a.created_at, COALESCE(c.name, k.name) AS name FROM audits a LEFT JOIN candidates c ON c.id = a.subject_id LEFT JOIN capabilities k ON k.id = a.subject_id WHERE a.critical > 0 ORDER BY a.id DESC LIMIT 60').map((r) => ({ ...r, findings: pj<any[]>(r.findings, []).filter((f) => f.severity === 'critical').slice(0, 4) })) }) },
-    'routing.decisions': { kind: 'query', title: 'Routing history', run: (a) => listDecisions(sys, Number(a?.limit) || 40) },
+    'routing.decisions': { kind: 'query', title: 'Routing history', run: (a) => listDecisions(sys, lim(a?.limit, 40)) },
     'routing.decision': { kind: 'query', title: 'Routing decision', run: (a) => { const d = need(getDecision(sys, Number(a?.id)), `decision ${a?.id}`); return { ...d, explanation: explain(d as any) }; } },
-    'routing.activations': { kind: 'query', title: 'Activations', run: (a) => listActivations(sys, { limit: Number(a?.limit) || 60 }) },
+    'routing.activations': { kind: 'query', title: 'Activations', run: (a) => listActivations(sys, { limit: lim(a?.limit, 60) }) },
     'routing.gaps': { kind: 'query', title: 'Capability gaps', run: () => listGaps(sys) },
     'forge.list': { kind: 'query', title: 'Forge candidates', run: () => listForge(sys) },
     'forge.get': { kind: 'query', title: 'Forge candidate', run: (a) => getForge(sys, str(a?.id, 'id')) },
-    'evals.list': { kind: 'query', title: 'Evaluation runs', run: (a) => listEvals(sys, a?.subjectId || undefined, Number(a?.limit) || 60) },
+    'evals.list': { kind: 'query', title: 'Evaluation runs', run: (a) => listEvals(sys, optStr(a?.subjectId, 'subjectId'), lim(a?.limit, 60)) },
 
     /* ---- actions ---- */
     'scan.run': {
@@ -179,9 +253,25 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     'sources.check': { kind: 'action', title: 'Check source health', async run() { for (const c of connectors.list()) await checkSourceHealth(sys, c); return listSources(sys, connectors); } },
     'candidates.evaluate': { kind: 'action', title: 'Evaluate a candidate', run: (a) => evaluateCandidate(sys, deps, str(a?.id, 'id')) },
     'queue.evaluateNext': { kind: 'action', title: 'Evaluate next in queue', run: (a) => evaluateQueue(sys, deps, Math.min(10, Number(a?.n) || 1)) },
-    'capabilities.approve': { kind: 'action', title: 'Approve a capability', run: (a) => ({ gate: approve(sys, deps, str(a?.id, 'id'), { acceptLicence: a.acceptLicence || undefined, by: origin }) }) },
+    'capabilities.approve': { kind: 'action', title: 'Approve a capability', run: (a) => (assertOwner(origin, 'A manual approval'), { gate: approve(sys, deps, str(a?.id, 'id'), { acceptLicence: a.acceptLicence || undefined, by: origin }) }) },
     'capabilities.reject': { kind: 'action', title: 'Reject a capability', run: (a) => { reject(sys, str(a?.id, 'id'), a.reason || `rejected via ${origin}`); return { ok: true }; } },
-    'capabilities.install': { kind: 'action', title: 'Install a capability', run: (a) => install(sys, deps, str(a?.id, 'id'), { host: a.host || 'claude-code', scope: a.real ? 'real' : 'sandbox', confirmReal: a.confirm === true, by: origin }) },
+    // D-070: owner review and approval of host installs. Approval needs the reviewed fingerprint and the person's typed
+    // confirmation of its first 12 characters; routing, policy and the MCP surface have no way to call it.
+    'hostReview.get': { kind: 'query', title: 'Review a host install', run: (a) => reviewHostCapability(sys, deps, str(a?.id, 'id'), { by: origin }) },
+    'hostReview.approve': {
+      kind: 'action',
+      title: 'Approve a reviewed host install',
+      run: (a) => {
+        // A manual approval is the owner's override: only from the owner's channel (S11: not the Web API).
+        assertOwner(origin, 'A manual approval');
+        const fingerprint = str(a?.fingerprint, 'fingerprint');
+        if (str(a?.confirm, 'confirm') !== fingerprint.slice(0, 12)) throw new AcquisitionError('invalid', 'type the first 12 characters of the fingerprint to confirm; nothing was approved');
+        return adoptHostCapability(sys, deps, str(a?.id, 'id'), { fingerprint, by: `owner@${origin}`, acceptLicence: a.acceptLicence || undefined, acknowledgeExecutable: a.acknowledgeExecutable === true });
+      },
+    },
+    'hostReview.revoke': { kind: 'action', title: 'Revoke the approval of a host install', run: (a) => ({ ledgerId: revokeHostApproval(sys, str(a?.id, 'id'), { by: `owner@${origin}`, reason: str(a?.reason, 'reason') }) }) },
+    'hostReview.verify': { kind: 'action', title: 'Re-check approved host installs', run: () => verifyHostApprovals(sys) },
+    'capabilities.install': { kind: 'action', title: 'Install a capability', run: (a) => (a?.real && assertOwner(origin, 'A real install outside the policy engine'), install(sys, deps, str(a?.id, 'id'), { host: a.host || 'claude-code', scope: a.real ? 'real' : 'sandbox', confirmReal: a.confirm === true, by: origin })) },
     'installations.rollback': { kind: 'action', title: 'Roll back an installation', run: (a) => rollback(sys, deps, str(a?.id, 'id'), { force: a?.force === true }) },
     'installations.uninstall': { kind: 'action', title: 'Uninstall', run: (a) => uninstall(sys, deps, str(a?.id, 'id'), { force: a?.force === true }) },
     'routing.route': {
@@ -193,14 +283,32 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
         return { ...d, explanation: explain(d), discovery };
       },
     },
-    'settings.set': { kind: 'action', title: 'Change a setting', run: (a) => { try { setSetting(sys.db, str(a?.key, 'key'), a.value); } catch (e: any) { throw new ApiError(400, 'invalid', e.message); } return getSettings(sys.db); } },
+    'settings.set': {
+      kind: 'action',
+      title: 'Change a setting',
+      run: (a) => {
+        const key = str(a?.key, 'key');
+        // D-075: limits on what Synaptome may do by itself are loosened only through the owner's channel (S17).
+        assertMayChangeSetting(key, a.value, key.split('.').reduce((o: any, k) => o?.[k], getSettings(sys.db)), origin);
+        try { setSetting(sys.db, key, a.value); } catch (e: any) { throw new ApiError(400, 'invalid', e.message); }
+        return getSettings(sys.db);
+      },
+    },
+    'autonomy.overview': { kind: 'query', title: 'Autonomous operations', run: () => autonomyOverview(sys) },
+    'autonomy.log': { kind: 'query', title: 'Autonomy decision log', run: (a) => listAutonomyLog(sys, { limit: lim(a?.limit, 50, 500), capabilityId: optStr(a?.capabilityId, 'capabilityId') }) },
+    'autonomy.simulate': { kind: 'query', title: 'Simulate the policy engine (changes nothing)', run: (a) => { const r = runAutonomy(sys, deps, { origin, dryRun: true, limit: lim(a?.limit, 200, 5000) }); return { ...r, results: r.results.slice(0, 200) }; } },
+    'autonomy.run': { kind: 'action', title: 'Run the policy engine within the owner\'s scope', run: (a) => { const r = runAutonomy(sys, deps, { origin, limit: lim(a?.limit, 200, 5000) }); return { ...r, results: r.results.slice(0, 200) }; } },
+    'autonomy.task': { kind: 'action', title: 'Route a task with autonomous authorization', run: (a) => autonomyForTask(sys, deps, str(a?.task, 'task'), { origin, dryRun: a?.dryRun === true }) },
+    'autonomy.stop': { kind: 'action', title: 'Emergency stop (any surface)', run: (a) => emergencyStop(sys, { origin, reason: optStr(a?.reason, 'reason') ?? `stopped via ${origin}` }) },
+    'autonomy.resume': { kind: 'action', title: 'Resume after a stop (owner only)', run: () => resumeAutonomy(sys, { origin }) },
+    'autonomy.setProfile': { kind: 'action', title: 'Change the autonomy profile (loosening: owner only)', run: (a) => setAutonomyProfile(sys, (a?.profile ?? {}) as any, { origin }) },
     'inventory.run': { kind: 'action', title: 'Index local host inventory', run: () => ingestInventory(sys, deps) },
     'updates.check': { kind: 'action', title: 'Check for updates', run: () => checkUpdates(sys, connectors) },
     'updates.inspect': { kind: 'action', title: 'Inspect an update', run: (a) => inspectUpdate(sys, deps, str(a?.id, 'id')) },
     'updates.apply': { kind: 'action', title: 'Apply an update', run: (a) => applyUpdate(sys, deps, str(a?.id, 'id')) },
     'forge.check': { kind: 'action', title: 'Run forge checks', run: (a) => forgeCheck(sys, deps, str(a?.id, 'id')) },
     'forge.decide': { kind: 'action', title: 'Decide a forge candidate', run: (a) => forgeDecide(sys, deps, str(a?.id, 'id'), { reject: a.reject || undefined }) },
-    'forge.new': { kind: 'action', title: 'Create a forge draft for a gap', run: (a) => forgeNew(sys, { gap: str(a?.gap, 'gap'), name: a.name || undefined, author: origin }) },
+    'forge.new': { kind: 'action', title: 'Create a forge draft for a gap', run: (a) => forgeNew(sys, { gap: str(a?.gap, 'gap'), name: optStr(a?.name, 'name'), author: origin }) },
     'forge.author': { kind: 'action', title: 'Write a forge draft with a model', run: (a) => forgeAuthor(sys, str(a?.id, 'id'), opts.model ?? claudeCliProvider()) },
 
     /* ---- model providers ---- */
@@ -221,7 +329,7 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
         return { runId };
       },
     },
-    'workflows.approve': { kind: 'action', title: 'Approve or reject a waiting step', run: (a) => { const v = approveStep(sys, str(a?.id, 'id'), str(a?.step, 'step'), { by: origin, approve: a.approve !== false, note: a.note || '' }); void runWorkflow(sys, v.id, { runners: workflowRunners() }).catch(() => undefined); return v; } },
+    'workflows.approve': { kind: 'action', title: 'Approve or reject a waiting step', run: (a) => { assertOwner(origin, 'Approving a waiting workflow step'); const v = approveStep(sys, str(a?.id, 'id'), str(a?.step, 'step'), { by: origin, approve: a.approve !== false, note: a.note || '' }); void runWorkflow(sys, v.id, { runners: workflowRunners() }).catch(() => undefined); return v; } },
     'workflows.resume': { kind: 'action', title: 'Resume a run', run: (a) => { const id = str(a?.id, 'id'); need(getRun(sys, id), `workflow run "${id}"`); void runWorkflow(sys, id, { runners: workflowRunners() }).catch(() => undefined); return { runId: id }; } },
     'workflows.trace': { kind: 'query', title: 'Agent trace of a run', run: (a) => need(trace(sys, str(a?.id, 'id')), `workflow run "${a?.id}"`) },
     'graph.get': {
@@ -255,7 +363,10 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     'workflows.cancel': { kind: 'action', title: 'Cancel a run', run: (a) => cancelRun(sys, str(a?.id, 'id'), origin) },
   };
   /** Step runners for workflows started through this API. API steps call back into this same API. */
-  const workflowRunners = () => defaultRunners({ api: { call, commands }, model: opts.model ?? claudeCliProvider(), agent: agentRunner({ providers: buildProviders(sys) }) });
+  // D-076 (review F2): workflow steps act as "workflow", never with the channel of whoever started the run.
+  let wf: ReturnType<typeof createApi> | null = null;
+  const workflowApi = () => (origin === 'workflow' ? { call, commands } : (wf ??= createApi(sys, { ...opts, origin: 'workflow' })));
+  const workflowRunners = () => defaultRunners({ api: { call: workflowApi().call, commands: workflowApi().commands }, model: opts.model ?? claudeCliProvider(), agent: agentRunner({ providers: buildProviders(sys) }) });
 
   async function call<T = any>(name: string, args?: unknown): Promise<T> {
     const cmd = commands[name];
@@ -266,8 +377,10 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
       return (await cmd.run(args ?? {})) as T;
     } catch (e: any) {
       if (e instanceof ApiError) throw e;
+      if (e instanceof AuthorityError) throw new ApiError(403, 'owner-only', e.message, e.hint);
       if (e instanceof AcquisitionError) throw new ApiError(e.code === 'not-found' ? 404 : e.code === 'failed' ? 500 : e.code === 'invalid' ? 400 : 409, e.code, e.message, e.hint);
       if (e instanceof ForgeError) throw new ApiError(e.code === 'not-found' ? 404 : 409, e.code, e.message, e.hint);
+      if (e instanceof PolicyError) throw new ApiError(/^no (decision|active grant)/.test(e.message) ? 404 : 400, 'invalid', e.message);
       if (e instanceof ActivationError) throw new ApiError(e.code === 'not-found' ? 404 : 409, e.code, e.message);
       if (e instanceof WorkflowError) throw new ApiError(e.code === 'not-found' ? 404 : e.code === 'invalid' ? 400 : 409, e.code, e.message, e.hint);
       throw new ApiError(500, 'internal', e?.message ?? String(e));
@@ -275,7 +388,7 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
       setOrigin(prev);
     }
   }
-  return { call, commands, deps, sys };
+  return { call, commands, deps, sys, workflowApi };
 }
 export type Api = ReturnType<typeof createApi>;
 
@@ -296,10 +409,20 @@ export interface ServerHandle {
   close(): Promise<void>;
 }
 
-export function startServer(sys: Sys, opts: { port?: number; assets?: () => WebAssets | Promise<WebAssets>; claudeRoot?: string; token?: string } = {}): Promise<ServerHandle> {
-  const api = createApi(sys, { claudeRoot: opts.claudeRoot, origin: 'web' });
+export function startServer(sys: Sys, opts: { port?: number; assets?: () => WebAssets | Promise<WebAssets>; claudeRoot?: string; token?: string; versions?: () => Promise<unknown> } = {}): Promise<ServerHandle> {
+  const api = createApi(sys, { claudeRoot: opts.claudeRoot, origin: 'web', versions: opts.versions });
   const token = opts.token ?? randomBytes(24).toString('hex');
   const streams = new Set<http.ServerResponse>();
+  // Moves what host hooks spooled into the database every second, so a real session action reaches the event stream
+  // (and so Web and TUI) within about 2 s. Cheap when idle: one directory check.
+  const collector = setInterval(() => {
+    try {
+      collectHostEvents(sys);
+    } catch {
+      /* a busy database or a file another process holds: picked up next time */
+    }
+  }, 1000);
+  collector.unref();
   let assets: WebAssets | null = null;
   const getAssets = async () => (assets && !env('DEV') ? assets : (assets = opts.assets ? await opts.assets() : { html: '<!doctype html><title>Synaptome</title><p>API only: no web assets were provided.</p>', js: '', css: '' }));
   const base = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' };
@@ -421,6 +544,7 @@ export function startServer(sys: Sys, opts: { port?: number; assets?: () => WebA
         token,
         close: () =>
           new Promise<void>((done) => {
+            clearInterval(collector);
             for (const s of streams) s.end();
             server.close(() => done());
             server.closeAllConnections?.();

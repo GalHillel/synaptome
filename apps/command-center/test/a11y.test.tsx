@@ -9,7 +9,7 @@ import { JSDOM } from 'jsdom';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { tempSystem } from '@synaptome/core';
+import { appendSpool, tempSystem } from '@synaptome/core';
 import { addEvalCases } from '@synaptome/evaluation';
 import { createApi } from '@synaptome/service';
 import { startRun } from '@synaptome/workflow';
@@ -42,9 +42,13 @@ let runId: string;
 beforeAll(() => {
   sys = tempSystem();
   seedBenchmark(sys);
-  api = createApi(sys, { origin: 'audit' });
+  // A disposable Claude home: the host map must not read the developer's real configuration.
+  const claudeRoot = fs.mkdtempSync(`${sys.home}/claude-`);
+  fs.writeFileSync(`${claudeRoot}/settings.json`, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'missing-program-xyz' }] }] } }));
+  api = createApi(sys, { origin: 'audit', claudeRoot });
   runId = startRun(sys, { id: 'audit.flow', title: 'Audit flow', steps: [{ id: 'one', kind: 'noop' }, { id: 'two', kind: 'approval', needs: ['one'] }] });
   addEvalCases(sys, 'bench.release-notes', [{ kind: 'behaviour', prompt: 'Write release notes for 2.1', must: ['Added'] }], { split: 'heldout', author: 'person:auditor' });
+  for (const [ev, extra] of [['session-start', { reason: 'startup', project: 'C://demo' }], ['prompt', { decision: 1, offered: ['bench.release-notes'], tokens: 80 }], ['tool', { tool: 'Skill', subject: 'release-notes' }]] as const) appendSpool(sys.home, { ts: new Date().toISOString(), sid: 'audit-session', host: 'claude-code', ev, ...extra } as any);
 });
 afterAll(() => sys.dispose());
 
@@ -88,7 +92,82 @@ const SCREENS: [string, () => ReturnType<typeof createElement>][] = [
   ['Agents', () => createElement(screens.Agents)],
   ['Evaluation Lab', () => createElement(screens.EvalLab)],
   ['Eval set inspector', () => createElement(screens.EvalSetInspector, { id: 'bench.release-notes' })],
+  ['Sessions', () => createElement(screens.Sessions)],
+  ['Host integration', () => createElement(screens.HostIntegration)],
+  ['Standing grants', () => createElement(screens.Policy)],
+  ['Session inspector', () => createElement(screens.SessionInspector, { id: 'audit-session' })],
 ];
+
+describe('truthful source state (M3)', () => {
+  it('Sources shows what was scanned apart from connectivity', async () => {
+    const html = await render(createElement(screens.Sources));
+    expect(html).toContain('Connectivity');
+    expect(html).toContain('never scanned');
+    expect(html).not.toContain('>Health<');
+    // Continuous discovery (M4.5): the same status the CLI and TUI show, here never started.
+    expect(html).toContain('Continuous discovery has never run. Start it in a terminal: synaptome discover watch');
+    // Every other place that lists sources says the same thing (found in the browser: Overview still said Health).
+    for (const screen of [views.Overview, views.Discovery]) {
+      const page = await render(createElement(screen));
+      expect(page).toContain('Connectivity');
+      expect(page).toContain('never scanned');
+      expect(page).not.toContain('>Health<');
+      expect(page).not.toContain('>Last scan<');
+    }
+  }, 30_000);
+
+  it('Sessions names a project by its folder, for Windows and POSIX paths alike', async () => {
+    appendSpool(sys.home, { ts: new Date().toISOString(), sid: 'win-path-session', host: 'claude-code', project: 'C:\\Users\\someone\\work\\shop-app', ev: 'session-start', reason: 'startup' });
+    await api.call('sessions.list');
+    h.store.clear();
+    const html = await render(createElement(screens.Sessions));
+    expect(html).toContain('shop-app');
+    expect(html).not.toContain('someone');
+  }, 30_000);
+
+  it('Activity shows each event with its evidence class: a host load is OBSERVED, Synaptome actions RECORDED', async () => {
+    // The seeded session spooled a skill load; listing sessions collects it into the event log.
+    await api.call('sessions.list');
+    const html = await render(createElement(views.Activity));
+    expect(html).toContain('Evidence');
+    expect(html).toContain('host.capability-loaded');
+    expect(html).toMatch(/OBSERVED/);
+    expect(html).toMatch(/RECORDED/);
+  }, 30_000);
+});
+
+describe('source sync fields (M3.3)', () => {
+  it('the source inspector shows the last run, where the next scan continues, the rate limit, the next scan and the update rate', async () => {
+    h.store.clear();
+    const html = await render(createElement(screens.SourceInspector, { id: 'github' }));
+    for (const label of ['Last run', 'Continues from', 'Rate limit', 'Next scan', 'Update rate']) expect(html).toContain(label);
+    expect(html).toContain('never run'); // a fresh home: nothing invented
+    expect(await audit(html)).toEqual([]);
+  }, 30_000);
+});
+
+describe('version panel (M3.4, M9)', () => {
+  it('Integrations shows every version in play, flags stale launchers and old sessions, and passes axe', async () => {
+    h.store.clear();
+    h.store.set('versions.panel:{}', {
+      running: { version: '0.3.0', where: 'installed package', path: 'x' },
+      schema: { database: 21, code: 21, note: 'up to date' },
+      npm: { latest: '0.3.0', next: '0.4.0-beta.1', integrity: {}, tarball: {} },
+      service: { state: 'running', version: '0.2.1', since: null },
+      projects: [{ dir: 'C:/work/shop', launcher: 'C:/old/synaptome.mjs', launcherVersion: '0.2.1', stale: 'starts version 0.2.1 (C:/old/synaptome.mjs); this copy is 0.3.0' }],
+      sessions: [{ id: 's1', project: null, startedAt: null, lastSeenAt: '2026-11-18', state: 'active', note: 'started before the upgrade 0.2.1 -> 0.3.0' }],
+      lastUpgrade: { from: '0.2.1', to: '0.3.0', at: '2026-11-18T10:00:00Z', status: 'completed' },
+    });
+    const html = await render(createElement(screens.Integrations));
+    expect(html).toContain('Versions in play');
+    expect(html).toContain('0.3.0 (installed package)');
+    expect(html).toContain('latest 0.3.0, next 0.4.0-beta.1');
+    expect(html).toContain('fix: synaptome self-update launchers --fix');
+    expect(html).toContain('1 still run the version from before the last upgrade; restart them');
+    expect(await audit(html)).toEqual([]);
+    h.store.clear();
+  }, 30_000);
+});
 
 describe('accessibility (axe-core, WCAG rules except colour contrast)', () => {
   for (const [name, make] of SCREENS) {

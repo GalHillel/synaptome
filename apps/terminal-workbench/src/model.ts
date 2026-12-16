@@ -21,6 +21,10 @@ import { view as agents } from './views/agents';
 import { view as evals } from './views/evals';
 import { view as start } from './views/start';
 import { view as network } from './views/network';
+import { view as sessions } from './views/sessions';
+import { view as autonomy } from './views/autonomy';
+import { view as host } from './views/host';
+import { view as grants } from './views/grants';
 
 export * from './kit';
 
@@ -34,6 +38,8 @@ export const ABOUT: Record<string, string> = {
   routing: 'Routing decisions: which capabilities were chosen for a task and why, with confidence, budget and the candidates left out.',
   forge: 'Skill Forge: drafts written for routing gaps, their checks, evaluations and promotion decisions.',
   workflows: 'Workflow runs and definitions. Start a workflow, approve a waiting step, resume or cancel a run.',
+  sessions: 'Claude Code sessions in connected projects, as their hooks reported them: prompts routed, capabilities offered and actually loaded. Events are OBSERVED; the state is derived from timestamps.',
+  host: 'A read-only map of what acts on Claude Code here: hooks, MCP servers, plugins, skills and the status line by scope, with findings and suggested fixes. Nothing is edited.',
   logs: 'The shared event log. Every change made from the CLI, the Web Command Center or here appears once, with where it came from.',
   network: 'The capability graph as text: domains as a tree, each capability with its links. On a domain, a then Enter expands or collapses it; on a capability, a lists jumps to linked capabilities. A filter opens every domain with a match.',
   sources: 'Where capabilities are discovered: health, access terms, backoff, daily budgets and recent checks. Switch a source off or set its budget.',
@@ -45,4 +51,4 @@ export const ABOUT: Record<string, string> = {
   start: 'Five setup steps, each read from the current state of the system, with the next action for each.',
 };
 /** Keys 1-9 open the first nine; the rest are reached with Tab, left/right or the command palette. */
-export const VIEWS: ViewDef[] = [overview, discover, skills, queue, security, routing, forge, workflows, logs, network, sources, notifications, integrations, agents, evals, settings, start];
+export const VIEWS: ViewDef[] = [overview, discover, skills, queue, security, routing, forge, workflows, logs, sessions, autonomy, host, grants, network, sources, notifications, integrations, agents, evals, settings, start];

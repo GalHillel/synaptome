@@ -1,12 +1,14 @@
 import { Command } from 'commander';
 import { PRODUCT } from '@synaptome/core';
 import { registerAcquisition, registerPolicy } from './commands/acquisition';
+import { registerAutonomy } from './commands/autonomy';
 import { registerDiscovery } from './commands/discovery';
 import { registerForge } from './commands/forge';
 import { registerMigrate } from './commands/migrate';
 import { registerRouting } from './commands/routing';
 import { registerSetup } from './commands/setup';
 import { registerUpgrade } from './commands/upgrade';
+import { registerUpdate } from './commands/update';
 import { registerSystem } from './commands/system';
 import { registerUi } from './commands/ui';
 import { registerAgents } from './commands/agents';
@@ -23,8 +25,10 @@ export function buildProgram(): Command {
   registerSystem(program);
   registerSetup(program);
   registerUpgrade(program);
+  registerUpdate(program);
   registerDiscovery(program);
   registerAcquisition(program);
+  registerAutonomy(program);
   registerPolicy(program);
   registerRouting(program);
   registerForge(program);

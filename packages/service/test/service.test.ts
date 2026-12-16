@@ -3,7 +3,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { emit, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
+import { appendSpool, emit, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
 import { ApiError, type ServerHandle, createApi, startServer } from '../src/index';
 
 let sys: ReturnType<typeof tempSystem>;
@@ -53,7 +53,7 @@ describe('command surface', () => {
     await expect(api.call('nope')).rejects.toMatchObject({ status: 404, code: 'unknown-command' });
     await expect(api.call('capabilities.get', { id: 'missing' })).rejects.toMatchObject({ status: 404 });
     await expect(api.call('capabilities.install', { id: 'a.pending' })).rejects.toMatchObject({ status: 409, code: 'not-approved' });
-    await expect(api.call('capabilities.install', { id: 'a.release-notes', real: true })).rejects.toMatchObject({ code: 'needs-confirmation' });
+    await expect(api.call('capabilities.install', { id: 'a.release-notes', real: true })).rejects.toMatchObject({ code: 'owner-only' }) // D-077 (review 2, M4);
     await expect(api.call('settings.set', { key: 'policy.nope', value: 1 })).rejects.toBeInstanceOf(ApiError);
     await expect(api.call('scan.run', { mode: 'need' })).rejects.toMatchObject({ status: 400 });
   });
@@ -102,6 +102,54 @@ describe('local server', () => {
     expect(text).toContain('test.missed'); // replayed after the last seen id
     expect(text).toContain('test.live'); // delivered live
     expect(text).not.toContain('test.before');
+  });
+
+  it('a capability load reported by a host hook reaches the live stream within 2 s, with provenance (M3)', async () => {
+    server = await startServer(sys, { port: 0, claudeRoot });
+    const res = await stream(server, { 'x-synaptome-token': server.token });
+    const reader = res.body!.getReader();
+    // What the bridge's observer hook writes when Claude Code loads a skill (another process, through the spool).
+    const at = Date.now();
+    appendSpool(sys.home, { ts: new Date().toISOString(), sid: 'live-1', host: 'claude-code', ev: 'tool', tool: 'Skill', subject: 'release-notes' });
+    let text = '';
+    const deadline = at + 2000;
+    while (!text.includes('host.capability-loaded') && Date.now() < deadline) {
+      const chunk = await Promise.race([reader.read(), new Promise<{ value?: Uint8Array }>((r) => setTimeout(() => r({}), deadline - Date.now()))]);
+      if (chunk.value) text += new TextDecoder().decode(chunk.value);
+    }
+    await reader.cancel();
+    expect(text).toContain('host.capability-loaded');
+    expect(text).toContain('"provenance":"OBSERVED"');
+    expect(Date.now() - at).toBeLessThan(2000);
+  });
+
+  it('host.report maps the host integration read-only, with findings (M3)', async () => {
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-proj-'));
+    const settings = path.join(claudeRoot, 'settings.json');
+    fs.writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'definitely-not-a-program-xyz --start' }] }] } }));
+    const before = fs.readFileSync(settings, 'utf8');
+    const r = await createApi(sys, { claudeRoot }).call('host.report', { project });
+    expect(r.hooks).toEqual([expect.objectContaining({ event: 'SessionStart', scope: 'user' })]);
+    expect(r.findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'hook-program-missing', severity: 'error' })]));
+    expect(r.project).toBe(path.resolve(project));
+    expect(fs.readFileSync(settings, 'utf8')).toBe(before); // read only
+    expect(fs.readdirSync(project)).toEqual([]);
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
+  it('sessions.list and sessions.get show what hosts reported, offered apart from loaded (M3)', async () => {
+    const api = createApi(sys, { claudeRoot });
+    const ts = () => new Date().toISOString();
+    appendSpool(sys.home, { ts: ts(), sid: 's-1', host: 'claude-code', project: '/p', ev: 'session-start', reason: 'startup' });
+    appendSpool(sys.home, { ts: ts(), sid: 's-1', host: 'claude-code', ev: 'prompt', decision: 7, offered: ['a.release-notes'], tokens: 120 });
+    appendSpool(sys.home, { ts: ts(), sid: 's-1', host: 'claude-code', ev: 'notification', reason: 'permission_prompt' });
+    const list = await api.call('sessions.list');
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: 's-1', prompts: 1, routed: 1, offered: 1, loaded: 0, state: 'active' });
+    const one = await api.call('sessions.get', { id: 's-1' });
+    expect(one.events.map((e: any) => e.event)).toEqual(['notification', 'prompt', 'session-start']);
+    expect(one.events[0]).toMatchObject({ reason: 'permission_prompt', provenance: 'OBSERVED' });
+    await expect(api.call('sessions.get', { id: 'nope' })).rejects.toMatchObject({ status: 404 });
   });
 
   it('never accepts a credential in the URL and refuses every unauthenticated or cross-site stream request', async () => {

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { render } from 'ink-testing-library';
 import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Db, notify, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
+import { Db, appendSpool, notify, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
 import { type Api, createApi } from '@synaptome/service';
 import { Workbench, clip, fitLine, pad, parseMouse, wrapLine } from '../src/index';
 import { VIEWS } from '../src/model';
@@ -45,6 +45,27 @@ describe('text fitting', () => {
     const wrapped = wrapLine([{ t: 'one two three four five six seven', c: 'mid' }], 12);
     expect(wrapped.length).toBeGreaterThan(2);
     for (const l of wrapped) expect(stringWidth(l.map((s) => s.t).join(''))).toBeLessThanOrEqual(12);
+  });
+});
+
+describe('version panel (M3.4, M9)', () => {
+  it('Integrations lists the versions in play first, flags a stale launcher, and inspects them', async () => {
+    const panel = {
+      running: { version: '0.3.0', where: 'installed package', path: 'x' }, schema: { database: 21, code: 21, note: 'up to date' },
+      npm: { latest: '0.3.0', next: null, integrity: {}, tarball: {} }, service: { state: 'stopped', version: null, since: null },
+      projects: [{ dir: 'C:/work/shop', launcher: 'C:/old/synaptome.mjs', launcherVersion: '0.2.1', stale: 'starts version 0.2.1' }],
+      sessions: [], lastUpgrade: null,
+    };
+    const withPanel = createApi(sys, { claudeRoot, origin: 'tui', versions: async () => panel });
+    const v = VIEWS.find((x) => x.id === 'integrations')!;
+    const rows = await v.load(withPanel, '');
+    expect(rows[0]).toMatchObject({ id: '§Versions', section: true });
+    expect(rows.map((r) => r.id)).toEqual(expect.arrayContaining(['version:copy', 'version:npm', 'version:service', 'version:project:C:/work/shop']));
+    const lines = (await v.inspect(withPanel, rows.find((r) => r.id === 'version:copy')!)).map((l: any) => l.map((s: any) => s.t).join('')).join('\n');
+    expect(lines).toMatch(/this copy\s+0\.3\.0 \(installed package\)/);
+    expect(lines).toContain('! C:/work/shop  starts version 0.2.1');
+    // Without a provider (an API not started by the CLI) the section is simply absent.
+    expect((await v.load(api, '')).some((r) => r.id === '§Versions')).toBe(false);
   });
 });
 
@@ -132,6 +153,22 @@ describe('every view', () => {
     }, 60000);
   }
 
+  it('Sessions: what a host hook spooled is shown, offered apart from loaded, with OBSERVED events (M3)', async () => {
+    const ts = () => new Date().toISOString();
+    appendSpool(sys.home, { ts: ts(), sid: 'tui-session-1', host: 'claude-code', project: path.join(os.tmpdir(), 'demo-project'), ev: 'session-start', reason: 'startup' });
+    appendSpool(sys.home, { ts: ts(), sid: 'tui-session-1', host: 'claude-code', ev: 'prompt', decision: 3, offered: ['acme.release-notes'], tokens: 90 });
+    appendSpool(sys.home, { ts: ts(), sid: 'tui-session-1', host: 'claude-code', ev: 'tool', tool: 'Skill', subject: 'release-notes' });
+    const v = VIEWS.find((x) => x.id === 'sessions')!;
+    const rows = await v.load(api, 'demo-project');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].raw).toMatchObject({ prompts: 1, offered: 1, loaded: 1, state: 'active' });
+    const text = (await v.inspect!(api, rows[0])).map((l: any[]) => l.map((s) => s.t).join('')).join('\n');
+    expect(text).toMatch(/loaded\s+1/);
+    expect(text).toContain('Skill · release-notes');
+    expect(text).toContain('OBSERVED');
+    expect(await v.load(api, 'no-such-project')).toEqual([]);
+  });
+
   it('Notifications: marks one read through the shared API', async () => {
     const id = notify(sys, { level: 'warning', kind: 'source', title: 'GitHub keeps failing', body: 'three failures in a row' })!;
     const v = VIEWS.find((x) => x.id === 'notifications')!;
@@ -143,12 +180,59 @@ describe('every view', () => {
     expect(v.actions((await v.load(api, 'github'))[0], []).map((x) => x.label)).toEqual(['Mark all read']);
   });
 
+  it('Logs: each event shows its evidence class, a host report OBSERVED and a Synaptome action RECORDED (M3)', async () => {
+    appendSpool(sys.home, { ts: new Date().toISOString(), sid: 'tui-ev', host: 'claude-code', ev: 'tool', tool: 'Skill', subject: 'release-notes' });
+    await api.call('sessions.list'); // collects the spool into the event log
+    const v = VIEWS.find((x) => x.id === 'logs')!;
+    const rows = await v.load(api, '');
+    const host = rows.find((r) => r.raw.type === 'host.capability-loaded')!;
+    expect(host.cells.some((c: any) => c.t === 'OBSERVED')).toBe(true);
+    expect(rows.some((r) => r.raw.type !== 'host.capability-loaded' && r.cells.some((c: any) => c.t === 'RECORDED'))).toBe(true);
+    const text = (await v.inspect!(api, host)).map((l: any[]) => l.map((s) => s.t).join('')).join('\n');
+    expect(text).toMatch(/evidence\s+OBSERVED: reported by the host/);
+  });
+
+  it('Host integration: a broken hook in the Claude home becomes a finding; nothing is edited (M3)', async () => {
+    const settings = path.join(claudeRoot, 'settings.json');
+    fs.writeFileSync(settings, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'missing-program-xyz --x' }] }] } }));
+    const before = fs.readFileSync(settings, 'utf8');
+    const v = VIEWS.find((x) => x.id === 'host')!;
+    const rows = await v.load(api, '');
+    expect(rows[0].raw.summary).toBe(true);
+    const finding = rows.find((r) => r.raw.code === 'hook-program-missing');
+    expect(finding).toBeTruthy();
+    const text = (await v.inspect!(api, finding!)).map((l: any[]) => l.map((s) => s.t).join('')).join('\n');
+    expect(text).toContain('hook-program-missing');
+    expect((await v.inspect!(api, rows[0])).map((l: any[]) => l.map((s) => s.t).join('')).join('\n')).toMatch(/hooks\s+1/);
+    expect(fs.readFileSync(settings, 'utf8')).toBe(before);
+  });
+
+  it('Sources: a source never scanned says so, apart from its connectivity (M3, truthful state)', async () => {
+    const v = VIEWS.find((x) => x.id === 'sources')!;
+    const rows = await v.load(api, '');
+    const never = rows.find((r) => r.raw.scanState === 'never-scanned')!;
+    expect(never).toBeTruthy();
+    expect(never.cells.some((c: any) => c.t === 'NEVER SCANNED')).toBe(true);
+    const text = (await v.inspect!(api, never)).map((l: any[]) => l.map((s) => s.t).join('')).join('\n');
+    expect(text).toMatch(/connectivity/);
+    expect(text).toMatch(/scanned\s+NEVER SCANNED/);
+    expect(text).toMatch(/last attempt\s+never/);
+    // The overview's source rows say the same.
+    const ov = await VIEWS.find((x) => x.id === 'overview')!.load(api, '');
+    expect(ov.some((r) => String(r.id).startsWith('src-') && r.cells.some((c: any) => c?.t === 'NEVER SCANNED'))).toBe(true);
+  });
+
   it('Sources: switching a source off asks first and changes the shared state', async () => {
     const r = render(<Workbench api={api} size={{ columns: 140, rows: 30 }} pollMs={0} theme="dark" />);
     await settle();
     await goTo(r, 'Go to Sources');
-    const first = (await VIEWS.find((x) => x.id === 'sources')!.load(api, ''))[0];
+    const rows = await VIEWS.find((x) => x.id === 'sources')!.load(api, '');
+    // Row 1 is the continuous-discovery (discover watch) status; it has no actions. Move to the first source.
+    expect(rows[0].id).toBe('__watch');
+    const first = rows[1];
     expect(first.raw.enabled).toBe(true);
+    r.stdin.write('j');
+    await settle();
     r.stdin.write('a');
     await settle();
     expect(frame(r)).toContain('Switch off');

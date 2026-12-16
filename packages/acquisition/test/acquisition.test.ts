@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildAdapterRegistry } from '@synaptome/adapters';
 import { type CandidateDraft, type DiscoveryConnector, type FetchedFile, getCandidate, getCapability, recentEvents, setSetting, tempSystem } from '@synaptome/core';
 import { ConnectorRegistry, scan, syncSources } from '@synaptome/discovery';
-import { type Deps, applyUpdate, approve, capabilityDossier, evaluateCandidate, ingestInventory, inspectUpdate, install, listInstallations, readCapabilityEntry, reject, rollback, uninstall } from '../src/index';
+import { type Deps, applyUpdate, approve, capabilityDossier, evaluateCandidate, ingestInventory, inspectUpdate, install, listInstallations, readCapabilityEntry, reject, rollback, uninstall, createGrant, listLedger } from '../src/index';
 
 const MIT = 'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software';
 const skillMd = (name: string, extra = '') =>
@@ -39,6 +39,9 @@ async function discover(name: string): Promise<string> {
 
 beforeEach(() => {
   sys = tempSystem();
+  // These tests are about evaluation and installation, not how approval is granted: the 0.2.x automatic approval is
+  // switched on explicitly (M6 made standing grants the default way; see grants.test.ts).
+  setSetting(sys.db, 'policy.legacyAutoApprove', true);
   claudeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-claude-'));
   fs.mkdirSync(path.join(claudeRoot, 'skills'), { recursive: true });
   deps = { connectors: new ConnectorRegistry().register(connector()), adapters: buildAdapterRegistry({ claudeRoot }) };
@@ -52,6 +55,9 @@ afterEach(() => {
 
 describe('acquisition pipeline', () => {
   it('quarantines, audits, registers, tests and auto-promotes a safe declarative skill into the sandbox only', async () => {
+    // Under a standing grant (M6), not the legacy setting: the approval is written to the decision ledger.
+    setSetting(sys.db, 'policy.legacyAutoApprove', false);
+    createGrant(sys, { preset: 'balanced', publishers: ['acme'], by: 'test' });
     const id = await discover('release-notes');
     const r = await evaluateCandidate(sys, deps, id);
     expect(r).toMatchObject({ state: 'registered', tier: 'A', capabilityId: 'acme.release-notes' });
@@ -69,6 +75,7 @@ describe('acquisition pipeline', () => {
     expect(recentEvents(sys.db, 50).map((e) => e.type)).toEqual(expect.arrayContaining(['candidate.quarantined', 'audit.completed', 'candidate.registered', 'gate.evaluated', 'capability.approved', 'install.completed']));
     expect(readCapabilityEntry(sys, cap.id)!.content).toContain('# release-notes');
     expect(capabilityDossier(sys, cap.id)!.gate!.checks.length).toBeGreaterThanOrEqual(11);
+    expect(listLedger(sys, { capabilityId: cap.id })[0]).toMatchObject({ action: 'approve', rule: expect.stringMatching(/^grant-/) });
   });
 
   it('requires approval for executable content and refuses to install before it', async () => {

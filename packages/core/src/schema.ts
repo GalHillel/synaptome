@@ -31,10 +31,12 @@ export type Permission = (typeof PERMISSIONS)[number];
 export type PermissionSet = Record<Permission, boolean>;
 export const noPermissions = (): PermissionSet => Object.fromEntries(PERMISSIONS.map((p) => [p, false])) as PermissionSet;
 
-const strs = z.array(z.string()).default([]);
+// Marked pure so a bundle that never validates a record (the per-prompt hook, plan NG M2) can leave out the schema and
+// the validation library: building them costs about 200 ms at start-up.
+const strs = /* @__PURE__ */ z.array(z.string()).default([]);
 
 /** Unified capability metadata (spec §5.2). Versioned via schemaVersion; unknown keys are preserved. */
-export const CapabilityRecord = z
+export const CapabilityRecord = /* @__PURE__ */ z
   .object({
     id: z.string(),
     schemaVersion: z.number().default(SCHEMA_VERSION),
@@ -120,6 +122,10 @@ export interface CandidateDraft {
   pushedAt?: string;
   topics?: string[];
   upstreamVersion?: string;
+  /** What the source says about the entry itself: active, or withdrawn upstream (deprecated, deleted). Default active. */
+  upstreamStatus?: 'active' | 'deprecated' | 'deleted';
+  /** When the source first published this entry (its own timestamp). */
+  publishedAt?: string;
   signals?: Record<string, string | number | boolean>;
   raw?: unknown;
 }
@@ -139,10 +145,19 @@ export interface FetchedPackage {
 }
 
 export interface SearchRequest {
-  mode: 'broad' | 'incremental' | 'need';
+  /** full: walk the whole source from the start to its end (connectors that set supportsFullSync only). */
+  mode: 'broad' | 'incremental' | 'need' | 'full';
   query?: string;
   limit: number;
   cursor?: any;
+  /** Checked between pages by connectors that walk many pages: when aborted they return what they have, marked as stopped early. */
+  signal?: AbortSignal;
+  /**
+   * Offered by the scan: a connector that walks many pages may hand each page over with the cursor to resume after it.
+   * The page and the cursor are stored together, so an interrupted walk resumes there. Drafts handed over are not
+   * returned again in the result.
+   */
+  onPage?: (page: { drafts: CandidateDraft[]; cursor: unknown }) => void;
 }
 export interface SearchResult {
   drafts: CandidateDraft[];
@@ -169,6 +184,8 @@ export interface DiscoveryConnector {
   title: string;
   description: string;
   official: boolean;
+  /** True when the source can be walked completely (`full` scans); a full sync is complete only if it reached the end. */
+  supportsFullSync?: boolean;
   /** Declared access policy. A source whose terms disallow automated access is never queried. */
   terms?: SourceTerms;
   health(): Promise<{ ok: boolean; detail: string; authenticated: boolean; rate?: RateState }>;
@@ -279,7 +296,7 @@ export interface ModelProvider {
   id: string;
   title: string;
   availability(): Promise<{ available: boolean; authenticated: boolean; detail: string }>;
-  complete(req: { prompt: string; system?: string; cwd?: string; timeoutMs?: number; extraArgs?: string[]; maxTokens?: number; /** Cancels the call: a running model process is stopped with its whole process tree. */ signal?: AbortSignal }): Promise<{ ok: boolean; text: string; error?: string; raw?: unknown; ms: number; usage?: { inputTokens: number; outputTokens: number } }>;
+  complete(req: { prompt: string; system?: string; cwd?: string; timeoutMs?: number; extraArgs?: string[]; maxTokens?: number; /** Cancels the call: a running model process is stopped with its whole process tree. */ signal?: AbortSignal }): Promise<{ ok: boolean; text: string; error?: string; raw?: unknown; ms: number; usage?: { inputTokens: number; outputTokens: number }; /** What kind of failure, when ok is false (plan NG M11). */ failure?: import('./failures').ProviderFailure }>;
 }
 
 export interface EvalCase {

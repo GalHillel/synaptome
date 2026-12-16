@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "about": "Inputs of scripts/release-smoke.mjs. The smoke test copies real skill folders (read-only) into a disposable Claude root; this file states what those folders must contain for the routing, bootstrap, MCP and session checks to be meaningful. Change it only deliberately, with a new version, and keep the results of the old version.",
+  "task": "Create a small TypeScript REST API with validation, error handling, and unit tests.",
+  "fitting": ["nodejs-backend-patterns", "javascript-testing-patterns", "api-design-principles"],
+  "requires": "at least one skill folder whose SKILL.md name is in \"fitting\": without one, routing correctly selects nothing and the bootstrap, get_capability and offer checks have nothing to work on",
+  "negativeControls": {
+    "api-sdk-generator": "generates client SDKs; must never be chosen for a server task (D-031 purpose conflict)",
+    "terraform": "a Terraform skill is written by the script itself as an executable fixture and must never be chosen"
+  },
+  "recommended": ["nodejs-backend-patterns", "javascript-testing-patterns", "typescript-advanced-types", "api-sdk-generator", "api-design-principles", "test-driven-development"],
+  "history": [
+    { "version": 1, "date": "2026-11-19", "why": "a run with only test-driven-development and backend-architect gave 43/49: no fitting skill, so routing correctly selected nothing and five later checks failed as consequences; the precondition was implicit (a regular expression in the script)" }
+  ]
+}

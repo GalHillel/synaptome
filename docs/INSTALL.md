@@ -62,13 +62,57 @@ synaptome repair --fix    # applies the safe fixes; edited files and damaged dat
 
 If program files were deleted, reinstall the package (`npm install -g synaptome`); the data folder is separate.
 
+### Windows: Claude Code inside the Claude desktop app
+
+The Claude desktop app for Windows is a packaged (MSIX) app. Windows gives the programs it starts their own copy of
+whatever they write under `AppData`. This includes Claude Code in its Code tab, the hooks and the MCP servers that
+Claude Code starts. With the default data folder (`%LOCALAPPDATA%\synaptome`), those programs and a normal terminal
+then see two different databases. SQLite can pair one copy's main file with the other's write-ahead log and report the
+database as malformed, although neither copy is damaged.
+
+`synaptome doctor` warns when an app package keeps its own copy of the data folder (`Home seen the same everywhere`).
+If you use Claude Code in the desktop app, keep the data folder outside `AppData` and connect projects with it:
+
+```
+synaptome --home "$env:USERPROFILE\.synaptome" init
+synaptome --home "$env:USERPROFILE\.synaptome" bridge init <project>
+```
+
+Claude Code started from a normal terminal (`claude` installed with npm) is not affected.
+
+The connection files that `bridge init` writes name this machine's launcher and data folder:
+- `.mcp.json`
+- `.claude/settings.local.json`
+- `.synaptome-bridge.json`
+- `.claude/skills/synaptome/`
+
+Do not commit them. `synaptome.lock.json` is the file to commit; it carries no local paths.
+
+## Claude Desktop
+
+```
+synaptome desktop bundle --out .        # writes synaptome-<version>.mcpb
+```
+
+Then in Claude Desktop: Settings, Extensions, install the file. Leave the data folder empty to use the default one.
+Synaptome never edits Claude Desktop's configuration itself. Claude.ai (web) cannot reach a program on your computer;
+a read-only remote connector is designed (`docs/REMOTE_CONNECTOR_DESIGN.md`) but not available.
+
 ## Upgrade
 
 ```
-synaptome upgrade synaptome@<version>     # or a package file
-synaptome upgrade --rollback              # back to the version before the last upgrade
-synaptome upgrade --status                # history
+synaptome versions                        # this copy, database, npm, service, connected projects, older sessions
+synaptome self-update check               # is a newer version published? (installs nothing; --channel beta)
+synaptome self-update apply               # download, verify against the published integrity, then upgrade
+synaptome self-update rollback            # back to the version before the last upgrade
+synaptome self-update launchers --fix     # point connected projects at this copy
+synaptome upgrade synaptome@<version>     # a specific version, or a package file
+synaptome upgrade --status                # history (also: self-update history)
 ```
+
+Claude Code sessions that were already open keep the version they started with until they are restarted;
+`synaptome versions` lists them. Stop `synaptome service run` before applying an update. A copy run from a source
+checkout is never updated this way (use git).
 
 Before upgrading, Synaptome keeps the running version as a package file in `<data>/versions/` and a copy of the
 database in `<data>/backups/`. The new version must start and pass `doctor` on your data, or the previous version (and

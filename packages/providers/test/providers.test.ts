@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type ModelProvider, setSetting, tempSystem } from '@synaptome/core';
+import { type ModelProvider, classifyProviderFailure, retryAfterMs, setSetting, tempSystem } from '@synaptome/core';
 import { claudeCliProvider } from '@synaptome/evaluation';
 import { anthropicProvider, buildProviders, checkProvider, costOf, geminiProvider, openAICompatibleProvider, providerStatus, selectProvider } from '../src/index';
 
@@ -65,6 +65,33 @@ describe('provider protocols (contract tests against a fake transport)', () => {
     expect(await openAICompatibleProvider({ id: 'openai', baseUrl: 'https://x.test/v1', model: null, env: { OPENAI_API_KEY: SECRET }, fetch: f }).availability()).toMatchObject({ available: false, detail: expect.stringMatching(/no model configured/) });
     expect(await geminiProvider({ model: 'g', env: {}, fetch: f }).complete({ prompt: 'x' })).toMatchObject({ ok: false, error: 'no credential (GEMINI_API_KEY)' });
     expect(calls).toEqual([]);
+  });
+});
+
+describe('failure classes (M11)', () => {
+  it('classifies HTTP failures, honours Retry-After, and never retries credentials, spending limits or bad requests', async () => {
+    const answer = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+      (async () => new Response(JSON.stringify(body), { status, headers })) as unknown as typeof fetch;
+    const call = (f: typeof fetch) => anthropicProvider({ model: 'm', env: { ANTHROPIC_API_KEY: SECRET }, fetch: f }).complete({ prompt: 'hi' });
+    expect((await call(answer(401, { error: { type: 'authentication_error', message: 'invalid x-api-key' } }))).failure).toEqual({ class: 'auth', retryable: false });
+    expect((await call(answer(400, { error: { type: 'invalid_request_error', message: 'Your credit balance is too low' } }))).failure).toEqual({ class: 'quota', retryable: false });
+    expect((await call(answer(429, { error: { type: 'rate_limit_error', message: 'slow down' } }, { 'retry-after': '7' }))).failure).toEqual({ class: 'rate-limited', retryable: true, retryAfterMs: 7000 });
+    expect((await call(answer(529, { error: { type: 'overloaded_error', message: 'Overloaded' } }))).failure).toEqual({ class: 'server', retryable: true });
+    expect((await call(answer(400, { error: { type: 'invalid_request_error', message: 'max_tokens too large' } }))).failure).toEqual({ class: 'bad-request', retryable: false });
+    const hang = (async (_u: any, init: any) => new Promise((_r, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted'))))) as unknown as typeof fetch;
+    const timedOut = await anthropicProvider({ model: 'm', env: { ANTHROPIC_API_KEY: SECRET }, fetch: hang }).complete({ prompt: 'hi', timeoutMs: 20 });
+    expect(timedOut.failure).toEqual({ class: 'timeout', retryable: true });
+    const down = (async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
+    expect((await call(down)).failure).toEqual({ class: 'network', retryable: true });
+  });
+
+  it('classifies a message without a status (the headless CLI): a plan usage limit is not retried', () => {
+    expect(classifyProviderFailure({ text: "Claude AI usage limit reached|1794000000" })).toEqual({ class: 'rate-limited', retryable: false });
+    expect(classifyProviderFailure({ text: 'Invalid API key · Please run /login' })).toEqual({ class: 'auth', retryable: false });
+    expect(classifyProviderFailure({ text: 'something odd happened' })).toEqual({ class: 'unknown', retryable: true });
+    expect(retryAfterMs('Wed, 18 Nov 2026 10:00:30 GMT', Date.parse('2026-11-18T10:00:00Z'))).toBe(30_000);
+    expect(retryAfterMs('99999')).toBe(3_600_000); // capped at an hour
+    expect(retryAfterMs('soon')).toBeNull();
   });
 });
 

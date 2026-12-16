@@ -59,10 +59,23 @@ new ref beside the pinned one. The audited data is not overwritten. See `INSTALL
 | Source | Status | Notes |
 |---|---|---|
 | GitHub | VERIFIED live | Token read from `gh auth token` or `GITHUB_TOKEN` at call time, never stored. ETag cache under `<home>/cache/github`. Stops at the search floor and keeps partial results. |
-| Official MCP registry | VERIFIED live | `registry.modelcontextprotocol.io/v0/servers`. Metadata only: the implementation is not fetched, which every candidate records. Always Tier B. |
+| Official MCP registry | VERIFIED live | `registry.modelcontextprotocol.io/v0.1/servers`, latest versions. `scan -m full` walks the whole registry (65,072 active servers on 2026-11-17, 178 s); deprecated and deleted entries are tracked, never added unseen. Metadata only: the implementation is not fetched, which every candidate records. |
 | Local Claude Code inventory | VERIFIED live | Read-only. Personal skills and skills of installed plugins. Indexed, never queued for acquisition. |
-| skills.sh | BLOCKED by policy | `robots.txt` (read 2026-11-11) disallows `/api/` and `/search`. Registered so the status is visible; no requests are made. Two exploratory requests were made before the policy was read; none since. |
-| GitLab, npm, PyPI, Cargo, Docker Hub, vendor marketplaces, curated lists | NOT STARTED | Roadmap. Package registries need a filter that separates agent capabilities from ordinary dependencies. |
+| Official skill repositories, curated lists | VERIFIED live | Repositories walked through the GitHub source; from curated lists only the repository links are read. |
+| Claude Code marketplaces (Anthropic: claude-plugins-official, claude-code, skills; Ruflo) | VERIFIED live | `.claude-plugin/marketplace.json` at the head commit through the GitHub API (317 and 49 plugins on 2026-11-17). A plugin is identified by where its content lives, so one listed twice or under two names is one candidate; versions are the pinned commits. Command-installed entries are never fetched. |
+| Docker MCP catalog | VERIFIED live | github.com/docker/mcp-registry (MIT) through the GitHub API: 327 server.yaml files on 2026-11-17, only changed files re-read. Images and remote endpoints recorded, never pulled or called. |
+| Collective Brain | VERIFIED live | collectivebrain.de/skills.json (CC BY-SA 4.0; attribution kept): 100 curated skills on 2026-11-17, one conditional request per scan. Install commands are recorded, never run. |
+| npm | VERIFIED live | Registry search by keyword; packages without an MCP or skill entry point are signals, not capabilities. |
+| skills.sh | VERIFIED live (sitemap only) | `robots.txt` allows `/` and names the sitemap; `/api/`, `/search`, `/internal/` stay unused. The sitemap index and the skill sitemaps (3 requests, 20,000 listings on 2026-11-17) become metadata-only candidates pointing at their GitHub repositories; content is read from GitHub at a pinned commit when a candidate is evaluated. Incremental scans compare with the previous listing and mark removed listings. |
+| PyPI | VERIFIED live (RSS only) | `rss/packages.xml` and `rss/updates.xml` only (robots.txt allows `/rss/`; the JSON API and search are never used). MCP servers among new and updated projects; author e-mails never stored. |
+| GitLab | BLOCKED by policy | `robots.txt` disallows `/api/v*` for all user agents. |
+| crates.io | VERIFIED live (connector document) | Rust crates with the keyword mcp-server through the documented API at 1 request/second (77 on 2026-11-17). |
+| mcpservers.org | VERIFIED live (connector document, reference) | Sitemap only: 13,114 listed servers (owner and name), resolved by source discovery later. |
+| Glama, Smithery, PulseMCP | AUTH_REQUIRED | Registered and never contacted until the owner supplies keys (Glama also requires visible attribution). |
+| Agensi.io, cursor.directory | BLOCKED | Agensi.io: robots.txt disallows skill pages, downloads and the API, and its skills are sold. cursor.directory: answers 429 to automated clients. |
+| Docker Hub, other vendor marketplaces | NOT STARTED | Roadmap (plan NG §4). |
+
+New simple sources are added as **connector documents** (JSON, no code): see  and D-050.
 
 ## Scheduling
 

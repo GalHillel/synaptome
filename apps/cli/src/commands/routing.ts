@@ -1,17 +1,45 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Command } from 'commander';
-import { LEGACY, PRODUCT, type Sys, emit, env, openSystem, resolveHome, tempSystem } from '@synaptome/core';
+import { LEGACY, PRODUCT, type Sys, assertMayChangeSetting, cliOrigin, collectHostEvents, deriveSignals, emit, env, getHostSession, learnedPriors, listHostSessions, openSystem, recordVerdict, resolveHome, setSetting, tempSystem } from '@synaptome/core';
 import { scan } from '@synaptome/discovery';
 import { serveStdio } from '@synaptome/mcp-server';
-import { ActivationError, BENCH_TASKS, activate, evidenceStrategy, explain, formatBenchmark, getDecision, lexicalGraphStrategy, listActivations, listDecisions, listGaps, planOnlyExecutor, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark } from '@synaptome/router';
+import { ActivationError, BENCH_TASKS, activate, compareCapabilities, evidenceStrategy, overlappingPairs, supersede, explain, formatBenchmark, getDecision, lexicalGraphStrategy, listActivations, listDecisions, listGaps, planOnlyExecutor, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark } from '@synaptome/router';
 import { CliError, EXIT, action, kv, table } from '../ctx';
 import { depsFor } from './acquisition';
 
-import { bridgeAdopt, bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate } from './bridge';
+import { bridgeAdopt, bridgeInit, bridgeRefresh, bridgeRemove, bridgeStatus, bridgeUpdate } from './bridge';
 export { bridgeAdopt, bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate, bridgedProjects, launcherPath } from './bridge';
 
 export function registerRouting(program: Command) {
+  program
+    .command('sessions [sessionId]')
+    .description('Claude Code sessions Synaptome observed through its hooks: prompts routed, capabilities offered and actually loaded')
+    .action(
+      action((ctx, sessionId?: string) => {
+        const c = collectHostEvents(ctx.sys);
+        if (sessionId) {
+          const s = getHostSession(ctx.sys, sessionId);
+          if (!s) throw new CliError(`No observed session "${sessionId}"`, EXIT.notFound, 'list them with: synaptome sessions');
+          ctx.out(s, () =>
+            [
+              kv([['session', s.id], ['project', s.project ?? 'unknown'], ['state', `${s.state}${s.endReason ? ` (${s.endReason})` : ''}`], ['started', s.startedAt ?? 'not observed'], ['last seen', s.lastSeenAt], ['prompts', `${s.prompts} (${s.routed} routed)`], ['offered', `${s.offered} capabilities, ${s.tokensOffered} tokens`], ['loaded', String(s.loaded)]]),
+              '',
+              'events (newest first; all OBSERVED: reported by the host through a hook):',
+              ...s.events.slice(0, 40).map((e) => `  ${e.ts.slice(11, 19)}  ${e.event.padEnd(14)} ${e.tool ?? ''}${e.subject ? `  ${e.subject}` : ''}${e.decisionId ? `  decision #${e.decisionId}` : ''}`),
+            ].join('\n'),
+          );
+          return;
+        }
+        const rows = listHostSessions(ctx.sys);
+        ctx.out({ collected: c, sessions: rows }, () =>
+          rows.length
+            ? table(rows.map((s) => ({ session: s.id.slice(0, 8), state: s.state, project: s.project ? path.basename(s.project) : '', seen: s.lastSeenAt.slice(0, 16).replace('T', ' '), prompts: s.prompts, offered: s.offered, loaded: s.loaded, tokens: s.tokensOffered })), [{ key: 'session' }, { key: 'state' }, { key: 'project', max: 24 }, { key: 'seen' }, { key: 'prompts' }, { key: 'offered' }, { key: 'loaded' }, { key: 'tokens' }])
+            : 'no sessions observed yet (connect a project: synaptome bridge init <dir>, then use Claude Code there)',
+        );
+      }),
+    );
+
   program
     .command('route <task>')
     .description('classify a task and select capabilities for it')
@@ -19,7 +47,15 @@ export function registerRouting(program: Command) {
     .option('--discover', 'run need-driven discovery for any capability gaps found')
     .action(
       action(async (ctx, task: string, opts: { explain?: boolean; discover?: boolean }) => {
-        const d = routeTask(ctx.sys, task, { origin: 'cli' });
+        // The same similarity gate as the prompt hook, when the semantic add-on is enabled.
+        const { gateFor } = await import('../semantic');
+        let gate: Awaited<ReturnType<typeof gateFor>> = null;
+        try {
+          gate = await gateFor(ctx.sys, task);
+        } catch (e) {
+          if (!ctx.json) process.stderr.write(`meaning check skipped: ${(e as Error).message}\n`);
+        }
+        const d = routeTask(ctx.sys, task, { origin: 'cli', filter: gate?.filter });
         const trace = await planOnlyExecutor.execute(d);
         let discovery: unknown[] = [];
         if (opts.discover && d.gaps.length) {
@@ -132,6 +168,100 @@ export function registerRouting(program: Command) {
       }
     });
 
+  program
+    .command('feedback <target> <verdict>')
+    .description('your verdict on a capability (its id) or on what a routing decision loaded (decision:<id>): good | bad. Routing learns only from these, from check results and from what Claude Code was observed doing; never from a model\'s own report')
+    .option('--from-test', 'the verdict is a check\'s result (exit status 0 = good), reported by the script that ran it')
+    .option('-n, --note <text>', 'why')
+    .action(
+      action((ctx, target: string, verdict: string, opts: { fromTest?: boolean; note?: string }) => {
+        if (verdict !== 'good' && verdict !== 'bad') throw new CliError('verdict must be good or bad', EXIT.usage);
+        const m = /^(?:decision:|#)(\d+)$/.exec(target);
+        let r: { capabilityIds: string[]; note: string };
+        try {
+          r = recordVerdict(ctx.sys, { ...(m ? { decisionId: Number(m[1]) } : { capabilityId: target }), verdict, evidence: opts.fromTest ? 'test-result' : 'user-verdict', detail: opts.note });
+        } catch (e) {
+          throw new CliError((e as Error).message, EXIT.notFound, 'a capability id (synaptome skills list) or decision:<id> (synaptome decisions)');
+        }
+        ctx.out({ ok: true, ...r }, () => `${verdict} (${opts.fromTest ? 'test result' : 'your verdict'}): ${r.note}`);
+      }),
+    );
+  program
+    .command('signals [capabilityId]')
+    .description('what routing has learned and from what: offers and loads observed in Claude Code, your verdicts, check results')
+    .action(
+      action((ctx, capabilityId?: string) => {
+        deriveSignals(ctx.sys);
+        const priors = learnedPriors(ctx.sys);
+        if (capabilityId) {
+          const rows = ctx.sys.db.all<any>('SELECT ts, kind, evidence, session_id, decision_id, detail FROM signals WHERE capability_id = ? ORDER BY id DESC LIMIT 50', capabilityId);
+          const p = priors.get(capabilityId);
+          ctx.out({ capabilityId, learned: p ?? null, signals: rows }, () => [p ? p.reason : 'no verdicts or check results: ranking is not adjusted', '', rows.length ? table(rows.map((r) => ({ ...r, ts: String(r.ts).slice(0, 16).replace('T', ' ') })), [{ key: 'ts' }, { key: 'kind' }, { key: 'evidence' }, { key: 'decision_id', title: 'decision' }, { key: 'detail', max: 50 }]) : 'no signals recorded'].join('\n'));
+          return;
+        }
+        const counts = ctx.sys.db.all<any>('SELECT kind, evidence, COUNT(*) n FROM signals GROUP BY kind, evidence ORDER BY n DESC');
+        const learned = [...priors].map(([id, p]) => ({ capability: id, adjust: p.adjust, good: p.good, bad: p.bad, offered: p.offered, loaded: p.loaded })).sort((a, b) => Math.abs(b.adjust) - Math.abs(a.adjust));
+        const claims = ctx.sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM activations WHERE outcome IS NOT NULL')!.n;
+        ctx.out({ counts, learned, modelReportedOutcomesIgnored: claims }, () =>
+          [
+            'signals:',
+            counts.length ? table(counts, [{ key: 'kind' }, { key: 'evidence' }, { key: 'n' }]) : '  none yet',
+            '',
+            `ranking adjusted for ${learned.length} capabilit${learned.length === 1 ? 'y' : 'ies'}:`,
+            learned.length ? table(learned.slice(0, 20), [{ key: 'capability', max: 44 }, { key: 'adjust' }, { key: 'good' }, { key: 'bad' }, { key: 'offered' }, { key: 'loaded' }]) : '  none (no verdicts or check results yet)',
+            '',
+            `${claims} outcome(s) reported by a model (record_outcome) are kept as claims and not learned from.`,
+          ].join('\n'),
+        );
+      }),
+    );
+
+  program
+    .command('compare [a] [b]')
+    .description('capabilities that serve the same purpose, side by side (trust, security, upstream status, evaluations, observed loads, your verdicts, context size), and whether one should replace the other; with no arguments, the overlapping pairs and their suggestions')
+    .option('-n, --limit <n>', 'pairs to list', '20')
+    .action(
+      action((ctx, a: string | undefined, b: string | undefined, opts: { limit: string }) => {
+        deriveSignals(ctx.sys);
+        if (a && b) {
+          let c: ReturnType<typeof compareCapabilities>;
+          try {
+            c = compareCapabilities(ctx.sys, a, b);
+          } catch (e) {
+            throw new CliError((e as Error).message, EXIT.notFound, 'capability ids: synaptome skills list');
+          }
+          const col = (s: typeof c.a) => [s.id, `${s.publisher || '—'}`, s.status, `${s.trust} / tier ${s.tier}`, `quality ${s.quality ?? '—'}`, `${s.contextTokens ?? '—'} context tokens`, `upstream ${s.upstream?.status ?? 'not tracked'}`, `evaluations ${s.evaluations.passed}/${s.evaluations.runs} passed`, `offered ${s.signals.offered}, loaded ${s.signals.loaded}, verdicts ${s.signals.good} good / ${s.signals.bad} bad`];
+          const ca = col(c.a);
+          const cb = col(c.b);
+          ctx.out(c, () => [`similarity ${c.similarity}${c.sameName ? ', same name' : ''}; selected together in ${c.coSelected} routing decision(s)`, '', ...ca.map((x, i) => `  ${x.padEnd(48)} ${cb[i]}`), '', c.note, ...(c.suggestion ? [`suggestion (not applied): ${c.suggestion.command}`] : [])].join('\n'));
+          return;
+        }
+        if (a) throw new CliError('compare needs two capability ids, or none to list overlapping pairs', EXIT.usage);
+        const pairs = overlappingPairs(ctx.sys, { limit: Number(opts.limit) || 20 });
+        const rows = pairs.map((p) => {
+          const c = compareCapabilities(ctx.sys, p.a, p.b);
+          return { a: p.a, b: p.b, similarity: p.similarity, sameName: p.sameName, suggestion: c.suggestion?.command ?? '', why: c.suggestion ? `${c.suggestion.by} could replace ${c.suggestion.supersede}: ${c.suggestion.reasons.join('; ')}` : c.note.split(':')[0] };
+        });
+        ctx.out(rows, () => (rows.length ? table(rows.map((r) => ({ ...r, sameName: r.sameName ? 'yes' : '' })), [{ key: 'a', max: 36 }, { key: 'b', max: 36 }, { key: 'similarity', title: 'sim' }, { key: 'sameName', title: 'same name' }, { key: 'why', max: 60 }]) + `\n\nsuggestions are never applied automatically; to apply one: synaptome supersede <old> --by <new>` : 'no overlapping capabilities found'));
+      }),
+    );
+  program
+    .command('supersede <oldId>')
+    .description('take a capability out of routing because another one replaces it (deprecated, kept on record; reinstate with the lifecycle commands)')
+    .requiredOption('--by <newId>', 'the capability that replaces it')
+    .option('-r, --reason <text>', 'why (default: superseded by <newId>)')
+    .action(
+      action((ctx, oldId: string, opts: { by: string; reason?: string }) => {
+        let t: ReturnType<typeof supersede>;
+        try {
+          t = supersede(ctx.sys, oldId, opts.by, { reason: opts.reason });
+        } catch (e) {
+          throw new CliError((e as Error).message, EXIT.blocked);
+        }
+        ctx.out({ ok: true, transition: t }, () => (t ? `${oldId}: ${t.from} -> deprecated (${t.reason})` : `${oldId} is already deprecated`));
+      }),
+    );
+
   program.command('activations').description('which capability was served to which host for which decision').action(
     action((ctx) => {
       const rows = listActivations(ctx.sys);
@@ -150,19 +280,79 @@ export function registerRouting(program: Command) {
     .command('mcp')
     .description('run the Synaptome MCP server on stdio (for AI hosts)')
     .option('--host <host>', 'host label recorded on activations', 'claude-code')
-    .action(action(async (ctx, opts: { host: string }) => serveStdio(ctx.sys, opts.host)));
+    .action(
+      action(async (ctx, opts: { host: string }) =>
+        serveStdio(ctx.sys, opts.host, {
+          // The same similarity gate as the prompt hook, when the semantic add-on is enabled (loaded on first use).
+          prepareGate: async (task) => (await (await import('../semantic')).gateFor(ctx.sys, task))?.filter ?? null,
+        }),
+      ),
+    );
+
+  const semantic = program.command('semantic').description('optional meaning check for routing: a small local model drops selections that match words but not the task');
+  semantic
+    .command('status')
+    .description('show whether the add-on is installed, the model is intact and capabilities are indexed')
+    .action(
+      action(async (ctx) => {
+        const { semanticStatus, enablePlan } = await import('../semantic');
+        const s = semanticStatus(ctx.sys);
+        ctx.out({ ...s, toInstall: enablePlan(ctx.sys) }, () => kv([['meaning check', s.enabled ? `on (similarity >= ${s.minSimilarity})` : 'off'], ['runtime', s.runtime], ['model', `${s.model}: ${s.modelOk ? 'present, checksums match' : s.modelProblems.join('; ')}`], ['indexed', `${s.indexed} of ${s.routable} capabilities`]]));
+      }),
+    );
+  semantic
+    .command('enable')
+    .description('install the model runtime and the model into the data folder (asks first), index capabilities, turn the check on')
+    .option('--yes', 'confirm the downloads listed')
+    .action(
+      action(async (ctx, opts: { yes?: boolean }) => {
+        const { enablePlan, enableSemantic } = await import('../semantic');
+        const { npmCliScript } = await import('./upgrade');
+        const plan = enablePlan(ctx.sys);
+        const downloads = [plan.runtime, plan.model].filter(Boolean) as string[];
+        if (downloads.length && !opts.yes) {
+          throw new CliError(`This downloads:\n${downloads.map((d) => `  - ${d}`).join('\n')}\nNothing is installed outside ${ctx.sys.home}; your Claude Code settings are not touched.`, EXIT.blocked, 'run again with --yes to confirm');
+        }
+        const r = await enableSemantic(ctx.sys, npmCliScript(), (line) => !ctx.json && process.stderr.write(line + '\n'));
+        ctx.out(r, () => `meaning check on: ${r.indexed} of ${r.routable} capabilities indexed (${r.embedded} new); selections below similarity ${r.minSimilarity} are dropped`);
+      }),
+    );
+  semantic
+    .command('reindex')
+    .description('compute vectors for capabilities added or changed since the last index')
+    .action(
+      action(async (ctx) => {
+        const { indexEmbeddings, loadEmbedder } = await import('../semantic');
+        const r = await indexEmbeddings(ctx.sys, await loadEmbedder(ctx.sys.home));
+        ctx.out(r, () => `${r.embedded} capability vector(s) computed, ${r.unchanged} unchanged, ${r.total} routable`);
+      }),
+    );
+  semantic
+    .command('disable')
+    .description('turn the meaning check off (the add-on files stay; remove them from the data folder to reclaim space)')
+    .action(
+      action((ctx) => {
+        assertMayChangeSetting('routing.semanticGate.enabled', false, true, cliOrigin(ctx.json)); // D-077 (review 2, L6)
+        setSetting(ctx.sys.db, 'routing.semanticGate.enabled', false);
+        ctx.out({ ok: true, enabled: false }, () => 'meaning check off: routing uses word matching only');
+      }),
+    );
 
   const bridge = program.command('bridge').description('project-scoped Claude Code integration (never touches global configuration)');
   bridge
     .command('init <projectDir>')
     .description('write .mcp.json, a bridge skill and a prompt hook into one project directory')
     .option('--no-hook', 'do not install the UserPromptSubmit hook (routing then depends on the model calling the MCP tools)')
+    .option('--no-observe', 'do not install the observer hooks (session start and end, skill and Synaptome tool loads, permission requests)')
+    .option('--status-line', "show Synaptome's segment in Claude Code's status line (an existing status line keeps running; restored on remove)")
+    .option('--materialize', "(beta) place capabilities as project skills (.claude/skills/syn-*): now, the project's likely ones from its files, and later those routed for a prompt (usable from the next session); only ones you approved or already installed, at most 12, removed on disconnect")
+    .option('--inline', "(beta) include the core of the top capability in the prompt context when routing confidence is very high (0.85+, at most 1,500 tokens); only capabilities you approved or already installed")
     .action(
-      action((ctx, projectDir: string, opts: { hook: boolean }) => {
-        const { dir, mcpPath, skillPath, createdMcp, hook } = bridgeInit(ctx.sys, projectDir, { hook: opts.hook });
+      action((ctx, projectDir: string, opts: { hook: boolean; observe: boolean; statusLine?: boolean; materialize?: boolean; inline?: boolean }) => {
+        const { dir, mcpPath, skillPath, createdMcp, hook, preplaced } = bridgeInit(ctx.sys, projectDir, { hook: opts.hook, observe: opts.observe, statusLine: !!opts.statusLine, materialize: !!opts.materialize, inline: !!opts.inline });
         const settingsPath = hook?.path;
         const createdSettings = hook?.created;
-        ctx.out({ ok: true, dir, mcpPath, skillPath, createdMcp, hook: opts.hook ? { settingsPath, createdSettings } : null }, () => `bridge initialised in ${dir}\n${kv([['mcp config', `${mcpPath} (${createdMcp ? 'created' : 'added "synaptome" server'})`], ['bridge skill', skillPath], ['prompt hook', opts.hook ? `${settingsPath} (${createdSettings ? 'created' : 'added one UserPromptSubmit entry'})` : 'not installed (--no-hook)'], ['takes effect', 'in Claude Code sessions started in this folder after now'], ['undo', `synaptome bridge remove "${dir}"`]])}`);
+        ctx.out({ ok: true, dir, mcpPath, skillPath, createdMcp, hook: opts.hook ? { settingsPath, createdSettings } : null, preplaced }, () => `bridge initialised in ${dir}\n${kv([['mcp config', `${mcpPath} (${createdMcp ? 'created' : 'added "synaptome" server'})`], ['bridge skill', skillPath], ['prompt hook', opts.hook ? `${settingsPath} (${createdSettings ? 'created' : 'added one UserPromptSubmit entry'})` : 'not installed (--no-hook)'], ...(preplaced ? [['task skills', preplaced.error ? `not placed: ${preplaced.error}` : preplaced.placed.length ? preplaced.placed.map((p) => p.skill).join(', ') : 'none yet (nothing in the project points to a capability you accepted)'] as [string, string]] : []), ['takes effect', 'in Claude Code sessions started in this folder after now'], ['undo', `synaptome bridge remove "${dir}"`]])}`);
       }),
     );
   bridge
@@ -234,11 +424,25 @@ export function registerRouting(program: Command) {
       }),
     );
   bridge
-    .command('update <projectDir>')
-    .description('point the bridge at this installation and home in place; parts you changed are kept')
+    .command('refresh <projectDir>')
+    .description("read the project again and place its likely capabilities as project skills (projects with task skills on)")
     .action(
       action((ctx, projectDir: string) => {
-        const r = bridgeUpdate(ctx.sys, projectDir);
+        const r = bridgeRefresh(ctx.sys, projectDir);
+        ctx.out({ ok: !r.error, ...r }, () => [`task skills in ${r.dir}`, ...(r.error ? [`  not placed: ${r.error}`] : r.placed.length ? r.placed.map((p) => `  placed   ${p.skill}  (${p.capabilityId})`) : ['  none (nothing in the project points to a capability you accepted)']), ...r.evidence.map((e) => `  seen     ${e}`)].join('\n'));
+      }),
+    );
+  bridge
+    .command('update <projectDir>')
+    .description('point the bridge at this installation and home in place; parts you changed are kept')
+    .option('--observe', 'add the observer hooks to a bridge that does not have them')
+    .option('--materialize', '(beta) turn task-scoped project skills on')
+    .option('--no-materialize', 'turn task-scoped project skills off and remove the placed ones that are unchanged')
+    .option('--inline', '(beta) turn inline core guidance on')
+    .option('--no-inline', 'turn inline core guidance off')
+    .action(
+      action((ctx, projectDir: string, opts: { observe?: boolean; materialize?: boolean; inline?: boolean }) => {
+        const r = bridgeUpdate(ctx.sys, projectDir, { observe: opts.observe, materialize: opts.materialize, inline: opts.inline });
         ctx.out({ ok: true, ...r }, () => [`bridge updated in ${r.dir}`, ...r.updated.map((x) => `  updated  ${x}`), ...r.kept.map((x) => `  kept     ${x}`), ...(r.updated.length || r.kept.length ? [] : ['  nothing to change'])].join('\n'));
       }),
     );

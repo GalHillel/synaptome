@@ -13,6 +13,12 @@ import { decideByRules, dynamicTestCheck, policyFacts, probeIsolation } from './
 export * from './policy';
 
 /** Replaces the recorded dependencies of a capability with what its current files declare. */
+export * from './grants';
+import { applyStandingPolicy, codeHolder, grantCovering, recordStages, suspendCapability, writeLedger } from './grants';
+export * from './adopt';
+export * from './autonomy';
+import { activeAdoption, verifyHostApproval } from './adopt';
+
 export function storeDependencies(sys: Sys, capabilityId: string, files: FetchedFile[], frontmatter: Record<string, any>) {
   const found = extractDependencies(files, frontmatter);
   sys.db.tx(() => {
@@ -204,6 +210,9 @@ export async function evaluateCandidate(sys: Sys, deps: Deps, candidateId: strin
   if (audit.tier === 'C') {
     sys.db.run("UPDATE candidates SET state='blocked', recommended_action='blocked' WHERE id=?", cand.id);
     emit(sys.db, 'security.blocked', cand.id, { name: fmName, reasons: audit.findings.filter((f) => f.severity === 'critical').map((f) => f.message).slice(0, 5) });
+    // A blocked new version of something approved: the approved (earlier) version is suspended too, because its
+    // upstream now serves content the audit blocks (plan §5: suspend on a worse audit). Nothing installed is removed.
+    if (cand.capabilityId) suspendCapability(sys, cand.capabilityId, `the newest upstream version was blocked by the audit (${audit.findings.filter((f) => f.severity === 'critical').map((f) => f.message).slice(0, 2).join('; ') || audit.summary})`);
     return { ...base, state: 'blocked', summary: `BLOCKED — ${audit.summary}` };
   }
   if (twin) {
@@ -213,6 +222,9 @@ export async function evaluateCandidate(sys: Sys, deps: Deps, candidateId: strin
 
   // 3. REGISTER in the canonical registry (status "registered" = known, NOT approved, NOT installed).
   const fresh = getCandidate(sys, cand.id)!;
+  // A new version of an approved capability drops back to registered and is decided again (plan §5).
+  const prior = fresh.capabilityId ? getCapability(sys, fresh.capabilityId) : null;
+  const priorAudit = prior?.contentHash ? sys.db.get<any>('SELECT permissions FROM audits WHERE content_hash=? ORDER BY id DESC LIMIT 1', prior.contentHash) : null;
   let capId = fresh.capabilityId ?? `${slug(fresh.publisher ?? fresh.sourceId)}.${slug(fmName)}`;
   const clash = getCapability(sys, capId);
   if (!fresh.capabilityId && clash && clash.candidateId !== cand.id) capId = `${capId}-${shortHash(cand.id, 4)}`;
@@ -235,14 +247,47 @@ export async function evaluateCandidate(sys: Sys, deps: Deps, candidateId: strin
   }
   emit(sys.db, 'candidate.registered', cand.id, { capabilityId: capId, score: score.total, tier: audit.tier });
 
-  // 5. GATE: auto-promote only when every condition passes with evidence.
+  // 5. GATE: every condition must pass with evidence; then the standing policy decides whether a person must approve.
   const policy = promotionPolicy(sys, deps);
   const host = settings.hosts.targets[0] ?? 'claude-code';
   const gate = policy.evaluate(capId, host) as GateOutcome;
   recordGate(sys, capId, host, gate, 'policy');
   const autoInstalled: string[] = [];
+  const gateSummary = gate.checks.map((c) => `${c.id}: ${c.result}`);
+  // A new version of something approved: material differences (tier, executables, permissions, publisher, licence)
+  // mean a person decides; otherwise only a grant with automatic upgrade re-approves it (plan §5).
+  let reapproval: 'first' | 'upgrade' | 'material' = 'first';
+  if (prior?.status === 'approved' && prior.contentHash !== cap.contentHash) {
+    const diffs: string[] = [];
+    if (prior.record.security.tier !== cap.record.security.tier) diffs.push(`tier ${prior.record.security.tier} -> ${cap.record.security.tier}`);
+    if ((cap.record.executables?.length ?? 0) > (prior.record.executables?.length ?? 0)) diffs.push('executables added');
+    const before = truePerms(pj(priorAudit?.permissions, {}));
+    const added = truePerms(cap.record.permissions).filter((x) => !before.includes(x));
+    if (added.length) diffs.push(`new permissions: ${added.join(', ')}`);
+    if (prior.record.publisher !== cap.record.publisher) diffs.push(`publisher ${prior.record.publisher} -> ${cap.record.publisher}`);
+    if ((prior.record.license.spdx || '') !== (cap.record.license.spdx || '')) diffs.push(`licence ${prior.record.license.spdx || 'unknown'} -> ${cap.record.license.spdx || 'unknown'}`);
+    reapproval = diffs.length ? 'material' : 'upgrade';
+    writeLedger(sys, { capabilityId: capId, version: String(cap.contentHash ?? ''), action: 'drop-back', permission: 'approve-static-skill', rule: 'new version', why: diffs.length ? `new version differs materially: ${diffs.join('; ')}` : 'new version without material changes', evidence: gateSummary, changes: `${capId}: approved -> registered for version ${String(cap.contentHash).slice(0, 12)}`, undo: `synaptome approve ${capId} (after review)`, actor: 'policy' });
+  }
+  let approvedNow = false;
+  let approvalNote = '';
   if (gate.decision === 'auto-promote') {
-    transitionCapability(sys, capId, 'approved', { reason: `promotion gate passed every check (score ${score.total})`, by: 'policy', payload: { score: score.total } });
+    if (reapproval === 'material') approvalNote = 'a person decides: the new version differs materially from the approved one';
+    else if (reapproval === 'upgrade' && !grantCovering(sys, capId, 'auto-upgrade').grant && !settings.policy.legacyAutoApprove) approvalNote = 'a person decides: no standing grant allows automatic upgrades';
+    else {
+      const sp = applyStandingPolicy(sys, capId, true, gateSummary);
+      approvedNow = sp.approved;
+      approvalNote = sp.approved ? `approved under ${sp.why}` : `a person decides: ${sp.why}`;
+      if (!sp.approved && settings.policy.legacyAutoApprove) {
+        transitionCapability(sys, capId, 'approved', { reason: `promotion gate passed every check (score ${score.total}); policy.legacyAutoApprove is on`, by: 'policy', payload: { score: score.total } });
+        writeLedger(sys, { capabilityId: capId, version: String(cap.contentHash ?? ''), action: 'approve', permission: 'approve-static-skill', rule: 'policy.legacyAutoApprove', why: 'every gate check passed and the 0.2.x automatic approval setting is on', evidence: gateSummary, changes: `${capId}: registered -> approved`, undo: `synaptome reject ${capId} --reason <why>`, actor: 'policy' });
+        approvedNow = true;
+        approvalNote = 'approved by policy.legacyAutoApprove';
+      }
+    }
+  }
+  recordStages(sys, capId);
+  if (approvedNow) {
     if (settings.policy.autoInstall === 'sandbox') {
       for (const h of settings.hosts.targets) {
         try {
@@ -253,7 +298,7 @@ export async function evaluateCandidate(sys: Sys, deps: Deps, candidateId: strin
       }
     }
   }
-  return { ...base, capabilityId: capId, state: 'registered', score: score.total, unknowns: score.unknowns, gate, autoInstalled, summary: `${audit.summary} Score ${score.total}. Gate: ${gate.decision}.` };
+  return { ...base, capabilityId: capId, state: 'registered', score: score.total, unknowns: score.unknowns, gate, autoInstalled, summary: `${audit.summary} Score ${score.total}. Gate: ${gate.decision}.${approvalNote ? ` Approval: ${approvalNote}.` : ''}` };
 }
 
 /** Processes the evaluation queue in rank order. */
@@ -420,7 +465,8 @@ export function latestGate(sys: Sys, capId: string): (GateOutcome & { decidedBy:
 export function approve(sys: Sys, deps: Deps, capabilityId: string, opts: { host?: string; acceptLicence?: string; by?: string } = {}): GateOutcome {
   const cap = getCapability(sys, capabilityId);
   if (!cap) throw new AcquisitionError('not-found', `No capability "${capabilityId}"`);
-  if (cap.origin === 'host-inventory') throw new AcquisitionError('invalid', 'Inventory entries are already on the host; there is nothing to approve');
+  // A host install is approved only through its owner's review, bound to the reviewed content (D-070).
+  if (cap.origin === 'host-inventory') throw new AcquisitionError('invalid', `${capabilityId} is a host install: review it first (synaptome review ${capabilityId}), then approve it with the fingerprint the review shows`);
   const host = opts.host ?? sys.settings().hosts.targets[0] ?? 'claude-code';
   if (opts.acceptLicence) {
     upsertCapability(sys, { ...cap.record, licenceAccepted: { reason: opts.acceptLicence, at: nowIso(), by: opts.by ?? 'user' } });
@@ -901,7 +947,15 @@ export async function ingestInventory(sys: Sys, deps: Deps, opts: { limit?: numb
   for (const { id } of rows) {
     const cand = getCandidate(sys, id)!;
     const known = cand.capabilityId ? getCapability(sys, cand.capabilityId) : null;
-    if (known && known.version === cand.upstreamVersion) {
+    // An owner-approved host install is re-checked on every scan (its version string only covers SKILL.md). While it
+    // matches what was approved it is left as it is; any difference suspends the approval and it is indexed again.
+    if (known && activeAdoption(known)) {
+      if (verifyHostApproval(sys, known.id).ok) {
+        out.unchanged++;
+        out.tiers[known.tier]++;
+        continue;
+      }
+    } else if (known && known.version === currentVersion(cand)) {
       out.unchanged++;
       out.tiers[known.tier]++;
       continue;
@@ -917,11 +971,17 @@ export async function ingestInventory(sys: Sys, deps: Deps, opts: { limit?: numb
       const capId = cand.capabilityId ?? uniqueId(sys, `${origin.startsWith('plugin:') ? slug(origin.slice(7).split('@')[0]) : 'local'}.${slug(fmName)}`, cand.id);
       const rec = buildRecord(sys, capId, cand, pkg.files, pkg, audit, score, deps);
       rec.installLocations = [cand.externalId];
+      const prior = getCapability(sys, capId)?.record as any;
+      if (prior?.adoption) (rec as any).adoption = prior.adoption; // history of an approval (revoked or suspended) is kept
+      if (prior?.licenceAccepted) (rec as any).licenceAccepted = prior.licenceAccepted;
       rec.platforms = ['claude-code'];
       const entry = pkg.files.find((f) => f.path === audit.entryFile);
-      upsertCapability(sys, rec, { status: audit.tier === 'C' ? 'blocked' : 'registered', origin: 'host-inventory', candidateId: cand.id, contentHash, version: cand.upstreamVersion, body: entry?.content ?? '' });
+      // A person's rejection stands across re-indexing; a re-audit may block it, or lift an earlier block (lifecycle).
+      const status = known?.status === 'rejected' ? undefined : audit.tier === 'C' ? 'blocked' : 'registered';
+      upsertCapability(sys, rec, { status, origin: 'host-inventory', candidateId: cand.id, contentHash, version: currentVersion(cand), body: entry?.content ?? '', reason: known ? 're-indexed: the host copy changed' : undefined });
       storeScore(sys, capId, score);
-      sys.db.run("UPDATE candidates SET state='registered', capability_id=?, content_hash=?, files=? WHERE id=?", capId, contentHash, j(pkg.files.map((f) => ({ path: f.path, size: f.size, sha256: sha256(f.content) }))), cand.id);
+      // The re-indexed version is now the candidate's version (an inventory entry is read in place, not staged as an update).
+      sys.db.run("UPDATE candidates SET state='registered', capability_id=?, content_hash=?, files=?, upstream_version=?, update_available=0 WHERE id=?", capId, contentHash, j(pkg.files.map((f) => ({ path: f.path, size: f.size, sha256: sha256(f.content) }))), currentVersion(cand), cand.id);
       const instId = `x-${shortHash(cand.externalId, 10)}`;
       sys.db.run("INSERT INTO installations (id, capability_id, host, scope, target_path, version, content_hash, status, verified, verify_detail, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET content_hash=excluded.content_hash, updated_at=excluded.updated_at", instId, capId, 'claude-code', 'external', cand.externalId, cand.upstreamVersion, contentHash, 'installed', 0, `pre-existing (${origin}); not managed by Synaptome`, nowIso(), nowIso());
       out.indexed++;
@@ -934,6 +994,11 @@ export async function ingestInventory(sys: Sys, deps: Deps, opts: { limit?: numb
   emit(sys.db, 'inventory.indexed', 'local-claude', { indexed: out.indexed, unchanged: out.unchanged, flagged: out.flagged.length });
   return out;
 }
+/**
+ * The version of a host install as last seen. Discovery keeps an audited candidate's version and records a newer one in
+ * signals.upstreamVersionSeen; for the inventory that newer one is the current state of the host copy.
+ */
+const currentVersion = (cand: CandidateRow) => String((cand.signals as any)?.upstreamVersionSeen || cand.upstreamVersion || '');
 function uniqueId(sys: Sys, base: string, candidateId: string) {
   const hit = getCapability(sys, base);
   return hit && hit.candidateId !== candidateId ? `${base}-${shortHash(candidateId, 4)}` : base;
@@ -942,19 +1007,14 @@ function uniqueId(sys: Sys, base: string, candidateId: string) {
 /* ---------- content access for inspection and activation ---------- */
 
 /** Returns the entry file (and file list) of a capability from its snapshot, or from its host location for inventory entries. */
-/**
- * Who holds the code: the owner of the candidate's repository (backported from D-062). A publisher name a listing merely
- * states is not an identity, so official trust can never come from it alone.
- */
-export function codeHolder(cand: { repo?: string | null }): string | null {
-  return cand.repo && /^[\w.-]+\/[\w.-]+$/.test(cand.repo) ? cand.repo.split('/')[0].toLowerCase() : null;
-}
-
 export function readCapabilityEntry(sys: Sys, capabilityId: string): { path: string; content: string; files: string[]; base: string } | null {
   const cap = getCapability(sys, capabilityId);
   if (!cap) return null;
   const entryName = cap.record.entryFile || 'SKILL.md';
-  if (cap.snapshotPath) {
+  // A host install's snapshot is the content its owner approved; it is served only while that approval holds.
+  // "Approved" without an active approval is inconsistent: serve nothing rather than the live host files (D-074).
+  if (cap.origin === 'host-inventory' && cap.status === 'approved' && !activeAdoption(cap)) return null;
+  if (cap.snapshotPath && !(cap.origin === 'host-inventory' && !activeAdoption(cap))) {
     const pkg = snapshotProvider(sys).read(capabilityId);
     const e = pkg?.files.find((f) => f.path === entryName);
     return e && pkg ? { path: e.path, content: e.content, files: pkg.files.map((f) => f.path), base: cap.snapshotPath } : null;

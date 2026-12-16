@@ -55,7 +55,10 @@ The program and the data folder have separate lifecycles (D-028): `init` (set up
 `upgrade --rollback` (`<home>/versions/`, `<home>/backups/`, `<home>/upgrades.json`; an older version refuses a newer
 database), `uninstall --everything` (rollbacks newest first, `bridgeRemove` for every project recorded by
 `bridge.initialised` events, data kept unless `--delete-data`). Commands live in `apps/cli/src/commands/setup.ts` and
-`upgrade.ts`.
+`upgrade.ts`. The update center (D-057) adds `versions` and `self-update check|stage|apply|rollback|history|launchers`
+(`apps/cli/src/versions.ts`, `commands/update.ts`): the package is downloaded and verified against the registry's
+published integrity before `upgrade` installs it, the installed version must be the one published, and a restore that
+leaves a copy that does not start moves the half-written package aside and installs the saved one afresh.
 
 ## Identity
 

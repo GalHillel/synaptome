@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { render } from 'ink';
 import stringWidth from 'string-width';
-import { PRODUCT, env, openSystem } from '@synaptome/core';
+import { PRODUCT, type Sys, env, openSystem } from '@synaptome/core';
 import { createApi } from '@synaptome/service';
 import { GLYPH } from './kit';
 import { Workbench } from './workbench';
@@ -35,10 +35,10 @@ function startupReport() {
   return { on: !!file, exitAfter, r, save };
 }
 
-export async function runWorkbench(opts: { home?: string; theme?: string; mouse?: boolean } = {}): Promise<void> {
+export async function runWorkbench(opts: { home?: string; theme?: string; mouse?: boolean; versions?: (sys: Sys) => () => Promise<unknown> } = {}): Promise<void> {
   const rep = startupReport();
   const sys = openSystem(opts.home);
-  const api = createApi(sys, { origin: 'tui' });
+  const api = createApi(sys, { origin: 'tui', versions: opts.versions?.(sys) });
   const { theme: saved, mouse: savedMouse, onboarded } = sys.settings().ui;
   // First run (no interface has been opened on this home yet): open Get started, once.
   if (!onboarded) await api.call('settings.set', { key: 'ui.onboarded', value: true });

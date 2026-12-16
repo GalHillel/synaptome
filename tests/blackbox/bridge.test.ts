@@ -144,7 +144,7 @@ describe('bridge ownership', () => {
     const r = syn(home, ['--json', 'bridge', 'status', project]);
     expect(r.code, r.err).toBe(0);
     expect(r.json).toMatchObject({ connected: true, format: 2, status: 'installed' });
-    expect(r.json.parts.map((p: any) => p.state)).toEqual(['ok', 'ok', 'ok']);
+    expect(r.json.parts.map((p: any) => p.state)).toEqual(['ok', 'ok', 'ok', 'ok']); // MCP entry, skill, prompt hook, observer hooks
     expect(snapshot()).toEqual(before);
   });
 

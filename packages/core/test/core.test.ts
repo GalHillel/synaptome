@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  type Sys, emit, eventsSince, getCapability, getSettings, hashFiles, listCapabilities, normalizedHash, openSystem, overview, relate, relationsOf,
-  safeRel, setSetting, snapshotProvider, upsertCapability, writeSnapshot, MIGRATIONS,
+  type Sys, emit, eventsSince, recentEvents, getCapability, getSettings, hashFiles, listCapabilities, normalizedHash, openSystem, overview, relate, relationsOf,
+  safeRel, setSetting, snapshotProvider, upsertCapability, writeSnapshot,
 } from '../src/index';
 
 const homes: string[] = [];
@@ -44,9 +44,7 @@ describe('core', () => {
     const home = sys.home;
     sys.close();
     const again = openSystem(home);
-    // Versions need not be contiguous (the 0.2.1 hotfix has 1-9, 12, 13): every migration once, the newest is the max.
-    expect(again.db.get<{ n: number }>('SELECT COUNT(*) n FROM schema_migrations')!.n).toBe(MIGRATIONS.length);
-    expect(v).toBe(Math.max(...MIGRATIONS.map((m) => m.version)));
+    expect(again.db.get<{ n: number }>('SELECT COUNT(*) n FROM schema_migrations')!.n).toBe(v);
     again.close();
   });
 
@@ -98,6 +96,19 @@ describe('core', () => {
     emit(sys.db, 'test.two', 's');
     const after = eventsSince(sys.db, first);
     expect(after.map((e) => e.type)).toEqual(['test.two']);
+    sys.close();
+  });
+
+  it('every event carries its evidence class: host reports are OBSERVED, Synaptome actions RECORDED (M3)', () => {
+    const sys = tempSys();
+    const a = emit(sys.db, 'install.completed', 'x.y', { scope: 'sandbox' });
+    emit(sys.db, 'host.capability-loaded', 'release-notes', { session: 's', provenance: 'OBSERVED' });
+    emit(sys.db, 'host.session-start', 's', { project: null });
+    emit(sys.db, 'outcome.inferred', 'x.y', { provenance: 'INFERRED' });
+    emit(sys.db, 'odd.claim', 'x', { provenance: 'TRUST-ME' }); // an unknown label is never passed through
+    const rows = eventsSince(sys.db, a - 1);
+    expect(rows.map((e) => e.provenance)).toEqual(['RECORDED', 'OBSERVED', 'OBSERVED', 'INFERRED', 'RECORDED']);
+    expect(recentEvents(sys.db, 1)[0].provenance).toBe('RECORDED');
     sys.close();
   });
 

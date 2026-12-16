@@ -2,28 +2,35 @@
 
 ## Privacy
 
-**What leaves the machine**
+**What leaves the machine** (`synaptome privacy` prints this and the counts below)
 
 | Destination | When | What is sent |
 |---|---|---|
-| `api.github.com` | scans, evaluations, update checks | search queries from the strategy list or typed by you; repository paths; your GitHub token as the Authorization header (read from `gh`, never stored) |
-| `registry.modelcontextprotocol.io` | scans, update checks | a search term or cursor; no identity |
-| Claude Code headless (`claude -p`) | only `forge author` and `forge eval` without `--from` | the forge brief or the evaluation prompts, plus the skill text being evaluated |
+| Discovery sources (GitHub API, the MCP Registry, npm search, PyPI feeds, crates.io, skills.sh sitemap, plugin marketplaces, Docker's catalog, Collective Brain and the other enabled sources) | scans, update checks, `discover watch` / `service run` | search terms from the strategy list or typed by you, page cursors, repository paths; your GitHub token as the Authorization header for GitHub (read from `gh`, never stored). Never task text: gap searches use taxonomy keywords |
+| `registry.npmjs.org` (or the registry npm is set to use) | `versions`, `self-update`, the service's daily check | a request for the public `synaptome` package document; the package file when you apply an update |
+| Model providers (Anthropic, OpenAI-compatible, Gemini, a local server) | only when a workflow, agent, forge or evaluation step runs one, and only with a key you set | that step's prompt |
+| Claude Code headless (`claude -p`) | `forge author`, `forge eval`, agent and model steps using it | the same prompts, through your own Claude login |
 
-Nothing else. No telemetry, no analytics, no remote storage. A routing gap can become a search query
-(`--discover`); those terms come from the taxonomy keywords matched in your task, not the task text itself.
+Nothing else: no telemetry, no analytics, no remote storage. The local API and dashboard bind to 127.0.0.1 only.
 
-**What stays local**
+**What stays local, and for how long**
 
-The database, snapshots, quarantine, forge workspaces and settings, all under the home directory. Task text you
-route is stored in `route_decisions` (first 300 characters also in `gaps.sample_task`) so decisions can be
-reviewed. Conversations are never stored. The local web server binds to 127.0.0.1 only.
+| Kind | What | Kept |
+|---|---|---|
+| Routed tasks | the text of each task routed by the hook, CLI or MCP server, the capabilities served, gap samples | until you purge |
+| Claude Code sessions | session ids, project folders, event and tool names, the skill or capability loaded; never prompts, tool inputs, file contents or commands | events 30 days (`service.retentionDays`); sessions until you purge |
+| Workflow runs | inputs, step inputs and outputs (can contain task text and model answers), agent notes, call sizes and costs | until you purge |
+| Backups | daily and pre-upgrade database copies; they hold the above as it was | the newest `service.backupsKept` daily copies; pre-upgrade copies until removed |
 
-**Reading your existing skills.** `synaptome inventory` reads `~/.claude/skills` and installed plugin skill
-folders to index and audit them. It writes nothing there.
+`synaptome privacy purge --routing --sessions --workflows [--before YYYY-MM-DD] [--backups] --yes` removes that
+history. Without `--yes` it only shows what would go. Deleted text is overwritten in the database file (SQLite
+`secure_delete`) and the write-ahead log is emptied, so it does not linger. Capabilities, audits, policy decisions and
+your verdicts are not history of your work and stay. Conversations are never stored.
 
-**Not built:** encryption at rest, a privacy classification on stored records, a command to purge routing history
-(delete rows from `route_decisions`, `activations`, `gaps` for now).
+**Reading your existing skills.** `synaptome inventory` reads `~/.claude/skills` and installed plugin skill folders
+to index and audit them. It writes nothing there.
+
+**Not built:** encryption at rest (the home is protected by your account's file permissions).
 
 ## Risk register
 

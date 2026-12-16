@@ -92,14 +92,44 @@ export const dirOps: TargetOps = {
   },
   backup(t, dir) {
     fs.mkdirSync(path.dirname(dir), { recursive: true });
-    fs.cpSync(t, dir, { recursive: true });
+    retryTransient(() => fs.cpSync(t, dir, { recursive: true }));
   },
   restore(dir, t) {
-    fs.rmSync(t, { recursive: true, force: true });
-    fs.cpSync(dir, t, { recursive: true });
+    removeTree(t);
+    retryTransient(() => fs.cpSync(dir, t, { recursive: true }));
   },
-  discard: (t) => fs.rmSync(t, { recursive: true, force: true }),
+  discard: (t) => removeTree(t),
 };
+
+/**
+ * Removes a folder and returns only when it is really gone. On Windows a folder whose files another process has open
+ * (a reader, an antivirus scan) is left "delete pending" and still appears to exist for a moment; the next install
+ * would then see a half-removed folder (found by the six-process stress test under load). Retries busy files, then
+ * waits up to 3 s for the folder to disappear.
+ */
+/**
+ * Repeats a file operation that failed with an error Windows raises transiently while another process (often an
+ * antivirus scan) holds a just-written file: EIO, EPERM, EBUSY, EACCES. Up to 5 tries over about 0.75 s; any other
+ * error, or the last failure, is thrown unchanged. Seen in the six-process stress test under load.
+ */
+export function retryTransient<T>(fn: () => T): T {
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return fn();
+    } catch (e: any) {
+      if (attempt >= 5 || !['EIO', 'EPERM', 'EBUSY', 'EACCES'].includes(e?.code)) throw e;
+      Atomics.wait(wait, 0, 0, 50 * attempt);
+    }
+  }
+}
+
+export function removeTree(t: string) {
+  fs.rmSync(t, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  for (const until = Date.now() + 3000; fs.existsSync(t) && Date.now() < until; ) Atomics.wait(wait, 0, 0, 20);
+  if (fs.existsSync(t)) throw new Error(`${t} could not be removed completely (a file in it is still open)`);
+}
 
 function writeSkillDir(cap: CapabilityRecord, files: FetchedFile[], target: string, host: string) {
   if (fs.existsSync(target)) throw new Error(`Refusing to write into existing directory: ${target}`);
@@ -131,7 +161,7 @@ function verifySkillDir(cap: CapabilityRecord, target: string, expectedHash?: st
 function removeManaged(target: string) {
   if (!fs.existsSync(target)) return;
   if (!markerPath(target)) throw new Error(`Refusing to remove ${target}: it has no Synaptome marker, so it was not installed by Synaptome`);
-  fs.rmSync(target, { recursive: true, force: true });
+  removeTree(target);
 }
 
 /* =====================================================================

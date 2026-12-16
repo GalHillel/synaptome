@@ -6,6 +6,6 @@
   "exports": { ".": "./src/index.ts" },
   "dependencies": {
     "@synaptome/core": "*", "@synaptome/acquisition": "*", "@synaptome/adapters": "*", "@synaptome/connectors": "*", "@synaptome/discovery": "*",
-    "@synaptome/evaluation": "*", "@synaptome/forge": "*", "@synaptome/router": "*", "@synaptome/workflow": "*", "@synaptome/providers": "*", "@synaptome/agents": "*"
+    "@synaptome/evaluation": "*", "@synaptome/forge": "*", "@synaptome/router": "*", "@synaptome/workflow": "*", "@synaptome/providers": "*", "@synaptome/agents": "*", "@synaptome/host-doctor": "*"
   }
 }

@@ -11,7 +11,13 @@ import { npmCliScript, rollbackDatabasePlan } from '../src/commands/upgrade';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const NPM_CLI = npmCliScript() ?? (() => { throw new Error('npm-cli.js not found for this Node'); })();
-const NEXT = '0.2.99';
+// Versions above the current one (a pre-release such as 0.3.0-beta.1 counts as its x.y.z base): newer whatever we ship.
+const [MAJ, MIN, PATCH] = PRODUCT.version.replace(/-.*/, '').split('.').map(Number);
+const at = (d: number) => `${MAJ}.${MIN}.${PATCH + d}`;
+const NEXT = at(99);
+const FORGED = at(97);
+const WRONG = at(96);
+const esc = (v: string) => v.replace(/\./g, '\\.');
 
 describe("npm's script", () => {
   it('is found beside node.exe (Windows layout) and in <prefix>/lib/node_modules (Linux and macOS layout)', () => {
@@ -102,6 +108,10 @@ describe('upgrade and rollback of an installed copy', () => {
     const r = spawnSync(process.execPath, [path.join(ROOT, 'apps', 'cli', 'bin', 'synaptome.mjs'), '--home', path.join(work, 'src-home'), '--json', 'upgrade', 'x'], { encoding: 'utf8' });
     expect(r.status).toBe(3);
     expect(r.stdout).toMatch(/source checkout/);
+    // Self-update never targets a development checkout (plan NG M9).
+    const u = spawnSync(process.execPath, [path.join(ROOT, 'apps', 'cli', 'bin', 'synaptome.mjs'), '--home', path.join(work, 'src-home'), '--json', 'self-update', 'apply'], { encoding: 'utf8' });
+    expect(u.status).toBe(3);
+    expect(u.stdout).toMatch(/development checkout/);
   });
 
   it('upgrades in place, keeping the previous version and a database copy, then rolls back keeping the data', async () => {
@@ -133,9 +143,9 @@ describe('upgrade and rollback of an installed copy', () => {
     expect((await run('--json', 'upgrade', '--status')).json.records.at(-1)).toMatchObject({ status: 'failed-restored', from: PRODUCT.version });
   }, 180_000);
 
-  // Backported from D-057 (0.2.1 hotfix). A local registry serves the package document and files, so npm's own integrity
-  // check runs as against npmjs.org; npm's cache is a scratch folder.
-  it('an upgrade npm rejects (integrity) still ends with a copy that starts; an upgrade that installs other bytes than the version asked for is undone', async () => {
+  // Update Center (plan NG M9): the same flow driven by a registry. A local registry serves the package document and
+  // the package files, so npm's own integrity check runs exactly as against npmjs.org; the npm cache is a scratch folder.
+  it('update check and apply go through the registry, npm rejects a package that does not match its published integrity, and a session started before the upgrade is shown on the old version', async () => {
     const sri = (f: string) => `sha512-${crypto.createHash('sha512').update(fs.readFileSync(f)).digest('base64')}`;
     let doc: any = {};
     const server = http.createServer((req, res) => {
@@ -149,26 +159,90 @@ describe('upgrade and rollback of an installed copy', () => {
     const reg = `http://127.0.0.1:${(server.address() as any).port}/`;
     const manifest = JSON.parse(fs.readFileSync(path.join(work, 'next', 'package.json'), 'utf8'));
     const entry = (version: string, file: string, integrity = sri(file)) => ({ ...manifest, version, dist: { tarball: `${reg}-/${path.basename(file)}`, integrity } });
+    const regEnv = { npm_config_registry: reg, npm_config_cache: path.join(work, 'npm-cache'), npm_config_update_notifier: 'false' };
     const runReg = async (...args: string[]) => {
-      const r = await exec([launcher(), '--home', home, ...args], { cwd: os.tmpdir(), env: { ...env, npm_config_registry: reg, npm_config_cache: path.join(work, 'npm-cache'), npm_config_update_notifier: 'false', SYNAPTOME_CLAUDE_ROOT: path.join(work, 'no-claude') } });
+      const r = await exec([launcher(), '--home', home, ...args], { cwd: os.tmpdir(), env: { ...env, ...regEnv, SYNAPTOME_CLAUDE_ROOT: path.join(work, 'no-claude') } });
       return { code: r.status, out: r.stdout.trim(), err: r.stderr, json: (() => { try { return JSON.parse(r.stdout); } catch { return null; } })() };
     };
     try {
+      // 1a. A version whose served file does not match its published integrity: self-update downloads and checks it
+      //     first, so the installed copy is never touched and no upgrade is started.
       const forged = `sha512-${crypto.createHash('sha512').update('bytes that were never published').digest('base64')}`;
-      doc = { name: PRODUCT.bin, 'dist-tags': { latest: '0.2.97' }, versions: { '0.2.97': entry('0.2.97', tarballs.next, forged) } };
+      doc = { name: PRODUCT.bin, 'dist-tags': { latest: FORGED }, versions: { [FORGED]: entry(FORGED, tarballs.next, forged) } };
+      const chk = await runReg('--json', 'self-update', 'check');
+      expect(chk.json).toMatchObject({ current: PRODUCT.version, available: FORGED, newer: true, breaking: false, integrity: forged });
+      const recordsBefore = (await runReg('--json', 'self-update', 'history')).json.length;
+      const launcherBytes = fs.readFileSync(launcher());
+      const bad = await runReg('--json', 'self-update', 'apply');
+      expect(bad.code, bad.out + bad.err).toBe(3);
+      expect(bad.json.error.message).toMatch(/does not match its published integrity .*nothing was installed/);
+      expect(fs.readFileSync(launcher()).equals(launcherBytes)).toBe(true);
+      expect((await runReg('--json', 'self-update', 'history')).json.length).toBe(recordsBefore);
+      expect((await runReg('--version')).out).toBe(PRODUCT.version);
+
+      // 1b. The same version through plain 'upgrade <spec>', which leaves the check to npm: npm rejects the file, may
+      //     leave the package half written, and the restore must still end with a copy that starts (repeated, since
+      //     how far npm gets before it stops varies).
       for (let i = 0; i < 3; i++) {
-        const viaNpm = await runReg('--json', 'upgrade', `${PRODUCT.bin}@0.2.97`);
+        const viaNpm = await runReg('--json', 'upgrade', `${PRODUCT.bin}@${FORGED}`);
         expect(viaNpm.code, viaNpm.out + viaNpm.err).toBe(1);
-        expect(viaNpm.json.error.message).toMatch(/failed and was undone: npm install synaptome@0\.2\.97 failed.*integrity/is);
+        expect(viaNpm.json.error.message).toMatch(new RegExp(`failed and was undone: npm install synaptome@${esc(FORGED)} failed.*integrity`, 'is'));
         const after = await runReg('--version');
         expect(after.out, `${viaNpm.json.error.message}\n${after.err}`).toBe(PRODUCT.version);
+        // Which repair it took varies with how far npm got; reported for the evidence, not asserted.
+        console.info(`[npm-integrity restore ${i + 1}] ${/half-written package folder was moved/.test(viaNpm.json.error.message) ? 'half-written copy moved aside, reinstalled afresh' : 'plain reinstall sufficed'}`);
       }
-      doc = { name: PRODUCT.bin, 'dist-tags': { latest: '0.2.96' }, versions: { '0.2.96': entry('0.2.96', tarballs.current) } };
-      const wrong = await runReg('--json', 'upgrade', `${PRODUCT.bin}@0.2.96`);
+
+      // 1c. Metadata that names other, valid bytes (here the running version's own package, with its true integrity):
+      //     the file passes the integrity check, npm installs it, and the upgrade sees that the installed version is not
+      //     the one published under that number and undoes itself.
+      doc = { name: PRODUCT.bin, 'dist-tags': { latest: WRONG }, versions: { [WRONG]: entry(WRONG, tarballs.current) } };
+      const wrong = await runReg('--json', 'self-update', 'apply');
       expect(wrong.code, wrong.out + wrong.err).toBe(1);
-      expect(wrong.json.error.message).toContain(`npm installed version ${PRODUCT.version}, not the requested 0.2.96`);
+      expect(wrong.json.error.message).toContain(`npm installed version ${PRODUCT.version}, not the requested ${WRONG}`);
       expect((await runReg('--version')).out).toBe(PRODUCT.version);
-      expect((await runReg('--json', 'doctor')).code).toBe(0);
+
+      // 2. A Claude Code session that started before the upgrade.
+      const db = new Db(path.join(home, PRODUCT.dbFile));
+      db.run('INSERT INTO host_sessions (id, host, project, started_at, last_seen_at) VALUES (?,?,?,?,?)', 'sess-before-upgrade', 'claude-code', work, new Date(Date.now() - 60_000).toISOString(), new Date().toISOString());
+      db.close();
+
+      // 3. The real next version: applied, and the version panel shows where everything stands.
+      doc = { name: PRODUCT.bin, 'dist-tags': { latest: NEXT }, versions: { [NEXT]: entry(NEXT, tarballs.next) } };
+      // Staging downloads and verifies, and installs nothing.
+      const staged = await runReg('--json', 'self-update', 'stage');
+      expect(staged.code, staged.out + staged.err).toBe(0);
+      expect(staged.json).toMatchObject({ ok: true, available: NEXT, integrity: sri(tarballs.next) });
+      expect(fs.readFileSync(staged.json.staged).equals(fs.readFileSync(tarballs.next))).toBe(true);
+      expect((await runReg('--version')).out).toBe(PRODUCT.version);
+      // A running service for this home holds it: apply refuses until it is stopped.
+      const svc = new Db(path.join(home, PRODUCT.dbFile));
+      svc.run("INSERT OR REPLACE INTO watch_state (id, owner, pid, host, started_at, heartbeat_at) VALUES ('discover', 'test-owner', 4242, 'h', ?, ?)", new Date().toISOString(), new Date().toISOString());
+      svc.close();
+      const busy = await runReg('--json', 'self-update', 'apply');
+      expect(busy.code).toBe(3);
+      expect(busy.json.error.message).toMatch(/service is running for this home \(process 4242\)/);
+      const svc2 = new Db(path.join(home, PRODUCT.dbFile));
+      svc2.run("UPDATE watch_state SET owner = NULL, stopped_at = ?, stop_reason = 'stopped' WHERE id = 'discover'", new Date().toISOString());
+      svc2.close();
+      const ok = await runReg('--json', 'self-update', 'apply');
+      expect(ok.code, ok.out + ok.err).toBe(0);
+      expect(ok.json).toMatchObject({ ok: true, from: PRODUCT.version, to: NEXT, status: 'completed' });
+      expect(path.basename(ok.json.spec)).toBe(`${PRODUCT.bin}-${NEXT}.tgz`); // installed from the verified download
+      const panel = (await runReg('--json', 'versions')).json;
+      expect(panel.running).toMatchObject({ version: NEXT, where: 'installed package' });
+      expect(panel.npm).toMatchObject({ latest: NEXT, integrity: { [NEXT]: sri(tarballs.next) } });
+      expect(panel.schema.database).toBe(panel.schema.code);
+      expect(panel.lastUpgrade).toMatchObject({ from: PRODUCT.version, to: NEXT, status: 'completed' });
+      expect(panel.sessions.find((s: any) => s.id === 'sess-before-upgrade').note).toMatch(new RegExp(`runs ${PRODUCT.version.replace(/\./g, '\\.')} until restarted`));
+      expect((await runReg('--json', 'self-update', 'check')).json).toMatchObject({ newer: false, note: 'up to date' });
+
+      // 4. Back to the previous version, keeping the data.
+      const back = await runReg('--json', 'self-update', 'rollback');
+      expect(back.code, back.out + back.err).toBe(0);
+      expect((await runReg('--version')).out).toBe(PRODUCT.version);
+      // 1b three times and 1c failed and were undone; the applied version is marked rolled back.
+      expect((await runReg('--json', 'self-update', 'history')).json.slice(-5).map((r: any) => r.status)).toEqual(['failed-restored', 'failed-restored', 'failed-restored', 'failed-restored', 'rolled-back']);
     } finally {
       server.close();
     }

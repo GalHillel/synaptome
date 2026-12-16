@@ -25,7 +25,7 @@ export const view: ViewDef = {
   async inspect(_api, item) {
     const r = item.raw;
     if (r.readonly) return [H(String(typeof item.cells[0] === 'string' ? item.cells[0] : item.cells[0].t)), P(r.readonly, 'mid')];
-    if (r.source) return [H(r.source.title), P(r.source.description, 'mid'), BLANK, KV('enabled', r.source.enabled ? 'yes' : 'no'), KV('health', r.source.health), KV('detail', r.source.healthDetail), KV('candidates', r.source.candidates), BLANK, P('Press Enter or a to enable or disable it.', 'dim')];
+    if (r.source) return [H(r.source.title), P(r.source.description, 'mid'), BLANK, KV('enabled', r.source.enabled ? 'yes' : 'no'), KV('connectivity', r.source.health), KV('scanned', r.source.lastCompleteAt ?? 'never scanned'), KV('detail', r.source.healthDetail), KV('candidates', r.source.candidates), BLANK, P('Press Enter or a to enable or disable it.', 'dim')];
     return [H(r.key), KV('value', r.value), BLANK, P(r.cycle ? `Press Enter or a to switch between: ${r.cycle.join(', ')}` : 'Press Enter or a to type a new value.', 'dim')];
   },
   actions(item) {

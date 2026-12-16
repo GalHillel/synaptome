@@ -28,7 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const PRIVATE_PATHS = ['docs/internal/', 'docs/evidence/', 'packaging/public/'];
+export const PRIVATE_PATHS = ['docs/internal/', 'docs/evidence/', 'packaging/public/', 'CLAUDE.md'];
 export const OVERLAY = 'packaging/public/';
 export const BINARY_DIRS = ['site/assets/', 'branding/'];
 export const SECRET = /(ghp_[A-Za-z0-9]{30,}|gho_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-ant-[A-Za-z0-9-]{20,}|sk-[A-Za-z0-9]{32,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abp]-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{36})/;

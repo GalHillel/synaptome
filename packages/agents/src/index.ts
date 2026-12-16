@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { type Sys, emit, nowIso, pj } from '@synaptome/core';
+import { type Sys, classifyProviderFailure, emit, nowIso, pj } from '@synaptome/core';
 import { type ProviderEntry, costOf, selectProvider } from '@synaptome/providers';
 import { type StepRunner, StepError, getRun } from '@synaptome/workflow';
 import { BudgetRefused, type Reservation, abandon, committed, estimateCall, release, reservations, reserve, settle } from './budget';
@@ -180,7 +180,11 @@ export function agentRunner(opts: { providers: ProviderEntry[]; agents?: AgentDe
     // The call's cost is recorded above either way (it was spent). A result that arrives after cancellation belongs to
     // an abandoned attempt: its notes and output are not used (plan NG, M1; audit W4).
     if (signal.aborted) throw new StepError('cancelled', false);
-    if (!r.ok) throw new StepError(`${entry.spec.id}: ${r.error ?? 'call failed'}`);
+    if (!r.ok) {
+      // Credentials, spending or plan limits and bad requests are not retried; rate limits wait as long as asked (M11).
+      const f = r.failure ?? classifyProviderFailure({ text: r.error });
+      throw new StepError(`${entry.spec.id}: ${r.error ?? 'call failed'} [${f.class}]`, f.retryable, f.retryAfterMs);
+    }
     const c = parseContract(r.text);
     if (Object.keys(c.notes).length) writeBoard(sys, runId, step.id, c.notes);
     const changes = workdir && def.workspace !== 'read' ? { status: git(workdir, ['status', '--porcelain']).stdout.trim().split(/\r?\n/).filter(Boolean), diffStat: git(workdir, ['diff', '--stat']).stdout.trim().split(/\r?\n/).pop() ?? '' } : undefined;

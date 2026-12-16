@@ -5,7 +5,7 @@ import { claudeCliProvider } from '@synaptome/evaluation';
 import { agentRunner } from '@synaptome/agents';
 import { buildProviders } from '@synaptome/providers';
 import { createApi } from '@synaptome/service';
-import { type RunView, WorkflowError, approveStep, cancelRun, defaultRunners, findWorkflow, getRun, listRuns, loadWorkflows, runHistory, runWorkflow, startRun, validateWorkflow } from '@synaptome/workflow';
+import { type RunView, WorkflowError, approveStep, cancelRun, resetStepEffect, defaultRunners, findWorkflow, getRun, listRuns, loadWorkflows, runHistory, runWorkflow, startRun, validateWorkflow } from '@synaptome/workflow';
 import { CliError, EXIT, action, kv, table } from '../ctx';
 
 async function guard<T>(fn: () => T | Promise<T>): Promise<T> {
@@ -150,6 +150,15 @@ export function registerWorkflow(program: Command) {
     }),
   );
 
+  wf.command('reset-effect <runId> <stepId>')
+    .description('after you checked a side effect that was interrupted (and may or may not have happened): let the step run it again')
+    .action(
+      action((ctx, runId: string, stepId: string) => {
+        const ok = resetStepEffect(ctx.sys, runId, stepId);
+        if (!ok) throw new CliError(`No interrupted side effect for step "${stepId}" of run ${runId}`, EXIT.notFound, `synaptome workflow status ${runId}`);
+        ctx.out({ ok: true, runId, stepId }, () => `step ${stepId} may run its side effect again; continue with: synaptome workflow resume ${runId}`);
+      }),
+    );
   wf.command('approve <runId> <stepId>')
     .description('approve (or --reject) a step that is waiting for a person, then continue the run')
     .option('--reject', 'reject instead of approving')

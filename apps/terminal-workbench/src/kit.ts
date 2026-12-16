@@ -137,9 +137,50 @@ export const undoActions = (i: any): Action[] => [
   { label: `Roll back (${i.scope})`, hint: i.previousId ? 'restores the previous version' : 'removes it from the host', confirm: [`Remove ${i.targetPath}`, i.scope === 'real' ? 'This changes a REAL host directory' : 'Sandbox host only'], run: async (api) => `${(await api.call('installations.rollback', { id: i.id })).status.replace('_', ' ')}` },
   { label: `Uninstall (${i.scope})`, confirm: [`Remove ${i.targetPath}`], run: async (api) => `${(await api.call('installations.uninstall', { id: i.id })).status}` },
 ];
+/** D-070: the owner reviews a host install, approves it bound to the reviewed fingerprint, or revokes the approval. */
+const reviewText = (r: any) =>
+  [
+    `${r.name}: ${r.source.path}${r.source.rootIsLink ? ` -> ${r.source.realPath}` : ''}`,
+    `origin ${r.source.plugin ? `plugin ${r.source.plugin}` : r.source.origin}; code holder ${r.codeHolder ?? 'not established'}; ${r.provenance}`,
+    ...(r.declared ? [`plugin declares ${r.declared.repository ?? 'no repository'}, licence ${r.declared.licence ?? 'none'} (manifest claim; not verified)`] : []),
+    `security Tier ${r.security.tier}: ${r.security.critical} critical, ${r.security.high} high; licence ${r.licence.spdx} (${r.licence.compatible})`,
+    `executable ${r.risk.executable ? 'YES' : 'no'}; external access ${r.risk.externalAccess ? 'YES' : 'no'}; links ${r.links.length}`,
+    `permits: ${r.permits.join('; ')}`,
+    `does NOT permit: ${r.doesNotPermit.join('; ')}`,
+    `fingerprint ${r.fingerprint}`,
+    r.approval.current ? `approved by ${r.approval.current.approvedBy}` : r.approval.approvable ? `approvable${r.approval.requires.length ? `; needs ${r.approval.requires.join(', ')}` : ''}` : `cannot be approved: ${r.approval.blockers.join('; ')}`,
+  ].join('\n');
+export const hostReviewActions = (c: any): Action[] => {
+  const review: Action = { label: 'Review (host install)', hint: 'reads only; approves nothing', run: async (api) => `\n${reviewText(await api.call('hostReview.get', { id: c.id }))}` };
+  if (c.status === 'approved') return [review, { label: 'Revoke approval', hint: 'offered again only as not approved; host untouched', input: { label: `Why revoke the approval of ${c.name}?`, required: true }, confirm: [`Revoke the approval of ${c.name}`, 'Its reviewed snapshot is no longer served'], run: async (api, v) => { if (!v?.trim()) return 'a reason is required'; await api.call('hostReview.revoke', { id: c.id, reason: v }); return `approval of ${c.name} revoked`; } }];
+  if (c.status !== 'registered') return [review];
+  return [
+    review,
+    {
+      label: 'Approve after review',
+      hint: 'bound to the fingerprint you reviewed',
+      input: { label: 'Type the first 12 characters of the fingerprint shown by Review (if its licence needs your acceptance: then a space and why you accept it for local use)', required: true },
+      confirm: [`Approve ${c.name} for routing and serving its reviewed guidance`, 'Does not permit running its scripts, installing it, MCP or secrets', 'Any later change to its files, links or location suspends it'],
+      run: async (api, typed) => {
+        const [confirm = '', ...rest] = (typed ?? '').trim().split(/\s+/);
+        const reason = rest.join(' ').trim();
+        const r = await api.call('hostReview.get', { id: c.id });
+        if (confirm !== r.fingerprint.slice(0, 12)) throw new Error('type the first 12 characters of the fingerprint to confirm; nothing was approved');
+        if (!r.approval.approvable) return `cannot be approved: ${r.approval.blockers.join('; ')}`;
+        const needsLicence = r.licence.compatible !== 'yes' && !r.licence.accepted;
+        if (needsLicence && !reason) return `its licence (${r.licence.spdx}) needs your stated acceptance: type the 12 characters, a space, then why you accept it for local use`;
+        await api.call('hostReview.approve', { id: c.id, fingerprint: r.fingerprint, confirm, acceptLicence: needsLicence ? reason : undefined, acknowledgeExecutable: r.risk.executable });
+        return `${c.name} approved (fingerprint ${r.fingerprint.slice(0, 12)})`;
+      },
+    },
+    rejectAction(c),
+  ];
+};
+
 export function capabilityActions(c: any, installs: any[] = []): Action[] {
   if (!c) return [];
   const a: Action[] = [];
+  if (c.origin === 'host-inventory') a.push(...hostReviewActions(c));
   if (c.status === 'registered' && c.origin !== 'host-inventory') a.push(approveAction(c), rejectAction(c));
   const managed = (c.installedHosts ?? []).filter((h: string) => !h.endsWith(':external'));
   if (c.status === 'approved' && !managed.length) a.push(installAction(c));

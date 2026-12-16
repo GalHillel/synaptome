@@ -69,9 +69,14 @@ describe('project bridge', () => {
   });
 
   it('can skip the hook, and refuses to touch a settings file it cannot parse', () => {
-    expect(cli(['bridge', 'init', project, '--no-hook']).code).toBe(0);
+    expect(cli(['bridge', 'init', project, '--no-hook', '--no-observe']).code).toBe(0);
     expect(fs.existsSync(settingsFile())).toBe(false);
     cli(['bridge', 'remove', project]);
+    // Without the prompt hook the observer hooks are still added (on by default), but no UserPromptSubmit entry.
+    expect(cli(['bridge', 'init', project, '--no-hook']).code).toBe(0);
+    expect(JSON.parse(fs.readFileSync(settingsFile(), 'utf8')).hooks.UserPromptSubmit).toBeUndefined();
+    cli(['bridge', 'remove', project]);
+    expect(fs.existsSync(settingsFile())).toBe(false);
     fs.mkdirSync(path.join(project, '.claude'), { recursive: true });
     fs.writeFileSync(settingsFile(), '{ not json');
     const r = cli(['bridge', 'init', project]);

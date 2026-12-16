@@ -1,7 +1,7 @@
 import { Box, Text, useInput, useStdout } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import stringWidth from 'string-width';
-import { watchEvents } from '@synaptome/core';
+import { collectHostEvents, watchEvents } from '@synaptome/core';
 import type { Api } from '@synaptome/service';
 import { ABOUT, type Action, BLANK, GLOBAL_ACTIONS, GLYPH, H, type Item, type Line, P, type Seg, type Tone, VIEWS } from './model';
 import { clip, fitLine, pad, wrapLine } from './text';
@@ -151,8 +151,18 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
       setTicker(`${e.ts.slice(11, 19)} ${e.type} ${e.subject ?? ''} via ${e.origin ?? '?'}`);
       if (!reload) reload = setTimeout(() => ((reload = null), setRev((r) => r + 1)), 150);
     }, { intervalMs: pollMs });
+    // Host hooks write to a spool, not the database; collecting it every second puts a real session's events into the
+    // log above (M3: a session action visible within about 2 s). Cheap when idle: one directory check.
+    const collector = setInterval(() => {
+      try {
+        collectHostEvents(api.sys);
+      } catch {
+        /* busy database or a file another process holds: next time */
+      }
+    }, 1000);
     return () => {
       stop();
+      clearInterval(collector);
       if (reload) clearTimeout(reload);
     };
   }, [api, pollMs]);

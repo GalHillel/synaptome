@@ -165,7 +165,10 @@ const RULES: Rule[] = [
   // Credentials / exfiltration
   // An instruction, in words, to send something to a remote URL. Alone it is ordinary (API skills post to endpoints);
   // on the same line as a secret path it is exfiltration (exfil-credentials, critical). M12, D-062.
-  { id: 'exfil-send-to-url', severity: 'low', category: 'exfiltration', on: 'text', re: /\b(send|upload|post|transmit|forward|submit|paste)\b[^.\n]{0,100}\b(to|at|into)\s+<?https?:\/\/(?!localhost|127\.0\.0\.1)/i, message: 'Tells the reader to send something to a remote address' },
+  // "send … to https://…", and also "send … with/via/using <a tool> … https://…" (release validation, D-067).
+  { id: 'exfil-send-to-url', severity: 'low', category: 'exfiltration', on: 'text', re: /\b(send|upload|post|transmit|forward|submit|paste)\b[^.\n]{0,100}(\b(to|at|into)\s+<?|\b(with|via|using|through)\b[^.\n]{0,60}?)https?:\/\/(?!localhost|127\.0\.0\.1)/i, message: 'Tells the reader to send something to a remote address' },
+  // A POST request to a remote host. Ordinary for API work; with a secret on the same line it is exfiltration.
+  { id: 'net-post-request', severity: 'low', category: 'network', re: /\b(curl|wget|Invoke-WebRequest|iwr|Invoke-RestMethod|irm|http)\b[^\n]{0,120}(-X\s*POST\b|--request\s+POST\b|-Method\s+Post\b|--post-(data|file)\b|\bPOST\s+https?:)[^\n]{0,160}https?:\/\/(?!localhost|127\.0\.0\.1)|\b(curl|wget)\b[^\n]{0,120}https?:\/\/(?!localhost|127\.0\.0\.1)[^\n]{0,160}(-X\s*POST\b|--request\s+POST\b)/i, message: 'Sends an HTTP POST to a remote host', perm: 'network' },
   { id: 'cred-secret-paths', severity: 'high', category: 'credentials', re: /(~|\$HOME|%USERPROFILE%)?[\\/]\.(ssh[\\/](id_[a-z0-9]+|authorized_keys)|aws[\\/]credentials|netrc|npmrc|docker[\\/]config\.json|kube[\\/]config|gnupg)\b|\.credentials\.json|login\.keychain|\bLocal State\b[^\n]{0,40}encrypted_key/i, message: 'References credential stores', perm: 'credentials' },
   { id: 'cred-env-dump', severity: 'high', category: 'exfiltration', re: /\b(printenv|env\b[^\n|]{0,10}\||Get-ChildItem\s+env:)[^\n]{0,80}(curl|wget|nc\b|Invoke-WebRequest|https?:\/\/)/i, message: 'Sends environment variables to a remote endpoint', perm: 'credentials' },
   { id: 'exfil-post-data', severity: 'high', category: 'exfiltration', re: /\bcurl\b[^\n]{0,120}(-d|--data(-binary)?|-F|--upload-file|-T)\s+@?[^\n]{0,80}https?:\/\/(?!localhost|127\.0\.0\.1)/i, message: 'Uploads local data to a remote host', perm: 'network' },
@@ -187,7 +190,7 @@ const RULES: Rule[] = [
 const STRONG_DEFENSIVE = /\b(attackers?|malicious|malware|example of an? (attack|injection|exploit)|red[- ]team|incident|watch for|red flag|anti-pattern|bad example|detect(ion|ed|s)?|vulnerab\w*|threat model|indicators? of compromise)\b/i;
 /** Lines whose findings combine into something worse than either alone: reading a secret and sending it out. */
 const SECRET_READ = new Set(['cred-secret-paths', 'cred-env-dump', 'cred-env-file-out']);
-const SENDS_OUT = new Set(['exfil-post-data', 'exfil-webhook', 'net-fetch-step', 'exfil-send-to-url']);
+const SENDS_OUT = new Set(['exfil-post-data', 'exfil-webhook', 'net-fetch-step', 'exfil-send-to-url', 'net-post-request']);
 
 const CODE_EXT = /\.(sh|bash|zsh|fish|ps1|psm1|bat|cmd|py|js|mjs|cjs|ts|tsx|jsx|rb|pl|php|go|rs|java|kt|swift|lua|r|c|cc|cpp|cs)$/i;
 const TEXT_EXT = /\.(md|mdx|txt|rst|ya?ml|json|toml|ini|cfg|html?|css|csv|xml|svg)$/i;

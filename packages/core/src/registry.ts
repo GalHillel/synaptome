@@ -8,7 +8,7 @@ import { CapabilityRecord, type CapabilityProvider, type CapabilityStatus, type 
 /* ---------- text helpers shared with the router ---------- */
 
 export const STOPWORDS = new Set(
-  'a an and are as at be but by can do for from has have how i if in into is it its me my need needs of on or our should so some that the their them then there these this to up us use using want we what when which who will with would you your please make create build add write help new get set also just very via per about across after before during'.split(
+  'a an and are as at be but by can do for from has have how i if in into is it its me my need needs of on or our should so some that the their them then there these this to up us use using want we what when which who will with would you your please make create build add write help new get set also just very via per about across after before during whether'.split(
     ' ',
   ),
 );
@@ -268,6 +268,7 @@ export function listCapabilities(sys: Sys, f: CapabilityFilter = {}): { total: n
   let scoreSel = 'NULL AS score';
   const q = f.q ? ftsQuery(f.q) : '';
   if (q) {
+    // Joined on id, not rowid: with a rowid join SQLite scans capabilities and probes the index per row (925 ms at 10k).
     from = 'capabilities_fts f JOIN capabilities c ON c.id = f.id';
     where.push('capabilities_fts MATCH ?');
     params.push(q);
@@ -293,10 +294,17 @@ export function listCapabilities(sys: Sys, f: CapabilityFilter = {}): { total: n
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const sort = f.sort ?? (q ? 'relevance' : 'name');
   const order = { relevance: q ? 'score DESC' : 'c.name', quality: 'c.quality IS NULL, c.quality DESC, c.name', name: 'c.name COLLATE NOCASE', updated: 'c.updated_at DESC' }[sort];
-  const total = sys.db.get<{ n: number }>(`SELECT COUNT(*) n FROM ${from} ${w}`, ...params)?.n ?? 0;
+  // A plain search by relevance (no column filter) is answered by the full-text index alone: joining every match to
+  // the capabilities table cost 35-50 ms per query at 50k for the count and as much again for the ranking (M12, D-063).
+  const ftsOnly = !!q && where.length === 1 && sort === 'relevance';
+  const total = ftsOnly
+    ? sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM capabilities_fts WHERE capabilities_fts MATCH ?', q)?.n ?? 0
+    : sys.db.get<{ n: number }>(`SELECT COUNT(*) n FROM ${from} ${w}`, ...params)?.n ?? 0;
   // Two steps: choose the page using only filter and sort columns (index-friendly), then load full rows and installed
   // hosts for that page alone. Loading every column for every candidate row before sorting made deep pages slow.
-  const page = sys.db.all<{ id: string; score: number | null }>(`SELECT c.id, ${scoreSel} FROM ${from} ${w} ORDER BY ${order} LIMIT ? OFFSET ?`, ...params, f.limit ?? 50, f.offset ?? 0);
+  const page = ftsOnly
+    ? sys.db.all<{ id: string; score: number | null }>('SELECT id, -bm25(capabilities_fts, 0.0, 8.0, 4.0, 6.0, 1.0) AS score FROM capabilities_fts WHERE capabilities_fts MATCH ? ORDER BY score DESC LIMIT ? OFFSET ?', q, f.limit ?? 50, f.offset ?? 0)
+    : sys.db.all<{ id: string; score: number | null }>(`SELECT c.id, ${scoreSel} FROM ${from} ${w} ORDER BY ${order} LIMIT ? OFFSET ?`, ...params, f.limit ?? 50, f.offset ?? 0);
   if (!page.length) return { total, items: [] };
   const full = new Map(sys.db.all<any>(`SELECT c.*, ${INSTALLED_SQL} AS installed FROM capabilities c WHERE c.id IN (${page.map(() => '?').join(',')})`, ...page.map((p) => p.id)).map((r) => [r.id, r]));
   return { total, items: page.filter((p) => full.has(p.id)).map((p) => mapCap({ ...full.get(p.id), score: p.score })) };
@@ -352,6 +360,14 @@ export interface CandidateRow {
   updateAvailable: boolean;
   firstSeenAt: string;
   lastSeenAt: string;
+  upstreamStatus: string;
+  publishedAt: string | null;
+  /** Publisher identity (M4.4): key, whether a source verified it, and on what basis. */
+  publisherKey: string | null;
+  publisherVerified: boolean;
+  publisherBasis: string | null;
+  /** Package registries only: capability, or library (a signal, not acquired). */
+  classification: string | null;
 }
 
 export function mapCandidate(r: any): CandidateRow {
@@ -362,6 +378,8 @@ export function mapCandidate(r: any): CandidateRow {
     rankReasons: pj(r.rank_reasons, []), recommendedAction: r.recommended_action, files: pj(r.files, []), contentHash: r.content_hash, normHash: r.norm_hash,
     quarantinePath: r.quarantine_path, duplicateOf: r.duplicate_of, overlap: pj(r.overlap, []), capabilityId: r.capability_id,
     updateAvailable: !!r.update_available, firstSeenAt: r.first_seen_at, lastSeenAt: r.last_seen_at,
+    upstreamStatus: r.upstream_status ?? 'active', publishedAt: r.published_at ?? null, publisherKey: r.publisher_key || null, publisherVerified: !!r.publisher_verified,
+    publisherBasis: r.publisher_basis ?? null, classification: r.classification ?? null,
   };
 }
 export function getCandidate(sys: Sys, id: string): CandidateRow | null {
@@ -403,7 +421,8 @@ export function overview(sys: Sys) {
   return {
     capabilities: { total: n('SELECT COUNT(*) n FROM capabilities'), byStatus: group('SELECT status k, COUNT(*) n FROM capabilities GROUP BY status'), byKind: group('SELECT kind k, COUNT(*) n FROM capabilities GROUP BY kind'), byOrigin: group('SELECT origin k, COUNT(*) n FROM capabilities GROUP BY origin') },
     candidates: { total: n('SELECT COUNT(*) n FROM candidates'), byState: group('SELECT state k, COUNT(*) n FROM candidates GROUP BY state'), updates: n('SELECT COUNT(*) n FROM candidates WHERE update_available=1') },
-    sources: sys.db.all<any>('SELECT id, title, kind, official, enabled, health, health_detail, last_scan_at FROM sources ORDER BY id'),
+    // last_complete_at comes from the scan history, never from the connectivity probe (M3, truthful state).
+    sources: sys.db.all<any>("SELECT id, title, kind, official, enabled, health, health_detail, last_scan_at, (SELECT MAX(finished_at) FROM scan_runs r WHERE r.source_id = sources.id AND r.status = 'completed') AS last_complete_at FROM sources ORDER BY id"),
     lastScan: sys.db.get<any>('SELECT id, source_id, mode, query, status, found, added, updated, started_at, finished_at FROM scan_runs ORDER BY id DESC LIMIT 1') ?? null,
     scans: n('SELECT COUNT(*) n FROM scan_runs'),
     installations: { active: n("SELECT COUNT(*) n FROM installations WHERE status='installed' AND scope != 'external'"), external: n("SELECT COUNT(*) n FROM installations WHERE status='installed' AND scope='external'"), real: n("SELECT COUNT(*) n FROM installations WHERE status='installed' AND scope='real'"), failed: n("SELECT COUNT(*) n FROM installations WHERE status='failed'"), rolledBack: n("SELECT COUNT(*) n FROM installations WHERE status='rolled_back'") },

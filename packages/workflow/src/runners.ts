@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { type ModelProvider, killProcessTree, treeKillable } from '@synaptome/core';
+import { type ModelProvider, classifyProviderFailure, killProcessTree, treeKillable } from '@synaptome/core';
 import type { Permission } from './definition';
 import { type Runners, type StepRunner, StepError } from './engine';
 
@@ -60,7 +60,7 @@ export interface ApiLike {
 
 /** Calls one Synaptome API command; the step must declare the permissions that command needs. */
 export function apiCallRunner(api: ApiLike): StepRunner {
-  return async ({ input, step }) => {
+  return async ({ input, step, once }) => {
     const name = String(input.command ?? '');
     const cmd = api.commands[name];
     if (!cmd) throw new StepError(`unknown API command "${name}"`, false);
@@ -68,7 +68,8 @@ export function apiCallRunner(api: ApiLike): StepRunner {
     const missing = needed.filter((p) => !step.permissions.includes(p));
     if (missing.length) throw new StepError(`"${name}" needs the step to declare: ${missing.join(', ')}`, false);
     try {
-      return { output: await api.call(name, input.args ?? {}) };
+      // An action changes something: at most once per step, even across a crash and resume (M11). Queries just run.
+      return { output: cmd.kind === 'action' ? await once(() => api.call(name, input.args ?? {})) : await api.call(name, input.args ?? {}) };
     } catch (e: any) {
       // Domain refusals (not found, not approved, conflict) do not improve by retrying.
       throw new StepError(e?.message ?? String(e), e?.status ? e.status >= 500 : true);
@@ -86,7 +87,11 @@ export function modelRunner(provider: ModelProvider): StepRunner {
     const r = await provider.complete({ prompt, system: input.system ? String(input.system) : undefined, timeoutMs: input.timeoutMs ? Number(input.timeoutMs) : undefined, signal });
     // A result that arrives after cancellation belongs to an abandoned attempt and is not used.
     if (signal.aborted) throw new StepError('cancelled', false);
-    if (!r.ok) throw new StepError(r.error ?? 'model call failed');
+    if (!r.ok) {
+      // Credentials, spending limits and bad requests do not improve by retrying; rate limits wait as long as asked.
+      const f = r.failure ?? classifyProviderFailure({ text: r.error });
+      throw new StepError(`${r.error ?? 'model call failed'} [${f.class}]`, f.retryable, f.retryAfterMs);
+    }
     return { output: { text: r.text, ms: r.ms, provider: provider.id } };
   };
 }

@@ -52,6 +52,22 @@ const cli = await build({
   logLevel: 'warning',
 });
 
+// The hook bundle (plan NG, M2): what a host runs on every prompt, without the rest of the command line.
+const hookBundle = await build({
+  // Split: the entry reads the prompt; the database and router chunks load only when routing is needed.
+  entryPoints: { index: path.join(root, 'apps/cli/src/hook-main.ts') },
+  outdir: path.join(out, 'hook'),
+  splitting: true, chunkNames: 'chunk-[hash]', outExtension: { '.js': '.mjs' },
+  bundle: true, platform: 'node', format: 'esm', target: 'node24', minify: true,
+  tsconfig: path.join(root, 'tsconfig.json'),
+  define: { 'process.env.NODE_ENV': '"production"' },
+  banner: { js: "import { createRequire as __synaptomeRequire } from 'node:module'; const require = __synaptomeRequire(import.meta.url);" },
+  external: ['esbuild'],
+  legalComments: 'eof',
+  metafile: true,
+  logLevel: 'warning',
+});
+
 const web = await build({
   entryPoints: [path.join(root, 'apps/command-center/src/main.tsx')],
   outfile: path.join(out, 'web', 'app.js'),
@@ -82,7 +98,9 @@ process.emitWarning = function (warning, ...rest) {
 const { fileURLToPath } = await import('node:url');
 process.env.${PRODUCT.envPrefix}_LAUNCHER ??= fileURLToPath(import.meta.url);
 globalThis.__${PRODUCT.envPrefix}_INSTALL__ = { kind: 'package', root: fileURLToPath(new URL('.', import.meta.url)) };
-const { main } = await import('./cli.mjs');
+// A host hook runs on every prompt: load the small hook bundle instead of the whole command line.
+const hookCall = (() => { const a = process.argv.slice(2).filter((x, i, all) => x !== '--home' && all[i - 1] !== '--home' && !x.startsWith('--home=')); return a[0] === 'hook'; })();
+const { main } = await import(hookCall ? './hook/index.mjs' : './cli.mjs');
 await main(process.argv);
 `,
 );
@@ -95,7 +113,7 @@ fs.writeFileSync(
     name: PRODUCT.bin, version: PRODUCT.version, description: repoPkg.description, type: 'module', license: 'Apache-2.0',
     repository: repoPkg.repository, homepage: repoPkg.homepage, bugs: repoPkg.bugs,
     engines: { node: '>=24' }, bin: { [PRODUCT.bin]: `${PRODUCT.bin}.mjs` },
-    files: [`${PRODUCT.bin}.mjs`, 'cli.mjs', 'web/', 'build-info.json', 'README.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md'],
+    files: [`${PRODUCT.bin}.mjs`, 'cli.mjs', 'hook/', 'web/', 'build-info.json', 'README.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md'],
   }, null, 2) + '\n',
 );
 fs.copyFileSync(path.join(root, 'packaging', 'README.md'), path.join(out, 'README.md'));
@@ -110,17 +128,33 @@ const bundled = (meta: { inputs: Record<string, { bytes: number }> }) => {
   }
   return m;
 };
-const packages = bundled(cli.metafile!);
+// Everything in the hook bundle is also in the CLI bundle; the inventory covers both.
+const packages = new Map([...bundled(cli.metafile!), ...bundled(hookBundle.metafile!)]);
 const webPackages = bundled(web.metafile!);
-let commit: string | null = null;
+// Provenance (D-074): the full commit, and whether the tree that was built differed from it (a build from uncommitted
+// changes must not claim to be that commit). A build from an export without git takes SYNAPTOME_BUILD_COMMIT, and its
+// cleanliness is then unknown (null).
+let commit: string | null = process.env.SYNAPTOME_BUILD_COMMIT?.trim() || null;
+let sourceDirty: boolean | null = null;
 try {
-  commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-} catch {
-  /* not a git checkout */
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  if (commit && commit !== head) throw new Error(`SYNAPTOME_BUILD_COMMIT ${commit} is not this checkout's HEAD ${head}`);
+  commit = head;
+  // Content, not file status: `npm ci` rewrites the workspace launchers' line endings, which git status reports as a
+  // change although their normalised content is the commit's.
+  try {
+    execFileSync('git', ['diff', '--quiet', 'HEAD', '--'], { cwd: root, stdio: 'ignore' });
+    sourceDirty = false;
+  } catch {
+    sourceDirty = true;
+  }
+} catch (e: any) {
+  if (/SYNAPTOME_BUILD_COMMIT/.test(e?.message ?? '')) throw e;
+  /* not a git checkout: commit from the environment, if given; cleanliness unknown */
 }
 const size = (f: string) => fs.statSync(path.join(out, f)).size;
 const info = {
-  name: PRODUCT.name, version: PRODUCT.version, commit, builtAt: new Date().toISOString(), node: '>=24',
+  name: PRODUCT.name, version: PRODUCT.version, commit, sourceDirty, builtAt: new Date().toISOString(), node: '>=24',
   files: Object.fromEntries(['cli.mjs', `${PRODUCT.bin}.mjs`, 'web/app.js', 'web/app.css'].map((f) => [f, size(f)])),
   bundledPackages: Object.fromEntries([...packages].sort((a, b) => a[0].localeCompare(b[0]))),
   webBundledPackages: Object.fromEntries([...webPackages].sort((a, b) => a[0].localeCompare(b[0]))),

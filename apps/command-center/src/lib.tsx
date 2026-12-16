@@ -125,7 +125,7 @@ export function openEventStream(handlers: { onEvent(e: LiveEvent): void; onStatu
 
 /* ---------- app context ---------- */
 
-export type Selection = { type: 'capability' | 'candidate' | 'decision' | 'forge' | 'run' | 'source' | 'evalset'; id: string } | null;
+export type Selection = { type: 'capability' | 'candidate' | 'decision' | 'forge' | 'run' | 'source' | 'evalset' | 'session'; id: string } | null;
 export interface LiveEvent {
   id: number;
   ts: string;
@@ -146,6 +146,8 @@ export interface AppContext {
   rev: number;
   events: LiveEvent[];
   online: boolean;
+  /** ISO time the live connection was lost, or null while connected. */
+  offlineSince?: string | null;
   view: string;
   params: Record<string, string>;
   go(view: string, params?: Record<string, string>): void;

@@ -10,7 +10,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AdapterRegistry, buildAdapterRegistry, claudeCodeAdapter } from '@synaptome/adapters';
-import { type CandidateDraft, type DiscoveryConnector, type FetchedFile, getCandidate, hashFiles, listNotifications, readTree, sha256, shortHash, tempSystem } from '@synaptome/core';
+import { type CandidateDraft, type DiscoveryConnector, type FetchedFile, getCandidate, hashFiles, listNotifications, readTree, sha256, shortHash, tempSystem, setSetting } from '@synaptome/core';
 import { ConnectorRegistry, checkUpdates, scan, syncSources } from '@synaptome/discovery';
 import { type Deps, applyUpdate, approve, inspectUpdate, promotionPolicy, downgrade, evaluateCandidate, getInstallation, install, listInstallations, rollback, treeDigest, uninstall, withHostLock } from '../src/index';
 
@@ -96,6 +96,9 @@ function brokenAdapters(how: 'materialize' | 'verify'): AdapterRegistry {
 
 beforeEach(() => {
   sys = tempSystem();
+  // These tests are about evaluation and installation, not how approval is granted: the 0.2.x automatic approval is
+  // switched on explicitly (M6 made standing grants the default way; see grants.test.ts).
+  setSetting(sys.db, 'policy.legacyAutoApprove', true);
   claudeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-claude-'));
   fs.mkdirSync(path.join(claudeRoot, 'skills'), { recursive: true });
   deps = { connectors: new ConnectorRegistry().register(connector()), adapters: buildAdapterRegistry({ claudeRoot }) };

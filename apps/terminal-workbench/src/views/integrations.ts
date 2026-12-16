@@ -10,12 +10,24 @@ export const view: ViewDef = {
   id: 'integrations', title: 'Integrations', filterHint: 'filter providers and hosts', empty: 'No providers or host adapters.',
   columns: [{ title: 'Provider / host', width: 0 }, { title: 'Status', width: 18 }, { title: 'Where', width: 22, optional: true }, { title: 'Detail', width: 30, optional: true }],
   async load(api, f) {
-    const [providers, adapters] = await Promise.all([api.call('providers.list'), api.call('system.adapters')]);
+    const [providers, adapters, versions] = await Promise.all([api.call('providers.list'), api.call('system.adapters'), api.call('versions.panel').catch(() => null)]);
     const q = f.toLowerCase();
     const keep = (s: string) => !q || s.toLowerCase().includes(q);
     const p = providers.filter((x: any) => keep(`${x.id} ${x.title}`));
     const a = adapters.filter((x: any) => keep(`${x.id} ${x.title}`));
+    // The version panel (M9): what runs where, and what is stale.
+    const v: any = versions;
+    const vrows = !v || v.unavailable
+      ? []
+      : [
+          { id: 'version:copy', raw: { type: 'version', v }, cells: [strong('This copy'), mid(v.running.version), mid(v.running.where), dim(`schema ${v.schema.database} of ${v.schema.code}`)] },
+          { id: 'version:npm', raw: { type: 'version', v }, cells: [strong('Published on npm'), v.npm.error ? dim('not reachable') : mid(`latest ${v.npm.latest ?? 'none'}`), dim(v.npm.next ? `next ${v.npm.next}` : ''), dim(v.npm.error ?? '')] },
+          { id: 'version:service', raw: { type: 'version', v }, cells: [strong('Service'), mid(v.service.state), dim(v.service.version ? `version ${v.service.version}` : ''), dim('')] },
+          ...v.projects.filter((x: any) => x.stale).map((x: any) => ({ id: `version:project:${x.dir}`, raw: { type: 'version', v }, cells: [strong(`Project ${x.dir}`), mark('fail', 'stale launcher'), mid('synaptome self-update launchers --fix'), dim(x.stale)] })),
+          ...(v.sessions.some((s: any) => s.note) ? [{ id: 'version:sessions', raw: { type: 'version', v }, cells: [strong('Open sessions'), mark('fail', 'old version'), mid(`${v.sessions.filter((s: any) => s.note).length} to restart`), dim('they keep the version they started with')] }] : []),
+        ].filter((r) => keep(r.cells.map((c: any) => c.t).join(' ')));
     return [
+      ...(vrows.length ? [section('Versions', vrows.length), ...vrows] : []),
       section('Model providers', p.length),
       ...p.map((x: any) => ({ id: `provider:${x.id}`, raw: { type: 'provider', ...x }, cells: [strong(x.title), providerMark(x), mid(x.location === 'local' ? 'stays on this machine' : 'leaves this machine'), dim(x.lastCheck ? `${when(x.lastCheck.at)} ${x.lastCheck.detail}` : 'never checked')] })),
       section('Host adapters', a.length),
@@ -24,6 +36,17 @@ export const view: ViewDef = {
   },
   async inspect(_api, item) {
     const x = item.raw;
+    if (x.type === 'version') {
+      const v = x.v;
+      return [
+        [strong('Versions in play')], BLANK,
+        KV('this copy', `${v.running.version} (${v.running.where})`), KV('database schema', `${v.schema.database} of ${v.schema.code}: ${v.schema.note}`, v.schema.database === v.schema.code ? 'ok' : 'warn'),
+        KV('npm', v.npm.error ? `not reachable: ${v.npm.error}` : `latest ${v.npm.latest ?? 'none'}, next ${v.npm.next ?? 'none'}`), KV('service', `${v.service.state}${v.service.version ? `, version ${v.service.version}` : ''}`),
+        KV('last upgrade', v.lastUpgrade ? `${v.lastUpgrade.from} -> ${v.lastUpgrade.to ?? '?'} (${v.lastUpgrade.status})` : 'none recorded'), BLANK,
+        H('Connected projects'), ...(v.projects.length ? v.projects.map((p: any) => P(`${p.stale ? '! ' : '  '}${p.dir}  ${p.stale ?? 'current'}`, p.stale ? 'warn' : 'mid')) : [P('none', 'dim')]), BLANK,
+        H('Sessions not ended'), ...(v.sessions.length ? v.sessions.slice(0, 10).map((s: any) => P(`${s.id.slice(0, 12)}  ${s.state}${s.note ? `  ${s.note}` : ''}`, s.note ? 'warn' : 'dim')) : [P('none', 'dim')]),
+      ];
+    }
     if (x.type === 'provider')
       return [
         [strong(x.title)], P(x.id, 'dim'), BLANK, [{ t: 'status        ', c: 'dim' }, providerMark(x)],

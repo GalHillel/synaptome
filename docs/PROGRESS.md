@@ -338,3 +338,66 @@ many times in a row and overran the 20 s default under a full parallel run (abou
 those files now set a 90 s limit, and the full CI passes in a fresh export. The owner chose their current Git identity
 as the public author; `public/main` holds the one parentless public commit (no ancestry shared with the private
 branches, no object from the private record reachable). The owner then confirmed the name (D-031); the repository `GalHillel/synaptome` was created private and empty, with a local remote that can push only `public/main`. The owner approved the push: `public/main` went to `main` (one commit, 217 files, the only private-path files the two public notes). First GitHub CI run: Windows (required) passed; Ubuntu and macOS (reported) failed in the build and upgrade tests, which looked for npm's script only beside `node.exe`. One lookup (`npmCliScript`, also used by `synaptome upgrade`, which before fell back to npm through the shell there) now checks both layouts; the public tree builder gained `--append` so later public commits are fast-forwards. Second GitHub CI run: green on Windows, Ubuntu and macOS. The owner then approved making it public: the repository is public, with private vulnerability reporting on; an anonymous clone has exactly the 2 reviewed commits. npm: the package was built from a credential-free clone of the public repository at `31f384e` and scanned (no personal data, paths, internal docs or secret-like strings); the first publish was refused for two-factor authentication, and the owner published it with their own code. The registry's integrity equals the scanned build. `scripts/clean-room.ps1` gained `-Spec` to install from the registry; in a disposable profile with an empty npm cache all 18 checks pass. GitHub release `v0.2.0` (pre-release) on public commit `93d74d9`, with the npm tarball attached (same hash as on npm, checked by an anonymous download). Site: the owner chose GitHub Pages; the page built from `93d74d9` (repository links filled in, all six external links 200, no personal data) is served from branch `gh-pages` at https://galhillel.github.io/synaptome/ (every file 200 with the right type, HTTP redirects to HTTPS, no console errors); the repository website points at it. Phase 12 S5 is complete.
+
+## Next generation — M0 and M1 (2026-11-13)
+
+Plan: `docs/MASTER_PLAN_NG.md` (approved revision 2 with five amendments). **M0**: development and installed copies
+keep separate homes (`status` names the running copy); independent black-box suite against the built package
+(`tests/blackbox`, in `npm run ci`) with every confirmed defect reproduced first as `it.fails`; real-session runner
+`scripts/host-bench.ts` (dry run unless an approved budget is given) with 24 baseline tasks including the owner's
+REST API task. **M1**: non-destructive bridge with ownership hashes, transactions and in-place update (B1–B5 fixed;
+a project connected by 0.2.0 is handled safely); fail-safe prompt hook (H4); truthful routing records (H1, H2);
+cancellation that stops whole process trees, non-overlapping retries, timeouts that honour retry policy (W1–W5, W7;
+W6 open); truthful source status and real coverage (S1; a live scan indexed 300 MCP servers in 4 pages, was 15);
+read-only Host Integration Doctor (`doctor host`). On this machine the doctor maps 45 active hooks, 47 plugins and
+the Ruflo plugin family, and reports Ruflo hooks that run unpinned `npx` and 12 policy gates; two false positives
+found while running it on the real configuration (Git Bash paths, inline `node -e` code) were fixed before commit.
+`npm run ci`: 7 checks, 379 tests, black-box 17 passing and 2 known defects (R1, routing quality, M2). Nothing
+released: 0.2.1 waits for the owner's approval.
+
+## Next generation — M2 so far (2026-11-14)
+
+Routing: R1 (TypeScript REST task lost its JavaScript testing skill, picked a client-SDK generator) and R2 (a named
+test framework got no offer) fixed with a technology family graph, purpose conflicts, generic-practice demotion and an
+ecosystem anchor; real registry and benchmark unchanged otherwise, 0 false activations. Fast hook bundle (routed
+prompt about 0.5 s; Node's own start is about 0.25 s here, so the plan's 150 ms is not reachable on this machine).
+Session observation (schema 10, async observer hooks, spool, `synaptome sessions`) and the opt-in wrapping status line
+(D-034). Real sessions (owner-approved, $5 cap): trial 1 hit the plan's usage limit and measured nothing; trial 2
+(valid, $1.83) delivered the offer in 4/4 relevant sessions and got 0/4 loads, so arm A (hint + MCP) is rejected.
+Arm C built (D-035): opt-in task-scoped project skills (`--materialize`), accepted capabilities only, no executables,
+tool-granting frontmatter removed, hash-owned, max 12. `npm run ci`: 7 checks, 382 unit tests, 33 black-box tests.
+Next: the arm C trial (needs the owner's approval of scope and budget), then the sealed validation set.
+Trial 3 (arm C, owner-approved, $0.92): the four relevant prompts got their capabilities placed as project skills and
+named in the context; the model loaded none (0/4); checks 2/2 as without Synaptome. Arms A and C together: 0/8.
+Evidence: `docs/evidence/ng-2/host-trial-3.md`. The runner now keeps raw session streams.
+Diagnostic 1 ($0.24): a skill written during a session is unknown to the host in that session (`Unknown skill`);
+a pre-existing project skill loads. Trial 3 is therefore void as a test of choice; the next arm places capabilities
+before the session (arm B). Loads now count only on success (runner and collector). Evidence:
+`docs/evidence/ng-2/host-diagnostic-1.md`.
+Arm B built (D-036): capabilities placed at connect from a read-only project profile, name must fit the project;
+nothing for empty projects. CI 7/7, 383 unit, 36 black-box.
+Trial 4 (arm B, $0.85): the host listed the pre-placed skills at session start in all 4 relevant sessions and the
+hook named them; the model loaded none. Consumption experiment: 0/12 relevant sessions loaded a capability across
+arms A, C and B. Evidence: `docs/evidence/ng-2/host-trial-4.md`.
+Arm D built (D-037): inline core of the top capability at 0.85+ confidence within 1,500 tokens; measured by
+pre-registered markers of applied guidance and objective checks against control. CI 7/7, 384 unit, 37 black-box.
+Trial 5 (arm D, $1.54): inline guidance delivered in 4/4 sessions; markers of applied guidance 5/10 vs 4/10
+without; checks equal. Across trials 2–5 no delivery strategy showed a measurable benefit on small tasks; automatic
+capability use stays beta. Evidence: `docs/evidence/ng-2/host-trial-5.md`.
+Independent hard task set (16 tasks, hidden checks, all verified fair). Routing generalises poorly to it: right
+capability for 2/16, none for 7, wrong for 7 (up to 0.93 confidence). Defects R3–R6 recorded; no trial run.
+Evidence: `docs/evidence/ng-2/hard-set-routing.md`.
+Routing fixed for long prompts (D-038): hard set right 7/16, wrong 0 (was 2 and 7); benchmark recall 82.8% to
+86.6% (held-out 80.7% to 90.3%), 0/58 false activations. CI 7/7, 388 unit, 37 black-box.
+Sealed validation (20 unseen tasks, run once): right capability first for 4/16 relevant tasks; wrong first picks
+halved by D-038 (10 to 5); language guides on 3/4 plain tasks (R3). Evidence: `docs/evidence/ng-2/sealed-validation.md`.
+Semantic routing feasibility (no downloads, existing local MiniLM): retrieval by meaning puts the right capability
+in the top 5 for 21/32 dev tasks vs 11/32 lexical, but similarity alone cannot accept/reject; as a gate on lexical it
+cuts wrong picks 9 to 2. Options A/B/C await the owner. Evidence: `docs/evidence/ng-2/semantic-routing-feasibility.md`.
+Option A (local two-stage) tested offline: bge-small retrieval + ms-marco cross-encoder; the cross-encoder cannot
+separate right from wrong capabilities on coding prompts. A fails as designed; B or C remain.
+Option C shipped (D-039): optional local meaning check (MiniLM, pinned, checksummed) gating word-routed selections
+on prompts of 60+ words; dev sets: wrong selections 9 to 2, plain-task activations 3/4 to 1/4, right 11 to 8; baseline
+unchanged; +0.47 s on gated prompts. CI 7/7, 389 unit, 40 black-box.
+Third sealed set (20 unseen tasks): D-038 validated (right first 3 to 6 of 16, wrong first 11 to 5); the meaning
+check (D-039) not validated (removed 2 right, 0 wrong). Evidence: `docs/evidence/ng-2/validation-routing.md`.

@@ -74,10 +74,10 @@ export interface SchedulerRun {
 }
 
 /** Runs every job that is due now. Scans go through `scan()`, so terms, backoff and budgets still apply. */
-export async function runDueJobs(sys: Sys, reg: ConnectorRegistry, opts: { now?: Date; limit?: number } = {}): Promise<SchedulerRun> {
+export async function runDueJobs(sys: Sys, reg: ConnectorRegistry, opts: { now?: Date; limit?: number; kinds?: ScheduledJob['kind'][] } = {}): Promise<SchedulerRun> {
   const now = opts.now ?? new Date();
   const ran: SchedulerRun['ran'] = [];
-  for (const job of scheduleStatus(sys, reg, now).filter((j) => j.due)) {
+  for (const job of scheduleStatus(sys, reg, now).filter((j) => j.due && (!opts.kinds || opts.kinds.includes(j.kind)))) {
     if (job.kind === 'gaps') {
       // Capability gaps that routing keeps hitting become need-driven searches, at most three gaps per pass and each
       // at most once a week, on the sources that support free-text search.

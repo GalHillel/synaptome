@@ -429,8 +429,37 @@ INSERT INTO capabilities_fts (rowid, id, name, description, tags, body)
 DROP TABLE fts_carry;
 `,
   },
-  // Hotfix 0.2.1: versions 10 and 11 (M2 host sessions and embeddings) are not in this line; 0.3.0 adds them when it
-  // migrates (the runner applies every missing version, by number).
+  {
+    version: 10,
+    name: 'host sessions and host events observed through hooks (plan NG, M2)',
+    // Additive only. A host event is something a host reported through a hook (OBSERVED), or something derived from
+    // such events with a named rule (INFERRED). Tool inputs and file contents are never stored; only names.
+    sql: `
+CREATE TABLE host_sessions (
+  id TEXT PRIMARY KEY, host TEXT NOT NULL, project TEXT, started_at TEXT, last_seen_at TEXT NOT NULL, ended_at TEXT,
+  end_reason TEXT, prompts INTEGER NOT NULL DEFAULT 0, routed INTEGER NOT NULL DEFAULT 0, offered INTEGER NOT NULL DEFAULT 0,
+  loaded INTEGER NOT NULL DEFAULT 0, tokens_offered INTEGER NOT NULL DEFAULT 0, last_decision_id INTEGER
+);
+CREATE TABLE host_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, ts TEXT NOT NULL, event TEXT NOT NULL,
+  tool TEXT, subject TEXT, decision_id INTEGER, provenance TEXT NOT NULL DEFAULT 'OBSERVED', detail TEXT
+);
+CREATE INDEX host_events_session ON host_events(session_id, id);
+CREATE INDEX host_sessions_seen ON host_sessions(last_seen_at);
+`,
+  },
+  {
+    version: 11,
+    name: 'capability embeddings for the optional similarity gate (plan NG, M2, D-039)',
+    // Additive only. One vector per capability and model, with the hash of the text it was computed from, so a changed
+    // description is re-embedded. Written only when the optional semantic add-on is enabled.
+    sql: `
+CREATE TABLE capability_embeddings (
+  capability_id TEXT NOT NULL, model TEXT NOT NULL, text_hash TEXT NOT NULL, dim INTEGER NOT NULL, vector BLOB NOT NULL,
+  created_at TEXT NOT NULL, PRIMARY KEY (capability_id, model)
+);
+`,
+  },
   {
     version: 12,
     name: 'budget reservations for billable workflow calls (plan NG, M1, W6)',
@@ -455,6 +484,225 @@ CREATE INDEX budget_reservations_run ON budget_reservations(run_id, status);
 CREATE TABLE host_locks (
   lock_key TEXT PRIMARY KEY, target TEXT NOT NULL, holder TEXT NOT NULL, pid INTEGER NOT NULL, acquired_at TEXT NOT NULL
 );
+`,
+  },
+  {
+    version: 14,
+    name: 'upstream status and publication time of candidates (plan NG, M4: deprecated and deleted entries reflected)',
+    // Additive only. Existing candidates were all active when seen (withdrawn entries used to be dropped by the scan).
+    sql: `
+ALTER TABLE candidates ADD COLUMN upstream_status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE candidates ADD COLUMN upstream_status_at TEXT;
+ALTER TABLE candidates ADD COLUMN published_at TEXT;
+CREATE INDEX candidates_upstream_status ON candidates(upstream_status);
+`,
+  },
+  {
+    version: 15,
+    name: 'publisher identities and package classification of candidates (plan NG, M4.4)',
+    // Additive only. Existing candidates get their identity on the next scan (backfill), never by guessing here.
+    sql: `
+ALTER TABLE candidates ADD COLUMN publisher_key TEXT;
+ALTER TABLE candidates ADD COLUMN publisher_verified INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE candidates ADD COLUMN publisher_basis TEXT;
+ALTER TABLE candidates ADD COLUMN classification TEXT;
+CREATE INDEX candidates_publisher_key ON candidates(publisher_key);
+CREATE INDEX candidates_duplicate_of ON candidates(duplicate_of);
+CREATE TABLE publishers (
+  key TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  display TEXT NOT NULL,
+  verified INTEGER NOT NULL DEFAULT 0,
+  basis TEXT NOT NULL,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL
+);
+`,
+  },
+  {
+    version: 16,
+    name: 'foreground continuous discovery state (plan NG, M4.5: discover watch)',
+    // One row per watcher ('discover'): who runs it, its heartbeat, when and why it stopped, and what is paused.
+    sql: `
+CREATE TABLE watch_state (
+  id TEXT PRIMARY KEY,
+  owner TEXT,
+  pid INTEGER,
+  host TEXT,
+  started_at TEXT,
+  heartbeat_at TEXT,
+  stopped_at TEXT,
+  stop_reason TEXT,
+  paused INTEGER NOT NULL DEFAULT 0,
+  paused_sources TEXT NOT NULL DEFAULT '[]',
+  current_job TEXT,
+  last_pass_at TEXT
+);
+`,
+  },
+  {
+    version: 17,
+    name: 'source discovery from references (plan NG, M5: Loop B)',
+    // References scans found (aggregated), candidate sources with their classification and decision, and the versioned
+    // connector configuration of every source Loop B admitted.
+    sql: `
+CREATE TABLE source_refs (
+  target TEXT NOT NULL,
+  from_source TEXT NOT NULL,
+  ref_kind TEXT NOT NULL,
+  example_candidate TEXT,
+  count INTEGER NOT NULL DEFAULT 1,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  PRIMARY KEY (target, from_source, ref_kind)
+);
+CREATE INDEX source_refs_target ON source_refs(target);
+CREATE TABLE source_candidates (
+  id TEXT PRIMARY KEY,
+  target TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL,
+  shape TEXT,
+  score REAL,
+  evidence TEXT,
+  dry_run TEXT,
+  config TEXT,
+  config_version INTEGER,
+  source_id TEXT,
+  decided_by TEXT,
+  reason TEXT,
+  first_seen_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX source_candidates_status ON source_candidates(status);
+CREATE TABLE source_doc_versions (
+  source_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  config TEXT NOT NULL,
+  candidate_id TEXT,
+  created_at TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  PRIMARY KEY (source_id, version)
+);
+`,
+  },
+  {
+    version: 18,
+    name: 'policy engine: stages per capability version, standing grants, decision ledger (plan NG, M6)',
+    sql: `
+CREATE TABLE stage_results (
+  capability_id TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  evidence TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (capability_id, content_hash, stage)
+);
+CREATE TABLE standing_grants (
+  id TEXT PRIMARY KEY,
+  preset TEXT NOT NULL,
+  permissions TEXT NOT NULL,
+  publishers TEXT NOT NULL,
+  projects TEXT NOT NULL,
+  risk_classes TEXT NOT NULL,
+  kinds TEXT NOT NULL,
+  daily_budget INTEGER NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  revoked_at TEXT,
+  revoke_reason TEXT
+);
+CREATE TABLE decision_ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  capability_id TEXT NOT NULL,
+  version TEXT NOT NULL,
+  action TEXT NOT NULL,
+  permission TEXT,
+  rule TEXT NOT NULL,
+  why TEXT NOT NULL,
+  evidence TEXT NOT NULL,
+  changes TEXT NOT NULL,
+  undo TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  undone_at TEXT
+);
+CREATE INDEX decision_ledger_capability ON decision_ledger(capability_id);
+`,
+  },
+  {
+    version: 19,
+    name: 'learning signals from observed host events, user verdicts and test results (plan NG, M10)',
+    sql: `
+-- What ranking may learn from. Never a model's own report: record_outcome stays in activations as a claim.
+CREATE TABLE signals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  capability_id TEXT NOT NULL,
+  kind TEXT NOT NULL,       -- offered | loaded | load-failed | good | bad
+  evidence TEXT NOT NULL,   -- host-event | user-verdict | test-result
+  session_id TEXT,
+  decision_id INTEGER,
+  ref TEXT NOT NULL UNIQUE, -- where it came from; makes derivation idempotent
+  detail TEXT,
+  ts TEXT NOT NULL
+);
+CREATE INDEX signals_capability ON signals(capability_id, kind);
+CREATE TABLE signal_cursor (source TEXT PRIMARY KEY, last_id INTEGER NOT NULL);
+`,
+  },
+  {
+    version: 20,
+    name: 'comparisons of overlapping capabilities and supersede suggestions (plan NG, M10)',
+    sql: `
+CREATE TABLE comparisons (
+  a TEXT NOT NULL,
+  b TEXT NOT NULL,
+  computed_at TEXT NOT NULL,
+  similarity REAL NOT NULL,
+  record TEXT NOT NULL,
+  suggestion TEXT,
+  PRIMARY KEY (a, b)
+);
+`,
+  },
+  {
+    version: 21,
+    name: 'workflow side effects recorded once per step, so a resumed run never repeats one (plan NG, M11)',
+    sql: `
+CREATE TABLE step_effects (
+  key TEXT PRIMARY KEY,      -- <run>:<step>: stable across attempts and restarts
+  run_id TEXT NOT NULL,
+  step_id TEXT NOT NULL,
+  state TEXT NOT NULL,       -- started | done
+  attempt INTEGER NOT NULL,
+  result TEXT,
+  started_at TEXT NOT NULL,
+  done_at TEXT
+);
+`,
+  },
+  {
+    version: 22,
+    name: 'autonomy decision log, hash-chained (D-075)',
+    sql: `
+CREATE TABLE autonomy_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  capability_id TEXT,
+  action TEXT NOT NULL,      -- authorize | install | rollback | suspend | profile | stop | resume | breaker | proposal
+  decision TEXT NOT NULL,    -- ALLOW | DENY | QUARANTINE | RETRY | ROLLBACK | RECORDED
+  mode TEXT NOT NULL,
+  actor TEXT NOT NULL,       -- policy:autonomy, or the owner's channel for profile changes
+  origin TEXT NOT NULL,      -- the surface the request came from
+  task_id TEXT,
+  reasons TEXT NOT NULL,
+  evidence TEXT NOT NULL,
+  prev_hash TEXT NOT NULL,
+  hash TEXT NOT NULL
+);
+CREATE INDEX autonomy_log_capability ON autonomy_log(capability_id);
 `,
   },
 ];
@@ -492,6 +740,16 @@ export interface EventRow {
   subject: string | null;
   origin: string | null;
   payload: any;
+  /** Evidence class: OBSERVED = reported by a host; INFERRED/UNKNOWN when the event says so; RECORDED = Synaptome's
+   *  own action, written when it happened. Any other label in a payload is ignored, never passed through. */
+  provenance: Provenance;
+}
+export type Provenance = 'OBSERVED' | 'INFERRED' | 'UNKNOWN' | 'RECORDED';
+const CLAIMED = new Set(['OBSERVED', 'INFERRED', 'UNKNOWN']);
+function toEventRow(r: any): EventRow {
+  const payload = pj<any>(r.payload, null);
+  const claimed = payload && typeof payload.provenance === 'string' && CLAIMED.has(payload.provenance) ? (payload.provenance as Provenance) : null;
+  return { ...r, payload, provenance: claimed ?? (String(r.type).startsWith('host.') ? 'OBSERVED' : 'RECORDED') };
 }
 
 /** Watchers in this process, nudged after every emit. A nudge only says "read again": an event written inside a
@@ -558,13 +816,13 @@ export function watchEvents(db: Db, onEvents: (rows: EventRow[]) => void, opts: 
 export function eventsSince(db: Db, afterId = 0, limit = 500): EventRow[] {
   return db
     .all<any>('SELECT * FROM events WHERE id > ? ORDER BY id ASC LIMIT ?', afterId, limit)
-    .map((r) => ({ ...r, payload: pj(r.payload, null) }));
+    .map(toEventRow);
 }
 export function recentEvents(db: Db, limit = 100, typePrefix?: string): EventRow[] {
   const rows = typePrefix
     ? db.all<any>('SELECT * FROM events WHERE type LIKE ? ORDER BY id DESC LIMIT ?', typePrefix + '%', limit)
     : db.all<any>('SELECT * FROM events ORDER BY id DESC LIMIT ?', limit);
-  return rows.map((r) => ({ ...r, payload: pj(r.payload, null) }));
+  return rows.map(toEventRow);
 }
 
 let currentOrigin = 'cli';
@@ -627,6 +885,9 @@ export const DEFAULT_SETTINGS = {
     rules: [] as { id: string; when: Record<string, string | string[]>; effect: 'deny' | 'require-approval' | 'allow-auto'; reason?: string }[],
     /** What happens when no rule matches and every check passes. */
     defaultEffect: 'allow-auto' as 'allow-auto' | 'require-approval',
+    /** 0.2.x behaviour: approve automatically whenever the gate passes, without a standing grant (plan NG M6 replaced it
+     *  with standing grants; off unless the owner turns it on). */
+    legacyAutoApprove: false,
     officialPublishers: ['anthropics', 'modelcontextprotocol', 'openai', 'google-gemini', 'vercel', 'vercel-labs', 'microsoft', 'github'],
   },
   discovery: {
@@ -634,11 +895,43 @@ export const DEFAULT_SETTINGS = {
     /** Curated lists (GitHub owner/name) whose README links are walked by the curated-lists source. */
     curatedLists: ['punkpeye/awesome-mcp-servers', 'hesreallyhim/awesome-claude-code', 'ComposioHQ/awesome-claude-skills', 'VoltAgent/awesome-claude-code-subagents'] as string[],
     /** Cadence per job: hourly, daily, weekly or off. Runs only while `synaptome scheduler run` is running. */
-    schedule: { incremental: 'daily', broad: 'weekly', updates: 'daily', gaps: 'daily' },
+    schedule: { incremental: 'daily', broad: 'weekly', updates: 'daily', gaps: 'daily', full: 'weekly', sources: 'daily' },
+    /** Per-source cadence of incremental scans under `synaptome discover watch` (source id -> hourly, daily, weekly, off). */
+    intervals: {} as Record<string, string>,
+    /** Seconds between passes of `synaptome discover watch`. */
+    watchTickSeconds: 60,
+    /** Sources found by source discovery (Loop B): 'ask' (a person promotes each) or 'allow-listed-shapes' (the standing
+     *  source policy admits metadata-only sources of an allow-listed shape: a registry implementing the official API,
+     *  or a marketplace manifest of an official or registry-verified publisher). */
+    sourceAdmission: 'ask' as 'ask' | 'allow-listed-shapes',
     maxPerQuery: 100,
     preferredCategories: [] as string[],
     excludedCategories: [] as string[],
     minQualityToRecommend: 60,
+  },
+  /**
+   * The owner's autonomy profile (D-075). Set once through the owner's channel (an interactive terminal or the TUI);
+   * every routine decision inside it is made by the policy engine and attributed to it, never to a person. Any surface
+   * may tighten it (emergency stop, a lower mode); only the owner's channel may loosen it.
+   */
+  autonomy: {
+    /** off: nothing automatic beyond today's behaviour. observe: decide and record, change nothing. autonomous: decide
+     *  and act within the scope. extended: as autonomous, plus execution-capable capabilities, but only inside an
+     *  isolation provider verified on this machine (none is today: they are quarantined). */
+    mode: 'off' as 'off' | 'observe' | 'autonomous' | 'extended',
+    /** Host installs (already on this machine) may be authorized by policy. */
+    localInventory: false,
+    /** Publishers (code holders) whose discovered capabilities may be authorized by policy. */
+    publishers: [] as string[],
+    /** Folders a policy-authorized capability may be installed into (a Claude root or project). Nothing else. */
+    installRoots: [] as string[],
+    perTaskBudget: 3,
+    dailyBudget: 25,
+    /** Failures, suspensions or rollbacks within 24 hours that trip the circuit breaker (it then acts as observe). */
+    failuresToTrip: 3,
+    emergencyStop: false,
+    /** While autonomous or extended: route and serve only approved capabilities. */
+    approvedOnly: true,
   },
   hosts: {
     /** Number of capabilities that may be installed into the user's real host directories. */
@@ -654,14 +947,30 @@ export const DEFAULT_SETTINGS = {
     maxCapabilities: 4,
     /** Estimated tokens of full capability content one decision may lead a host to load. */
     contextBudgetTokens: 12000,
-    /** What the prompt hook may add to a host's context: summaries only, hard-capped. */
-    hook: { maxTokens: 800, maxTokensPerCapability: 300 },
+    /** What the prompt hook may add to a host's context: summaries only, hard-capped. In projects with inline core on
+     *  (arm D), the top capability's core is added too, only at or above `inlineMinConfidence`, within `inlineMaxTokens`. */
+    hook: { maxTokens: 800, maxTokensPerCapability: 300, inlineMinConfidence: 0.85, inlineMaxTokens: 1500 },
+    /** Optional similarity gate (D-039): with the semantic add-on enabled, selections whose meaning-similarity to the
+     *  task is below `minSimilarity` are dropped. Only prompts of at least `minWords` words are checked: in short, direct requests
+     *  the check dropped right selections and found nothing wrong (baseline tasks). Off until `synaptome semantic enable`. */
+    semanticGate: { enabled: false, minSimilarity: 0.35, minWords: 60, model: 'Xenova/all-MiniLM-L6-v2' },
   },
   /**
    * `mouse`: the Terminal Workbench reports clicks and the wheel (off by default: it takes over the terminal's own text selection).
    * `onboarded`: set the first time either interface opens; until then both open on Get started.
    */
   ui: { theme: 'auto' as 'auto' | 'light' | 'dark', accent: 'bronze', mouse: false, onboarded: false },
+  /** `synaptome service run` maintenance (plan NG M8). */
+  service: {
+    /** Host events older than this are pruned (sessions stay as summaries). */
+    retentionDays: 30,
+    /** Daily database backups kept in <home>/backups (oldest removed first). */
+    backupsKept: 7,
+    /** Cache size above which the oldest cache files are removed (MB). */
+    cacheBudgetMb: 500,
+    /** Incremental cadence follows each source's observed change rate unless discovery.intervals sets it. */
+    adaptiveCadence: true,
+  },
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 

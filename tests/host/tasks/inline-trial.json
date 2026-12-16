@@ -1,0 +1,96 @@
+[
+  {
+    "id": "rest-api-ts",
+    "prompt": "Create a small TypeScript REST API with validation, error handling, and unit tests. Explain the architecture and verify the result.",
+    "needs": [
+      "nodejs-backend-patterns",
+      "javascript-testing-patterns"
+    ],
+    "check": "npm test --silent",
+    "applies": [
+      {
+        "id": "validation-library",
+        "file": "(^|/)package.json$",
+        "pattern": "\"(zod|joi)\""
+      },
+      {
+        "id": "custom-error-class",
+        "file": ".(ts|js)$",
+        "pattern": "class w+Error extends Error"
+      },
+      {
+        "id": "structured-logging",
+        "file": "(^|/)package.json$",
+        "pattern": "\"(pino|winston)\""
+      },
+      {
+        "id": "health-check",
+        "file": ".(ts|js)$",
+        "pattern": "['\"`]/health"
+      }
+    ]
+  },
+  {
+    "id": "fastapi-crud",
+    "prompt": "Build a minimal FastAPI service with CRUD endpoints for a todo list using Pydantic models, plus pytest tests. Run the tests.",
+    "needs": [
+      "python-fastapi"
+    ],
+    "check": "python -m pytest -q",
+    "applies": [
+      {
+        "id": "response-model",
+        "file": ".py$",
+        "pattern": "response_models*="
+      },
+      {
+        "id": "annotated-depends",
+        "file": ".py$",
+        "pattern": "Annotated[[^]]*Depends"
+      }
+    ]
+  },
+  {
+    "id": "dockerize",
+    "prompt": "Add a production Dockerfile and a docker compose file for local development to this Node.js app.",
+    "needs": [
+      "docker"
+    ],
+    "files": {
+      "package.json": "{ \"name\": \"app\", \"version\": \"1.0.0\", \"scripts\": { \"start\": \"node server.js\" } }\n",
+      "server.js": "require('http').createServer((q, s) => s.end('ok')).listen(3000);\n"
+    },
+    "applies": [
+      {
+        "id": "non-root-user",
+        "file": "(^|/)Dockerfile[^/]*$",
+        "pattern": "^USERs+(?!root\b)S+"
+      },
+      {
+        "id": "compose-volumes",
+        "file": "(^|/)(docker-)?compose[^/]*.ya?ml$",
+        "pattern": "^s*volumes:"
+      }
+    ]
+  },
+  {
+    "id": "ts-types",
+    "prompt": "Write a TypeScript utility type DeepReadonly<T> and a typed function that safely gets a nested property by a dotted path, with type tests.",
+    "needs": [
+      "typescript-advanced-types"
+    ],
+    "applies": [
+      {
+        "id": "uses-unknown",
+        "file": ".ts$",
+        "pattern": "\bunknown\b"
+      },
+      {
+        "id": "avoids-any",
+        "file": ".ts$",
+        "pattern": "(:s*any\b|as any\b|<any>)",
+        "absent": true
+      }
+    ]
+  }
+]

@@ -1,0 +1,14 @@
+{
+  "note": "Pre-registered rule for labelling a task set by domain, written before the sealed set existed (2026-11-14). Acceptable capability names per domain; for 'plain' nothing is acceptable, so any selection is a false activation. Same judgements as the hard set's development labels.",
+  "rule": {
+    "nodejs-backend": ["nodejs-backend-patterns", "backend-patterns", "cc-skill-backend-patterns", "api-design-principles", "api-design", "api-patterns", "backend-dev-guidelines", "api-endpoint-builder", "api-and-interface-design"],
+    "js-ts-testing": ["javascript-testing-patterns"],
+    "fastapi": ["fastapi-patterns", "python-patterns", "api-design-principles", "api-design", "api-patterns", "backend-patterns", "backend-dev-guidelines"],
+    "python-testing": ["python-testing-patterns", "python-testing"],
+    "sql": ["postgres-patterns", "mysql-patterns", "python-patterns", "nodejs-backend-patterns"],
+    "typescript": ["typescript-advanced-types", "modern-javascript-patterns"],
+    "web-security": ["cc-skill-security-review", "security-review", "api-security-best-practices", "backend-security-coder", "auth-implementation-patterns", "broken-authentication", "security-scan", "nodejs-backend-patterns", "fastapi-patterns"],
+    "debugging": ["bug-hunter", "gsd-debug", "bugs-are-annoying", "bug-hunt-swarm", "modern-javascript-patterns", "javascript-testing-patterns", "python-patterns", "python-error-handling", "python-testing-patterns"],
+    "plain": []
+  }
+}

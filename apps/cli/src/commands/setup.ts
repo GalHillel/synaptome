@@ -2,12 +2,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Command } from 'commander';
-import { PRODUCT, type Sys, emit, pathsFor } from '@synaptome/core';
+import { PRODUCT, type Sys, emit, pathsFor, privacyReport, purgeHistory } from '@synaptome/core';
 import { checkInstallations, listInstallations, restoreMissingInstall, rollback } from '@synaptome/acquisition';
 import { createApi, runDiagnostics } from '@synaptome/service';
 import { snapshotProvider } from '@synaptome/core';
 import { CliError, type Ctx, EXIT, action, kv } from '../ctx';
 import { depsFor } from './acquisition';
+import { applyBootstrap, bootstrapFromLock, planBootstrap, rollbackBootstrap } from '../bootstrap';
+import { buildDesktopBundle } from '../mcpb';
 import { bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate, bridgedProjects, launcherPath } from './routing';
 
 /**
@@ -38,6 +40,128 @@ export const PERMISSIONS = [
 ];
 
 export function registerSetup(program: Command) {
+  const privacy = program.command('privacy').description('what this home keeps about your work, what leaves the machine, and a purge that removes your history');
+  privacy
+    .command('report', { isDefault: true })
+    .description('stored history by kind (rows, since when, how long it is kept) and what is sent where')
+    .action(
+      action((ctx) => {
+        const r = privacyReport(ctx.sys);
+        const when = (s: string | null) => (s ? s.slice(0, 10) : '—');
+        ctx.out(r, () =>
+          [
+            'stored in this home (never sent anywhere):',
+            ...r.categories.map((c) => `  ${c.title.padEnd(22)} ${String(c.rows).padStart(7)} rows since ${when(c.oldest)}  (${c.kind}; ${c.retention})\n      ${c.holds}`),
+            `  spool files waiting to be collected: ${r.spoolFiles}`,
+            `  backups: ${r.backups.files} file(s): ${r.backups.note}`,
+            '',
+            'what leaves the machine:',
+            ...r.leaves.map((l) => `  ${l}`),
+            '',
+            `remove history: ${PRODUCT.bin} privacy purge --routing --sessions --workflows [--before YYYY-MM-DD] --yes`,
+          ].join('\n'),
+        );
+      }),
+    );
+  privacy
+    .command('purge')
+    .description('remove routed tasks, Claude Code session records and/or finished workflow runs (all, or older than --before); capabilities, audits, policy decisions and your verdicts stay')
+    .option('--routing', 'routed task text, served capabilities and gap samples')
+    .option('--sessions', 'Claude Code session records and the signals derived from them')
+    .option('--workflows', 'finished workflow runs with their steps, notes and model call records')
+    .option('--before <date>', 'only records older than this date')
+    .option('--backups', 'also delete the database copies in backups/ (they hold the same history)')
+    .option('--yes', 'do it (without it, only shows what would be removed)')
+    .action(
+      action((ctx, opts: { routing?: boolean; sessions?: boolean; workflows?: boolean; before?: string; backups?: boolean; yes?: boolean }) => {
+        const kinds = (['routing', 'sessions', 'workflows'] as const).filter((k) => opts[k]);
+        if (!kinds.length) throw new CliError('Name what to purge', EXIT.usage, '--routing, --sessions and/or --workflows');
+        if (!opts.yes) {
+          const r = privacyReport(ctx.sys);
+          const sel = r.categories.filter((c) => kinds.includes(c.kind));
+          ctx.out({ dryRun: true, kinds, before: opts.before ?? null, categories: sel, backups: opts.backups ? r.backups.files : 0 }, () => [`would remove${opts.before ? ` records older than ${opts.before} from` : ''}:`, ...sel.map((c) => `  ${c.title}: up to ${c.rows} rows`), ...(opts.backups ? [`  ${r.backups.files} backup file(s)`] : []), '', 'nothing changed; add --yes to do it'].join('\n'));
+          return;
+        }
+        let res: ReturnType<typeof purgeHistory>;
+        try {
+          res = purgeHistory(ctx.sys, { kinds: [...kinds], before: opts.before, backups: opts.backups });
+        } catch (e) {
+          throw new CliError((e as Error).message, EXIT.usage);
+        }
+        ctx.out({ ok: true, ...res }, () => [`removed:`, ...Object.entries(res.removed).map(([t, n]) => `  ${t.padEnd(20)} ${n}`), ...(res.spoolFiles ? [`  spool files          ${res.spoolFiles}`] : []), ...(res.backups ? [`  backup files         ${res.backups}`] : []), 'deleted text is overwritten in the database file'].join('\n'));
+      }),
+    );
+  const desktop = program.command('desktop').description('Claude Desktop: build an extension bundle you can install yourself');
+  desktop
+    .command('bundle')
+    .description('write a Claude Desktop extension (.mcpb) that runs the Synaptome MCP server; installing it is your step in Claude Desktop (Settings, Extensions), nothing is installed by this command')
+    .option('--from <dir>', 'a built package folder (default: this installed copy, or dist/ in a checkout)')
+    .option('--out <dir>', 'where to write the .mcpb', '.')
+    .action(
+      action((ctx, opts: { from?: string; out: string }) => {
+        const launcherDir = path.dirname(launcherPath());
+        const candidates = opts.from ? [path.resolve(opts.from)] : [launcherDir, path.resolve(launcherDir, '..', '..', '..', 'dist')];
+        const from = candidates.find((d) => fs.existsSync(path.join(d, 'cli.mjs')));
+        if (!from) throw new CliError(`No built ${PRODUCT.name} package found (looked in ${candidates.join(', ')})`, EXIT.notFound, 'run npm run build in the checkout, or pass --from <dir>');
+        let r: ReturnType<typeof buildDesktopBundle>;
+        try {
+          r = buildDesktopBundle(from, path.resolve(opts.out));
+        } catch (e) {
+          throw new CliError((e as Error).message, EXIT.usage);
+        }
+        ctx.out({ ok: true, ...r, from }, () => [`wrote ${r.file} (${PRODUCT.name} ${r.version})`, ...r.entries.map((e) => `  ${e.name.padEnd(28)} ${e.bytes} bytes`), '', 'to use it: open Claude Desktop, Settings, Extensions, and install this file (optionally choose the data folder)'].join('\n'));
+      }),
+    );
+  program
+    .command('bootstrap [dir]')
+    .description('set a project up from what it evidently uses: a small bundle of approved skills, a lockfile, and an exact rollback (nothing outside the project changes)')
+    .option('--dry-run', 'show the plan and change nothing')
+    .option('--approve', 'approve the bundle items that still need it (one confirmation; executables and MCP servers are never in a bundle)')
+    .option('--rollback', 'remove what bootstrap and the bridge wrote, each file only if unchanged')
+    .option('--from-lock <file>', 'reproduce a lockfile (missing items are fetched from their source at the pinned version; different content is refused)')
+    .option('--max <n>', 'at most this many capabilities (standard: 6)', '6')
+    .action(
+      action(async (ctx, dirArg: string | undefined, opts: { dryRun?: boolean; approve?: boolean; rollback?: boolean; fromLock?: string; max: string }) => {
+        const dir = path.resolve(dirArg ?? process.cwd());
+        if (!fs.existsSync(dir)) throw new CliError(`Directory does not exist: ${dir}`, EXIT.notFound);
+        if (opts.rollback) {
+          const r = rollbackBootstrap(ctx.sys, dir);
+          ctx.out(r, () => [`removed ${r.removed.length} file(s) or entr(ies)`, ...r.kept.map((k) => `kept (changed after bootstrap): ${k}`)].join('\n'));
+          return;
+        }
+        const deps = depsFor(ctx.sys, { project: dir });
+        if (opts.fromLock) {
+          const r = await bootstrapFromLock(ctx.sys, deps, dir, path.resolve(opts.fromLock), { approve: opts.approve });
+          ctx.out(r, () => [`placed ${r.placed.length} capabilit(ies) from the lockfile`, ...r.problems.map((p) => `problem: ${p}`), ...r.skipped.map((s) => `not placed: ${s.capabilityId} (${s.reason})`)].join('\n'));
+          return;
+        }
+        const plan = planBootstrap(ctx.sys, dir, { max: Number(opts.max) });
+        const text = () =>
+          [
+            `project: ${dir}`,
+            `uses: ${[...plan.profile.stack, ...plan.profile.areas].join(', ') || 'nothing recognised'}`,
+            ...plan.profile.evidence.slice(0, 8).map((e) => `  ${e}`),
+            ...(plan.inventory.evidence.length ? ['already in the project:', ...plan.inventory.evidence.map((e) => `  ${e}`)] : []),
+            '',
+            plan.items.length ? 'bundle:' : 'bundle: empty',
+            ...plan.items.map((i) => `  ${i.status === 'approved' ? '[ok]  ' : '[ask] '} ${i.name}  (${i.capabilityId}; for ${i.category}; ${i.basis}${i.alternatives.length ? `; also considered ${i.alternatives.join(', ')}` : ''})`),
+            ...(plan.excluded.length ? ['left out:', ...plan.excluded.map((x) => `  ${x.name}: ${x.reason}`)] : []),
+            ...plan.notes.map((n) => `note: ${n}`),
+            `always-loaded context added: about ${plan.contextTokens} tokens`,
+          ].join('\n');
+        if (opts.dryRun) {
+          ctx.out(plan, () => `${text()}\n\n(dry run: nothing was changed)`);
+          return;
+        }
+        let r;
+        try {
+          r = applyBootstrap(ctx.sys, deps, plan, { approve: opts.approve });
+        } catch (e) {
+          throw new CliError((e as Error).message, EXIT.blocked);
+        }
+        ctx.out({ plan, result: r }, () => [text(), '', `placed ${r.placed.length}: ${r.placed.join(', ') || 'none'}`, ...r.skipped.map((s) => `not placed: ${s.capabilityId} (${s.reason})`), `lockfile: ${r.lockfile}`, `undo everything: ${PRODUCT.bin} bootstrap "${dir}" --rollback`].join('\n'));
+      }),
+    );
   program
     .command('init')
     .description('set up Synaptome on this machine: system check, storage, hosts (read only), optional project connection, verification')

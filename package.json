@@ -1,6 +1,6 @@
 {
   "name": "synaptome",
-  "version": "0.2.1",
+  "version": "0.3.0-beta.2",
   "private": true,
   "description": "Synaptome — local-first AI capability operating system",
   "repository": {

@@ -63,6 +63,52 @@ export function readDirPackage(dir: string): { files: FetchedFile[]; skipped: { 
   return { files, skipped };
 }
 
+export interface PluginManifest {
+  root: string;
+  name: string | null;
+  version: string | null;
+  repository: string | null;
+  licence: string | null;
+  author: string | null;
+}
+/**
+ * The plugin a skill folder belongs to (<plugin>/skills/<skill>, with <plugin>/.claude-plugin/plugin.json), or null for
+ * a personal skill. What the manifest says is a claim of the plugin's author, not a verified identity.
+ */
+export function pluginOf(skillDir: string): PluginManifest | null {
+  const root = path.dirname(path.dirname(skillDir));
+  if (path.basename(path.dirname(skillDir)) !== 'skills') return null;
+  const file = path.join(root, '.claude-plugin', 'plugin.json');
+  if (!fs.existsSync(file)) return null;
+  let m: any = {};
+  try {
+    m = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    /* unreadable manifest: still a plugin, nothing declared */
+  }
+  const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 300) : null);
+  const repo = typeof m.repository === 'object' && m.repository ? s(m.repository.url) : s(m.repository);
+  return { root, name: s(m.name), version: s(m.version), repository: repo, licence: s(m.license), author: typeof m.author === 'object' && m.author ? s(m.author.name) : s(m.author) };
+}
+
+/**
+ * A host skill's package as Synaptome audits it: its own files, plus, for a plugin skill, the plugin's licence file as
+ * repository-level evidence under `.upstream/` (the convention the other connectors use; the auditor reads it there).
+ * Reads only.
+ */
+export function readHostPackage(skillDir: string): { files: FetchedFile[]; skipped: { path: string; reason: string }[]; plugin: PluginManifest | null } {
+  const pkg = readDirPackage(skillDir);
+  const plugin = pluginOf(skillDir);
+  if (plugin) {
+    const lic = fs.readdirSync(plugin.root, { withFileTypes: true }).find((e) => e.isFile() && /^(licen[cs]e|copying)(\.(md|txt))?$/i.test(e.name));
+    if (lic && fs.statSync(path.join(plugin.root, lic.name)).size <= MAX_BYTES) {
+      const content = fs.readFileSync(path.join(plugin.root, lic.name), 'utf8');
+      pkg.files.push({ path: `.upstream/${lic.name}`, content, size: Buffer.byteLength(content) });
+    }
+  }
+  return { ...pkg, plugin };
+}
+
 export function createLocalClaudeConnector(opts: { claudeRoot?: string } = {}): DiscoveryConnector {
   const root = opts.claudeRoot ?? path.join(os.homedir(), '.claude');
   return {
@@ -89,6 +135,10 @@ export function createLocalClaudeConnector(opts: { claudeRoot?: string } = {}): 
         const description = typeof fm.description === 'string' ? fm.description : '';
         if (q.length && !q.some((t) => `${name} ${description}`.toLowerCase().includes(t))) continue;
         const st = fs.statSync(path.join(s.dir, 'SKILL.md'));
+        // A plugin skill's licence evidence is the plugin's LICENSE (readHostPackage): a change to it is a new version.
+        const plugin = pluginOf(s.dir);
+        const licName = plugin ? fs.readdirSync(plugin.root).find((n) => /^(licen[cs]e|copying)(\.(md|txt))?$/i.test(n)) : undefined;
+        const lic = plugin && licName ? fs.statSync(path.join(plugin.root, licName)) : null;
         drafts.push({
           externalId: s.dir,
           kind: 'skill',
@@ -98,7 +148,7 @@ export function createLocalClaudeConnector(opts: { claudeRoot?: string } = {}): 
           path: s.dir,
           publisher: s.origin.startsWith('plugin:') ? s.origin.slice(7).split('@')[0] : 'local',
           pushedAt: st.mtime.toISOString(),
-          upstreamVersion: `${st.size}-${Math.round(st.mtimeMs)}`,
+          upstreamVersion: `${st.size}-${Math.round(st.mtimeMs)}${lic ? `-L${lic.size}-${Math.round(lic.mtimeMs)}` : ''}`,
           topics: [s.origin.startsWith('plugin:') ? 'plugin-skill' : 'personal-skill'],
           signals: { origin: s.origin },
           raw: { origin: s.origin },
@@ -107,8 +157,8 @@ export function createLocalClaudeConnector(opts: { claudeRoot?: string } = {}): 
       return { drafts: req.mode === 'need' ? drafts.slice(0, req.limit) : drafts, notes: [`inventory is read-only; ${drafts.length} skills indexed`] };
     },
     async fetchPackage(c) {
-      const { files, skipped } = readDirPackage(c.externalId);
-      return { files, skipped, provenance: { url: c.externalId, method: 'local-filesystem read (pre-existing host install, origin not verifiable)', verified: false } };
+      const { files, skipped, plugin } = readHostPackage(c.externalId);
+      return { files, skipped, license: plugin?.licence ? { spdx: plugin.licence, evidence: `plugin.json of ${plugin.name ?? 'the plugin'} declares ${plugin.licence}` } : undefined, provenance: { url: c.externalId, method: 'local-filesystem read (pre-existing host install, origin not verifiable)', verified: false } };
     },
   };
 }

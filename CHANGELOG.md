@@ -1,5 +1,140 @@
 # Changelog
 
+## 0.3.0-beta.2 — unreleased (local candidate)
+
+Everything in 0.3.0-beta.1, plus the following. The database schema is unchanged (21), so a home works with both
+beta.1 and beta.2.
+
+### Added
+
+- **Owner review and approval of capabilities already installed on the host (D-070):**
+  - `synaptome review <id>` shows the dossier and does not change anything.
+  - `synaptome approve <id> --fingerprint …` works only at an interactive terminal.
+  - `synaptome revoke <id> --reason …` withdraws an approval.
+  - The Command Center has a Review tab and the Terminal Workbench has Review and Approve actions.
+  - Approval is bound to the reviewed content and served from a snapshot. Any change suspends it. Approval permits
+    guidance only: not running scripts, installing anything or reading secrets.
+- **Every offer says whether the owner approved the capability (D-069).**
+- **Plugin skills carry their plugin's licence (D-073).** What `plugin.json` declares is shown as unverified.
+
+### Changed
+
+- **Routing:** two forms of one word count as one word of evidence (D-068), and "whether" is a stop word (D-071).
+- **Approval in ranking:** among capabilities that qualify, the owner-approved one is chosen (D-072).
+- **Build information:** records the full source commit and whether the built tree differed from it (D-074).
+
+### Fixed
+
+- **Inventory re-audit:** a host skill changed after it was indexed is audited again at the next inventory scan.
+  Before, it kept its first audit, even if the change made it malicious (D-073).
+- **Rejections:** a person's rejection survives re-indexing (D-073).
+- **Approvals fail closed:** an "approved" host install whose approval is not active is never served from the host
+  files. The status change and the approval record are written in one transaction (D-074).
+- **Release gate:** it refuses an "upgrade" from a build with the same version, which proved nothing (D-074).
+
+## 0.3.0-beta.1 — built and gated locally 2026-11-18, not published (next generation prerelease)
+
+Everything in 0.2.1, plus the next-generation work below. Upgrading from 0.2.0 or 0.2.1 keeps all data (the database
+migrates forward with a backup first); see "Changed" for the one default that changed.
+
+### Changed
+
+- Windows: `synaptome doctor` warns when an app package keeps its own copy of the data folder. The packaged Claude
+  desktop app does this: Claude Code in the app, its hooks and its MCP servers then see a different database than a
+  terminal, which can look like a damaged database. Keep the data folder outside `AppData` (see `docs/INSTALL.md`).
+
+- `synaptome.lock.json` no longer records local source paths with your user folder in them; they are written as
+  `~/…` and expanded again by `bootstrap --from-lock`.
+
+- Security: reading a secret and sending it out with a tool ("send them with curl -X POST https://…",
+  `Invoke-RestMethod -Method Post`) on the same line is now critical exfiltration, like "send it to https://…".
+
+- Web Command Center: Back and Forward move between screens, and links to a screen work.
+
+- Skills placed in a project carry their licence and notice files and name their licence. A skill whose licence
+  is not confirmed to allow copies is no longer copied into projects (it is still available on demand).
+
+- Registry search is several times faster in large registries (one word at 10,000 capabilities: 9 ms p95, was
+  58.6 ms; at 50,000: 32.1 ms, was 185 ms).
+
+- Security: official trust and standing grants now follow the account that holds a capability's code, not the
+  publisher name a listing states; instructions that send a secret to a web address are blocked; a trailing
+  "never …" no longer softens an injection finding.
+
+- Workflows never repeat a side effect when a run resumes after a crash; one interrupted half way is held for you to
+  check (`synaptome workflow reset-effect`). Model calls that fail on credentials, billing or a plan limit are no
+  longer retried; rate limits wait as long as the provider asks.
+
+- Routing no longer adjusts rankings from outcomes a model reports about itself (`record_outcome`). It learns only
+  from what Claude Code was observed doing and from your verdicts (`synaptome feedback <capability|decision:N> good|bad`,
+  `--from-test` for a check's result); `synaptome signals` shows what was learned and why.
+
+- A failed upgrade now checks that the previous version really starts again; if npm left a half-written package, it
+  is moved aside and the previous version installed afresh. An upgrade that installs a different version than the one
+  asked for is undone. A damaged database is reported with its path and a safe next step.
+
+- **Automatic approval now needs a standing grant.** A capability that passes every check of the promotion gate is no
+  longer approved by itself: it waits for a person unless you created a standing grant
+  (`synaptome policy presets`, then `synaptome policy grant --preset balanced --publishers <names> --yes`). Every
+  automatic decision is recorded with its reason and an undo command (`synaptome policy ledger`, `policy undo`). To
+  keep the 0.2.x behaviour, set `policy.legacyAutoApprove` to true.
+
+### Added
+
+- More discovery sources: skills.sh (sitemap), the Anthropic and Ruflo plugin marketplaces, Docker's MCP catalog,
+  Collective Brain, crates.io; connectors defined as JSON documents (`synaptome source check-doc`).
+- `synaptome discover watch`: continuous discovery while a terminal is open, resuming interrupted full syncs.
+- `synaptome sources discover`: new sources found from what scans reference; admitted by a person, or by a standing
+  setting for official-API registries and marketplaces of official or verified publishers.
+- `synaptome service run|status|logs|pause|resume`: one foreground process for continuous discovery, the local API,
+  daily backups, retention and a freshness report; `service install` prints the logon task command for you to run.
+- `synaptome privacy` shows what is kept and what leaves the machine; `synaptome privacy purge` removes your routed
+  tasks, session records or workflow runs (the text is overwritten in the database file).
+- `synaptome desktop bundle`: a Claude Desktop extension (.mcpb) running the Synaptome MCP server, for you to install.
+- `synaptome compare` lists capabilities that do the same job and says when one is clearly better (never applied by
+  itself); `synaptome supersede <old> --by <new>` takes the old one out of routing.
+- `synaptome versions`: every version in play (this copy, database schema, npm, the service, connected projects and
+  sessions still running an older version). `synaptome self-update check|stage|apply|rollback|history|launchers`:
+  updates Synaptome itself from npm, verifying the download against its published integrity first, and repairs
+  project bridges that start an old or missing copy (`update` remains the capability-update command).
+- `synaptome bootstrap [dir]`: sets a project up from what its files show (a small bundle of approved skills), writes
+  `synaptome.lock.json`, and undoes everything exactly with `--rollback`; `--from-lock` reproduces it elsewhere.
+- Publisher identities, lifecycle labels and same-capability groups across catalogs (`synaptome publishers`,
+  `synaptome candidate <id>`).
+
+### Added in the 0.3.0 line before M4 (next generation M2; not in 0.2.1)
+- Session observation: connected projects get async observer hooks (session start and end, skill and Synaptome
+  tool loads, permission requests, stops) that record names only into a spool; `synaptome sessions [id]` shows each
+  observed session with prompts routed, capabilities offered and actually loaded (`bridge init --no-observe` to skip;
+  `bridge update --observe` adds them to an existing bridge).
+- Opt-in Claude Code status line (`bridge init --status-line`): `Synaptome ● 2 offered · 1 loaded (name) · +310 tok`;
+  an existing status line keeps running in front of it and is restored exactly on disconnect.
+- Faster prompt hook: a small separate bundle loaded for `hook <event>` (about 0.15–0.25 s less per prompt).
+- Optional meaning check (`synaptome semantic enable`): a small local model (all-MiniLM-L6-v2, 23.7 MB, checksummed)
+  drops capabilities that match a long prompt's words but not what it is about; installed only on request into the data
+  folder; routing without it is unchanged.
+- Routing handles long, detailed prompts much better (stricter word matching, name anchoring, technologies always
+  considered).
+- Inline core guidance (`bridge init --inline`): when routing is very confident (0.85+), the most actionable part
+  of the top capability (at most 1,500 tokens) is included in the prompt context, framed as reference text.
+- Project skills before the session (`bridge init --materialize`, `bridge refresh`): Synaptome reads the project's files
+  and places its likely capabilities (stack, tests, reviews, infrastructure) where Claude Code lists skills at start.
+- Task-scoped project skills (`bridge init --materialize`, or `bridge update --materialize`): the capabilities routed for a
+  prompt are placed as `.claude/skills/syn-*` so Claude Code can load them with its own Skill tool; only capabilities
+  you approved or already installed, no executable files, tool-granting frontmatter removed, at most 12, removed on
+  disconnect unless you edited them.
+- `bridge status`, `bridge update`, `bridge adopt`; `doctor host [project]` (read-only map of hooks, MCP servers,
+  plugins, skills and the status line with findings).
+- The development checkout uses its own `.synaptome-dev` home by default; `status` names the running copy.
+
+### Beta: automatic capability use
+Automatic use (Claude Code loading a routed capability without being asked) is **beta**. In measured real sessions,
+the host loaded no routed capability through the MCP offer, task-scoped project skills or project skills placed
+before the session (0 of 12). Inline core guidance (`--inline`) reaches the model; its measured effect on outcomes
+is small. Task-scoped project skills written during a running session are not visible to that session in
+Claude Code 2.1.323. Routing quality improved on unseen tasks (right capability first 3 → 6 of 16). The optional
+meaning check is off by default: on unseen tasks it did not reduce wrong selections. Everything in this section is opt-in.
+
 ## 0.2.1 — unreleased (security and data-safety hotfix for 0.2.0)
 
 Only fixes. Nothing new is switched on, settings and data are kept, and the database gains two tables (migrations 12
@@ -46,6 +181,28 @@ and 13). Upgrade from 0.2.0 with `synaptome upgrade synaptome@0.2.1`. To undo it
 ## 0.2.0 — 2026-11-13 (pre-release on npm)
 
 ### Changed
+
+- Skills placed in a project carry their licence and notice files and name their licence. A skill whose licence
+  is not confirmed to allow copies is no longer copied into projects (it is still available on demand).
+
+- Registry search is several times faster in large registries (one word at 10,000 capabilities: 9 ms p95, was
+  58.6 ms; at 50,000: 32.1 ms, was 185 ms).
+
+- Security: official trust and standing grants now follow the account that holds a capability's code, not the
+  publisher name a listing states; instructions that send a secret to a web address are blocked; a trailing
+  "never …" no longer softens an injection finding.
+
+- Workflows never repeat a side effect when a run resumes after a crash; one interrupted half way is held for you to
+  check (`synaptome workflow reset-effect`). Model calls that fail on credentials, billing or a plan limit are no
+  longer retried; rate limits wait as long as the provider asks.
+
+- Routing no longer adjusts rankings from outcomes a model reports about itself (`record_outcome`). It learns only
+  from what Claude Code was observed doing and from your verdicts (`synaptome feedback <capability|decision:N> good|bad`,
+  `--from-test` for a check's result); `synaptome signals` shows what was learned and why.
+
+- A failed upgrade now checks that the previous version really starts again; if npm left a half-written package, it
+  is moved aside and the previous version installed afresh. An upgrade that installs a different version than the one
+  asked for is undone. A damaged database is reported with its path and a safe next step.
 - The product is now called **Synaptome**. Executable `synaptome`, package scope `@synaptome/*`, variables
   `SYNAPTOME_*`, database `synaptome.db`, MCP server `synaptome`. One identity module defines every name.
 - The architecture document moved to `docs/ARCHITECTURE.md`.

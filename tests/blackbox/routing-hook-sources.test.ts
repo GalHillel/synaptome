@@ -90,18 +90,40 @@ function routed(task: string) {
 describe('routing regression: the TypeScript REST API task', () => {
   // Observed during M0: with fewer skills in the registry the SDK generator *is* selected ("matched on api with rest"),
   // and the testing skill is excluded as "built for javascript, which the task does not mention".
-  it.fails('KNOWN DEFECT R1: offers the testing and Node.js backend skills, not the client-SDK generator', () => {
+  it('R1 fixed: offers the testing and Node.js backend skills, not the client-SDK generator', () => {
     const picked = routed(REST_TASK);
     expect(picked).toContain('javascript-testing-patterns');
     expect(picked).toContain('nodejs-backend-patterns');
     expect(picked).not.toContain('api-sdk-generator');
   });
 
-  it.fails('KNOWN DEFECT R1 (small registry): the client-SDK generator is not chosen for building a server', () => {
+  it('R1 fixed (small registry): the client-SDK generator is not chosen for building a server', () => {
     const home = tempDir('home');
     const claudeRoot = fakeClaudeRoot(SKILLS.filter((s) => ['api-sdk-generator', 'clean-code', 'javascript-testing-patterns', 'nodejs-backend-patterns'].includes(s.name)));
     syn(home, ['--json', 'inventory'], { claudeRoot });
     const r = syn(home, ['--json', 'route', REST_TASK], { claudeRoot });
     expect((r.json.selected as any[]).map((s) => String(s.capabilityId).split('.').pop())).not.toContain('api-sdk-generator');
+  });
+});
+
+describe('host integration doctor', () => {
+  it('maps a project read-only, reports a broken hook with exit 1, and creates no home', () => {
+    const home = path.join(tempDir('parent'), 'no-home');
+    const claudeRoot = tempDir('claude');
+    const project = tempDir('project');
+    fs.mkdirSync(path.join(project, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(project, '.claude', 'settings.local.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: `node "${path.join(project, 'missing.js')}"` }] }] } }));
+    const before = fs.readFileSync(path.join(project, '.claude', 'settings.local.json'), 'utf8');
+    const r = syn(home, ['--json', 'doctor', 'host', project], { claudeRoot, env: { SYNAPTOME_CLAUDE_JSON: path.join(claudeRoot, 'none.json') } });
+    expect(r.code).toBe(1);
+    expect(r.json.findings.map((f: any) => f.code)).toContain('hook-script-missing');
+    expect(fs.readFileSync(path.join(project, '.claude', 'settings.local.json'), 'utf8')).toBe(before);
+    expect(fs.existsSync(home)).toBe(false);
+  });
+});
+
+describe('routing regression R2: a named test framework (found in real-session trial 1, 2026-11-13)', () => {
+  it('R2 fixed: "add a Vitest test suite" offers the JavaScript/TypeScript testing skill', () => {
+    expect(routed('This project has a pure function in src/slug.ts. Add a thorough Vitest test suite for it, including edge cases, and make sure the tests run.')).toContain('javascript-testing-patterns');
   });
 });

@@ -24,6 +24,49 @@ export interface StepContext {
   signal: AbortSignal;
   approval: Approval | null;
   log(line: string): void;
+  /** Stable for this step of this run, across attempts and restarts: pass it to anything that accepts one. */
+  idempotencyKey: string;
+  /**
+   * Runs a side effect at most once for this step (plan NG M11). Done before: its recorded result, nothing repeated.
+   * Started but never recorded as done (the process died during it): refused, because repeating it could duplicate
+   * it; a person checks and re-runs the step. Failed with an error: not recorded, so a retry may run it again.
+   */
+  once<T>(effect: () => Promise<T> | T): Promise<T>;
+}
+
+/** The `once` of a step context (exported for runners outside the engine and for tests). */
+export function stepOnce(sys: Sys, runId: string, stepId: string, attempt: number, log: (line: string) => void) {
+  const key = `${runId}:${stepId}`;
+  return async <T>(effect: () => Promise<T> | T): Promise<T> => {
+    const prev = sys.db.get<{ state: string; result: string | null; attempt: number }>('SELECT state, result, attempt FROM step_effects WHERE key = ?', key);
+    if (prev?.state === 'done') {
+      log(`side effect already done in attempt ${prev.attempt}; its result is used, nothing is repeated`);
+      return pj<T>(prev.result, null as T);
+    }
+    if (prev?.state === 'started') throw new StepError(`interrupted during its side effect (attempt ${prev.attempt}); it may or may not have happened, so it is not repeated automatically. Check, then run the step again with: synaptome workflow reset-effect ${runId} ${stepId}`, false);
+    sys.db.run('INSERT INTO step_effects (key, run_id, step_id, state, attempt, started_at) VALUES (?,?,?,?,?,?)', key, runId, stepId, 'started', attempt, nowIso());
+    let result: T;
+    try {
+      result = await effect();
+    } catch (e) {
+      // The effect reported failure: nothing to protect, a retry may try again.
+      sys.db.run("DELETE FROM step_effects WHERE key = ? AND state = 'started'", key);
+      throw e;
+    }
+    sys.db.run("UPDATE step_effects SET state = 'done', result = ?, done_at = ? WHERE key = ?", JSON.stringify(result ?? null), nowIso(), key);
+    return result;
+  };
+}
+
+/** A person's decision after checking an interrupted side effect: the step may run it again. */
+export function resetStepEffect(sys: Sys, runId: string, stepId: string): boolean {
+  const n = Number(sys.db.run("DELETE FROM step_effects WHERE key = ? AND state = 'started'", `${runId}:${stepId}`).changes);
+  if (n) {
+    sys.db.run("UPDATE step_runs SET status = 'pending', error = NULL, finished_at = NULL WHERE run_id = ? AND step_id = ? AND status = 'failed'", runId, stepId);
+    sys.db.run("UPDATE workflow_runs SET status = 'queued', error = NULL WHERE id = ? AND status = 'failed'", runId);
+    emit(sys.db, 'workflow.effect-reset', runId, { step: stepId });
+  }
+  return n > 0;
 }
 /** A step either produces output, or says it is waiting (for a person, for example). */
 export type StepOutcome = { output?: unknown } | { waiting: string };
@@ -32,7 +75,7 @@ export type Runners = Partial<Record<StepKind, StepRunner>>;
 
 /** A step failure. `retryable: false` skips the remaining retries (bad input, permission, broken contract). */
 export class StepError extends Error {
-  constructor(message: string, public retryable = true) {
+  constructor(message: string, public retryable = true, public retryAfterMs?: number) {
     super(message);
   }
 }
@@ -370,7 +413,7 @@ async function executeStep(sys: Sys, runId: string, def: WorkflowDefinition, s: 
       ac.signal.addEventListener('abort', () => reject(ac.signal.reason === 'timeout' ? new StepError(`timed out after ${timeoutMs} ms`, true) : new StepError('cancelled', false)), { once: true });
     });
     // The attempt itself, kept so a retry can wait for it to end after a timeout (no two attempts at once; audit W3).
-    const attemptRun = Promise.resolve().then(() => runner({ sys, runId, step: s, attempt, input, signal: ac.signal, approval, log }));
+    const attemptRun = Promise.resolve().then(() => runner({ sys, runId, step: s, attempt, input, signal: ac.signal, approval, log, idempotencyKey: `${runId}:${s.id}`, once: stepOnce(sys, runId, s.id, attempt, log) }));
     attemptRun.catch(() => undefined);
     try {
       const out = await Promise.race([attemptRun, stop]);
@@ -395,7 +438,9 @@ async function executeStep(sys: Sys, runId: string, def: WorkflowDefinition, s: 
       if (!retryable || n === tries) return fail(message, attempt);
       // Before another attempt, the previous one must have stopped (its signal is aborted; give it up to 30 s).
       if (ac.signal.aborted) await Promise.race([attemptRun.then(() => undefined, () => undefined), sleep(30_000, controller.signal).catch(() => undefined)]);
-      const wait = (s.retry?.backoffMs ?? 1000) * 2 ** (n - 1);
+      // A provider that says how long to wait (Retry-After) is waited for, up to 15 minutes.
+      const asked = e instanceof StepError && e.retryAfterMs != null ? Math.min(e.retryAfterMs, 900_000) : 0;
+      const wait = Math.max((s.retry?.backoffMs ?? 1000) * 2 ** (n - 1), asked);
       log(`attempt ${attempt} failed (${message}); retrying in ${wait} ms`);
       emit(sys.db, 'workflow.step-retrying', runId, { step: s.id, attempt, error: message, waitMs: wait });
       try {

@@ -1,9 +1,11 @@
+import os from 'node:os';
 import path from 'node:path';
 import type { Command } from 'commander';
-import { AcquisitionError, type Deps, probeIsolation, promotionPolicy, validateRules, applyUpdate, approve, capabilityDossier, downgrade, evaluateCandidate, evaluateQueue, getInstallation, ingestInventory, inspectUpdate, install, listInstallations, readCapabilityEntry, reject, rollback, uninstall } from '@synaptome/acquisition';
+import { type HostReview, adoptHostCapability, reviewHostCapability, revokeHostApproval, verifyHostApprovals } from '@synaptome/acquisition';
+import { AcquisitionError, type Deps, PERMISSIONS_6, PRESETS, PolicyError, applySuspensions, computeStages, createGrant, listGrants, listLedger, revokeGrant, undoDecision, probeIsolation, promotionPolicy, validateRules, applyUpdate, approve, capabilityDossier, downgrade, evaluateCandidate, evaluateQueue, getInstallation, ingestInventory, inspectUpdate, install, listInstallations, readCapabilityEntry, reject, rollback, uninstall } from '@synaptome/acquisition';
 import { UNSUPPORTED_HOSTS, buildAdapterRegistry } from '@synaptome/adapters';
 import { buildConnectorRegistry } from '@synaptome/connectors';
-import { type Sys, emit, env, facets, listCandidates, listCapabilities, setSetting } from '@synaptome/core';
+import { type Sys, assertOwner, cliOrigin, emit, env, facets, getCapability, listCandidates, listCapabilities, setSetting } from '@synaptome/core';
 import { checkUpdates, syncSources } from '@synaptome/discovery';
 import { CliError, type Ctx, EXIT, action, kv, table } from '../ctx';
 
@@ -23,6 +25,35 @@ export async function guard<T>(fn: () => T | Promise<T>): Promise<T> {
     if (e instanceof AcquisitionError) throw new CliError(e.message, CODE[e.code] ?? EXIT.error, e.hint, { reason: e.code });
     throw e;
   }
+}
+
+/** The owner's review of a host install, in the order a person decides on it (D-070). */
+function reviewText(r: HostReview, id: string): string {
+  const yes = (b: boolean) => (b ? 'YES' : 'no');
+  return [
+    kv([
+      ['capability', `${r.name} [${r.capabilityId}] (${r.kind}), status ${r.status}`],
+      ['installed at', r.source.path + (r.source.rootIsLink ? `  (a link; resolves to ${r.source.realPath})` : '')],
+      ['local origin', r.source.plugin ? `plugin ${r.source.plugin}` : r.source.origin],
+      ['code holder', r.codeHolder ?? 'not established (local files; no verified identity)'],
+      ...(r.declared ? ([['plugin declares', `${r.declared.plugin ?? '?'} ${r.declared.version ?? ''}${r.declared.repository ? `, repository ${r.declared.repository}` : ''}${r.declared.licence ? `, licence ${r.declared.licence}` : ''}${r.declared.author ? `, author ${r.declared.author}` : ''} (its manifest's claim; not verified)`]] as [string, string][]) : []),
+      ['provenance', r.provenance],
+      ['security', `Tier ${r.security.tier}: ${r.security.critical} critical, ${r.security.high} high (audit #${r.security.auditId})`],
+      ['licence', `${r.licence.spdx} (${r.licence.compatible}) — ${r.licence.evidence}${r.licence.accepted ? `; accepted: ${r.licence.accepted}` : ''}`],
+      ['executable content', `${yes(r.risk.executable)}${r.risk.executables.length ? ` (${r.risk.executables.slice(0, 5).join(', ')})` : ''}${r.risk.frontmatterKeys.length ? `; asks for: ${r.risk.frontmatterKeys.join(', ')}` : ''}`],
+      ['external access', `${yes(r.risk.externalAccess)}${r.risk.permissions.length ? ` (permissions: ${r.risk.permissions.join(', ')})` : ''}`],
+      ['files', `${r.files} read${r.notSnapshotted.length ? `, ${r.notSnapshotted.length} not read (${r.notSnapshotted.slice(0, 3).map((s) => `${s.path}: ${s.reason}`).join('; ')})` : ''}${r.links.length ? `; ${r.links.length} symbolic link(s): ${r.links.slice(0, 3).map((l) => `${l.path} -> ${l.target}`).join(', ')}` : ''}`],
+      ['fingerprint', r.fingerprint],
+    ]),
+    ...(r.security.findings.length ? ['', 'findings:', ...r.security.findings.map((f) => `  ${f.severity.padEnd(8)} ${f.category.padEnd(12)} ${f.file}${f.line ? `:${f.line}` : ''}  ${f.message}`)] : []),
+    '', gateText(r.gate),
+    '', 'approval permits:', ...r.permits.map((p) => `  + ${p}`),
+    'approval does NOT permit:', ...r.doesNotPermit.map((p) => `  - ${p}`),
+    '',
+    r.approval.current ? `approved by ${r.approval.current.approvedBy} at ${r.approval.current.approvedAt} (fingerprint ${r.approval.current.fingerprint.slice(0, 12)}); revoke: synaptome revoke ${id} --reason "<why>"`
+      : r.approval.approvable ? `to approve (you, at an interactive terminal): synaptome approve ${id} --fingerprint ${r.fingerprint}${r.approval.requires.length ? `\n  also needs: ${r.approval.requires.join('\n             ')}` : ''}`
+      : `cannot be approved: ${r.approval.blockers.join('; ')}`,
+  ].join('\n');
 }
 
 const mark = (r: string) => ({ pass: '[pass]', fail: '[FAIL]', unknown: '[ ?? ]' })[r] ?? r;
@@ -47,6 +78,125 @@ export function registerPolicy(program: Command) {
             `dynamic tests implemented: ${iso.dynamicTestsImplemented ? 'yes' : 'no — packages with executable content always need a person to approve them'}`,
           ].join('\n'),
         );
+      }),
+    );
+  policy
+    .command('presets')
+    .description('the six permissions and the preset templates (conservative, balanced, advanced) with every rule')
+    .action(
+      action((ctx) => {
+        ctx.out({ permissions: PERMISSIONS_6, presets: PRESETS }, () =>
+          [
+            'permissions (never implied by one another):',
+            ...PERMISSIONS_6.map((p) => `  ${p.label}${p.grantable ? '' : '  [not grantable]'}${p.note ? ` - ${p.note}` : ''}`),
+            '',
+            ...Object.entries(PRESETS).flatMap(([name, p]) => [`${name}: ${p.permissions.length ? p.permissions.join(', ') : 'nothing automatic'}`, ...p.rules.map((r) => `  - ${r}`), '']),
+            'without a grant the default is to ask. Create one with: synaptome policy grant --preset balanced --publishers <a,b> --days 30 --budget 10 --yes',
+          ].join('\n'),
+        );
+      }),
+    );
+  policy
+    .command('grant')
+    .description('create a standing grant from a preset: shows every rule, and needs --yes to create it')
+    .requiredOption('--preset <name>', 'conservative, balanced or advanced')
+    .option('--publishers <list>', 'comma-separated publishers it covers (required for presets that approve anything)', '')
+    .option('--projects <list>', 'comma-separated project folders for materialisation (empty: none)', '')
+    .option('--days <n>', 'days until it expires (1 to 365)', '30')
+    .option('--budget <n>', 'automatic decisions per day (1 to 100)', '10')
+    .option('--yes', 'confirm after reading the rules')
+    .action(
+      action((ctx, opts: { preset: string; publishers: string; projects: string; days: string; budget: string; yes?: boolean }) => {
+        const p = (PRESETS as any)[opts.preset];
+        if (!p) throw new CliError(`unknown preset "${opts.preset}"`, EXIT.usage, 'synaptome policy presets');
+        const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
+        const summary = [`preset ${opts.preset}: ${p.permissions.join(', ') || 'nothing automatic'}`, ...p.rules.map((r: string) => `  - ${r}`), `publishers: ${list(opts.publishers).join(', ') || '(none)'}`, `projects: ${list(opts.projects).join(', ') || '(none)'}`, `expires in ${opts.days} day(s); at most ${opts.budget} automatic decision(s) per day`];
+        if (!opts.yes) throw new CliError('read the rules, then run again with --yes to create the grant', EXIT.blocked, summary.join('\n'));
+        let g;
+        try {
+          try {
+            assertOwner(cliOrigin(ctx.json), 'Creating a standing grant'); // D-075: widens what is automatic
+          } catch (e: any) {
+            throw new CliError(e.message, EXIT.blocked);
+          }
+          g = createGrant(ctx.sys, { preset: opts.preset as any, publishers: list(opts.publishers), projects: list(opts.projects), days: Number(opts.days), dailyBudget: Number(opts.budget), by: 'cli' });
+        } catch (e) {
+          if (e instanceof PolicyError) throw new CliError(e.message, EXIT.usage);
+          throw e;
+        }
+        ctx.out(g, () => [`created ${g.id}`, ...summary, `revoke with: synaptome policy revoke ${g.id} --reason "..."`].join('\n'));
+      }),
+    );
+  policy
+    .command('grants')
+    .description("standing grants: what each covers, until when, and how much of today's budget it used")
+    .option('--all', 'include revoked grants')
+    .action(
+      action((ctx, opts: { all?: boolean }) => {
+        const rows = listGrants(ctx.sys, { all: opts.all });
+        const today = new Date().toISOString().slice(0, 10);
+        const used = (id: string) => ctx.sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM decision_ledger WHERE rule=? AND substr(at,1,10)=? AND undone_at IS NULL', id, today)!.n;
+        ctx.out(rows, () => (rows.length ? table(rows.map((g) => ({ id: g.id, preset: g.preset, publishers: g.publishers.join(','), permissions: g.permissions.join(','), expires: g.expiresAt.slice(0, 10), today: `${used(g.id)}/${g.dailyBudget}`, state: g.revokedAt ? `revoked: ${g.revokeReason}` : Date.parse(g.expiresAt) < Date.now() ? 'expired' : 'active' })), [{ key: 'id' }, { key: 'preset' }, { key: 'publishers', max: 30 }, { key: 'permissions', max: 40 }, { key: 'expires' }, { key: 'today' }, { key: 'state', max: 30 }]) : 'no standing grants: nothing is approved automatically (synaptome policy presets)'));
+      }),
+    );
+  policy
+    .command('revoke <grantId>')
+    .description('revoke a standing grant (decisions already taken stay in the ledger; undo them one by one)')
+    .requiredOption('--reason <text>', 'why')
+    .action(
+      action((ctx, id: string, opts: { reason: string }) => {
+        try {
+          revokeGrant(ctx.sys, id, 'cli', opts.reason);
+        } catch (e) {
+          if (e instanceof PolicyError) throw new CliError(e.message, EXIT.notFound);
+          throw e;
+        }
+        ctx.out({ ok: true, id }, () => `${id} revoked`);
+      }),
+    );
+  policy
+    .command('ledger')
+    .description('every automatic decision: what, why it qualified, which rule, evidence, what changed, and how to undo it')
+    .option('-n, --limit <n>', 'entries', '20')
+    .option('--capability <id>', 'only this capability')
+    .action(
+      action((ctx, opts: { limit: string; capability?: string }) => {
+        const rows = listLedger(ctx.sys, { limit: Number(opts.limit), capabilityId: opts.capability });
+        ctx.out(rows, () => (rows.length ? rows.map((e) => [`#${e.id} ${e.at.slice(0, 19).replace('T', ' ')}  ${e.action}  ${e.capabilityId}${e.undoneAt ? '  (undone)' : ''}`, `   rule: ${e.rule}`, `   why: ${e.why}`, `   changes: ${e.changes}`, `   undo: ${e.undo}`].join('\n')).join('\n') : 'no automatic decisions recorded'));
+      }),
+    );
+  policy
+    .command('undo <ledgerId>')
+    .description('undo an automatic approval: the capability goes back to registered; the entry stays, marked undone')
+    .action(
+      action((ctx, id: string) => {
+        let e;
+        try {
+          e = undoDecision(ctx.sys, Number(id), 'cli');
+        } catch (err) {
+          if (err instanceof PolicyError) throw new CliError(err.message, EXIT.notFound);
+          throw err;
+        }
+        ctx.out(e, () => `decision #${e.id} undone: ${e.capabilityId} is registered again (not recommended or routed)`);
+      }),
+    );
+  policy
+    .command('stages <capabilityId>')
+    .description('the fifteen stages of a capability version: facts (1-10) and permissions (11-15), each with its evidence')
+    .action(
+      action((ctx, id: string) => {
+        const st = computeStages(ctx.sys, id);
+        if (!st.length) throw new CliError(`No capability "${id}"`, EXIT.notFound);
+        ctx.out(st, () => table(st.map((s) => ({ n: s.n, stage: s.label, status: s.status, evidence: s.evidence })), [{ key: 'n' }, { key: 'stage', max: 44 }, { key: 'status' }, { key: 'evidence', max: 80 }]));
+      }),
+    );
+  policy
+    .command('suspend-check')
+    .description('suspend approved capabilities whose upstream was withdrawn, whose publisher changed, or whose latest audit is critical')
+    .action(
+      action((ctx) => {
+        const r = applySuspensions(ctx.sys);
+        ctx.out(r, () => (r.length ? r.map((x) => `suspended ${x.capabilityId}: ${x.reason}`).join('\n') : 'nothing to suspend'));
       }),
     );
   policy
@@ -75,6 +225,11 @@ export function registerPolicy(program: Command) {
         }
         const errors = validateRules(rules);
         if (errors.length) throw new CliError(`Rules not saved:\n  ${errors.join('\n  ')}`, EXIT.usage);
+        try {
+          assertOwner(cliOrigin(ctx.json), 'Replacing the policy rules'); // D-075
+        } catch (e: any) {
+          throw new CliError(e.message, EXIT.blocked);
+        }
         setSetting(ctx.sys.db, 'policy.rules', rules);
         emit(ctx.sys.db, 'policy.rules', null, { count: (rules as unknown[]).length });
         ctx.out({ ok: true, rules }, () => `${(rules as unknown[]).length} rule(s) saved`);
@@ -136,11 +291,61 @@ export function registerAcquisition(program: Command) {
     );
 
   program
+    .command('review [capabilityId]')
+    .description('review a capability already installed on this host before approving it: source, code holder, findings, licence, fingerprint, what approval permits (reads only; nothing is approved). Without an id: re-check every approved host install')
+    .action(
+      action(async (ctx, id?: string) => {
+        if (!id) {
+          const checked = verifyHostApprovals(ctx.sys);
+          return ctx.out({ checked }, () => (checked.length ? checked.map((c) => `${c.ok ? 'ok       ' : 'SUSPENDED'}  ${c.capabilityId}${c.reason ? `  ${c.reason}` : ''}`).join('\n') : 'no approved host installs'));
+        }
+        const r = await guard(() => reviewHostCapability(ctx.sys, depsFor(ctx.sys), id, { by: 'cli' }));
+        ctx.out(r, () => reviewText(r, id));
+      }),
+    );
+
+  program
     .command('approve <capabilityId>')
-    .description('approve a registered capability (does not install it)')
+    .description('approve a registered capability (does not install it). A host install needs its review fingerprint and a person at an interactive terminal')
     .option('--host <host>', 'host the gate is evaluated for', 'claude-code')
     .option('--accept-licence <reason>', 'record that you accept an unknown or non-allow-listed licence for local use')
-    .action(action(async (ctx, id: string, opts: { host: string; acceptLicence?: string }) => { const g = await guard(() => approve(ctx.sys, depsFor(ctx.sys), id, opts)); ctx.out({ ok: true, capabilityId: id, status: 'approved', gate: g }, () => `approved ${id}\n${gateText(g)}`); }));
+    .option('--fingerprint <sha256>', 'host installs: the fingerprint shown by "synaptome review <id>"')
+    .option('--acknowledge-executable', 'host installs: acknowledge that it contains executable content (approval still does not permit running it)')
+    .action(
+      action(async (ctx, id: string, opts: { host: string; acceptLicence?: string; fingerprint?: string; acknowledgeExecutable?: boolean }) => {
+        const deps = depsFor(ctx.sys);
+        if (getCapability(ctx.sys, id)?.origin === 'host-inventory') {
+          if (!opts.fingerprint) throw new CliError(`${id} is a host install: review it first`, EXIT.usage, `synaptome review ${id}, then: synaptome approve ${id} --fingerprint <the fingerprint it shows>`);
+          // The owner's act: a person at an interactive terminal types back the start of the fingerprint they reviewed.
+          // A non-interactive shell (scripts, agents) cannot approve a host install.
+          if (!process.stdin.isTTY || !process.stdout.isTTY || ctx.json) throw new CliError(`Approving a host install needs a person at an interactive terminal; nothing was approved`, EXIT.blocked, `run it yourself in a terminal: synaptome approve ${id} --fingerprint ${opts.fingerprint}`);
+          const r = await guard(() => reviewHostCapability(ctx.sys, deps, id, { by: 'cli' }));
+          process.stdout.write(`${reviewText(r, id)}\n\n`);
+          if (r.fingerprint !== opts.fingerprint) throw new CliError(`${id} changed since you reviewed it (reviewed ${opts.fingerprint.slice(0, 12)}, now ${r.fingerprint.slice(0, 12)}); nothing was approved`, EXIT.blocked, `review it again: synaptome review ${id}`);
+          if (!r.approval.approvable) throw new CliError(`Cannot approve ${id}: ${r.approval.blockers.join('; ')}`, EXIT.blocked);
+          const rl = (await import('node:readline/promises')).createInterface({ input: process.stdin, output: process.stdout });
+          const typed = (await rl.question(`To approve ${id} for its scope above, type the first 12 characters of its fingerprint (anything else cancels): `)).trim();
+          rl.close();
+          if (typed !== r.fingerprint.slice(0, 12)) throw new CliError('Not confirmed; nothing was approved', EXIT.blocked);
+          const by = `${os.userInfo().username}@terminal`;
+          const out = await guard(() => adoptHostCapability(ctx.sys, deps, id, { fingerprint: opts.fingerprint!, by, acceptLicence: opts.acceptLicence, acknowledgeExecutable: opts.acknowledgeExecutable }));
+          return ctx.out({ ok: true, capabilityId: id, status: 'approved', adoption: out.adoption, ledgerId: out.ledgerId }, () => `approved ${id} by ${by} (fingerprint ${out.adoption.fingerprint.slice(0, 12)}; scope: serve guidance only; decision #${out.ledgerId})\nundo: synaptome revoke ${id} --reason "<why>"`);
+        }
+        try {
+          assertOwner(cliOrigin(ctx.json), "A manual approval"); // D-076 (review F3)
+        } catch (e: any) {
+          throw new CliError(e.message, EXIT.blocked);
+        }
+        const g = await guard(() => approve(ctx.sys, deps, id, opts));
+        ctx.out({ ok: true, capabilityId: id, status: 'approved', gate: g }, () => `approved ${id}\n${gateText(g)}`);
+      }),
+    );
+
+  program
+    .command('revoke <capabilityId>')
+    .description("withdraw the owner's approval of a host install (it is again offered only as not approved; host files are untouched)")
+    .requiredOption('-r, --reason <text>', 'why')
+    .action(action(async (ctx, id: string, opts: { reason: string }) => { const ledgerId = await guard(() => revokeHostApproval(ctx.sys, id, { by: `${os.userInfo().username}@cli`, reason: opts.reason })); ctx.out({ ok: true, capabilityId: id, status: 'registered', ledgerId }, () => `approval of ${id} revoked (decision #${ledgerId})`); }));
 
   program
     .command('reject <capabilityId>')

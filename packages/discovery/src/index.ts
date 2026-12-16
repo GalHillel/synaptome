@@ -2,10 +2,15 @@ import {
   type CandidateDraft, type CandidateRow, type DiscoveryConnector, type Settings, type Sys,
   emit, getCandidate, j, jaccard, mapCandidate, notify, nowIso, pj, shortHash, tokenize,
 } from '@synaptome/core';
+import { backfillIdentities, classifyPackage, publisherIdentity, recordIdentity } from './identity';
+import { type SourceRef, recordRefs, refsOf } from './loop-b';
 import { recordSourceOutcome, sourceGate } from './sources';
 
+export * from './identity';
 export * from './sources';
 export * from './scheduler';
+export * from './watch';
+export * from './loop-b';
 
 /* =====================================================================
  * Connector registry. The engine only knows the DiscoveryConnector
@@ -68,6 +73,10 @@ export interface SourceInfo {
   lastCompleteAt: string | null;
   lastPartialAt: string | null;
   lastError: string | null;
+  /** When a full sync (the whole source, start to end) last completed; null if none ever did. */
+  lastFullSyncAt: string | null;
+  /** Whether the source can be walked completely at all. */
+  supportsFullSync: boolean;
 }
 export function listSources(sys: Sys, reg: ConnectorRegistry): SourceInfo[] {
   syncSources(sys, reg);
@@ -78,6 +87,7 @@ export function listSources(sys: Sys, reg: ConnectorRegistry): SourceInfo[] {
       healthDetail: r.health_detail, rate: pj(r.rate, null), lastScanAt: r.last_scan_at, lastOkAt: r.last_ok_at,
       candidates: sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM candidates WHERE source_id=?', c.id)!.n,
       ...scanStateOf(sys, c.id),
+      supportsFullSync: !!c.supportsFullSync,
       access: c.terms && !c.terms.allowed ? 'blocked' : 'allowed',
       accessBasis: c.terms && !c.terms.allowed ? c.terms.basis : null,
     };
@@ -93,9 +103,11 @@ export function scanStateOf(sys: Sys, sourceId: string) {
        FROM scan_runs WHERE source_id=? AND status != 'skipped'`,
     sourceId,
   )!;
-  const lastError = sys.db.get<{ error: string | null }>("SELECT error FROM scan_runs WHERE source_id=? AND error IS NOT NULL ORDER BY id DESC LIMIT 1", sourceId)?.error ?? null;
+  // Only an error since the last completed scan is current; an older one is history.
+  const lastError = sys.db.get<{ error: string | null }>("SELECT error FROM scan_runs WHERE source_id=? AND error IS NOT NULL AND id > COALESCE((SELECT MAX(id) FROM scan_runs WHERE source_id=? AND status='completed'), 0) ORDER BY id DESC LIMIT 1", sourceId, sourceId)?.error ?? null;
   const scanState: SourceInfo['scanState'] = s.lastCompleteAt ? 'complete' : s.lastPartialAt ? 'partial-only' : s.scans ? 'failed-only' : 'never-scanned';
-  return { scanState, scans: Number(s.scans), lastAttemptAt: s.lastAttemptAt ?? null, lastCompleteAt: s.lastCompleteAt ?? null, lastPartialAt: s.lastPartialAt ?? null, lastError };
+  const lastFullSyncAt = sys.db.get<{ t: string | null }>("SELECT MAX(finished_at) t FROM scan_runs WHERE source_id=? AND mode='full' AND status='completed'", sourceId)?.t ?? null;
+  return { scanState, scans: Number(s.scans), lastAttemptAt: s.lastAttemptAt ?? null, lastCompleteAt: s.lastCompleteAt ?? null, lastPartialAt: s.lastPartialAt ?? null, lastError, lastFullSyncAt };
 }
 
 export async function checkSourceHealth(sys: Sys, c: DiscoveryConnector, opts: { now?: Date } = {}) {
@@ -143,6 +155,16 @@ export function rankDraft(d: CandidateDraft, ctx: { official: boolean; settings:
 
   const pop = Number(d.stars ?? 0);
   if (pop > 0) add(Math.min(14, Math.round(Math.log10(pop + 1) * 3.5)), `popularity signal ${pop} (weak evidence)`);
+  // Position in a popularity-ordered listing (skills.sh) and package downloads (crates.io, npm): weak evidence too.
+  const pos = Number(d.signals?.listingRank);
+  const of = Number(d.signals?.listingTotal);
+  if (Number.isFinite(pos) && pos > 0 && Number.isFinite(of) && of > 0) {
+    const share = pos / of;
+    const n = share <= 0.01 ? 12 : share <= 0.05 ? 8 : share <= 0.2 ? 4 : 0;
+    if (n) add(n, `listed at position ${pos} of ${of} (popularity, weak evidence)`);
+  }
+  const dl = Number(d.signals?.downloads);
+  if (!pop && Number.isFinite(dl) && dl > 0) add(Math.min(10, Math.round(Math.log10(dl + 1) * 2)), `${dl} downloads (popularity, weak evidence)`);
 
   if (d.pushedAt) {
     const days = (Date.now() - Date.parse(d.pushedAt)) / 864e5;
@@ -167,14 +189,132 @@ export function rankDraft(d: CandidateDraft, ctx: { official: boolean; settings:
 
 /* ---------- duplicate and overlap detection (flags only; never merges) ---------- */
 
-export function findOverlap(sys: Sys, self: { id: string; name: string; description: string; kind: string; repo?: string | null; path?: string | null; sourceId: string }) {
+type OverlapSelf = { id: string; name: string; description: string; kind: string; repo?: string | null; path?: string | null; sourceId: string };
+type OverlapHit = { id: string; name: string; similarity: number; basis: string };
+const OVERLAP_T = 0.5;
+const unitName = (s: string) => s.toLowerCase().trim().replace(/[\s_]+/g, '-');
+/**
+ * Whether two candidates of the same kind and repository are the same unit (a duplicate). Paths are compared when both
+ * are known (a GitHub unit's path; '' is the repository root). A source that lists units without a path (a registry
+ * entry, a skills.sh listing) is the same unit as the root unit, or as a unit whose name or last folder equals its
+ * name. Two path-less entries are the same unit only with the same name: one repository can hold many servers or
+ * skills (plan NG, M4: comparing a missing path as '' made 17,700 of 19,999 skills.sh listings "duplicates").
+ */
+export function sameUnit(a: { name: string; path?: string | null }, b: { name: string; path?: string | null }): boolean {
+  const ka = a.path != null;
+  const kb = b.path != null;
+  if (ka && kb) return a.path === b.path;
+  const named = (known: { name: string; path?: string | null }, other: { name: string }) =>
+    known.path === '' || unitName(known.name) === unitName(other.name) || unitName(String(known.path).split('/').pop() ?? '') === unitName(other.name);
+  if (ka) return named(a, b);
+  if (kb) return named(b, a);
+  return unitName(a.name) === unitName(b.name);
+}
+const allTokens = (name: string, description: string) => tokenize(`${name.replace(/[-_]/g, ' ')} ${description}`);
+const nameTokens = (name: string) => tokenize(name.replace(/[-_/]/g, ' '));
+const tokenHash = (t: string) => {
+  let h = 2166136261;
+  for (let i = 0; i < t.length; i++) (h ^= t.charCodeAt(i)), (h = Math.imul(h, 16777619));
+  return h >>> 0;
+};
+/**
+ * Prefix of a token set under a fixed total order: two sets with Jaccard >= t always share a token in their prefixes
+ * (any fixed order is correct; rarest-first keeps common words out of prefixes, so few candidates need comparing).
+ */
+function overlapPrefix(tokens: string[], t: number, freq: Map<string, number>): string[] {
+  const u = [...new Set(tokens)].sort((a, b) => (freq.get(a) ?? 0) - (freq.get(b) ?? 0) || tokenHash(a) - tokenHash(b) || (a < b ? -1 : a > b ? 1 : 0));
+  return u.slice(0, u.length - Math.ceil(t * u.length) + 1);
+}
+const NAME_T = 0.99;
+interface OverlapDoc { id: string; name: string; kind: string; path: string | null; repoKey: string | null; sourceId: string; seq: number; all: string[]; names: string[] }
+
+/**
+ * Candidates indexed once per scan, so each new entry is compared only with those that can match (plan NG, M4: a
+ * full sync of the MCP Registry inserted 3,469 entries in its first minute and 467 in its tenth, because every insert
+ * re-read and re-tokenised every candidate). Exact: the same repository and path (a map), name similarity >= 0.99 and
+ * name-and-description similarity >= 0.5 (prefix filtering at each threshold) find every pair the exhaustive
+ * comparison finds; a pair outside all three can match nothing.
+ */
+export class OverlapIndex {
+  private docs = new Map<string, OverlapDoc>();
+  private byRepo = new Map<string, Set<string>>();
+  private byName = new Map<string, Set<string>>();
+  private byPrefix = new Map<string, Set<string>>();
+  private loadedKinds = new Set<string>();
+  private seq = 0;
+  /** Document frequency of each token, frozen at first use so every prefix is taken under the same order. */
+  private freq: Map<string, number> | null = null;
+  /** `corpus`: entries about to be added (a scan's drafts), counted into the frequencies with what is stored. */
+  constructor(private sys: Sys, private corpus: { name: string; description?: string | null }[] = []) {}
+  private order(): Map<string, number> {
+    if (this.freq) return this.freq;
+    const freq = new Map<string, number>();
+    const count = (name: string, description: string) => {
+      for (const t of new Set([...allTokens(name, description), ...nameTokens(name)])) freq.set(t, (freq.get(t) ?? 0) + 1);
+    };
+    for (const r of this.sys.db.all<{ name: string; description: string }>('SELECT name, description FROM candidates')) count(r.name, r.description);
+    for (const c of this.corpus) count(c.name, c.description ?? '');
+    return (this.freq = freq);
+  }
+  private put(map: Map<string, Set<string>>, key: string, id: string) {
+    (map.get(key) ?? map.set(key, new Set()).get(key)!).add(id);
+  }
+  private load(kind: string) {
+    if (this.loadedKinds.has(kind)) return;
+    this.loadedKinds.add(kind);
+    for (const r of this.sys.db.all<any>('SELECT id, name, description, kind, repo, path, source_id FROM candidates WHERE kind = ? ORDER BY rowid', kind)) this.add({ id: r.id, name: r.name, description: r.description, kind: r.kind, repo: r.repo, path: r.path, sourceId: r.source_id });
+  }
+  add(c: OverlapSelf) {
+    if (this.docs.has(c.id)) return;
+    const names = [...new Set(nameTokens(c.name))];
+    const doc: OverlapDoc = { id: c.id, name: c.name, kind: c.kind, path: c.path ?? null, sourceId: c.sourceId, seq: this.seq++, all: allTokens(c.name, c.description), names, repoKey: c.repo ? `${c.kind}\n${c.repo.toLowerCase()}` : null };
+    this.docs.set(c.id, doc);
+    if (doc.repoKey) this.put(this.byRepo, doc.repoKey, c.id);
+    for (const t of overlapPrefix(names, NAME_T, this.order())) this.put(this.byName, `${c.kind}\n${t}`, c.id);
+    for (const t of overlapPrefix(doc.all, OVERLAP_T, this.order())) this.put(this.byPrefix, `${c.kind}\n${t}`, c.id);
+  }
+  find(self: OverlapSelf): { duplicateOf: string | null; overlap: OverlapHit[] } {
+    this.load(self.kind);
+    const mine = allTokens(self.name, self.description);
+    const nameToks = nameTokens(self.name);
+    const pool = new Set<string>();
+    const take = (s?: Set<string>) => s?.forEach((id) => pool.add(id));
+    if (self.repo) take(this.byRepo.get(`${self.kind}\n${self.repo.toLowerCase()}`));
+    for (const t of overlapPrefix(nameToks, NAME_T, this.order())) take(this.byName.get(`${self.kind}\n${t}`));
+    for (const t of overlapPrefix(mine, OVERLAP_T, this.order())) take(this.byPrefix.get(`${self.kind}\n${t}`));
+    pool.delete(self.id);
+    const out: OverlapHit[] = [];
+    let duplicateOf: string | null = null;
+    for (const r of [...pool].map((id) => this.docs.get(id)!).sort((a, b) => a.seq - b.seq)) {
+      if (r.repoKey && self.repo && r.repoKey === `${self.kind}\n${self.repo.toLowerCase()}` && sameUnit(self, r)) {
+        duplicateOf ??= r.id;
+        out.push({ id: r.id, name: r.name, similarity: 1, basis: `same repository and path via ${r.sourceId}` });
+        continue;
+      }
+      const sim = jaccard(mine, r.all);
+      const nameSim = jaccard(nameToks, r.names);
+      if (nameSim >= 0.99 && nameToks.length) out.push({ id: r.id, name: r.name, similarity: Math.max(sim, 0.7), basis: 'identical name, different origin' });
+      else if (sim >= OVERLAP_T) out.push({ id: r.id, name: r.name, similarity: Number(sim.toFixed(2)), basis: 'similar name and description (possible functional overlap)' });
+    }
+    out.sort((a, b) => b.similarity - a.similarity);
+    return { duplicateOf, overlap: out.slice(0, 8) };
+  }
+}
+
+/** Duplicates and overlap of one candidate. Pass the scan's index to avoid re-reading every candidate per call. */
+export function findOverlap(sys: Sys, self: OverlapSelf, index?: OverlapIndex) {
+  return (index ?? new OverlapIndex(sys)).find(self);
+}
+
+/** The original exhaustive comparison, kept as the reference the indexed version is tested against. */
+export function findOverlapExhaustive(sys: Sys, self: OverlapSelf) {
   const out: { id: string; name: string; similarity: number; basis: string }[] = [];
   let duplicateOf: string | null = null;
   const mine = tokenize(`${self.name.replace(/[-_]/g, ' ')} ${self.description}`);
   const nameToks = tokenize(self.name.replace(/[-_/]/g, ' '));
   const rows = sys.db.all<any>('SELECT id, name, description, kind, repo, path, source_id, first_seen_at FROM candidates WHERE id != ? AND kind = ?', self.id, self.kind);
   for (const r of rows) {
-    if (self.repo && r.repo && self.repo.toLowerCase() === String(r.repo).toLowerCase() && (self.path ?? '') === (r.path ?? '')) {
+    if (self.repo && r.repo && self.repo.toLowerCase() === String(r.repo).toLowerCase() && sameUnit(self, r)) {
       duplicateOf ??= r.id;
       out.push({ id: r.id, name: r.name, similarity: 1, basis: `same repository and path via ${r.source_id}` });
       continue;
@@ -193,7 +333,7 @@ export function findOverlap(sys: Sys, self: { id: string; name: string; descript
  * ===================================================================== */
 
 export interface ScanOptions {
-  mode: 'broad' | 'incremental' | 'need';
+  mode: 'broad' | 'incremental' | 'need' | 'full';
   query?: string;
   limit?: number;
   origin?: string;
@@ -201,6 +341,8 @@ export interface ScanOptions {
   force?: boolean;
   /** Current time, for tests. */
   now?: Date;
+  /** Stops a connector that checks it between pages (graceful shutdown); what was stored stays stored. */
+  signal?: AbortSignal;
 }
 export interface ScanReport {
   scanId: number;
@@ -241,6 +383,10 @@ export async function scan(sys: Sys, c: DiscoveryConnector, opts: ScanOptions): 
     report.notes.push('source disabled in settings');
     return finish('skipped');
   }
+  if (opts.mode === 'full' && !c.supportsFullSync) {
+    report.notes.push('this source cannot be walked completely; use broad and incremental scans');
+    return finish('skipped');
+  }
   // Terms, backoff and budgets are checked before any request is made.
   const gate = sourceGate(sys, c, opts.now);
   const backingOffOnly = !gate.ok && gate.reason?.startsWith('backing off');
@@ -250,29 +396,67 @@ export async function scan(sys: Sys, c: DiscoveryConnector, opts: ScanOptions): 
   }
   emit(sys.db, 'scan.started', c.id, { scanId, mode: opts.mode, query: opts.query }, opts.origin);
 
+  // Candidates stored before publisher identities existed get theirs (bounded; plan NG M4.4).
+  backfillIdentities(sys);
   const health = await checkSourceHealth(sys, c, { now: opts.now });
   if (!health.ok) return finish('failed', `source unavailable: ${health.detail}`);
 
   const cap = gate.budget.maxPerScan;
-  const limit = Math.min(opts.limit ?? settings.discovery.maxPerQuery, cap ?? Number.POSITIVE_INFINITY);
+  // A full sync is bounded by the connector's request budget and the source's own cap, not by the per-query default.
+  const limit = opts.mode === 'full' ? (cap ?? Number.POSITIVE_INFINITY) : Math.min(opts.limit ?? settings.discovery.maxPerQuery, cap ?? Number.POSITIVE_INFINITY);
   if (cap != null && (opts.limit ?? settings.discovery.maxPerQuery) > cap) report.notes.push(`limited to ${cap} item(s) by the source budget`);
+  let withdrawnUnseen = 0;
+  const refs: { ref: SourceRef; candidateId: string }[] = [];
+  let overlapIndex: OverlapIndex | null = null;
+  let pages = 0;
+  /**
+   * Stores drafts in transactions of 500 (a full sync of a large registry is thousands of rows; one commit per row would
+   * dominate its time). Each transaction is all-or-nothing. A page handed over with a checkpoint cursor is stored in the
+   * same transaction as that cursor, so a scan killed mid-walk resumes after the last stored page, with nothing
+   * duplicated (rows are keyed by source and id) and nothing lost (the walk restarts after what was committed).
+   */
+  const store = (drafts: CandidateDraft[], checkpoint?: unknown) => {
+    overlapIndex ??= new OverlapIndex(sys, drafts);
+    report.found += drafts.length;
+    for (let i = 0; i < Math.max(drafts.length, checkpoint !== undefined ? 1 : 0); i += 500) {
+      const last = i + 500 >= drafts.length;
+      sys.db.tx(() => {
+        for (const d of drafts.slice(i, i + 500)) storeOne(d);
+        if (last && checkpoint !== undefined) sys.db.run('UPDATE sources SET cursor=? WHERE id=?', j(checkpoint), c.id);
+      });
+    }
+  };
   let result;
   const t0 = performance.now();
   try {
-    result = await c.search({ mode: opts.mode, query: opts.query, limit, cursor: pj(src.cursor, undefined) });
+    result = await c.search({ mode: opts.mode, query: opts.query, limit, cursor: pj(src.cursor, undefined), signal: opts.signal, onPage: (pg) => (pages++, store(pg.drafts, pg.cursor)) });
   } catch (e: any) {
     sys.db.run("UPDATE sources SET health='degraded', health_detail=? WHERE id=?", e?.message ?? String(e), c.id);
     recordSourceOutcome(sys, c.id, { ok: false, detail: `scan: ${e?.message ?? String(e)}`, latencyMs: Math.round(performance.now() - t0), now: opts.now });
+    if (pages) report.notes.push(`${pages} page(s) were stored with their checkpoint before the failure; the next scan of this mode resumes after them`);
     return finish('failed', e?.message ?? String(e));
   }
-  recordSourceOutcome(sys, c.id, { ok: true, detail: `scan: ${result.drafts.length} item(s)`, latencyMs: Math.round(performance.now() - t0), requests: result.requests ?? 0, now: opts.now });
   report.notes.push(...(result.notes ?? []));
-  report.found = result.drafts.length;
+  store(result.drafts);
+  recordSourceOutcome(sys, c.id, { ok: true, detail: `scan: ${report.found} item(s)`, latencyMs: Math.round(performance.now() - t0), requests: result.requests ?? 0, now: opts.now });
+  if (withdrawnUnseen) report.notes.push(`${withdrawnUnseen} withdrawn upstream, not added`);
+  // References to repositories and hosts feed source discovery (Loop B); aggregated, one row per target and source.
+  if (refs.length) recordRefs(sys, c.id, refs);
+  if (result.cursor !== undefined) sys.db.run('UPDATE sources SET cursor=? WHERE id=?', j(result.cursor), c.id);
+  if (result.rate) sys.db.run('UPDATE sources SET rate=? WHERE id=?', j(result.rate), c.id);
+  // A search that stopped early (e.g. at a rate limit, or when asked to stop) kept what it found, but is not complete.
+  return finish(result.stoppedEarly ? 'partial' : 'completed', result.stoppedEarly, result.rate);
 
-  for (const d of result.drafts) {
+  function storeOne(d: CandidateDraft) {
     const id = candidateId(c.id, d.externalId);
     const now = nowIso();
     const existing = sys.db.get<any>('SELECT * FROM candidates WHERE id=?', id);
+    const upstream = d.upstreamStatus ?? 'active';
+    // An entry withdrawn upstream before Synaptome ever saw it is not worth adding.
+    if (!existing && upstream !== 'active') {
+      withdrawnUnseen++;
+      return;
+    }
     const { rank, reasons } = rankDraft(d, { official: c.official, settings, query: opts.query });
     if (!existing) {
       sys.db.run(
@@ -283,10 +467,16 @@ export async function scan(sys: Sys, c: DiscoveryConnector, opts: ScanOptions): 
         d.licenseSpdx ?? null, d.licenseEvidence ?? null, d.stars ?? null, d.pushedAt ?? null, j(d.topics ?? []), d.upstreamVersion ?? null, j(d.signals ?? {}),
         j(d.raw ?? null), 'discovered', rank, j(reasons), now, now, scanId, scanId,
       );
-      const { duplicateOf, overlap } = findOverlap(sys, { id, name: d.name, description: d.description ?? '', kind: d.kind, repo: d.repo, path: d.path, sourceId: c.id });
+      sys.db.run('UPDATE candidates SET upstream_status=?, upstream_status_at=?, published_at=? WHERE id=?', upstream, now, d.publishedAt ?? null, id);
+      const self = { id, name: d.name, description: d.description ?? '', kind: d.kind, repo: d.repo, path: d.path, sourceId: c.id };
+      const { duplicateOf, overlap } = findOverlap(sys, self, overlapIndex!);
+      overlapIndex!.add(self);
       const finalRank = duplicateOf ? Math.max(0, rank - 30) : rank;
       // Host inventories describe what is already installed; they are indexed, never queued for acquisition.
-      const action = c.kind === 'host-inventory' ? 'inventory' : recommend({ rank: finalRank, duplicateOf, licenseSpdx: d.licenseSpdx, settings });
+      const cls = c.kind === 'package-registry' ? classifyPackage(d) : null;
+      const action = c.kind === 'host-inventory' ? 'inventory' : recommend({ rank: finalRank, duplicateOf, licenseSpdx: d.licenseSpdx, settings, classification: cls?.classification });
+      recordIdentity(sys, id, publisherIdentity({ externalId: d.externalId, sourceId: c.id, publisher: d.publisher, repo: d.repo }), now);
+      if (cls) sys.db.run(`UPDATE candidates SET classification=?, rank_reasons=json_insert(rank_reasons, '$[#]', ?) WHERE id=?`, cls.classification, `${cls.classification}: ${cls.basis}`, id);
       const state = action === 'evaluate' ? 'queued' : 'discovered';
       sys.db.run('UPDATE candidates SET duplicate_of=?, overlap=?, rank=?, rank_reasons=?, recommended_action=?, state=? WHERE id=?', duplicateOf, j(overlap), finalRank, j(duplicateOf ? [...reasons, '-30 duplicate of an already discovered candidate'] : reasons), action, state, id);
       if (state === 'queued') report.queued++;
@@ -308,17 +498,37 @@ export async function scan(sys: Sys, c: DiscoveryConnector, opts: ScanOptions): 
         report.updated++;
         emit(sys.db, 'candidate.update-detected', id, { name: existing.name, from: existing.ref ?? existing.upstream_version, to: d.ref ?? d.upstreamVersion }, opts.origin);
       } else report.unchanged++;
+      if (d.publishedAt && !existing.published_at) sys.db.run('UPDATE candidates SET published_at=? WHERE id=?', d.publishedAt, id);
+      if (upstream !== (existing.upstream_status ?? 'active')) markUpstreamStatus(sys, existing, upstream, now, opts.origin);
     }
     report.candidateIds.push(id);
+    for (const ref of refsOf(d)) refs.push({ ref, candidateId: id });
   }
-  if (result.cursor !== undefined) sys.db.run('UPDATE sources SET cursor=? WHERE id=?', j(result.cursor), c.id);
-  if (result.rate) sys.db.run('UPDATE sources SET rate=? WHERE id=?', j(result.rate), c.id);
-  // A search that stopped early (e.g. at a rate limit) kept what it found, but is not reported as complete.
-  return finish(result.stoppedEarly ? 'partial' : 'completed', result.stoppedEarly, result.rate);
 }
 
-export function recommend(x: { rank: number; duplicateOf: string | null; licenseSpdx?: string | null; settings: Settings }): string {
+/**
+ * A known entry changed status upstream. Withdrawn (deprecated, deleted): it leaves the evaluation queue, says why, and
+ * a capability already acquired from it raises one notification (a person decides; nothing is removed). Back to active:
+ * only the status is updated.
+ */
+function markUpstreamStatus(sys: Sys, existing: any, status: 'active' | 'deprecated' | 'deleted', now: string, origin?: string) {
+  sys.db.run('UPDATE candidates SET upstream_status=?, upstream_status_at=? WHERE id=?', status, now, existing.id);
+  if (status === 'active') return;
+  sys.db.run("UPDATE candidates SET recommended_action=?, state=CASE WHEN state='queued' THEN 'discovered' ELSE state END WHERE id=?", `upstream-${status}`, existing.id);
+  emit(sys.db, 'candidate.upstream-withdrawn', existing.id, { name: existing.name, status, capability: existing.capability_id ?? null }, origin);
+  if (existing.capability_id) {
+    notify(sys, {
+      level: 'warning', kind: 'upstream', subject: existing.capability_id, dedupeKey: `upstream:${existing.id}:${status}`,
+      title: `${existing.name} was ${status} upstream`,
+      body: `The source lists ${existing.external_id} as ${status}. The acquired capability ${existing.capability_id} is unchanged; review whether to keep it.`,
+    });
+  }
+}
+
+export function recommend(x: { rank: number; duplicateOf: string | null; licenseSpdx?: string | null; settings: Settings; classification?: string | null }): string {
   if (x.duplicateOf) return 'skip-duplicate';
+  // A package for building capabilities is a signal, not something to acquire (plan §4).
+  if (x.classification === 'library') return 'library-signal';
   if (x.licenseSpdx && x.licenseSpdx !== 'NOASSERTION' && !x.settings.policy.allowedLicenses.includes(x.licenseSpdx)) return 'review-license';
   if (x.rank >= 50) return 'evaluate';
   return 'low-priority';

@@ -36,7 +36,7 @@ export const view: ViewDef = {
       { id: 'routing', cells: ['Routing decisions', strong(o.routing.decisions), mid(`${o.routing.activations} activations, ${o.routing.openGaps} open gaps`)], raw: { lines: [KV('decisions', o.routing.decisions), KV('activations', o.routing.activations), KV('open gaps', o.routing.openGaps)] } },
       { id: 'forge', cells: ['Forge candidates', strong(o.forge.candidates), mid(`${o.forge.evalRuns} evaluation runs`)], raw: { lines: [KV('candidates', o.forge.candidates), KV('eval runs', o.forge.evalRuns)] } },
       section('Discovery sources'),
-      ...o.sources.map((s: any) => ({ id: `src-${s.id}`, cells: [s.title, mark(s.health), mid(s.health_detail ?? '')], raw: { lines: [H(s.title), KV('health', s.health), KV('detail', s.health_detail), KV('last scan', s.last_scan_at)] } })),
+      ...o.sources.map((s: any) => ({ id: `src-${s.id}`, cells: [s.title, mark(s.health), s.last_complete_at ? mid(`scanned ${s.last_complete_at.slice(0, 16)}`) : { t: 'NEVER SCANNED', c: 'warn' as const, b: true }], raw: { lines: [H(s.title), KV('connectivity', s.health), KV('detail', s.health_detail), KV('last complete scan', s.last_complete_at ?? 'never scanned'), KV('last attempt', s.last_scan_at ?? 'never')] } })),
       section('Diagnostics'),
       ...diag.map((d: any) => ({ id: `diag-${d.id}`, cells: [d.label, mark(d.status, d.status === 'ok' ? 'ok' : d.status === 'warn' ? 'notice' : d.status === 'unknown' ? 'not run' : 'FAILED'), mid(d.detail)], raw: { diag: true, lines: [H(d.label), KV('result', d.status === 'unknown' ? 'not run' : d.status), P(d.detail)] } })),
     ];

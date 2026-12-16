@@ -1,0 +1,60 @@
+import fs from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { appendSpool, collectHostEvents, privacyReport, purgeHistory, recordVerdict, tempSystem, upsertCapability } from '../src/index';
+
+let sys: ReturnType<typeof tempSystem>;
+const SECRET_OLD = 'refactor the payroll module for ACME-OLD-7731';
+const SECRET_NEW = 'write tests for the billing service of ACME-NEW-4410';
+beforeEach(() => {
+  sys = tempSystem();
+  upsertCapability(sys, { id: 'c.keep', name: 'keep-me', description: 'a capability', kind: 'skill', domain: 'testing', tags: [], entryFile: 'SKILL.md' } as any, { status: 'approved' });
+  const decision = (task: string, at: string) => Number(sys.db.run("INSERT INTO route_decisions (task, origin, strategy, analysis, selected, excluded, gaps, created_at) VALUES (?, 'hook', 'evidence', ?, '[]', '[]', '[]', ?)", task, JSON.stringify({ task }), at).lastInsertRowid);
+  decision(SECRET_OLD, '2026-10-01T00:00:00.000Z');
+  decision(SECRET_NEW, '2026-11-17T00:00:00.000Z');
+  sys.db.run("INSERT INTO gaps (term, sample_task, first_seen_at, last_seen_at) VALUES ('payroll', ?, '2026-10-01', '2026-10-01')", SECRET_OLD);
+  appendSpool(sys.home, { ts: '2026-11-17T00:00:00.000Z', sid: 's1', host: 'claude-code', ev: 'prompt', project: 'C:\\work\\acme', offered: ['c.keep'] });
+  collectHostEvents(sys);
+  recordVerdict(sys, { capabilityId: 'c.keep', verdict: 'good', evidence: 'user-verdict' });
+});
+afterEach(() => sys.dispose());
+
+const fileHas = (text: string) => {
+  sys.db.raw.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  const bytes = Buffer.concat([fs.readFileSync(sys.paths.db), ...(fs.existsSync(`${sys.paths.db}-wal`) ? [fs.readFileSync(`${sys.paths.db}-wal`)] : [])]);
+  return bytes.includes(Buffer.from(text));
+};
+
+describe('privacy (M12)', () => {
+  it('reports what is kept, since when and for how long, and what leaves the machine', () => {
+    const r = privacyReport(sys);
+    expect(r.categories.map((c) => [c.kind, c.rows])).toEqual([['routing', 3], ['sessions', 3], ['workflows', 0]]);
+    expect(r.categories[0].oldest).toBe('2026-10-01');
+    expect(r.categories[1].retention).toMatch(/older than 30 days removed/);
+    expect(r.leaves.join('\n')).toMatch(/never task text/);
+  });
+
+  it('purges older routed tasks only, overwriting the text in the database file; capabilities and verdicts stay', () => {
+    expect(fileHas('ACME-OLD-7731')).toBe(true);
+    const r = purgeHistory(sys, { kinds: ['routing'], before: '2026-11-01' });
+    expect(r.removed).toMatchObject({ route_decisions: 1, gaps: 1 });
+    expect(sys.db.all<{ task: string }>('SELECT task FROM route_decisions').map((x) => x.task)).toEqual([SECRET_NEW]);
+    expect(fileHas('ACME-OLD-7731')).toBe(false); // not left in free pages or the log
+    expect(fileHas('ACME-NEW-4410')).toBe(true);
+    expect(sys.db.get<{ n: number }>("SELECT COUNT(*) n FROM capabilities WHERE id = 'c.keep'")!.n).toBe(1);
+    expect(sys.db.get<{ n: number }>("SELECT COUNT(*) n FROM signals WHERE evidence = 'user-verdict'")!.n).toBe(1);
+    // The record of the purge says what was removed, not what it said.
+    const ev = sys.db.get<{ payload: string }>("SELECT payload FROM events WHERE type = 'privacy.purged'")!.payload;
+    expect(ev).not.toMatch(/ACME/);
+  });
+
+  it('purges all session records and their derived signals, and the spool; refuses nonsense', () => {
+    appendSpool(sys.home, { ts: '2026-11-18T00:00:00.000Z', sid: 's2', host: 'claude-code', ev: 'prompt' });
+    const r = purgeHistory(sys, { kinds: ['sessions'] });
+    expect(r.removed).toMatchObject({ host_events: 1, host_sessions: 1, signals: 1 });
+    expect(r.spoolFiles).toBe(1);
+    expect(fileHas('C:\\work\\acme')).toBe(false);
+    expect(sys.db.get<{ n: number }>("SELECT COUNT(*) n FROM signals WHERE evidence = 'user-verdict'")!.n).toBe(1);
+    expect(() => purgeHistory(sys, { kinds: [] })).toThrow(/nothing to purge/);
+    expect(() => purgeHistory(sys, { kinds: ['routing'], before: 'yesterday-ish' })).toThrow(/not a date/);
+  });
+});
