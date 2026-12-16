@@ -19,6 +19,7 @@ const skipAudit = process.argv.includes('--skip-audit');
 
 const steps = [
   ['Node.js 24 or later', () => Number(process.versions.node.split('.')[0]) >= 24 || `Node ${process.version}`],
+  ['Repository hygiene (secrets, personal data, links, stray binaries)', node('--import', 'tsx', 'scripts/repo-check.ts')],
   ['Typecheck', npm('run', 'typecheck')],
   // Includes the routing benchmark thresholds (packages/router/test/v2.test.ts), the build and pack tests, the
   // install/upgrade/uninstall tests in disposable homes, fuzzing and the concurrency stress test.

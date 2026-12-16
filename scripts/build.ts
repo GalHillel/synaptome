@@ -11,7 +11,6 @@
  *   web/            assets for the dashboard: app.js, app.css
  *   build-info.json version, commit, time, sizes, and the npm packages that were bundled (for the licence audit)
  */
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +18,7 @@ import { type Plugin, build } from 'esbuild';
 import { PRODUCT } from '@synaptome/core';
 import { tokensCss } from '@synaptome/ui-tokens';
 import { writeThirdPartyLicenses } from './licenses';
+import { sourceRevision } from './revision.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.resolve(process.argv[2] ?? path.join(root, 'dist'));
@@ -132,26 +132,8 @@ const bundled = (meta: { inputs: Record<string, { bytes: number }> }) => {
 const packages = new Map([...bundled(cli.metafile!), ...bundled(hookBundle.metafile!)]);
 const webPackages = bundled(web.metafile!);
 // Provenance (D-074): the full commit, and whether the tree that was built differed from it (a build from uncommitted
-// changes must not claim to be that commit). A build from an export without git takes SYNAPTOME_BUILD_COMMIT, and its
-// cleanliness is then unknown (null).
-let commit: string | null = process.env.SYNAPTOME_BUILD_COMMIT?.trim() || null;
-let sourceDirty: boolean | null = null;
-try {
-  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  if (commit && commit !== head) throw new Error(`SYNAPTOME_BUILD_COMMIT ${commit} is not this checkout's HEAD ${head}`);
-  commit = head;
-  // Content, not file status: `npm ci` rewrites the workspace launchers' line endings, which git status reports as a
-  // change although their normalised content is the commit's.
-  try {
-    execFileSync('git', ['diff', '--quiet', 'HEAD', '--'], { cwd: root, stdio: 'ignore' });
-    sourceDirty = false;
-  } catch {
-    sourceDirty = true;
-  }
-} catch (e: any) {
-  if (/SYNAPTOME_BUILD_COMMIT/.test(e?.message ?? '')) throw e;
-  /* not a git checkout: commit from the environment, if given; cleanliness unknown */
-}
+// changes must not claim to be that commit).
+const { commit, dirty: sourceDirty } = sourceRevision(root);
 const size = (f: string) => fs.statSync(path.join(out, f)).size;
 const info = {
   name: PRODUCT.name, version: PRODUCT.version, commit, sourceDirty, builtAt: new Date().toISOString(), node: '>=24',

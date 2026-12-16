@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PRODUCT } from '@synaptome/core';
 import { npmCliScript } from '../src/commands/upgrade';
+import { sourceRevision } from '../../../scripts/revision.ts';
 
 // The built distribution, exercised the way a user runs it: a plain `node <launcher>`, no tsx, no repository env.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -35,13 +36,10 @@ const NPM_CLI = npmCliScript() ?? (() => { throw new Error('npm-cli.js not found
 const exec = (args: string[], cwd: string, env = cleanEnv()) => new Promise<{ status: number; stdout: string; stderr: string }>((resolve) => execFile(process.execPath, args, { cwd, env, encoding: 'utf8', maxBuffer: 32 << 20 }, (e: any, stdout, stderr) => resolve({ status: e ? (typeof e.code === 'number' ? e.code : 1) : 0, stdout, stderr })));
 const npm = (args: string[], cwd: string) => exec([NPM_CLI, ...args], cwd, cleanEnv({ npm_config_update_notifier: 'false' }));
 
-let gitHead = '';
-let gitDirty = false;
+let gitHead: string | null = null;
+let gitDirty: boolean | null = null;
 beforeAll(async () => {
-  const { execFileSync } = await import('node:child_process');
-  gitHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
-  // Same rule as the build: tracked content differs from HEAD (not file status, which npm's bin links disturb).
-  gitDirty = execFileSync('git', ['diff', '--name-only', 'HEAD', '--'], { cwd: ROOT, encoding: 'utf8' }).trim() !== '';
+  ({ commit: gitHead, dirty: gitDirty } = sourceRevision(ROOT));
   out = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-dist-'));
   const r = await exec(['--disable-warning=ExperimentalWarning', '--import', 'tsx', path.join(ROOT, 'scripts', 'build.ts'), out], ROOT, { ...process.env } as Record<string, string>);
   if (r.status !== 0) throw new Error(`build failed: ${r.stderr || r.stdout}`);
