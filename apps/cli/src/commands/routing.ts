@@ -7,6 +7,7 @@ import { serveStdio } from '@synaptome/mcp-server';
 import { ActivationError, BENCH_TASKS, activate, compareCapabilities, evidenceStrategy, overlappingPairs, supersede, explain, formatBenchmark, getDecision, lexicalGraphStrategy, listActivations, listDecisions, listGaps, planOnlyExecutor, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark } from '@synaptome/router';
 import { CliError, EXIT, action, kv, table } from '../ctx';
 import { depsFor } from './acquisition';
+import { skillsForProject } from '../materialize';
 
 import { bridgeAdopt, bridgeInit, bridgeRefresh, bridgeRemove, bridgeStatus, bridgeUpdate } from './bridge';
 export { bridgeAdopt, bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate, bridgedProjects, launcherPath } from './bridge';
@@ -279,10 +280,15 @@ export function registerRouting(program: Command) {
   program
     .command('mcp')
     .description('run the Synaptome MCP server on stdio (for AI hosts)')
-    .option('--host <host>', 'host label recorded on activations', 'claude-code')
+    .option('--host <host>', 'host label recorded on activations (default: recognised from the connecting client)')
+    .option('--no-skills', 'do not offer approved skills through the MCP skills extension')
+    .option('--max-skills <n>', 'how many approved skills to offer a host', '20')
     .action(
-      action(async (ctx, opts: { host: string }) =>
+      action(async (ctx, opts: { host?: string; skills: boolean; maxSkills: string }) =>
         serveStdio(ctx.sys, opts.host, {
+          skills: opts.skills,
+          maxSkills: Math.max(1, Number(opts.maxSkills) || 20),
+          preferSkills: () => skillsForProject(ctx.sys, process.cwd()),
           // The same similarity gate as the prompt hook, when the semantic add-on is enabled (loaded on first use).
           prepareGate: async (task) => (await (await import('../semantic')).gateFor(ctx.sys, task))?.filter ?? null,
         }),

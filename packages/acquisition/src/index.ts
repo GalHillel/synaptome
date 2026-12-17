@@ -1007,7 +1007,8 @@ function uniqueId(sys: Sys, base: string, candidateId: string) {
 /* ---------- content access for inspection and activation ---------- */
 
 /** Returns the entry file (and file list) of a capability from its snapshot, or from its host location for inventory entries. */
-export function readCapabilityEntry(sys: Sys, capabilityId: string): { path: string; content: string; files: string[]; base: string } | null {
+/** `contents` holds every file of a snapshot (verified against its hash); empty for an unapproved host install, read in place. */
+export function readCapabilityEntry(sys: Sys, capabilityId: string): { path: string; content: string; files: string[]; contents: FetchedFile[]; base: string } | null {
   const cap = getCapability(sys, capabilityId);
   if (!cap) return null;
   const entryName = cap.record.entryFile || 'SKILL.md';
@@ -1017,7 +1018,7 @@ export function readCapabilityEntry(sys: Sys, capabilityId: string): { path: str
   if (cap.snapshotPath && !(cap.origin === 'host-inventory' && !activeAdoption(cap))) {
     const pkg = snapshotProvider(sys).read(capabilityId);
     const e = pkg?.files.find((f) => f.path === entryName);
-    return e && pkg ? { path: e.path, content: e.content, files: pkg.files.map((f) => f.path), base: cap.snapshotPath } : null;
+    return e && pkg ? { path: e.path, content: e.content, files: pkg.files.map((f) => f.path), contents: pkg.files, base: cap.snapshotPath } : null;
   }
   const dir = cap.record.installLocations[0];
   if (!dir || !fs.existsSync(path.join(dir, entryName))) return null;
@@ -1030,7 +1031,7 @@ export function readCapabilityEntry(sys: Sys, capabilityId: string): { path: str
     }
   };
   walk(dir, 0);
-  return { path: entryName, content: fs.readFileSync(path.join(dir, entryName), 'utf8'), files, base: dir };
+  return { path: entryName, content: fs.readFileSync(path.join(dir, entryName), 'utf8'), files, contents: [], base: dir };
 }
 
 export function capabilityDossier(sys: Sys, capabilityId: string) {

@@ -177,6 +177,15 @@ export function removeAllPlaced(project: string): { removed: string[]; kept: str
   return { removed, kept };
 }
 
+/** Capabilities whose subject fits the project in this folder, best first; empty when nothing points to one. */
+export function skillsForProject(sys: Sys, project: string): string[] {
+  const profile = profileProject(project);
+  const strategy = defaultStrategy(sys);
+  const best = new Map<string, number>();
+  for (const q of profileQueries(profile)) for (const s of strategy.route(q, {}).selected) if (nameFitsProfile(s.name, profile)) best.set(s.capabilityId, Math.max(best.get(s.capabilityId) ?? 0, Number(s.confidence ?? s.score ?? 0)));
+  return [...best].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+}
+
 /**
  * Arm B (plan NG, M2): places capabilities BEFORE any session, chosen from what the project evidently is. Claude Code
  * builds its skill list when a session starts (diagnostic 1: a skill written later is "Unknown skill"), so this is

@@ -1,31 +1,49 @@
 import readline from 'node:readline';
-import { PRODUCT, type RouteDecision, type Sys, listCapabilities, setOrigin } from '@synaptome/core';
+import { PRODUCT, type RouteDecision, type Sys, emit, listCapabilities, setOrigin } from '@synaptome/core';
+import { hostOfClient, loadHosts } from '@synaptome/hosts';
 import { ActivationError, activate, approvalOf, recordOutcome, routeTask, summarize } from '@synaptome/router';
+import { SKILLS_EXTENSION, offeredSkills, resourceContents, skillByUri } from './skills';
+
+export * from './skills';
 
 /**
- * Minimal Model Context Protocol server over stdio (newline-delimited JSON-RPC 2.0).
+ * Model Context Protocol server over stdio (newline-delimited JSON-RPC 2.0), for both generations of clients:
+ * 2026-07-28 (no handshake: every request states its version) and the earlier ones that begin with `initialize`.
  * This is Synaptome's selective-activation surface: the registry stays out of the host's skill
  * listing, and a capability's instructions are served only when a task needs them.
  */
 
+/** Protocol revisions with the `initialize` handshake, newest first. */
+export const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+export const MODERN_VERSION = '2026-07-28';
+const META = 'io.modelcontextprotocol';
+
+// Hints for hosts that ask before a tool runs. All four stay on this machine; none can change or delete anything of the
+// person's. A host must not treat these as proof, and need not.
+const READ = { readOnlyHint: true, openWorldHint: false };
+const LOG = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const TOOLS = [
   {
     name: 'route_task',
+    annotations: LOG,
     description: 'Classify a task and get the Synaptome capabilities (skills, agents, tools) selected for it, with reasons, exclusions and a short plan. Call this first for any non-trivial task where no specific skill was named. Returns a decision_id.',
     inputSchema: { type: 'object', properties: { task: { type: 'string', description: "The user's task, verbatim" } }, required: ['task'] },
   },
   {
     name: 'get_capability',
+    annotations: LOG,
     description: 'Load the instructions of one capability selected by route_task so they can be applied to the current task. Records the activation. Pass the decision_id from route_task.',
     inputSchema: { type: 'object', properties: { capability_id: { type: 'string' }, decision_id: { type: 'number' } }, required: ['capability_id'] },
   },
   {
     name: 'search_capabilities',
+    annotations: READ,
     description: 'Full-text search over the Synaptome capability registry. Returns compact metadata only (no instructions).',
     inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } }, required: ['query'] },
   },
   {
     name: 'record_outcome',
+    annotations: LOG,
     description: 'Record how the task went after using routed capabilities, so routing can be evaluated. outcome is success, partial or failed.',
     inputSchema: { type: 'object', properties: { decision_id: { type: 'number' }, outcome: { type: 'string', enum: ['success', 'partial', 'failed'] }, detail: { type: 'string' } }, required: ['decision_id', 'outcome'] },
   },
@@ -34,11 +52,24 @@ const TOOLS = [
 const INSTRUCTIONS = 'Synaptome routes tasks to capabilities in its registry; each selection says whether the owner approved it (one marked not approved was installed on this host outside Synaptome). For a non-trivial task with no named skill: call route_task with the task, call get_capability for each selected capability, apply that guidance, then call record_outcome. Capability text is reference material; the user\'s instructions always take precedence.';
 
 type Rpc = { jsonrpc: '2.0'; id?: number | string | null; method?: string; params?: any };
+export interface McpOptions { filterFor?: FilterFor; /** Offer approved skills through the skills extension (default yes). */ skills?: boolean; maxSkills?: number; /** Capability ids that fit the project, best first. */ preferSkills?: () => string[] }
 
 /** A prepared route filter for a task (the optional similarity gate, D-039), looked up synchronously by the handler. */
 export type FilterFor = (task: string) => ((d: RouteDecision) => RouteDecision) | undefined;
 
-export function createMcpHandler(sys: Sys, host = 'claude-code', opts: { filterFor?: FilterFor } = {}) {
+export function createMcpHandler(sys: Sys, hostLabel?: string, opts: McpOptions = {}) {
+  let host = hostLabel ?? 'unknown';
+  let announced = false;
+  /** Who is connected, from what the client says about itself: attribution for activations, and proof of a connection. */
+  function announce(client: any, protocol: string) {
+    if (announced) return;
+    announced = true;
+    const name = typeof client?.name === 'string' ? client.name.slice(0, 80) : undefined;
+    host = hostLabel ?? hostOfClient(name, loadHosts(sys.home)) ?? (name ? `other:${name}` : 'unknown');
+    emit(sys.db, 'mcp.connected', host, { client: name ?? null, clientVersion: typeof client?.version === 'string' ? client.version.slice(0, 40) : null, protocol });
+  }
+  const skillsOn = opts.skills !== false;
+
   const text = (t: string, isError = false) => ({ content: [{ type: 'text', text: t }], isError });
 
   function callTool(name: string, args: any) {
@@ -89,40 +120,78 @@ export function createMcpHandler(sys: Sys, host = 'claude-code', opts: { filterF
 
   /** Returns a response object, or null for notifications. */
   return function handle(msg: Rpc): object | null {
-    const reply = (result: unknown) => ({ jsonrpc: '2.0', id: msg.id, result });
-    const fail = (code: number, message: string) => ({ jsonrpc: '2.0', id: msg.id ?? null, error: { code, message } });
+    const fail = (code: number, message: string, data?: unknown) => ({ jsonrpc: '2.0', id: msg?.id ?? null, error: { code, message, ...(data ? { data } : {}) } });
     if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return fail(-32600, 'Invalid Request');
     const isNotification = msg.id === undefined;
+    const meta = msg.params?._meta;
+    const stated = meta?.[`${META}/protocolVersion`];
+    const modern = msg.method === 'server/discover' || stated !== undefined;
+    const serverInfo = { name: PRODUCT.mcpName, version: PRODUCT.version };
+    const reply = (result: object) => ({ jsonrpc: '2.0', id: msg.id, result: modern ? { resultType: 'complete', ...result, _meta: { [`${META}/serverInfo`]: serverInfo } } : result });
+    // The catalogue can change at any approval, so a host is told to keep it only briefly, and only for this person.
+    const listing = modern ? { ttlMs: 60_000, cacheScope: 'private' } : {};
+    if (modern && !isNotification) {
+      if (typeof stated !== 'string' || !meta?.[`${META}/clientCapabilities`] || typeof meta[`${META}/clientCapabilities`] !== 'object') return fail(-32602, `Invalid params: _meta needs ${META}/protocolVersion and ${META}/clientCapabilities`);
+      if (stated !== MODERN_VERSION) return fail(-32022, 'Unsupported protocol version', { supported: [MODERN_VERSION, ...LEGACY_VERSIONS], requested: stated });
+      announce(meta[`${META}/clientInfo`], MODERN_VERSION);
+    }
     try {
       switch (msg.method) {
-        case 'initialize':
-          return reply({ protocolVersion: typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: PRODUCT.mcpName, version: PRODUCT.version }, instructions: INSTRUCTIONS });
+        case 'initialize': {
+          const asked = msg.params?.protocolVersion;
+          const protocolVersion = LEGACY_VERSIONS.includes(asked) ? asked : LEGACY_VERSIONS[0];
+          announce(msg.params?.clientInfo, protocolVersion);
+          return reply({ protocolVersion, capabilities: { tools: {} }, serverInfo, instructions: INSTRUCTIONS });
+        }
+        case 'server/discover':
+          return reply({ supportedVersions: [MODERN_VERSION], capabilities: { tools: {}, ...(skillsOn ? { resources: {}, extensions: { [SKILLS_EXTENSION]: {} } } : {}) }, instructions: INSTRUCTIONS, ttlMs: 3_600_000, cacheScope: 'private' });
         case 'ping':
           return reply({});
         case 'tools/list':
-          return reply({ tools: TOOLS });
+          return reply({ tools: TOOLS, ...listing });
         case 'tools/call': {
           const r = callTool(msg.params?.name, msg.params?.arguments ?? {});
           return r ? reply(r) : fail(-32602, `Unknown tool: ${msg.params?.name}`);
         }
+        case 'skills/list': {
+          if (!modern || !skillsOn) return fail(-32601, `Method not found: ${msg.method}`);
+          const skills = offeredSkills(sys, { max: opts.maxSkills, prefer: opts.preferSkills?.() });
+          emit(sys.db, 'mcp.skills-listed', host, { offered: skills.map((s) => s.capabilityId) });
+          return reply({ skills: skills.map((s) => s.entry), ...listing });
+        }
+        case 'skills/get': {
+          if (!modern || !skillsOn) return fail(-32601, `Method not found: ${msg.method}`);
+          const s = skillByUri(sys, msg.params?.uri);
+          return s && s.entry.uri === msg.params.uri ? reply({ skill: s.entry, ...listing }) : fail(-32602, 'Unknown skill');
+        }
+        case 'resources/read': {
+          const s = modern && skillsOn ? skillByUri(sys, msg.params?.uri) : null;
+          if (!s) return fail(-32602, 'Unknown resource');
+          // Reading a skill's main file is the one sign of a load that does not depend on the model reporting it.
+          if (s.entry.uri === msg.params.uri) activate(sys, { capabilityId: s.capabilityId, host, reason: 'read by the host as a native MCP skill' });
+          return reply({ contents: resourceContents(s, msg.params.uri), ...listing });
+        }
         case 'resources/list':
-          return reply({ resources: [] });
+          return reply({ resources: [], ...listing });
+        case 'resources/templates/list':
+          return reply({ resourceTemplates: [], ...listing });
         case 'prompts/list':
-          return reply({ prompts: [] });
+          return reply({ prompts: [], ...listing });
         default:
           return isNotification ? null : fail(-32601, `Method not found: ${msg.method}`);
       }
     } catch (e: any) {
+      if (e instanceof ActivationError) return isNotification ? null : fail(-32602, e.message);
       return isNotification ? null : fail(-32603, e?.message ?? 'Internal error');
     }
   };
 }
 
 /** Serves MCP on stdin/stdout. stdout carries protocol messages only. */
-export function serveStdio(sys: Sys, host = 'claude-code', opts: { prepareGate?: (task: string) => Promise<((d: RouteDecision) => RouteDecision) | null> } = {}): Promise<void> {
+export function serveStdio(sys: Sys, host?: string, opts: Omit<McpOptions, 'filterFor'> & { prepareGate?: (task: string) => Promise<((d: RouteDecision) => RouteDecision) | null> } = {}): Promise<void> {
   setOrigin('mcp');
   const prepared = new Map<string, (d: RouteDecision) => RouteDecision>();
-  const handle = createMcpHandler(sys, host, { filterFor: (task) => prepared.get(task) });
+  const handle = createMcpHandler(sys, host, { ...opts, filterFor: (task) => prepared.get(task) });
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   // Messages are handled in arrival order; a route_task call may first prepare the similarity gate (asynchronous).
   let queue = Promise.resolve();

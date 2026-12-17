@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
-  "dependencies": { "@synaptome/core": "*", "@synaptome/router": "*" }
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@synaptome/core": "*",
+    "@synaptome/router": "*",
+    "@synaptome/hosts": "*",
+    "@synaptome/acquisition": "*",
+    "@synaptome/security": "*"
+  }
 }
