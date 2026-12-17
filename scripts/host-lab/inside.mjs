@@ -41,6 +41,7 @@ for (const scope of spec.scopes) {
   if (!plan.ok) { checks.push({ feature: 'lifecycle', stage: 'placed', result: 'fail', detail: `${scope}: preview failed: ${plan.error?.message}` }); continue; }
   const con = json(S(['--json', 'hosts', 'connect', spec.id, ...flag, '--yes', '--expect', plan.plan.fingerprint]));
   if (!con.ok) { checks.push({ feature: 'lifecycle', stage: 'placed', result: 'fail', detail: `${scope}: connect failed: ${con.error?.message}` }); continue; }
+  const connected = snapshot();
   if (spec.trust) sh(spec.trust, { cwd: PROJECT });
   const chk = json(S(['--json', 'hosts', 'check', spec.id, ...flag]));
   version = chk.version ?? version;
@@ -55,12 +56,16 @@ for (const scope of spec.scopes) {
     transcript.push({ scope, command: x.command, sees, output: (r.stdout + r.stderr).slice(0, 1500) });
     checks.push({ feature: x.feature, stage: 'loaded', result: sees ? 'pass' : 'fail', command: x.command, detail: sees ? `${scope} scope: ${x.says}` : `${scope} scope: expected text not found: ${(r.stdout + r.stderr).replace(/\s+/g, ' ').slice(0, 200)}` });
   }
+  // Some hosts rewrite their own settings when they run (OpenCode adds "$schema"). That change is theirs and must stay.
+  const ran = snapshot();
   const dis = json(S(['--json', 'hosts', 'disconnect', spec.id, ...flag]));
   const after = snapshot();
   const touched = con.plan.changes.map((c) => c.file);
-  const lost = Object.keys(before).filter((f) => touched.includes(f) && after[f] !== before[f]);
-  const left = touched.filter((f) => !(f in before) && f in after);
-  checks.push({ feature: 'lifecycle', stage: 'loaded', result: dis.ok && !lost.length && !left.length ? 'pass' : 'fail', detail: !lost.length && !left.length ? `${scope} scope: ${touched.length} file(s) written; after disconnecting, every file is byte-identical to before` : `${scope} scope: changed ${lost.join(', ')} left ${left.join(', ')}` });
+  const byHost = touched.filter((f) => ran[f] !== connected[f]);
+  const lost = Object.keys(before).filter((f) => touched.includes(f) && !byHost.includes(f) && after[f] !== before[f]);
+  const left = touched.filter((f) => !byHost.includes(f) && !(f in before) && f in after);
+  const traces = byHost.filter((f) => f in after && /synaptome/i.test(fs.readFileSync(f, 'utf8')));
+  checks.push({ feature: 'lifecycle', stage: 'loaded', result: dis.ok && !lost.length && !left.length && !traces.length ? 'pass' : 'fail', detail: !lost.length && !left.length && !traces.length ? `${scope} scope: ${touched.length} file(s) written; after disconnecting, every file is byte-identical to before${byHost.length ? `, except ${byHost.map((f) => path.basename(f)).join(', ')}, which the host itself changed while running (its change is kept, nothing of Synaptome is left)` : ''}` : `${scope} scope: changed ${lost.join(', ')} left ${left.join(', ')} traces in ${traces.join(', ')}` });
 }
 const os = /PRETTY_NAME="(.+)"/.exec(fs.readFileSync('/etc/os-release', 'utf8'))?.[1] ?? 'Linux';
 const synaptome = execFileSync('node', ['/opt/synaptome/synaptome.mjs', '--version'], { encoding: 'utf8' }).trim();

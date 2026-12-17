@@ -1,0 +1,50 @@
+{
+  "host": "gemini-cli",
+  "hostVersion": "0.74.0",
+  "synaptome": "0.3.0-beta.2",
+  "os": "Debian GNU/Linux 12 (bookworm) (container)",
+  "date": "2026-12-17",
+  "method": "host",
+  "checks": [
+    {
+      "feature": "mcp",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "gemini mcp list",
+      "detail": "user scope: the host started the server and completed the MCP handshake as \"gemini-cli-mcp-client\" 0.74.0 (protocol 2025-11-25)"
+    },
+    {
+      "feature": "skills",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "gemini skills list --all",
+      "detail": "user scope: the host lists the bridge skill"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "user scope: 2 file(s) written; after disconnecting, every file is byte-identical to before"
+    },
+    {
+      "feature": "mcp",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "gemini mcp list",
+      "detail": "project scope: the host started the server and completed the MCP handshake as \"gemini-cli-mcp-client\" 0.74.0 (protocol 2025-11-25)"
+    },
+    {
+      "feature": "skills",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "gemini skills list --all",
+      "detail": "project scope: the host lists the bridge skill"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "project scope: 2 file(s) written; after disconnecting, every file is byte-identical to before"
+    }
+  ]
+}

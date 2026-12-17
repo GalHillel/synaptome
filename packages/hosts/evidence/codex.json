@@ -1,0 +1,57 @@
+{
+  "host": "codex",
+  "hostVersion": "0.178.0",
+  "synaptome": "0.3.0-beta.2",
+  "os": "Debian GNU/Linux 12 (bookworm) (container)",
+  "date": "2026-12-17",
+  "method": "host",
+  "checks": [
+    {
+      "feature": "mcp",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "codex mcp list --json",
+      "detail": "user scope: the host started the server and completed the MCP handshake as \"codex-mcp-client\" 0.178.0 (protocol 2026-07-28)"
+    },
+    {
+      "feature": "skills",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "codex debug prompt-input hello",
+      "detail": "user scope: the host lists the bridge skill"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "user scope: 3 file(s) written; after disconnecting, every file is byte-identical to before"
+    },
+    {
+      "feature": "mcp",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "codex mcp list --json",
+      "detail": "project scope: the host started the server and completed the MCP handshake as \"codex-mcp-client\" 0.178.0 (protocol 2026-07-28)"
+    },
+    {
+      "feature": "skills",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "codex debug prompt-input hello",
+      "detail": "project scope: the host lists the bridge skill"
+    },
+    {
+      "feature": "instructions",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "cd /work/project && codex debug prompt-input hello",
+      "detail": "project scope: AGENTS.md is part of the prompt Codex builds"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "project scope: 3 file(s) written; after disconnecting, every file is byte-identical to before"
+    }
+  ]
+}

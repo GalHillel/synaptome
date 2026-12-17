@@ -40,11 +40,15 @@ const wanted = args.filter((a) => !a.startsWith('--'));
 const list = (wanted.length ? wanted : Object.keys(HOSTS)).filter((h) => known.includes(h) || console.log(`${h}: no manifest`));
 const outDir = path.join(root, '.tmp', 'host-lab');
 fs.mkdirSync(outDir, { recursive: true });
+// A copy, so a new build during a long run cannot change what is being tested.
+const dist = path.join(outDir, 'dist');
+fs.rmSync(dist, { recursive: true, force: true });
+fs.cpSync(path.join(root, 'dist'), dist, { recursive: true });
 let failed = 0;
 for (const id of list) {
   const t0 = Date.now();
   const spec = { id, ...HOSTS[id] };
-  const r = spawnSync('docker', ['run', '--rm', '-i', '--memory', '3g', '-e', `LAB_SPEC=${JSON.stringify(spec)}`, '-v', 'synaptome-lab-npm:/root/.npm', '-v', `${path.join(root, 'dist')}:/opt/synaptome:ro`, '-v', `${path.join(root, 'scripts', 'host-lab', 'inside.mjs')}:/lab/inside.mjs:ro`, 'node:24-slim', 'node', '/lab/inside.mjs'], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 900_000, env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
+  const r = spawnSync('docker', ['run', '--rm', '-i', '--memory', '3g', '-e', `LAB_SPEC=${JSON.stringify(spec)}`, '-v', 'synaptome-lab-npm:/root/.npm', '-v', `${dist}:/opt/synaptome:ro`, '-v', `${path.join(root, 'scripts', 'host-lab', 'inside.mjs')}:/lab/inside.mjs:ro`, 'node:24-slim', 'node', '/lab/inside.mjs'], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 900_000, env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
   fs.writeFileSync(path.join(outDir, `${id}.log`), `${r.stdout}\n----- stderr\n${r.stderr}`);
   const line = /^@@EVIDENCE (.+)$/m.exec(r.stdout ?? '');
   const ev = line ? JSON.parse(line[1]) : null;
