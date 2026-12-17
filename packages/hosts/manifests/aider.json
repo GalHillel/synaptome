@@ -1,0 +1,32 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "aider",
+  "title": "Aider",
+  "vendor": "Aider AI",
+  "kind": "cli",
+  "lifecycle": "legacy",
+  "note": "It has no MCP client, skills or hooks. Use the command line: synaptome route \"<task>\", then pass the capability to Aider with --read.",
+  "docs": "https://aider.chat/docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "aider"
+    ],
+    "paths": [
+      "{home}/.aider.conf.yml"
+    ]
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md",
+      "note": "Aider reads AGENTS.md only when .aider.conf.yml lists it under read:"
+    }
+  },
+  "unsupported": {
+    "mcp": "no MCP client",
+    "skills": "no skill support",
+    "hooks": "no hooks",
+    "agents": "none",
+    "commands": "none"
+  }
+}

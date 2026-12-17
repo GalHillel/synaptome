@@ -1,0 +1,79 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "hermes",
+  "title": "Hermes Agent",
+  "vendor": "Nous Research",
+  "kind": "agent",
+  "lifecycle": "active",
+  "note": "Project skills stay silent until you run: hermes skills trust",
+  "docs": "https://hermes-agent.nousresearch.com/docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "hermes"
+    ],
+    "paths": [
+      "{root}"
+    ]
+  },
+  "root": {
+    "path": "{home}/.hermes",
+    "env": "HERMES_HOME"
+  },
+  "mcp": {
+    "user": {
+      "file": "{root}/config.yaml",
+      "format": "yaml",
+      "key": [
+        "mcp_servers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env",
+        "enabled": true
+      },
+      "remote": {
+        "url": "$url",
+        "headers": "$headers"
+      },
+      "envRef": "${NAME}"
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills",
+      "alsoReads": [
+        "{project}/.hermes/skills"
+      ]
+    },
+    "user": {
+      "dir": "{root}/skills"
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md",
+      "note": "Hermes loads one instruction file only: .hermes.md or AGENTS.override.md wins over AGENTS.md."
+    }
+  },
+  "unsupported": {
+    "hooks": "its shell hooks use another contract and need an approval of their own",
+    "agents": "not documented",
+    "commands": "not documented"
+  },
+  "clientNames": [
+    "hermes",
+    "hermes-agent"
+  ],
+  "inspect": {
+    "mcp": [
+      "mcp",
+      "list"
+    ],
+    "skills": [
+      "skills",
+      "list"
+    ]
+  }
+}

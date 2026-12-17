@@ -20,7 +20,7 @@ function projectOptions(project: string | undefined): { materialize: boolean; in
   }
 }
 
-export async function routeForHook(home: string | undefined, text: string, launcher: string | undefined, started: number, session?: { id: string; project?: string }): Promise<{ output: string | null; noted?: string }> {
+export async function routeForHook(home: string | undefined, text: string, launcher: string | undefined, started: number, session?: { id: string; project?: string }, host: { id: string; event: string; plain: boolean } = { id: 'claude-code', event: 'UserPromptSubmit', plain: false }): Promise<{ output: string | null; noted?: string }> {
   // Never creates, migrates or backs up anything; a missing, locked or other-version home means "say nothing".
   const sys = openForHook(home, { busyMs: 250 });
   if (!sys) return { output: null, noted: 'home missing, locked, or written by another version; prompt passed through unrouted' };
@@ -38,7 +38,7 @@ export async function routeForHook(home: string | undefined, text: string, launc
         noted = `meaning check skipped: ${(e as Error).message}`;
       }
     }
-    const d = routeTask(sys, text, { origin: 'hook', filter });
+    const d = routeTask(sys, text, { origin: 'hook', host: host.id, filter });
     // Arm C (plan NG, M2): in a project that opted in, the selected capabilities are placed as project skills, where
     // the host already looks, so loading one needs only its own Skill tool. Loaded only when enabled.
     const project = process.env.CLAUDE_PROJECT_DIR || session?.project;
@@ -78,9 +78,10 @@ ${inline.block}` : sent.text;
     const tokens = Math.ceil(context.length / 4);
     recordHostContext(sys, d.id, { injectedTokens: tokens, injectedBytes: Buffer.byteLength(context), offered: sent.offered, hookMs: Number((performance.now() - started).toFixed(1)), ...(gateMs != null ? { gateMs } : {}), ...(placed.size ? { placed: Object.fromEntries(placed) } : {}), ...(inline ? { inlined: { capabilityId: inline.capabilityId, tokens: inline.tokens, confidence: inline.confidence } } : {}) } as any);
     // Which session this decision belongs to (OBSERVED: the host sent the session id with the prompt).
-    if (session?.id) appendSpool(sys.home, { ts: new Date().toISOString(), sid: session.id, host: 'claude-code', ev: 'prompt', project: session.project, decision: d.id, offered: sent.offered, tokens });
+    if (session?.id) appendSpool(sys.home, { ts: new Date().toISOString(), sid: session.id, host: host.id, ev: 'prompt', project: session.project, decision: d.id, offered: sent.offered, tokens });
     if (!sent.text) return { output: null, noted }; // nothing qualified: add nothing to the host's context
-    return { output: JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context } }), noted };
+    if (host.plain) return { output: context, noted };
+    return { output: JSON.stringify({ hookSpecificOutput: { hookEventName: host.event, additionalContext: context } }), noted };
   } finally {
     sys.close();
   }

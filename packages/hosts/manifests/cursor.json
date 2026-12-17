@@ -1,0 +1,100 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "cursor",
+  "title": "Cursor",
+  "vendor": "Anysphere (xAI)",
+  "kind": "ide",
+  "lifecycle": "active",
+  "note": "Renamed Grok Build Agents Window in November 2026; its files still live under .cursor.",
+  "docs": "https://cursor.com/docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "cursor",
+      "cursor-agent"
+    ],
+    "paths": [
+      "{root}"
+    ]
+  },
+  "root": {
+    "path": "{home}/.cursor"
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/.cursor/mcp.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "type": "stdio",
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url",
+        "headers": "$headers"
+      },
+      "envRef": "${env:NAME}",
+      "trust": "Cursor asks before a tool of a new server runs."
+    },
+    "user": {
+      "file": "{root}/mcp.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "type": "stdio",
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url",
+        "headers": "$headers"
+      },
+      "envRef": "${env:NAME}"
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills",
+      "alsoReads": [
+        "{project}/.cursor/skills",
+        "{project}/.claude/skills"
+      ]
+    },
+    "user": {
+      "dir": "{home}/.agents/skills",
+      "alsoReads": [
+        "{root}/skills",
+        "{home}/.claude/skills"
+      ]
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    }
+  },
+  "agents": {
+    "project": {
+      "dir": "{project}/.cursor/agents"
+    },
+    "user": {
+      "dir": "{root}/agents"
+    }
+  },
+  "unsupported": {
+    "hooks": "its submit hook validates prompts and adds no context; the session-start output format was not confirmed",
+    "commands": "not confirmed in the current documentation"
+  },
+  "clientNames": [
+    "cursor-vscode",
+    "cursor",
+    "cursor-agent"
+  ]
+}

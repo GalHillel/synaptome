@@ -1,0 +1,93 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "goose",
+  "title": "Goose",
+  "vendor": "Agentic AI Foundation",
+  "kind": "cli",
+  "lifecycle": "active",
+  "note": "It has no project-level MCP file: connect MCP for the user, or only the skill and instructions for a project.",
+  "docs": "https://goose-docs.ai",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "goose"
+    ],
+    "paths": [
+      {
+        "win32": "{appdata}/Block/goose/config",
+        "darwin": "{config}/goose",
+        "linux": "{config}/goose"
+      }
+    ]
+  },
+  "mcp": {
+    "user": {
+      "file": {
+        "win32": "{appdata}/Block/goose/config/config.yaml",
+        "darwin": "{config}/goose/config.yaml",
+        "linux": "{config}/goose/config.yaml"
+      },
+      "format": "yaml",
+      "key": [
+        "extensions"
+      ],
+      "stdio": {
+        "type": "stdio",
+        "name": "$name",
+        "enabled": true,
+        "cmd": "$command",
+        "args": "$args",
+        "envs": "$env",
+        "timeout": 300
+      },
+      "remote": {
+        "type": "streamable_http",
+        "name": "$name",
+        "enabled": true,
+        "uri": "$url",
+        "headers": "$headers",
+        "timeout": 300
+      }
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills",
+      "alsoReads": [
+        "{project}/.goose/skills",
+        "{project}/.claude/skills"
+      ]
+    },
+    "user": {
+      "dir": "{home}/.agents/skills",
+      "alsoReads": [
+        "{home}/.claude/skills"
+      ]
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    }
+  },
+  "unsupported": {
+    "hooks": "its prompt hook is for observation; its output is logged, not added to the prompt",
+    "agents": "no file format documented",
+    "commands": "its commands are recipes listed in config.yaml"
+  },
+  "clientNames": [
+    "goose",
+    "goose-cli",
+    "goose-desktop"
+  ],
+  "inspect": {
+    "mcp": [
+      "info",
+      "-v"
+    ],
+    "skills": [
+      "skills",
+      "list"
+    ]
+  }
+}

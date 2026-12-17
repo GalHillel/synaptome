@@ -1,0 +1,85 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "cline",
+  "title": "Cline",
+  "vendor": "Cline",
+  "kind": "cli",
+  "lifecycle": "active",
+  "note": "Cline is joining Replit: its own accounts end in January 2027; the local app keeps working with other model providers. It has no project-level MCP file.",
+  "docs": "https://docs.cline.bot",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "cline"
+    ],
+    "paths": [
+      "{root}"
+    ]
+  },
+  "root": {
+    "path": "{home}/.cline",
+    "env": "CLINE_DIR"
+  },
+  "mcp": {
+    "user": {
+      "file": "{root}/data/settings/cline_mcp_settings.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env",
+        "disabled": false
+      },
+      "remote": {
+        "type": "streamableHttp",
+        "url": "$url",
+        "headers": "$headers",
+        "disabled": false
+      }
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills",
+      "alsoReads": [
+        "{project}/.cline/skills",
+        "{project}/.claude/skills"
+      ]
+    },
+    "user": {
+      "dir": "{root}/skills"
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    },
+    "user": {
+      "file": "{home}/.agents/AGENTS.md"
+    }
+  },
+  "unsupported": {
+    "hooks": "only TypeScript plugins can add context; Synaptome installs no code into a host",
+    "agents": "its file format is not documented",
+    "commands": "its workflows use another format"
+  },
+  "clientNames": [
+    "Cline",
+    "cline"
+  ],
+  "inspect": {
+    "mcp": [
+      "config",
+      "mcp",
+      "--json"
+    ],
+    "skills": [
+      "config",
+      "skills",
+      "--json"
+    ]
+  }
+}

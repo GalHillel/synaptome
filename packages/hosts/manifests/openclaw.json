@@ -1,0 +1,76 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "openclaw",
+  "title": "OpenClaw",
+  "vendor": "OpenClaw",
+  "kind": "agent",
+  "lifecycle": "active",
+  "note": "A personal-assistant gateway: it has one workspace per agent, not per project. A configuration that uses JSON5 features beyond comments and trailing commas is left alone and reported.",
+  "docs": "https://docs.openclaw.ai",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "openclaw"
+    ],
+    "paths": [
+      "{root}"
+    ]
+  },
+  "root": {
+    "path": "{home}/.openclaw"
+  },
+  "mcp": {
+    "user": {
+      "file": "{root}/openclaw.json",
+      "format": "jsonc",
+      "key": [
+        "mcp",
+        "servers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url",
+        "transport": "streamable-http",
+        "headers": "$headers"
+      },
+      "envRef": "${NAME}"
+    }
+  },
+  "skills": {
+    "user": {
+      "dir": "{home}/.agents/skills",
+      "alsoReads": [
+        "{root}/skills"
+      ]
+    }
+  },
+  "instructions": {
+    "user": {
+      "file": "{root}/workspace/AGENTS.md"
+    }
+  },
+  "unsupported": {
+    "hooks": "only TypeScript handlers can add context; Synaptome installs no code into a host",
+    "agents": "its agents live in openclaw.json",
+    "commands": "not documented"
+  },
+  "clientNames": [
+    "openclaw"
+  ],
+  "inspect": {
+    "mcp": [
+      "mcp",
+      "list",
+      "--json"
+    ],
+    "skills": [
+      "skills",
+      "list",
+      "--json"
+    ]
+  }
+}

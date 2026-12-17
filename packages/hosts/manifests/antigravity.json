@@ -1,0 +1,99 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "antigravity",
+  "title": "Google Antigravity",
+  "vendor": "Google",
+  "kind": "ide",
+  "lifecycle": "active",
+  "note": "App, IDE and the agy CLI. It shares the ~/.gemini folder with Gemini CLI but uses other files in it.",
+  "docs": "https://antigravity.google/docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "agy",
+      "antigravity"
+    ],
+    "paths": [
+      "{root}",
+      "{home}/.gemini/antigravity",
+      "{home}/.antigravity"
+    ]
+  },
+  "root": {
+    "path": "{home}/.gemini/config"
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/.agents/mcp_config.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "serverUrl": "$url",
+        "headers": "$headers"
+      },
+      "trust": "Antigravity blocks project servers until the project folder is trusted."
+    },
+    "user": {
+      "file": "{root}/mcp_config.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "serverUrl": "$url",
+        "headers": "$headers"
+      }
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills"
+    },
+    "user": {
+      "dir": "{home}/.agents/skills"
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    },
+    "user": {
+      "file": "{home}/.gemini/AGENTS.md"
+    }
+  },
+  "agents": {
+    "project": {
+      "dir": "{project}/.agents/agents"
+    },
+    "user": {
+      "dir": "{root}/agents"
+    }
+  },
+  "unsupported": {
+    "hooks": "its hook runs before every model call, not once per prompt; the instruction block is used instead",
+    "commands": "not confirmed"
+  },
+  "clientNames": [
+    "antigravity",
+    "antigravity-client",
+    "agy"
+  ],
+  "inspect": {
+    "mcp": [
+      "mcp",
+      "list"
+    ]
+  }
+}

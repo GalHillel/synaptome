@@ -1,0 +1,15 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "continue",
+  "title": "Continue",
+  "vendor": "Continue Dev",
+  "kind": "ide",
+  "lifecycle": "discontinued",
+  "note": "Its repository is read-only since 2026; the last release was 2.0.0.",
+  "docs": "https://docs.continue.dev",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [],
+    "paths": []
+  }
+}

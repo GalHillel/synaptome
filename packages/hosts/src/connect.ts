@@ -21,7 +21,7 @@ import { type HostEnv, type HostManifest, type HostScope, type ServerLaunch, con
 
 export const SERVER_NAME = 'synaptome';
 export type PartKind = 'mcp' | 'skill' | 'hook' | 'instructions';
-type Address = { kind: 'mcp'; format: ConfigFormat; key: string[] } | { kind: 'hook'; format: 'json' | 'jsonc'; key: string[] } | { kind: 'skill' } | { kind: 'instructions' };
+type Address = { kind: 'mcp'; format: ConfigFormat; key: string[] } | { kind: 'hook'; format: 'json' | 'jsonc'; key: string[]; /** What a file made for this hook alone starts with. */ create?: Record<string, unknown> } | { kind: 'skill' } | { kind: 'instructions' };
 export interface Artifact { part: PartKind; file: string; address: Address; value: unknown; sha: string; created: boolean; /** Kept only when taking the part out would not give back the same bytes (YAML). */ original?: string; written?: string }
 export interface ConnectionRecord {
   format: 1; id: string; host: string; scope: HostScope; project: string | null; status: 'applying' | 'connected'; at: string; home: string; launcher: string | null;
@@ -29,9 +29,10 @@ export interface ConnectionRecord {
   /** Only while status is "applying": what every file held before, so an interrupted run can be undone. */
   journal?: { file: string; before: string | null; afterSha: string }[];
 }
-export interface PlannedChange { part: PartKind; file: string; action: 'create' | 'add' | 'shared' | 'present'; added: { line: number; text: string }[]; unchangedLines: number }
+/** One file of a plan: which parts go into it, and exactly which lines that adds. */
+export interface PlannedChange { parts: PartKind[]; file: string; action: 'create' | 'add' | 'shared'; added: { line: number; text: string }[]; unchangedLines: number }
 export interface ConnectionPlan { id: string; host: string; title: string; scope: HostScope; project: string | null; changes: PlannedChange[]; notes: string[]; fingerprint: string }
-export interface ConnectOptions { scope: HostScope; parts?: Partial<Record<PartKind, boolean>>; server: ServerLaunch; cli: string; launcher?: string | null }
+export interface ConnectOptions { scope: HostScope; parts?: Partial<Record<PartKind, boolean>>; server: ServerLaunch; cli: string; launcher?: string | null; /** Session observation where the host supports it (default yes). */ observe?: boolean }
 export interface ConnectContext { home: string; env: HostEnv; /** Serialises changes to one host across processes. */ lock?: <T>(target: string, fn: () => T) => T }
 
 export class HostError extends Error {
@@ -84,7 +85,7 @@ function current(a: Pick<Artifact, 'file' | 'address' | 'value'>, text: string |
 const shaOf = (v: unknown) => (typeof v === 'string' ? sha256(v) : valueSha(v));
 function withPart(a: Pick<Artifact, 'file' | 'address' | 'value'>, text: string | null): string {
   if (a.address.kind === 'mcp') return addEntry(text ?? '', { ...a.address, name: SERVER_NAME }, a.value as Record<string, unknown>, a.file);
-  if (a.address.kind === 'hook') return addItem(text ?? '', a.address, a.value as Record<string, unknown>, a.file);
+  if (a.address.kind === 'hook') return addItem(text ?? (a.address.create ? jsonText(a.address.create) : ''), a.address, a.value as Record<string, unknown>, a.file);
   if (a.address.kind === 'instructions') return addBlock(text ?? '', INSTRUCTION_BLOCK, a.file);
   return a.value as string;
 }
@@ -92,7 +93,7 @@ function withPart(a: Pick<Artifact, 'file' | 'address' | 'value'>, text: string 
 function withoutPart(a: Artifact, text: string): string | null {
   if (a.address.kind === 'skill') return null;
   const next = a.address.kind === 'mcp' ? removeEntry(text, { ...a.address, name: SERVER_NAME }, a.file) : a.address.kind === 'hook' ? removeItem(text, a.address, a.value, a.file) : removeBlock(text, a.file);
-  const empty = a.address.kind === 'instructions' ? !next.trim() : !Object.keys(parseConfig(next, a.address.format, a.file)).length && !/\/\/|\/\*|#/.test(next);
+  const empty = a.address.kind === 'instructions' ? !next.trim() : stableJson(parseConfig(next, a.address.format, a.file)) === stableJson((a.address.kind === 'hook' && a.address.create) || {}) && !/\/\/|\/\*|#/.test(next);
   return a.created && empty ? null : next;
 }
 const read = (file: string): string | null => {
@@ -123,6 +124,8 @@ function assertInside(project: string, file: string) {
   if (rel.startsWith('..') || path.isAbsolute(rel)) throw new HostError('invalid', `${file} leads outside the project through a link; nothing was changed`);
 }
 
+const sameServer = (a: any, b: any) => !!a?.command && a.command === b?.command && stableJson(a.args ?? []) === stableJson(b?.args ?? []) && stableJson(a.env ?? {}) === stableJson(b?.env ?? {});
+
 /* ---------- plan ---------- */
 
 interface Built { plan: ConnectionPlan; artifacts: Artifact[]; writes: Map<string, { before: string | null; after: string }> }
@@ -151,7 +154,8 @@ function build(ctx: ConnectContext, m: HostManifest, o: ConnectOptions): Built {
   const hooked = !!hook && wanted('hook', true);
   if (hook && hooked) {
     const file = resolveLocation(m, hook.file, ctx.env);
-    if (file) parts.push({ part: 'hook', file, address: { kind: 'hook', format: file.endsWith('.jsonc') ? 'jsonc' : 'json', key: hook.key }, value: fill(hook.item, { hook: `${o.cli} hook user-prompt --host ${m.id}` }) });
+    if (file) parts.push({ part: 'hook', file, address: { kind: 'hook', format: 'json', key: hook.key, ...(hook.create ? { create: hook.create } : {}) }, value: fill(hook.item, { hook: `${o.cli} hook user-prompt --host ${m.id}${hook.contract === 'plain-stdout' ? ' --plain' : ''}` }) });
+    if (file && o.observe !== false) for (const ob of hook.observe ?? []) parts.push({ part: 'hook', file, address: { kind: 'hook', format: 'json', key: ob.key }, value: fill(ob.item, { observe: `${o.cli} hook observe` }) });
     if (hook.trust) notes.push(hook.trust);
   }
   // Without a prompt hook, the host's own instruction file is the documented way to make routing part of every task.
@@ -174,10 +178,11 @@ function build(ctx: ConnectContext, m: HostManifest, o: ConnectOptions): Built {
     const found = current(p, text);
     const twin = others.flatMap((r) => r.artifacts).find((a) => artifactKey(a) === artifactKey(p));
     if (found !== undefined) {
-      const same = shaOf(found) === shaOf(p.value);
-      if (twin && same) {
-        artifacts.push({ ...p, sha: twin.sha, created: false });
-        changes.push({ part: p.part, file: p.file, action: 'shared', added: [], unchangedLines: text!.split('\n').length });
+      // Two hosts may read one file and differ only in optional fields ("type", "tools"): the same server is shared.
+      const same = shaOf(found) === shaOf(p.value) || (p.part === 'mcp' && sameServer(found, p.value));
+      if (twin && same && shaOf(found) === twin.sha) {
+        artifacts.push({ ...p, value: twin.value, sha: twin.sha, created: false });
+        if (!changes.some((c) => c.file === p.file)) changes.push({ parts: [p.part], file: p.file, action: 'shared', added: [], unchangedLines: text!.split('\n').length });
         continue;
       }
       throw new HostError('conflict', `${p.file} already has a ${p.part === 'mcp' ? `"${SERVER_NAME}" server` : p.part === 'skill' ? `"${SERVER_NAME}" skill` : `Synaptome ${p.part}`} that ${twin ? 'another connection wrote with different settings' : 'this connection did not write'}; it was left as it is`, 'remove or rename it, then connect again');
@@ -188,7 +193,10 @@ function build(ctx: ConnectContext, m: HostManifest, o: ConnectOptions): Built {
     artifacts.push(art);
     const before = pending ? pending.before : text;
     writes.set(p.file, { before, after });
-    changes.push({ part: p.part, file: p.file, action: text == null ? 'create' : 'add', ...addedLines(text, after) });
+    const same = changes.find((c) => c.file === p.file);
+    const lines = { action: before == null ? ('create' as const) : ('add' as const), ...addedLines(before, after) };
+    if (same) Object.assign(same, lines, { parts: [...new Set([...same.parts, p.part])] });
+    else changes.push({ parts: [p.part], file: p.file, ...lines });
   }
   const fingerprint = sha256(stableJson([...writes].map(([f, w]) => [f, w.before == null ? null : sha256(w.before), sha256(w.after)]).concat(artifacts.map((a) => [artifactKey(a), a.sha] as any)))).slice(0, 16);
   return { plan: { id, host: m.id, title: m.title, scope, project, changes, notes: [...new Set(notes)], fingerprint }, artifacts, writes };
@@ -269,18 +277,27 @@ export function recoverConnections(ctx: ConnectContext) {
 
 /* ---------- status and removal ---------- */
 
-export interface PartState { part: PartKind; file: string; state: 'ok' | 'changed' | 'missing' | 'unreadable'; shared: boolean }
+export interface PartState { part: PartKind; file: string; state: 'ok' | 'changed' | 'missing' | 'unreadable'; shared: boolean; /** How many entries of this part the file holds. */ count: number }
 export function connectionState(home: string, r: ConnectionRecord): PartState[] {
   const others = listConnections(home).filter((x) => x.id !== r.id);
-  return r.artifacts.map((a) => {
+  const each = r.artifacts.map((a) => {
     const shared = others.some((x) => x.artifacts.some((y) => artifactKey(y) === artifactKey(a)));
     try {
       const v = current(a, read(a.file));
-      return { part: a.part, file: a.file, shared, state: v === undefined ? 'missing' as const : shaOf(v) === a.sha ? 'ok' as const : 'changed' as const };
+      return { part: a.part, file: a.file, shared, count: 1, state: v === undefined ? 'missing' as const : shaOf(v) === a.sha ? 'ok' as const : 'changed' as const };
     } catch {
-      return { part: a.part, file: a.file, shared, state: 'unreadable' as const };
+      return { part: a.part, file: a.file, shared, count: 1, state: 'unreadable' as const };
     }
   });
+  // Ten handlers in one file are one line for a person; the worst state among them is the one that matters.
+  const rank = { ok: 0, changed: 1, missing: 2, unreadable: 3 };
+  const out: PartState[] = [];
+  for (const p of each) {
+    const have = out.find((x) => x.part === p.part && x.file === p.file);
+    if (!have) out.push(p);
+    else Object.assign(have, { count: have.count + 1, state: rank[p.state] > rank[have.state] ? p.state : have.state });
+  }
+  return out;
 }
 
 export function disconnect(ctx: ConnectContext, id: string): { id: string; removed: string[]; kept: string[]; stillUsed: string[] } {
@@ -332,7 +349,7 @@ export function disconnect(ctx: ConnectContext, id: string): { id: string; remov
     }
     removeEmptyDirs(r.dirs);
     fs.rmSync(recordFile(ctx.home, id), { force: true });
-    return { id, removed, kept, stillUsed };
+    return { id, removed: [...new Set(removed)], kept: [...new Set(kept)], stillUsed: [...new Set(stillUsed)] };
   });
 }
 

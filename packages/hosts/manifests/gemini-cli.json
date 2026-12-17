@@ -150,9 +150,6 @@
       "skills",
       "list",
       "--all"
-    ],
-    "env": {
-      "GEMINI_CLI_TRUST_WORKSPACE": "true"
-    }
+    ]
   }
 }

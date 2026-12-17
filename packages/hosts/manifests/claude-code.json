@@ -90,7 +90,162 @@
           }
         ]
       },
-      "contract": "additional-context"
+      "contract": "additional-context",
+      "observe": [
+        {
+          "key": [
+            "hooks",
+            "SessionStart"
+          ],
+          "item": {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "$observe",
+                "async": true,
+                "timeout": 10
+              }
+            ]
+          }
+        },
+        {
+          "key": [
+            "hooks",
+            "PreToolUse"
+          ],
+          "item": {
+            "matcher": "Skill|mcp__synaptome__.*",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "$observe",
+                "async": true,
+                "timeout": 10
+              }
+            ]
+          }
+        },
+        {
+          "key": [
+            "hooks",
+            "PostToolUseFailure"
+          ],
+          "item": {
+            "matcher": "Skill|mcp__synaptome__.*",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "$observe",
+                "async": true,
+                "timeout": 10
+              }
+            ]
+          }
+        },
+        {
+          "key": [
+            "hooks",
+            "PermissionRequest"
+          ],
+          "item": {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "$observe",
+                "async": true,
+                "timeout": 10
+              }
+            ]
+          }
+        },
+        {
+          "key": [
+            "hooks",
+            "Notification"
+          ],
+          "item": {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "$observe",
+                "async": true,
+                "timeout": 10
+              }
+            ]
+          }
+        },
+        {
+          "key": [
+            "hooks",
+            "SubagentStart"
+          ],
+          "item": {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "$observe",
+                "async": true,
+                "timeout": 10
+              }
+            ]
+          }
+        },
+        {
+          "key": [
+            "hooks",
+            "SubagentStop"
+          ],
+          "item": {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "$observe",
+                "async": true,
+                "timeout": 10
+              }
+            ]
+          }
+        },
+        {
+          "key": [
+            "hooks",
+            "Stop"
+          ],
+          "item": {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "$observe",
+                "async": true,
+                "timeout": 10
+              }
+            ]
+          }
+        },
+        {
+          "key": [
+            "hooks",
+            "SessionEnd"
+          ],
+          "item": {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "$observe",
+                "async": true,
+                "timeout": 10
+              }
+            ]
+          }
+        }
+      ]
     }
   },
   "clientNames": [

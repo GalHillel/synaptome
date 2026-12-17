@@ -3,6 +3,7 @@ import { PRODUCT } from '@synaptome/core';
 import { registerAcquisition, registerPolicy } from './commands/acquisition';
 import { registerAutonomy } from './commands/autonomy';
 import { registerDiscovery } from './commands/discovery';
+import { registerHosts } from './commands/hosts';
 import { registerForge } from './commands/forge';
 import { registerMigrate } from './commands/migrate';
 import { registerRouting } from './commands/routing';
@@ -26,6 +27,7 @@ export function buildProgram(): Command {
   registerSetup(program);
   registerUpgrade(program);
   registerUpdate(program);
+  registerHosts(program);
   registerDiscovery(program);
   registerAcquisition(program);
   registerAutonomy(program);

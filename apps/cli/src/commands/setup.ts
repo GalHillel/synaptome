@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Command } from 'commander';
 import { PRODUCT, type Sys, emit, pathsFor, privacyReport, purgeHistory } from '@synaptome/core';
 import { checkInstallations, listInstallations, restoreMissingInstall, rollback } from '@synaptome/acquisition';
-import { createApi, runDiagnostics } from '@synaptome/service';
+import { createApi, disconnectHost, listHostConnections, listHosts, recoverHosts, runDiagnostics } from '@synaptome/service';
 import { snapshotProvider } from '@synaptome/core';
 import { CliError, type Ctx, EXIT, action, kv } from '../ctx';
 import { depsFor } from './acquisition';
@@ -176,7 +176,7 @@ export function registerSetup(program: Command) {
         const major = Number(process.versions.node.split('.')[0]);
         const system = { os: `${os.type()} ${os.release()}`, platform: `${process.platform}-${process.arch}`, node: process.versions.node, nodeOk: major >= 24, shell: process.env.ComSpec && !process.env.PSModulePath ? 'cmd' : process.env.PSModulePath ? 'PowerShell' : (process.env.SHELL ?? 'unknown'), windowsTerminal: !!process.env.WT_SESSION };
         const schema = sys.db.get<{ v: number }>('SELECT MAX(version) v FROM schema_migrations')!.v;
-        const hosts = (await api.call('system.adapters')) as any[];
+        const hosts = listHosts(sys).hosts.filter((h) => h.lifecycle !== 'discontinued');
         const inventory = opts.inventory ? await api.call('inventory.run') : null;
         const project = opts.project ? bridgeInit(sys, opts.project, { hook: opts.hook }) : null;
         const checks = runDiagnostics(sys);
@@ -186,10 +186,10 @@ export function registerSetup(program: Command) {
         const next = [
           `${PRODUCT.bin}                 open the Terminal Workbench (its Get started view lists the next steps)`,
           `${PRODUCT.bin} dashboard       open the Web Command Center`,
-          ...(project ? [] : [`${PRODUCT.bin} init --project <folder>   connect one project's Claude Code`]),
+          ...(project || hosts.some((h) => h.connections.length) ? [] : [`${PRODUCT.bin} hosts connect ${hosts.find((h) => h.detected.program)?.id ?? '<host>'}   connect a host in this folder (shows every change first)`]),
           ...(inventory ? [] : [`${PRODUCT.bin} inventory       index the skills already on this machine (read only)`]),
         ];
-        const result = { ok: !failing.length && system.nodeOk, firstTime, home: sys.home, schema, system, hosts: hosts.map((h) => ({ id: h.id, title: h.title, status: h.status, detected: !!h.detected?.present })), permissions: PERMISSIONS, inventory: inventory ? { indexed: inventory.indexed, flagged: inventory.flagged.length } : null, project, checks, record, next };
+        const result = { ok: !failing.length && system.nodeOk, firstTime, home: sys.home, schema, system, hosts: hosts.map((h) => ({ id: h.id, title: h.title, detected: h.detected.present, connected: h.connections.length > 0 })), permissions: PERMISSIONS, inventory: inventory ? { indexed: inventory.indexed, flagged: inventory.flagged.length } : null, project, checks, record, next };
         ctx.out(result, () =>
           [
             `${PRODUCT.name} ${PRODUCT.version} ${firstTime ? 'set up' : 'checked'} in ${sys.home}`,
@@ -201,7 +201,8 @@ export function registerSetup(program: Command) {
             kv([['home', sys.home], ['database', `schema version ${schema}`], ['state', firstTime ? 'created' : 'already set up; nothing was reset']]),
             '',
             'HOSTS (detected only; nothing is changed)',
-            ...hosts.filter((h) => h.status !== 'UNSUPPORTED').map((h) => `  ${h.detected?.present ? 'found    ' : 'not found'}  ${h.title} (${String(h.status).toLowerCase().replace(/_/g, ' ')})`),
+            ...hosts.filter((h) => h.detected.present).map((h) => `  found  ${h.title}${h.connections.length ? ' (connected)' : ''}`),
+            `  ${hosts.filter((h) => !h.detected.present).length} other supported hosts were not found (${PRODUCT.bin} hosts --all)`,
             '',
             'WHAT SYNAPTOME WILL AND WILL NOT DO',
             ...PERMISSIONS.map((p) => `  - ${p}`),
@@ -278,6 +279,10 @@ async function repair(ctx: Ctx, fix: boolean) {
   }
 
   // 5. Connected projects: record gone, files gone, or pointing at a launcher that no longer exists.
+  for (const c of listHostConnections(sys)) {
+    if (c.status === 'applying') add({ area: 'host', item: c.id, problem: 'connecting this host was interrupted halfway', fix: 'put its files back as they were' }, () => void recoverHosts(sys));
+    else for (const p of c.parts.filter((x) => x.state !== 'ok')) add({ area: 'host', item: c.id, problem: `${p.part} in ${p.file} is ${p.state}`, fix: null });
+  }
   for (const b of bridgedProjects(sys)) {
     if (!b.present) {
       add({ area: 'project', item: b.dir, problem: 'the bridge record is gone from the project (removed by hand?)', fix: 'forget the project' }, () => void emit(sys.db, 'bridge.removed', b.dir, { by: 'repair' }));
@@ -320,10 +325,12 @@ export async function uninstallEverything(ctx: Ctx, opts: { yes?: boolean; delet
   if (opts.deleteData && opts.force) throw new CliError('--force keeps copies of edited files in the home folder, which --delete-data would delete', EXIT.usage, 'run uninstall --everything --force --yes first, move the copies you want, then --delete-data');
   const installs = listInstallations(sys, { managedOnly: true, status: 'installed', limit: 10_000 });
   const projects = bridgedProjects(sys).filter((b) => b.present);
+  const connections = listHostConnections(sys);
   const home = sys.home;
   const plan = {
     installs: installs.map((i) => ({ id: i.id, capabilityId: i.capabilityId, scope: i.scope, target: i.targetPath })),
     projects: projects.map((b) => b.dir),
+    hosts: connections.map((c) => c.id),
     deleteData: !!opts.deleteData,
     home,
   };
@@ -335,6 +342,8 @@ export async function uninstallEverything(ctx: Ctx, opts: { yes?: boolean; delet
         ...installs.map((i) => `    ${i.id}  ${i.capabilityId}  (${i.scope})  ${i.targetPath}`),
         `  disconnect ${projects.length} project(s)`,
         ...projects.map((b) => `    ${b.dir}`),
+        `  disconnect ${connections.length} host connection(s)`,
+        ...connections.map((c) => `    ${c.host}  ${c.project ?? 'user account'}`),
         opts.deleteData ? `  then DELETE the home folder ${home} (registry, history, backups)` : `  keep the home folder ${home} (add --delete-data to delete it)`,
         '',
         `Then remove the program itself with: npm uninstall -g ${PRODUCT.bin}`,
@@ -361,6 +370,14 @@ export async function uninstallEverything(ctx: Ctx, opts: { yes?: boolean; delet
       done.projects.push({ dir: b.dir, result: r.kept.length ? `disconnected; kept what you changed: ${r.kept.join(', ')}` : 'disconnected' });
     } catch (e: any) {
       done.projects.push({ dir: b.dir, result: `kept: ${e.message}` });
+    }
+  }
+  for (const c of connections) {
+    try {
+      const r = disconnectHost(sys, c.id);
+      done.projects.push({ dir: `${c.host}: ${c.project ?? 'user account'}`, result: r.kept.length ? `disconnected; kept what you changed: ${r.kept.join(', ')}` : 'disconnected' });
+    } catch (e: any) {
+      done.projects.push({ dir: c.id, result: `kept: ${e.message}` });
     }
   }
   const kept = [...done.installs, ...done.projects].filter((x) => x.result.startsWith('kept'));

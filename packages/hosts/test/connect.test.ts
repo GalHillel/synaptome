@@ -100,7 +100,7 @@ describe('connections', () => {
     const before = snapshot(root);
     const a = connect(ctx, host('codex'), { ...opts('project'), parts: { instructions: true } }).record;
     const b = connect(ctx, host('opencode'), opts('project'));
-    expect(b.plan.changes.filter((c) => c.action === 'shared').map((c) => c.part).sort()).toEqual(['instructions', 'skill']);
+    expect(b.plan.changes.filter((c) => c.action === 'shared').flatMap((c) => c.parts).sort()).toEqual(['instructions', 'skill']);
     expect(disconnect(ctx, a.id).stillUsed).toHaveLength(2);
     expect(connectionState(ctx.home, b.record).every((p) => p.state === 'ok')).toBe(true);
     expect(fs.existsSync(path.join(project, '.codex'))).toBe(false);

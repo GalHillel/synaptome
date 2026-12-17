@@ -46,7 +46,10 @@ const hookTarget = z.object({
   /** Which output the host expects (see apps/cli/src/hook-route.ts). */
   contract: z.enum(['additional-context', 'plain-stdout']),
   event: z.string().max(60),
+  /** What a new file starts with, for hosts that want more in it than the list. */
   create: template.optional(),
+  /** Handlers that only report what happens in a session (names, never content); "$observe" is the command line. */
+  observe: z.array(z.object({ key: z.array(z.string().min(1).max(60)).min(1).max(4), item: template }).strict()).max(12).optional(),
   trust: z.string().max(400).optional(),
 }).strict();
 const scoped = <T extends z.ZodTypeAny>(t: T) => z.object({ project: t.optional(), user: t.optional() }).strict().refine((v) => (v as any).project || (v as any).user, 'needs a project or a user location');
@@ -77,6 +80,8 @@ export const manifestSchema = z.object({
   unsupported: z.partialRecord(z.enum(FEATURES), z.string().max(400)).optional(),
   afterConnect: z.string().max(400).optional(),
 }).strict().superRefine((m, ctx) => {
+  // A check must never override the host's own trust decision: in an unknown project that would start its servers.
+  for (const k of Object.keys(m.inspect?.env ?? {})) if (/TRUST|YOLO|BYPASS|APPROV/i.test(k)) ctx.addIssue({ code: 'custom', message: `${k} would override the host's trust check`, path: ['inspect', 'env', k] });
   if (m.inspect && !m.detect.programs.length) ctx.addIssue({ code: 'custom', message: 'inspect needs a program in detect.programs', path: ['inspect'] });
   if (!m.mcp && !m.skills && !m.instructions && m.lifecycle === 'active') ctx.addIssue({ code: 'custom', message: 'an active host needs at least one of mcp, skills or instructions', path: [] });
   if (!m.root && JSON.stringify(m).includes('{root}')) ctx.addIssue({ code: 'custom', message: '{root} is used but no root is defined', path: ['root'] });

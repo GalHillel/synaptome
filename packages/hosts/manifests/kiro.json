@@ -1,0 +1,148 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "kiro",
+  "title": "Kiro",
+  "vendor": "Amazon Web Services",
+  "kind": "ide",
+  "lifecycle": "active",
+  "note": "IDE and kiro-cli; the successor of Amazon Q Developer CLI.",
+  "docs": "https://kiro.dev/docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "kiro-cli",
+      "kiro"
+    ],
+    "paths": [
+      "{root}"
+    ]
+  },
+  "root": {
+    "path": "{home}/.kiro",
+    "env": "KIRO_HOME"
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/.kiro/settings/mcp.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env",
+        "disabled": false
+      },
+      "remote": {
+        "url": "$url",
+        "headers": "$headers",
+        "disabled": false
+      },
+      "envRef": "${NAME}"
+    },
+    "user": {
+      "file": "{root}/settings/mcp.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env",
+        "disabled": false
+      },
+      "remote": {
+        "url": "$url",
+        "headers": "$headers",
+        "disabled": false
+      },
+      "envRef": "${NAME}"
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.kiro/skills",
+      "alsoReads": [
+        "{project}/.agents/skills"
+      ]
+    },
+    "user": {
+      "dir": "{root}/skills",
+      "alsoReads": [
+        "{home}/.agents/skills"
+      ]
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    },
+    "user": {
+      "file": "{root}/steering/AGENTS.md"
+    }
+  },
+  "agents": {
+    "project": {
+      "dir": "{project}/.kiro/agents"
+    },
+    "user": {
+      "dir": "{root}/agents"
+    }
+  },
+  "hooks": {
+    "project": {
+      "file": "{project}/.kiro/hooks/synaptome.json",
+      "key": [
+        "hooks"
+      ],
+      "event": "UserPromptSubmit",
+      "item": {
+        "name": "synaptome",
+        "trigger": "UserPromptSubmit",
+        "action": {
+          "type": "command",
+          "command": "$hook"
+        }
+      },
+      "contract": "plain-stdout",
+      "create": {
+        "version": "v1"
+      }
+    },
+    "user": {
+      "file": "{root}/hooks/synaptome.json",
+      "key": [
+        "hooks"
+      ],
+      "event": "UserPromptSubmit",
+      "item": {
+        "name": "synaptome",
+        "trigger": "UserPromptSubmit",
+        "action": {
+          "type": "command",
+          "command": "$hook"
+        }
+      },
+      "contract": "plain-stdout",
+      "create": {
+        "version": "v1"
+      }
+    }
+  },
+  "unsupported": {
+    "commands": "not confirmed in the current documentation"
+  },
+  "clientNames": [
+    "kiro",
+    "kiro-cli",
+    "Q-DEV-CLI"
+  ],
+  "inspect": {
+    "mcp": [
+      "mcp",
+      "list"
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "roo-code",
+  "title": "Roo Code",
+  "vendor": "Roo Code",
+  "kind": "ide",
+  "lifecycle": "discontinued",
+  "note": "The extension was shut down in May 2026. Zoo Code continues it.",
+  "docs": "https://docs.roocode.com",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [],
+    "paths": []
+  }
+}

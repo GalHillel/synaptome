@@ -1,0 +1,135 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "devin",
+  "title": "Devin (formerly Windsurf)",
+  "vendor": "Cognition",
+  "kind": "ide",
+  "lifecycle": "active",
+  "note": "Windsurf became Devin Desktop in June 2026; the desktop app and the CLI read the same files.",
+  "docs": "https://docs.devin.ai",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "devin",
+      "windsurf",
+      "surf"
+    ],
+    "paths": [
+      "{root}",
+      "{home}/.codeium/windsurf"
+    ]
+  },
+  "root": {
+    "path": {
+      "win32": "{appdata}/devin",
+      "darwin": "{config}/devin",
+      "linux": "{config}/devin"
+    }
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/.devin/mcp_config.json",
+      "format": "jsonc",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url",
+        "transport": "http",
+        "headers": "$headers"
+      },
+      "envRef": "${env:NAME}",
+      "trust": "Devin asks before an MCP tool runs."
+    },
+    "user": {
+      "file": "{root}/mcp_config.json",
+      "format": "jsonc",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url",
+        "transport": "http",
+        "headers": "$headers"
+      },
+      "envRef": "${env:NAME}"
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills",
+      "alsoReads": [
+        "{project}/.devin/skills",
+        "{project}/.windsurf/skills",
+        "{project}/.claude/skills"
+      ]
+    },
+    "user": {
+      "dir": "{home}/.agents/skills",
+      "alsoReads": [
+        "{root}/skills"
+      ]
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    },
+    "user": {
+      "file": "{root}/AGENTS.md"
+    }
+  },
+  "agents": {
+    "project": {
+      "dir": "{project}/.devin/agents"
+    }
+  },
+  "hooks": {
+    "project": {
+      "file": "{project}/.devin/hooks.v1.json",
+      "key": [
+        "UserPromptSubmit"
+      ],
+      "event": "UserPromptSubmit",
+      "item": {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$hook",
+            "timeout": 20
+          }
+        ]
+      },
+      "contract": "additional-context"
+    }
+  },
+  "unsupported": {
+    "commands": "not documented"
+  },
+  "clientNames": [
+    "devin",
+    "devin-cli",
+    "windsurf",
+    "windsurf-client"
+  ],
+  "inspect": {
+    "mcp": [
+      "mcp",
+      "list"
+    ],
+    "skills": [
+      "skills",
+      "list"
+    ]
+  }
+}

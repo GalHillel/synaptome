@@ -1,0 +1,118 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "grok-build",
+  "title": "Grok Build",
+  "vendor": "xAI",
+  "kind": "cli",
+  "lifecycle": "active",
+  "note": "The terminal agent. It also reads .mcp.json and .cursor/mcp.json, so connecting several hosts in one project can show the server twice.",
+  "docs": "https://docs.x.ai",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "grok"
+    ],
+    "paths": [
+      "{root}"
+    ]
+  },
+  "root": {
+    "path": "{home}/.grok",
+    "env": "GROK_HOME"
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/.grok/config.toml",
+      "format": "toml",
+      "key": [
+        "mcp_servers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url",
+        "headers": "$headers"
+      },
+      "envRef": "${NAME}",
+      "trust": "Grok starts a project's servers only in a trusted folder."
+    },
+    "user": {
+      "file": "{root}/config.toml",
+      "format": "toml",
+      "key": [
+        "mcp_servers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url",
+        "headers": "$headers"
+      },
+      "envRef": "${NAME}"
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills",
+      "alsoReads": [
+        "{project}/.grok/skills",
+        "{project}/.claude/skills"
+      ]
+    },
+    "user": {
+      "dir": "{home}/.agents/skills",
+      "alsoReads": [
+        "{root}/skills"
+      ]
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    },
+    "user": {
+      "file": "{root}/AGENTS.md"
+    }
+  },
+  "agents": {
+    "project": {
+      "dir": "{project}/.grok/agents"
+    },
+    "user": {
+      "dir": "{root}/agents"
+    }
+  },
+  "commands": {
+    "project": {
+      "dir": "{project}/.agents/commands"
+    },
+    "user": {
+      "dir": "{home}/.agents/commands"
+    }
+  },
+  "unsupported": {
+    "hooks": "its prompt hook can only block a prompt, not add context; the instruction block is used instead"
+  },
+  "clientNames": [
+    "grok",
+    "grok-build",
+    "grok-cli"
+  ],
+  "inspect": {
+    "mcp": [
+      "mcp",
+      "list",
+      "--json"
+    ],
+    "skills": [
+      "inspect",
+      "--json"
+    ]
+  }
+}

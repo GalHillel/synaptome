@@ -1,0 +1,15 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "amazon-q-cli",
+  "title": "Amazon Q Developer CLI",
+  "vendor": "Amazon Web Services",
+  "kind": "cli",
+  "lifecycle": "discontinued",
+  "note": "Replaced by Kiro CLI; it gets security fixes only. Connect Kiro instead.",
+  "docs": "https://github.com/aws/amazon-q-developer-cli",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [],
+    "paths": []
+  }
+}

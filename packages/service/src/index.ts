@@ -10,6 +10,8 @@ import {
   autonomyOverview, emergencyStop, listAutonomyLog, resumeAutonomy, runAutonomy, setAutonomyProfile } from '@synaptome/acquisition';
 import { AuthorityError, assertMayChangeSetting, assertOwner } from '@synaptome/core';
 import { UNSUPPORTED_HOSTS, buildAdapterRegistry } from '@synaptome/adapters';
+import { HostError } from '@synaptome/hosts';
+import { checkHost, connectHost, disconnectHost, listHostConnections, listHosts, planHost } from './hosts';
 import { buildConnectorRegistry } from '@synaptome/connectors';
 import { inspectHost } from '@synaptome/host-doctor';
 import { MIGRATIONS, type ModelProvider, PRODUCT, type Sys, collectHostEvents, env, getHostSession, listHostSessions, eventsSince, listNotifications, markNotificationsRead, facets, getCandidate, getSettings, listCandidates, listCapabilities, overview, pj, recentEvents, setOrigin, setSetting, watchEvents } from '@synaptome/core';
@@ -162,6 +164,8 @@ const str = (v: unknown, name: string): string => {
   return v;
 };
 
+export * from './hosts';
+
 export type CommandKind = 'query' | 'action';
 export interface CommandDef {
   kind: CommandKind;
@@ -182,6 +186,17 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     return id;
   };
 
+  const hostTarget = (a: any) => ({ host: str(a?.host, 'host'), scope: a?.scope === 'user' ? ('user' as const) : ('project' as const), project: a?.scope === 'user' ? undefined : str(a?.project, 'project') });
+  const hostCall = <T>(fn: () => T): T => {
+    try {
+      return fn();
+    } catch (e: any) {
+      if (e instanceof HostError) throw new ApiError(e.code === 'not-connected' ? 404 : 409, e.code, e.message);
+      if (e?.code === 'unknown-host') throw new ApiError(404, 'not-found', e.message);
+      throw e;
+    }
+  };
+
   const commands: Record<string, CommandDef> = {
     /* ---- queries ---- */
     'system.overview': { kind: 'query', title: 'System overview', run: () => ({ product: PRODUCT, home: sys.home, ...overview(sys) }) },
@@ -192,6 +207,14 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     // first, so an answer is never older than the last hook that ran.
     // Host integration map (M3, read-only): hooks, MCP servers, plugins, skills, status line and findings, by scope.
     'host.report': { kind: 'query', title: 'Host integration report', run: (a) => inspectHost({ claudeHome: claudeRoot, project: a?.project || sys.settings().hosts.claudeProject || null, claudeJson: env('CLAUDE_JSON') }) },
+    // Agent hosts: what is here, what is proven, what is connected. A change to a host's files needs the owner's channel;
+    // looking, previewing and disconnecting do not.
+    'hosts.list': { kind: 'query', title: 'Agent hosts', run: () => listHosts(sys) },
+    'hosts.connections': { kind: 'query', title: 'Host connections', run: () => listHostConnections(sys) },
+    'hosts.plan': { kind: 'query', title: 'Preview a host connection', run: (a) => hostCall(() => planHost(sys, hostTarget(a))) },
+    'hosts.connect': { kind: 'action', title: 'Connect a host', run: (a) => (assertOwner(origin, 'Connecting a host'), hostCall(() => connectHost(sys, { ...hostTarget(a), expect: str(a?.expect, 'expect') }))) },
+    'hosts.check': { kind: 'action', title: "Ask a host what it loaded", run: (a) => hostCall(() => checkHost(sys, hostTarget(a))) },
+    'hosts.disconnect': { kind: 'action', title: 'Disconnect a host', run: (a) => hostCall(() => disconnectHost(sys, str(a?.id, 'id'))) },
     'sessions.list': { kind: 'query', title: 'Host sessions', run: (a) => (collectHostEvents(sys), listHostSessions(sys, lim(a?.limit, 30, 200))) },
     'sessions.get': { kind: 'query', title: 'One host session', run: (a) => (collectHostEvents(sys), need(getHostSession(sys, str(a?.id, 'id')), `session "${a?.id}"`)) },
     'system.adapters': { kind: 'query', title: 'Host adapters', run: () => [...deps.adapters.list().map((x) => ({ id: x.id, title: x.title, status: x.status, evidence: x.statusEvidence, kinds: x.supportedKinds, detected: x.detect() })), ...UNSUPPORTED_HOSTS.map((h) => ({ id: h.id, title: h.title, status: h.status, evidence: h.reason, kinds: [], detected: { present: false, detail: h.reason } }))] },

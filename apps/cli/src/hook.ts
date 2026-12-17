@@ -37,8 +37,11 @@ async function readStdin(): Promise<string> {
   return raw;
 }
 
+/** `host`: which host runs the hook; `plain`: it adds the hook's plain output to the prompt instead of reading JSON. */
+export interface HookOptions { launcher?: string; wrap?: string; host?: string; plain?: boolean }
+
 /** Runs one hook event. Unknown events are ignored, not errors: a host may send newer ones. */
-export async function runHook(event: string, home: string | undefined, opts: { launcher?: string; wrap?: string } = {}) {
+export async function runHook(event: string, home: string | undefined, opts: HookOptions = {}) {
   try {
     if (event === 'user-prompt') await promptHook(home, opts);
     else if (event === 'observe') await observeHook(home);
@@ -49,7 +52,7 @@ export async function runHook(event: string, home: string | undefined, opts: { l
   process.exitCode = 0;
 }
 
-async function promptHook(home: string | undefined, opts: { launcher?: string }) {
+async function promptHook(home: string | undefined, opts: HookOptions) {
   // A model call Synaptome itself made (forge, agents, evaluation): never route our own prompts.
   if (process.env.SYNAPTOME_INTERNAL_CALL === '1') return;
   let payload: any;
@@ -66,7 +69,7 @@ async function promptHook(home: string | undefined, opts: { launcher?: string })
   // Loaded only now, and through a module that imports just what routing needs (see hook-route.ts).
   const { routeForHook } = await import('./hook-route');
   const session = typeof payload?.session_id === 'string' ? { id: payload.session_id, project: typeof payload.cwd === 'string' ? payload.cwd : undefined } : undefined;
-  const r = await routeForHook(home, text, opts.launcher, started, session);
+  const r = await routeForHook(home, text, opts.launcher, started, session, { id: opts.host ?? 'claude-code', event: typeof payload?.hook_event_name === 'string' ? payload.hook_event_name : 'UserPromptSubmit', plain: !!opts.plain });
   if (r.noted) await noteHookProblem(home, r.noted);
   if (r.output) process.stdout.write(r.output + '\n');
 }

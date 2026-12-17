@@ -1,0 +1,102 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "vscode-copilot",
+  "title": "GitHub Copilot in VS Code",
+  "vendor": "Microsoft",
+  "kind": "ide",
+  "lifecycle": "active",
+  "note": "Uses the same files as Copilot CLI. The older .vscode/mcp.json format is being removed by February 2027.",
+  "docs": "https://code.visualstudio.com/docs/copilot",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "code",
+      "code-insiders"
+    ],
+    "paths": [
+      "{appdata}/Code/User"
+    ]
+  },
+  "root": {
+    "path": "{home}/.copilot",
+    "env": "COPILOT_HOME"
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/.mcp.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "type": "stdio",
+        "command": "$command",
+        "args": "$args",
+        "env": "$env",
+        "tools": [
+          "*"
+        ]
+      },
+      "remote": {
+        "type": "http",
+        "url": "$url",
+        "headers": "$headers",
+        "tools": [
+          "*"
+        ]
+      },
+      "envRef": "${NAME}",
+      "trust": "VS Code asks you to trust the server before it starts."
+    },
+    "user": {
+      "file": "{root}/mcp-config.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "type": "stdio",
+        "command": "$command",
+        "args": "$args",
+        "env": "$env",
+        "tools": [
+          "*"
+        ]
+      },
+      "remote": {
+        "type": "http",
+        "url": "$url",
+        "headers": "$headers",
+        "tools": [
+          "*"
+        ]
+      },
+      "envRef": "${NAME}"
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.github/skills"
+    },
+    "user": {
+      "dir": "{root}/skills"
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    },
+    "user": {
+      "file": "{root}/copilot-instructions.md"
+    }
+  },
+  "unsupported": {
+    "hooks": "same contract as Copilot CLI: nothing can be added to a prompt",
+    "agents": "its files end in .agent.md, a layout Synaptome does not write yet",
+    "commands": "its files end in .prompt.md, a layout Synaptome does not write yet"
+  },
+  "clientNames": [
+    "Visual Studio Code",
+    "Visual Studio Code - Insiders"
+  ]
+}
