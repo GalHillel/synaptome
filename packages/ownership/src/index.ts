@@ -26,15 +26,53 @@ export function stableJson(v: unknown): string {
 }
 export const valueSha = (v: unknown) => sha256(stableJson(v));
 
-/** Writes through a temporary file in the same folder and renames it over the target, so a reader never sees half a file. */
-export function writeAtomic(file: string, content: string | Buffer) {
-  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`);
-  fs.writeFileSync(tmp, content);
+/** Where a write really lands: the target of a symbolic link (dotfiles are often linked), else the path itself. */
+export function realTarget(file: string): string {
   try {
-    fs.renameSync(tmp, file);
+    if (fs.lstatSync(file).isSymbolicLink()) return fs.realpathSync(file);
+  } catch (e: any) {
+    if (e?.code !== 'ENOENT') throw e;
+    if (isLink(file)) throw new OwnershipError(`${file} is a symbolic link to a file that does not exist; it was left as it is`, file);
+  }
+  return file;
+}
+const isLink = (file: string) => {
+  try {
+    return fs.lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Writes through a temporary file in the same folder and renames it over the target, so a reader never sees half a
+ * file. A linked file is written where it really is (the link stays), and an existing file keeps its permissions: a
+ * configuration file with a token in it must not become readable by everyone because Synaptome added an entry.
+ */
+export function writeAtomic(file: string, content: string | Buffer) {
+  const target = realTarget(file);
+  const mode = fs.existsSync(target) ? fs.statSync(target).mode & 0o777 : null;
+  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.${Date.now()}.tmp`);
+  fs.writeFileSync(tmp, content, mode == null ? {} : { mode });
+  try {
+    if (mode != null) fs.chmodSync(tmp, mode); // the umask may have narrowed it
+    renameRetry(tmp, target);
   } catch (e) {
     fs.rmSync(tmp, { force: true });
     throw e;
+  }
+}
+
+/** Windows refuses a rename for a moment while another process (an editor, an antivirus scan) has the target open. */
+function renameRetry(from: string, to: string) {
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return fs.renameSync(from, to);
+    } catch (e: any) {
+      if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(e?.code)) throw e;
+      Atomics.wait(wait, 0, 0, 40 * attempt);
+    }
   }
 }
 
