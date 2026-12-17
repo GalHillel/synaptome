@@ -1,0 +1,158 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "gemini-cli",
+  "title": "Gemini CLI",
+  "vendor": "Google",
+  "kind": "cli",
+  "lifecycle": "active",
+  "note": "Since June 2026 it needs a paid API key or Code Assist; Google points other users to Antigravity CLI.",
+  "docs": "https://geminicli.com/docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "gemini"
+    ],
+    "paths": [
+      "{root}/settings.json"
+    ]
+  },
+  "root": {
+    "path": "{home}/.gemini"
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/.gemini/settings.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "httpUrl": "$url",
+        "headers": "$headers"
+      },
+      "envRef": "${NAME}",
+      "trust": "Gemini CLI starts a project's servers only in a trusted folder."
+    },
+    "user": {
+      "file": "{root}/settings.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "httpUrl": "$url",
+        "headers": "$headers"
+      },
+      "envRef": "${NAME}"
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills",
+      "alsoReads": [
+        "{project}/.gemini/skills"
+      ]
+    },
+    "user": {
+      "dir": "{home}/.agents/skills",
+      "alsoReads": [
+        "{root}/skills"
+      ]
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/GEMINI.md",
+      "note": "Gemini CLI reads AGENTS.md only when its settings list it in context.fileName."
+    },
+    "user": {
+      "file": "{root}/GEMINI.md"
+    }
+  },
+  "agents": {
+    "project": {
+      "dir": "{project}/.gemini/agents"
+    },
+    "user": {
+      "dir": "{root}/agents"
+    }
+  },
+  "commands": {
+    "project": {
+      "dir": "{project}/.gemini/commands",
+      "format": "toml"
+    },
+    "user": {
+      "dir": "{root}/commands",
+      "format": "toml"
+    }
+  },
+  "hooks": {
+    "project": {
+      "file": "{project}/.gemini/settings.json",
+      "key": [
+        "hooks",
+        "BeforeAgent"
+      ],
+      "event": "BeforeAgent",
+      "item": {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "synaptome",
+            "command": "$hook",
+            "timeout": 20000
+          }
+        ]
+      },
+      "contract": "additional-context"
+    },
+    "user": {
+      "file": "{root}/settings.json",
+      "key": [
+        "hooks",
+        "BeforeAgent"
+      ],
+      "event": "BeforeAgent",
+      "item": {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "synaptome",
+            "command": "$hook",
+            "timeout": 20000
+          }
+        ]
+      },
+      "contract": "additional-context"
+    }
+  },
+  "clientNames": [
+    "gemini-cli-mcp-client",
+    "gemini-cli"
+  ],
+  "inspect": {
+    "mcp": [
+      "mcp",
+      "list"
+    ],
+    "skills": [
+      "skills",
+      "list",
+      "--all"
+    ],
+    "env": {
+      "GEMINI_CLI_TRUST_WORKSPACE": "true"
+    }
+  }
+}

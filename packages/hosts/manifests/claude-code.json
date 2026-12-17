@@ -1,0 +1,105 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "claude-code",
+  "title": "Claude Code",
+  "vendor": "Anthropic",
+  "kind": "cli",
+  "lifecycle": "active",
+  "docs": "https://code.claude.com/docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "claude"
+    ],
+    "paths": [
+      "{root}"
+    ]
+  },
+  "root": {
+    "path": "{home}/.claude",
+    "env": "CLAUDE_CONFIG_DIR"
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/.mcp.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "type": "http",
+        "url": "$url",
+        "headers": "$headers"
+      },
+      "envRef": "${NAME}",
+      "trust": "Claude Code asks once, in an interactive session, before it starts a server from a project's .mcp.json."
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.claude/skills"
+    },
+    "user": {
+      "dir": "{root}/skills"
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/CLAUDE.md",
+      "note": "Claude Code reads AGENTS.md only where there is no CLAUDE.md."
+    },
+    "user": {
+      "file": "{root}/CLAUDE.md"
+    }
+  },
+  "agents": {
+    "project": {
+      "dir": "{project}/.claude/agents"
+    },
+    "user": {
+      "dir": "{root}/agents"
+    }
+  },
+  "commands": {
+    "project": {
+      "dir": "{project}/.claude/commands"
+    },
+    "user": {
+      "dir": "{root}/commands"
+    }
+  },
+  "hooks": {
+    "project": {
+      "file": "{project}/.claude/settings.local.json",
+      "key": [
+        "hooks",
+        "UserPromptSubmit"
+      ],
+      "event": "UserPromptSubmit",
+      "item": {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$hook",
+            "timeout": 20
+          }
+        ]
+      },
+      "contract": "additional-context"
+    }
+  },
+  "clientNames": [
+    "claude-code"
+  ],
+  "inspect": {
+    "mcp": [
+      "mcp",
+      "list"
+    ]
+  }
+}

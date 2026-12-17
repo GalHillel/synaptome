@@ -1,0 +1,140 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "codex",
+  "title": "OpenAI Codex CLI",
+  "vendor": "OpenAI",
+  "kind": "cli",
+  "lifecycle": "active",
+  "docs": "https://learn.chatgpt.com/docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "codex"
+    ],
+    "paths": [
+      "{root}"
+    ]
+  },
+  "root": {
+    "path": "{home}/.codex",
+    "env": "CODEX_HOME"
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/.codex/config.toml",
+      "format": "toml",
+      "key": [
+        "mcp_servers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url",
+        "http_headers": "$headers"
+      },
+      "trust": "Codex reads a project's .codex folder only after you trust the project."
+    },
+    "user": {
+      "file": "{root}/config.toml",
+      "format": "toml",
+      "key": [
+        "mcp_servers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url",
+        "http_headers": "$headers"
+      }
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills"
+    },
+    "user": {
+      "dir": "{home}/.agents/skills"
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    },
+    "user": {
+      "file": "{root}/AGENTS.md"
+    }
+  },
+  "agents": {
+    "project": {
+      "dir": "{project}/.codex/agents",
+      "format": "toml"
+    },
+    "user": {
+      "dir": "{root}/agents",
+      "format": "toml"
+    }
+  },
+  "hooks": {
+    "project": {
+      "file": "{project}/.codex/hooks.json",
+      "key": [
+        "hooks",
+        "UserPromptSubmit"
+      ],
+      "event": "UserPromptSubmit",
+      "item": {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$hook"
+          }
+        ]
+      },
+      "contract": "additional-context",
+      "trust": "Codex skips a new or changed hook until you review and trust it (in Codex: /hooks)."
+    },
+    "user": {
+      "file": "{root}/hooks.json",
+      "key": [
+        "hooks",
+        "UserPromptSubmit"
+      ],
+      "event": "UserPromptSubmit",
+      "item": {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$hook"
+          }
+        ]
+      },
+      "contract": "additional-context",
+      "trust": "Codex skips a new or changed hook until you review and trust it (in Codex: /hooks)."
+    }
+  },
+  "unsupported": {
+    "commands": "custom prompts are deprecated in Codex; its documentation says to use skills"
+  },
+  "clientNames": [
+    "codex-mcp-client",
+    "codex"
+  ],
+  "inspect": {
+    "mcp": [
+      "mcp",
+      "list",
+      "--json"
+    ],
+    "skills": [
+      "debug",
+      "prompt-input",
+      "hello"
+    ]
+  }
+}

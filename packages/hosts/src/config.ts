@@ -213,3 +213,63 @@ export function removeEntry(text: string, a: EntryAddress, file = 'configuration
   assertOnlyEntryChanged(text, next, a, undefined, file);
   return next;
 }
+
+/* Lists (hook files keep a list of handlers per event): one item is appended, and removed again by its exact value. */
+
+export interface ListAddress { format: 'json' | 'jsonc'; key: string[] }
+
+function listAt(root: Record<string, unknown>, key: string[], file: string): unknown[] | null {
+  const table = tableAt(root, key.slice(0, -1), file);
+  const v = table && Object.hasOwn(table, key.at(-1)!) ? table[key.at(-1)!] : null;
+  if (v == null) return null;
+  if (!Array.isArray(v)) throw new OwnershipError(`${file}: "${key.join('.')}" is not a list, so nothing can be added to it`, file);
+  return v;
+}
+export function hasItem(text: string, a: ListAddress, item: unknown, file = 'configuration'): boolean {
+  return !!listAt(parseConfig(text, a.format, file), a.key, file)?.some((x) => stableJson(x) === stableJson(item));
+}
+
+export function addItem(text: string, a: ListAddress, item: Record<string, unknown>, file = 'configuration'): string {
+  if (hasItem(text, a, item, file)) throw new OwnershipError(`${file} already has this handler`, file);
+  const name = a.key.at(-1)!;
+  const table = { format: a.format, key: a.key.slice(0, -1), name } as EntryAddress;
+  const current = listAt(parseConfig(text, a.format, file), a.key, file);
+  if (!current) {
+    // No list yet: the list is an entry of its own.
+    return addListEntry(text, table, [item], file);
+  }
+  const bom = text.startsWith(BOM) ? BOM : '';
+  const body = text.slice(bom.length);
+  const eol = body.includes('\r\n') ? '\r\n' : '\n';
+  const node = findNodeAtLocation(treeOf(body), a.key)!;
+  const unit = indentUnit(body);
+  const own = lineIndent(body, node.offset);
+  const last = node.children?.at(-1);
+  const open = node.offset + 1;
+  const inner = last && body.slice(node.offset, last.offset).includes('\n') ? lineIndent(body, last.offset) : own + unit;
+  const lines = `${inner}${JSON.stringify(item, null, unit).replace(/\n/g, eol + inner)}`;
+  // After the last item, so handlers the person already has keep running first.
+  const next = last ? `${body.slice(0, last.offset + last.length)},${eol}${lines}${body.slice(last.offset + last.length)}` : `${body.slice(0, open)}${eol}${lines}${eol}${own}${body.slice(node.offset + node.length - 1)}`;
+  return checkedList(text, bom + next, a, [...current, item], file);
+}
+
+function addListEntry(text: string, a: EntryAddress, value: unknown[], file: string) {
+  return addEntry(text, a, value as any, file);
+}
+
+export function removeItem(text: string, a: ListAddress, item: unknown, file = 'configuration'): string {
+  const current = listAt(parseConfig(text, a.format, file), a.key, file);
+  const i = current?.findIndex((x) => stableJson(x) === stableJson(item)) ?? -1;
+  if (!current || i < 0) return text;
+  if (current.length === 1) return removeEntry(text, { format: a.format, key: a.key.slice(0, -1), name: a.key.at(-1)! }, file);
+  const bom = text.startsWith(BOM) ? BOM : '';
+  const body = text.slice(bom.length);
+  const items = findNodeAtLocation(treeOf(body), a.key)!.children!;
+  const [from, to] = i > 0 ? [items[i - 1].offset + items[i - 1].length, items[i].offset + items[i].length] : [items[0].offset, items[1].offset];
+  return checkedList(text, bom + body.slice(0, from) + body.slice(to), a, current.filter((_, n) => n !== i), file);
+}
+
+function checkedList(before: string, after: string, a: ListAddress, expected: unknown[], file: string) {
+  assertOnlyEntryChanged(before, after, { format: a.format, key: a.key.slice(0, -1), name: a.key.at(-1)! }, expected, file);
+  return after;
+}

@@ -1,0 +1,121 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "opencode",
+  "title": "OpenCode",
+  "vendor": "Anomaly",
+  "kind": "cli",
+  "lifecycle": "active",
+  "note": "The entry uses the version 1 shape, which version 2 also reads.",
+  "docs": "https://opencode.ai/docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "opencode"
+    ],
+    "paths": [
+      "{config}/opencode"
+    ]
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/opencode.json",
+      "alternatives": [
+        "{project}/opencode.jsonc",
+        "{project}/.opencode/opencode.jsonc",
+        "{project}/.opencode/opencode.json"
+      ],
+      "format": "jsonc",
+      "key": [
+        "mcp"
+      ],
+      "stdio": {
+        "type": "local",
+        "command": "$commandLine",
+        "enabled": true,
+        "environment": "$env"
+      },
+      "remote": {
+        "type": "remote",
+        "url": "$url",
+        "headers": "$headers",
+        "enabled": true
+      },
+      "envRef": "{env:NAME}"
+    },
+    "user": {
+      "file": "{config}/opencode/opencode.json",
+      "alternatives": [
+        "{config}/opencode/opencode.jsonc"
+      ],
+      "format": "jsonc",
+      "key": [
+        "mcp"
+      ],
+      "stdio": {
+        "type": "local",
+        "command": "$commandLine",
+        "enabled": true,
+        "environment": "$env"
+      },
+      "remote": {
+        "type": "remote",
+        "url": "$url",
+        "headers": "$headers",
+        "enabled": true
+      },
+      "envRef": "{env:NAME}"
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills",
+      "alsoReads": [
+        "{project}/.opencode/skills",
+        "{project}/.claude/skills"
+      ]
+    },
+    "user": {
+      "dir": "{home}/.agents/skills",
+      "alsoReads": [
+        "{config}/opencode/skills",
+        "{home}/.claude/skills"
+      ]
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    },
+    "user": {
+      "file": "{config}/opencode/AGENTS.md"
+    }
+  },
+  "agents": {
+    "project": {
+      "dir": "{project}/.opencode/agents"
+    },
+    "user": {
+      "dir": "{config}/opencode/agents"
+    }
+  },
+  "commands": {
+    "project": {
+      "dir": "{project}/.opencode/commands"
+    },
+    "user": {
+      "dir": "{config}/opencode/commands"
+    }
+  },
+  "unsupported": {
+    "hooks": "hooks exist only as JavaScript plugins; Synaptome installs no code into a host"
+  },
+  "clientNames": [
+    "opencode"
+  ],
+  "inspect": {
+    "mcp": [
+      "mcp",
+      "list"
+    ]
+  }
+}
