@@ -1,0 +1,143 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "droid",
+  "title": "Factory Droid",
+  "vendor": "Factory",
+  "kind": "cli",
+  "lifecycle": "active",
+  "docs": "https://docs.factory.com",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "droid"
+    ],
+    "paths": [
+      "{root}"
+    ]
+  },
+  "root": {
+    "path": "{home}/.factory"
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/.factory/mcp.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "type": "stdio",
+        "command": "$command",
+        "args": "$args",
+        "env": "$env",
+        "disabled": false
+      },
+      "remote": {
+        "type": "http",
+        "url": "$url",
+        "headers": "$headers",
+        "disabled": false
+      },
+      "trust": "Droid asks before a tool of a new or changed server runs."
+    },
+    "user": {
+      "file": "{root}/mcp.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "type": "stdio",
+        "command": "$command",
+        "args": "$args",
+        "env": "$env",
+        "disabled": false
+      },
+      "remote": {
+        "type": "http",
+        "url": "$url",
+        "headers": "$headers",
+        "disabled": false
+      }
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills",
+      "alsoReads": [
+        "{project}/.factory/skills"
+      ]
+    },
+    "user": {
+      "dir": "{home}/.agents/skills",
+      "alsoReads": [
+        "{root}/skills"
+      ]
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    },
+    "user": {
+      "file": "{root}/AGENTS.md"
+    }
+  },
+  "agents": {
+    "project": {
+      "dir": "{project}/.factory/droids"
+    },
+    "user": {
+      "dir": "{root}/droids"
+    }
+  },
+  "hooks": {
+    "project": {
+      "file": "{project}/.factory/hooks.json",
+      "key": [
+        "UserPromptSubmit"
+      ],
+      "event": "UserPromptSubmit",
+      "item": {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$hook",
+            "timeout": 20
+          }
+        ]
+      },
+      "contract": "additional-context"
+    },
+    "user": {
+      "file": "{root}/hooks.json",
+      "key": [
+        "UserPromptSubmit"
+      ],
+      "event": "UserPromptSubmit",
+      "item": {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$hook",
+            "timeout": 20
+          }
+        ]
+      },
+      "contract": "additional-context"
+    }
+  },
+  "unsupported": {
+    "commands": "not confirmed"
+  },
+  "clientNames": [
+    "droid",
+    "factory-cli"
+  ],
+  "inspect": {
+    "mcp": [
+      "mcp",
+      "list"
+    ]
+  }
+}

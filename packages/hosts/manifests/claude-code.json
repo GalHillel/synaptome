@@ -50,8 +50,12 @@
   },
   "instructions": {
     "project": {
-      "file": "{project}/CLAUDE.md",
-      "note": "Claude Code reads AGENTS.md only where there is no CLAUDE.md."
+      "file": "{project}/AGENTS.md",
+      "alternatives": [
+        "{project}/CLAUDE.md",
+        "{project}/.claude/CLAUDE.md"
+      ],
+      "note": "Claude Code reads AGENTS.md only where there is no CLAUDE.md, so Synaptome never creates a CLAUDE.md."
     },
     "user": {
       "file": "{root}/CLAUDE.md"

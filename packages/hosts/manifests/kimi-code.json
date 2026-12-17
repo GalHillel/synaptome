@@ -1,0 +1,79 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "kimi-code",
+  "title": "Kimi Code",
+  "vendor": "Moonshot AI",
+  "kind": "cli",
+  "lifecycle": "active",
+  "docs": "https://www.kimi.com/code/docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "kimi"
+    ],
+    "paths": [
+      "{root}"
+    ]
+  },
+  "root": {
+    "path": "{home}/.kimi-code",
+    "env": "KIMI_CODE_HOME"
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/.kimi-code/mcp.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url"
+      },
+      "trust": "Kimi Code asks you to trust the workspace first."
+    },
+    "user": {
+      "file": "{root}/mcp.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url"
+      }
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills",
+      "alsoReads": [
+        "{project}/.kimi-code/skills"
+      ]
+    },
+    "user": {
+      "dir": "{home}/.agents/skills",
+      "alsoReads": [
+        "{root}/skills"
+      ]
+    }
+  },
+  "unsupported": {
+    "hooks": "its hooks are a TOML list, which Synaptome does not write yet",
+    "instructions": "not researched",
+    "agents": "not researched",
+    "commands": "not researched"
+  },
+  "clientNames": [
+    "kimi",
+    "kimi-code"
+  ]
+}

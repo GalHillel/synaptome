@@ -217,7 +217,7 @@ describe('project MCP entries (.mcp.json)', () => {
     expect(fs.readFileSync(mcpFile(), 'utf8')).toBe(own);
 
     fs.writeFileSync(mcpFile(), '{ "mcpServers": { broken');
-    expect(() => install(sys, deps, capId, { host: 'claude-code', scope: 'real', confirmReal: true })).toThrow(/is not valid JSON; fix it before installing into it/);
+    expect(() => install(sys, deps, capId, { host: 'claude-code', scope: 'real', confirmReal: true })).toThrow(/is not valid JSON/);
     expect(fs.readFileSync(mcpFile(), 'utf8')).toBe('{ "mcpServers": { broken');
 
     fs.rmSync(mcpFile());

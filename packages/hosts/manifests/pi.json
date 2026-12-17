@@ -1,0 +1,90 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "pi",
+  "title": "Pi",
+  "vendor": "Earendil Works",
+  "kind": "cli",
+  "lifecycle": "active",
+  "docs": "https://pi.dev/docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "pi"
+    ],
+    "paths": [
+      "{root}"
+    ]
+  },
+  "root": {
+    "path": "{home}/.pi/agent",
+    "env": "PI_CODING_AGENT_DIR"
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/.pi/mcp.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url",
+        "headers": "$headers"
+      },
+      "envRef": "${NAME}",
+      "trust": "Pi reads a project's .pi folder only after you trust the project."
+    },
+    "user": {
+      "file": "{root}/mcp.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url",
+        "headers": "$headers"
+      },
+      "envRef": "${NAME}"
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills"
+    },
+    "user": {
+      "dir": "{home}/.agents/skills"
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    },
+    "user": {
+      "file": "{root}/AGENTS.md"
+    }
+  },
+  "unsupported": {
+    "hooks": "only TypeScript extensions can add context; Synaptome installs no code into a host",
+    "agents": "not documented",
+    "commands": "not documented"
+  },
+  "clientNames": [
+    "pi",
+    "pi-coding-agent"
+  ],
+  "inspect": {
+    "mcp": [
+      "mcp",
+      "list"
+    ]
+  }
+}

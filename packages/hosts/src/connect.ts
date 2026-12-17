@@ -161,7 +161,7 @@ function build(ctx: ConnectContext, m: HostManifest, o: ConnectOptions): Built {
   // Without a prompt hook, the host's own instruction file is the documented way to make routing part of every task.
   const instructions = m.instructions?.[scope];
   if (instructions && wanted('instructions', !hooked && scope === 'project')) {
-    const file = resolveLocation(m, instructions.file, ctx.env);
+    const file = configFile(m, instructions, ctx.env);
     if (file) parts.push({ part: 'instructions', file, address: { kind: 'instructions' }, value: readBlock(addBlock('', INSTRUCTION_BLOCK))! });
     if (instructions.note) notes.push(instructions.note);
   }

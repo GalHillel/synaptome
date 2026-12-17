@@ -1,0 +1,142 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "qwen-code",
+  "title": "Qwen Code",
+  "vendor": "Alibaba",
+  "kind": "cli",
+  "lifecycle": "active",
+  "docs": "https://qwenlm.github.io/qwen-code-docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "qwen"
+    ],
+    "paths": [
+      "{root}"
+    ]
+  },
+  "root": {
+    "path": "{home}/.qwen",
+    "env": "QWEN_HOME"
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/.qwen/settings.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "httpUrl": "$url",
+        "headers": "$headers"
+      },
+      "envRef": "${NAME}",
+      "trust": "Qwen Code starts a project's server only after: qwen mcp approve synaptome"
+    },
+    "user": {
+      "file": "{root}/settings.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "httpUrl": "$url",
+        "headers": "$headers"
+      },
+      "envRef": "${NAME}"
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills",
+      "alsoReads": [
+        "{project}/.qwen/skills"
+      ]
+    },
+    "user": {
+      "dir": "{home}/.agents/skills",
+      "alsoReads": [
+        "{root}/skills"
+      ]
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    },
+    "user": {
+      "file": "{root}/QWEN.md"
+    }
+  },
+  "agents": {
+    "project": {
+      "dir": "{project}/.qwen/agents"
+    },
+    "user": {
+      "dir": "{root}/agents"
+    }
+  },
+  "hooks": {
+    "project": {
+      "file": "{project}/.qwen/settings.json",
+      "key": [
+        "hooks",
+        "UserPromptSubmit"
+      ],
+      "event": "UserPromptSubmit",
+      "item": {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "synaptome",
+            "command": "$hook",
+            "timeout": 20000
+          }
+        ]
+      },
+      "contract": "additional-context"
+    },
+    "user": {
+      "file": "{root}/settings.json",
+      "key": [
+        "hooks",
+        "UserPromptSubmit"
+      ],
+      "event": "UserPromptSubmit",
+      "item": {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "synaptome",
+            "command": "$hook",
+            "timeout": 20000
+          }
+        ]
+      },
+      "contract": "additional-context"
+    }
+  },
+  "unsupported": {
+    "commands": "directory and format not confirmed"
+  },
+  "clientNames": [
+    "qwen-cli-mcp-client",
+    "qwen-code"
+  ],
+  "inspect": {
+    "mcp": [
+      "mcp",
+      "list"
+    ]
+  }
+}

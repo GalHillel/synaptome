@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { type CapabilityRecord, type FetchedFile, type HostAdapter, type HostDetection, type TargetOps, LEGACY, PRODUCT, hashFiles, parseFrontmatter, readTree, safeRel, slug } from '@synaptome/core';
+import { type EntryAddress, type HostEnv, type HostEvidence, type HostManifest, type McpTarget, addEntry, configFile, detectHost, featureStatus, fill, hostEnv, loadHosts, parseConfig, readEntry, removeEntry, resolveLocation, stdioEntry } from '@synaptome/hosts';
+import { writeAtomic } from '@synaptome/ownership';
+import { type CapabilityRecord, type FetchedFile, type HostAdapter, type HostDetection, type Kind, type TargetOps, LEGACY, PRODUCT, hashFiles, parseFrontmatter, readTree, safeRel, slug } from '@synaptome/core';
 
 const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 /** JSON with object keys sorted, so equal values compare equal whatever their key order. */
@@ -289,36 +291,24 @@ function commandPreflight(cap: CapabilityRecord, files: FetchedFile[], target: s
 }
 
 /* =====================================================================
- * MCP entries: one key under "mcpServers" in a project's .mcp.json (target "<file>#<name>"),
- * recorded in the sidecar ledger "<file>.synaptome.json". Synaptome never writes user-scope config.
+ * MCP entries: one entry in the host's own configuration file, in that file's format (target "<file>#<name>"),
+ * recorded in the sidecar ledger "<file>.synaptome.json". The text editing, and the check that nothing but the entry
+ * changes, are in @synaptome/hosts (config.ts).
  * ===================================================================== */
 
 const splitEntry = (target: string) => {
   const i = target.lastIndexOf('#');
   return { file: target.slice(0, i), name: target.slice(i + 1) };
 };
-type LedgerEntry = { capabilityId: string; entryHash: string; before: string | null; contentHash: string; source: string; installedAt: string };
+type LedgerEntry = { capabilityId: string; entryHash: string; contentHash: string; source: string; installedAt: string; created?: boolean; /** Written by versions before 0.4; no longer needed. */ before?: string | null };
 type Ledger = { managedBy: string; entries: Record<string, LedgerEntry> };
 const ledgerOf = (file: string): Ledger => readJsonFile(sidecarOf(file)) ?? { managedBy: PRODUCT.managedBy, entries: {} };
 function writeLedger(file: string, l: Ledger) {
   if (!Object.keys(l.entries).length) fs.rmSync(sidecarOf(file), { force: true });
-  else fs.writeFileSync(sidecarOf(file), JSON.stringify(l, null, 2));
+  else writeAtomic(sidecarOf(file), JSON.stringify(l, null, 2));
 }
-function readConfig(file: string): any {
-  if (!fs.existsSync(file)) return null;
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    throw new Error(`${file} is not valid JSON; fix it before installing into it`);
-  }
-}
-/** Configuration without an empty "mcpServers", for comparing "is it what it was before". */
-const bare = (cfg: any) => {
-  if (!cfg) return {};
-  const c = { ...cfg };
-  if (c.mcpServers && !Object.keys(c.mcpServers).length) delete c.mcpServers;
-  return c;
-};
+const readText = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
+
 const envName = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
 
 /**
@@ -355,126 +345,138 @@ export function mcpEntryFor(files: FetchedFile[]): { entry: Record<string, unkno
   return { entry: { type: 'stdio', ...launch, ...(needs.length ? { env } : {}) }, needs };
 }
 
-/** Removes one entry. When nothing else in the file changed since it was added, the file's exact earlier bytes come back. */
-function removeMcpEntry(target: string, checkOwner: boolean) {
-  const { file, name } = splitEntry(target);
-  const ledger = ledgerOf(file);
-  const rec = ledger.entries[name];
-  if (checkOwner && !rec) throw new Error(`Refusing to remove "${name}" from ${file}: Synaptome did not add it`);
-  const cfg = readConfig(file);
-  if (cfg) {
-    const without = { ...cfg, mcpServers: { ...(cfg.mcpServers ?? {}) } };
-    delete without.mcpServers[name];
-    const before = rec?.before != null ? Buffer.from(rec.before, 'base64') : null;
-    const beforeCfg = before ? JSON.parse(before.toString('utf8')) : null;
-    if (rec && canon(bare(without)) === canon(bare(beforeCfg))) {
-      if (before) fs.writeFileSync(file, before);
-      else fs.rmSync(file, { force: true });
-    } else fs.writeFileSync(file, `${JSON.stringify(without, null, 2)}\n`);
-  }
-  if (rec) {
-    delete ledger.entries[name];
-    writeLedger(file, ledger);
-  }
+/** Where a host keeps its MCP entries, and how one is written there. */
+export interface McpPlace extends Omit<EntryAddress, 'name'> { shape: (e: { entry: Record<string, any>; needs: string[] }, name: string) => Record<string, unknown> }
+export const CLAUDE_MCP: McpPlace = { format: 'json', key: ['mcpServers'], shape: (e) => e.entry };
+
+/** The entry in another host's shape. Secrets stay references; a host without a way to refer to one is refused. */
+export function shapeFor(t: McpTarget): McpPlace['shape'] {
+  return ({ entry, needs }, name) => {
+    if (needs.length && !t.envRef) throw new Error(`the server needs ${needs.join(', ')}, and this host documents no way to refer to an environment variable; Synaptome does not write secrets into files`);
+    const ref = <T,>(v: T): T => JSON.parse(JSON.stringify(v ?? null).replace(/\$\{([A-Za-z0-9_]+)\}/g, (_, n) => t.envRef!.replace('NAME', n))) ?? undefined;
+    if (entry.url) {
+      if (!t.remote) throw new Error('this host has no remote MCP servers');
+      return fill(t.remote, { url: entry.url, headers: ref(entry.headers), name });
+    }
+    return stdioEntry(t, name, { command: entry.command, args: entry.args ?? [], env: ref(entry.env) });
+  };
 }
 
-export const mcpOps: TargetOps = {
-  exists(t) {
-    const { file, name } = splitEntry(t);
-    let cfg: any = null;
-    try {
-      cfg = readConfig(file);
-    } catch {
-      return true; // an unreadable file is not free to write into
-    }
-    return cfg?.mcpServers?.[name] !== undefined || !!ledgerOf(file).entries[name];
-  },
-  owner(t) {
-    const { file, name } = splitEntry(t);
-    return ledgerOf(file).entries[name]?.capabilityId ?? null;
-  },
-  fingerprint(t) {
-    if (!mcpOps.exists(t)) return null;
-    const { file, name } = splitEntry(t);
-    let entry: unknown = null;
-    try {
-      entry = readConfig(file)?.mcpServers?.[name] ?? null;
-    } catch {
-      entry = 'unreadable';
-    }
-    return sha(canon({ entry, record: ledgerOf(file).entries[name] ?? null }));
-  },
-  payloadHash: () => null,
-  backup(t, dir) {
-    const { file, name } = splitEntry(t);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'entry.json'), JSON.stringify({ entry: readConfig(file)?.mcpServers?.[name] ?? null, record: ledgerOf(file).entries[name] ?? null }, null, 2));
-    if (fs.existsSync(file)) fs.copyFileSync(file, path.join(dir, 'config'));
-    if (fs.existsSync(sidecarOf(file))) fs.copyFileSync(sidecarOf(file), path.join(dir, 'ledger'));
-  },
-  restore(dir, t) {
-    const { file, name } = splitEntry(t);
-    const saved = JSON.parse(fs.readFileSync(path.join(dir, 'entry.json'), 'utf8'));
-    const cfg = readConfig(file) ?? {};
-    const next = { ...cfg, mcpServers: { ...(cfg.mcpServers ?? {}) } };
-    if (saved.entry === null) delete next.mcpServers[name];
-    else next.mcpServers[name] = saved.entry;
-    const savedCfgPath = path.join(dir, 'config');
-    const savedCfg = fs.existsSync(savedCfgPath) ? JSON.parse(fs.readFileSync(savedCfgPath, 'utf8')) : null;
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    if (canon(bare(next)) === canon(bare(savedCfg))) {
-      if (savedCfg) fs.copyFileSync(savedCfgPath, file);
-      else fs.rmSync(file, { force: true });
-    } else fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
+export function mcpOpsFor(place: McpPlace): TargetOps & { write(cap: CapabilityRecord, files: FetchedFile[], target: string): void; verify(cap: CapabilityRecord, target: string): { ok: boolean; detail: string }; remove(target: string, checkOwner: boolean): void } {
+  const address = (name: string): EntryAddress => ({ format: place.format, key: place.key, name });
+  const entryIn = (text: string | null, name: string, file: string) => (text == null ? undefined : readEntry(text, address(name), file));
+  function remove(target: string, checkOwner: boolean) {
+    const { file, name } = splitEntry(target);
     const ledger = ledgerOf(file);
-    if (saved.record) ledger.entries[name] = saved.record;
-    else delete ledger.entries[name];
-    const savedLedgerPath = path.join(dir, 'ledger');
-    if (fs.existsSync(savedLedgerPath) && canon(ledger) === canon(JSON.parse(fs.readFileSync(savedLedgerPath, 'utf8')))) fs.copyFileSync(savedLedgerPath, sidecarOf(file));
-    else writeLedger(file, ledger);
-  },
-  discard: (t) => removeMcpEntry(t, false),
-};
-
-function writeMcpEntry(cap: CapabilityRecord, files: FetchedFile[], target: string) {
-  const { file, name } = splitEntry(target);
-  const { entry } = mcpEntryFor(files);
-  const before = fs.existsSync(file) ? fs.readFileSync(file) : null;
-  const cfg = readConfig(file) ?? {};
-  if (cfg.mcpServers?.[name] !== undefined) throw new Error(`Refusing to replace the existing "${name}" entry in ${file}`);
-  const ledger = ledgerOf(file);
-  if (ledger.entries[name]) throw new Error(`A record for "${name}" already exists in ${sidecarOf(file)}`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  // The record first, with the file's earlier bytes, so a failure halfway can be undone exactly.
-  ledger.entries[name] = { capabilityId: cap.id, entryHash: sha(canon(entry)), before: before ? before.toString('base64') : null, contentHash: hashFiles(files), source: cap.provenance.url, installedAt: new Date().toISOString() };
-  writeLedger(file, ledger);
-  fs.writeFileSync(file, `${JSON.stringify({ ...cfg, mcpServers: { ...(cfg.mcpServers ?? {}), [name]: entry } }, null, 2)}\n`);
-}
-
-function verifyMcpEntry(cap: CapabilityRecord, target: string): { ok: boolean; detail: string } {
-  const { file, name } = splitEntry(target);
-  let cfg: any;
-  try {
-    cfg = readConfig(file);
-  } catch (e: any) {
-    return { ok: false, detail: e.message };
+    const rec = ledger.entries[name];
+    if (checkOwner && !rec) throw new Error(`Refusing to remove "${name}" from ${file}: Synaptome did not add it`);
+    const text = readText(file);
+    if (text != null) {
+      const next = removeEntry(text, address(name), file);
+      const empty = !Object.keys(parseConfig(next, place.format, file)).length;
+      if (empty && (rec?.created || rec?.before === null)) fs.rmSync(file, { force: true });
+      else if (next !== text) writeAtomic(file, next);
+    }
+    if (rec) {
+      delete ledger.entries[name];
+      writeLedger(file, ledger);
+    }
   }
-  const entry = cfg?.mcpServers?.[name];
-  if (!entry) return { ok: false, detail: `no "${name}" entry under mcpServers in ${file}` };
-  const rec = ledgerOf(file).entries[name];
-  if (!rec || rec.capabilityId !== cap.id) return { ok: false, detail: 'management record missing or names another capability' };
-  if (sha(canon(entry)) !== rec.entryHash) return { ok: false, detail: 'entry differs from what Synaptome wrote' };
-  if (entry.type === 'http' || entry.type === 'sse') {
-    if (!/^https:\/\//.test(entry.url ?? '')) return { ok: false, detail: 'remote entry without an https url' };
-  } else if (!entry.command) return { ok: false, detail: 'stdio entry without a command' };
-  const what = entry.url ? `${entry.type} ${entry.url}` : `${entry.command} ${(entry.args ?? []).join(' ')}`;
-  return { ok: true, detail: `"${name}" in ${path.basename(file)}: ${what}; the host asks the user before it first starts a project server` };
+  const ops: TargetOps = {
+    exists(t) {
+      const { file, name } = splitEntry(t);
+      try {
+        return entryIn(readText(file), name, file) !== undefined || !!ledgerOf(file).entries[name];
+      } catch {
+        return true; // an unreadable file is not free to write into
+      }
+    },
+    owner(t) {
+      const { file, name } = splitEntry(t);
+      return ledgerOf(file).entries[name]?.capabilityId ?? null;
+    },
+    fingerprint(t) {
+      if (!ops.exists(t)) return null;
+      const { file, name } = splitEntry(t);
+      let entry: unknown = null;
+      try {
+        entry = entryIn(readText(file), name, file) ?? null;
+      } catch {
+        entry = 'unreadable';
+      }
+      return sha(canon({ entry, record: ledgerOf(file).entries[name] ?? null }));
+    },
+    payloadHash: () => null,
+    backup(t, dir) {
+      const { file, name } = splitEntry(t);
+      fs.mkdirSync(dir, { recursive: true });
+      const text = readText(file);
+      fs.writeFileSync(path.join(dir, 'entry.json'), JSON.stringify({ entry: entryIn(text, name, file) ?? null, record: ledgerOf(file).entries[name] ?? null }, null, 2));
+      if (text != null) fs.writeFileSync(path.join(dir, 'config'), text, { mode: 0o600 });
+    },
+    restore(dir, t) {
+      const { file, name } = splitEntry(t);
+      const saved = JSON.parse(fs.readFileSync(path.join(dir, 'entry.json'), 'utf8'));
+      const savedText = readText(path.join(dir, 'config'));
+      const text = readText(file);
+      // Only this entry goes back; whatever else changed in the file since stays. If nothing did, the bytes are the same.
+      let next = text == null ? null : removeEntry(text, address(name), file);
+      if (saved.entry !== null) next = addEntry(next ?? '', address(name), saved.entry, file);
+      const same = canon(next == null ? {} : parseConfig(next, place.format, file)) === canon(savedText == null ? {} : parseConfig(savedText, place.format, file));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      if (same && savedText == null) fs.rmSync(file, { force: true });
+      else if (same || next != null) writeAtomic(file, same ? savedText! : next!);
+      const ledger = ledgerOf(file);
+      if (saved.record) ledger.entries[name] = saved.record;
+      else delete ledger.entries[name];
+      writeLedger(file, ledger);
+    },
+    discard: (t) => remove(t, false),
+  };
+  return {
+    ...ops,
+    remove,
+    write(cap, files, target) {
+      const { file, name } = splitEntry(target);
+      const entry = place.shape(mcpEntryFor(files), name);
+      const text = readText(file);
+      const ledger = ledgerOf(file);
+      if (entryIn(text, name, file) !== undefined) throw new Error(`Refusing to replace the existing "${name}" entry in ${file}`);
+      if (ledger.entries[name]) throw new Error(`A record for "${name}" already exists in ${sidecarOf(file)}`);
+      const next = addEntry(text ?? '', address(name), entry, file);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      // The record first: a failure halfway then still says whose the entry is.
+      ledger.entries[name] = { capabilityId: cap.id, entryHash: sha(canon(entry)), contentHash: hashFiles(files), source: cap.provenance.url, installedAt: new Date().toISOString(), ...(text == null ? { created: true } : {}) };
+      writeLedger(file, ledger);
+      writeAtomic(file, next);
+    },
+    verify(cap, target) {
+      const { file, name } = splitEntry(target);
+      let entry: any;
+      try {
+        entry = entryIn(readText(file), name, file);
+      } catch (e: any) {
+        return { ok: false, detail: e.message };
+      }
+      if (!entry) return { ok: false, detail: `no "${name}" entry under ${place.key.join('.')} in ${file}` };
+      const rec = ledgerOf(file).entries[name];
+      if (!rec || rec.capabilityId !== cap.id) return { ok: false, detail: 'management record missing or names another capability' };
+      if (sha(canon(entry)) !== rec.entryHash) return { ok: false, detail: 'entry differs from what Synaptome wrote' };
+      const url = entry.url ?? entry.httpUrl ?? entry.serverUrl ?? entry.uri;
+      if (url && !/^https:\/\//.test(url)) return { ok: false, detail: 'remote entry without an https url' };
+      const what = url ?? [entry.command ?? entry.cmd, ...(entry.args ?? [])].flat().join(' ');
+      return { ok: true, detail: `"${name}" in ${path.basename(file)}: ${what}; the host asks the user before it first starts a project server` };
+    },
+  };
 }
+export const mcpOps = mcpOpsFor(CLAUDE_MCP);
 
-function mcpPreflight(_cap: CapabilityRecord, files: FetchedFile[], target: string): string | null {
+function mcpPreflight(place: McpPlace, files: FetchedFile[], target: string): string | null {
   try {
-    mcpEntryFor(files);
-    readConfig(splitEntry(target).file);
+    const { file, name } = splitEntry(target);
+    place.shape(mcpEntryFor(files), name);
+    const text = readText(file);
+    if (text != null) parseConfig(text, place.format, file);
     return null;
   } catch (e: any) {
     return e.message;
@@ -487,17 +489,20 @@ function mcpPreflight(_cap: CapabilityRecord, files: FetchedFile[], target: stri
 
 type Shape = 'dir' | 'file' | 'mcp';
 const shapeOf = (t: string): Shape => (path.basename(t).includes('#') ? 'mcp' : /\.md$/i.test(t) ? 'file' : 'dir');
-const OPS: Record<Shape, TargetOps> = { dir: dirOps, file: fileOps, mcp: mcpOps };
 /** Target operations chosen by the shape of the target path. */
-export const targetOps: TargetOps = {
-  exists: (t) => OPS[shapeOf(t)].exists(t),
-  owner: (t) => OPS[shapeOf(t)].owner(t),
-  fingerprint: (t) => OPS[shapeOf(t)].fingerprint(t),
-  payloadHash: (t) => OPS[shapeOf(t)].payloadHash(t),
-  backup: (t, d) => OPS[shapeOf(t)].backup(t, d),
-  restore: (d, t) => OPS[shapeOf(t)].restore(d, t),
-  discard: (t) => OPS[shapeOf(t)].discard(t),
-};
+export function targetOpsFor(mcp: TargetOps): TargetOps {
+  const ops: Record<Shape, TargetOps> = { dir: dirOps, file: fileOps, mcp };
+  return {
+    exists: (t) => ops[shapeOf(t)].exists(t),
+    owner: (t) => ops[shapeOf(t)].owner(t),
+    fingerprint: (t) => ops[shapeOf(t)].fingerprint(t),
+    payloadHash: (t) => ops[shapeOf(t)].payloadHash(t),
+    backup: (t, d) => ops[shapeOf(t)].backup(t, d),
+    restore: (d, t) => ops[shapeOf(t)].restore(d, t),
+    discard: (t) => ops[shapeOf(t)].discard(t),
+  };
+}
+export const targetOps: TargetOps = targetOpsFor(mcpOps);
 const fileKind = (k: string): 'agent' | 'command' => (k === 'prompt' ? 'command' : 'agent');
 
 /**
@@ -531,22 +536,22 @@ export function claudeCodeAdapter(opts: { claudeRoot?: string; projectRoot?: str
       const shape = shapeOf(target);
       if (shape === 'dir') writeSkillDir(cap, files, target, 'claude-code');
       else if (shape === 'file') writeFileTarget(cap, files, target, 'claude-code', fileKind(cap.kind));
-      else writeMcpEntry(cap, files, target);
+      else mcpOps.write(cap, files, target);
     },
     verify(cap, target) {
       const shape = shapeOf(target);
-      return shape === 'dir' ? verifySkillDir(cap, target) : shape === 'file' ? verifyFileTarget(cap, target, fileKind(cap.kind)) : verifyMcpEntry(cap, target);
+      return shape === 'dir' ? verifySkillDir(cap, target) : shape === 'file' ? verifyFileTarget(cap, target, fileKind(cap.kind)) : mcpOps.verify(cap, target);
     },
     remove(target) {
       const shape = shapeOf(target);
       if (shape === 'dir') removeManaged(target);
       else if (shape === 'file') removeFileTarget(target);
-      else removeMcpEntry(target, true);
+      else mcpOps.remove(target, true);
     },
     ops: targetOps,
     preflight(cap, files, target) {
       const shape = shapeOf(target);
-      if (shape === 'mcp') return mcpPreflight(cap, files, target);
+      if (shape === 'mcp') return mcpPreflight(CLAUDE_MCP, files, target);
       if (shape === 'file') return fileKind(cap.kind) === 'agent' ? agentPreflight(cap, files, target) : commandPreflight(cap, files, target);
       return null;
     },
@@ -554,42 +559,85 @@ export function claudeCodeAdapter(opts: { claudeRoot?: string; projectRoot?: str
 }
 
 /**
- * OpenCode. Skill location checked against opencode.ai/docs/skills on 2026-11-12: global ~/.config/opencode/skills/<id>/SKILL.md
- * (it also reads ~/.claude/skills and ~/.agents/skills). Because OpenCode already reads ~/.claude/skills, a skill installed for
- * Claude Code is visible to OpenCode too; installing it again here would show it twice. Real installs stay disabled until
- * discovery by a running OpenCode has been exercised.
+ * Any other host, from its manifest (@synaptome/hosts): skills as folders, agents as single Markdown files where the
+ * host uses that format, MCP servers as entries in its own file and shape. A real install goes to the user's own
+ * folders, except MCP servers, which go into a project where the host has a project file.
  */
-export function openCodeAdapter(): HostAdapter {
-  const root = path.join(os.homedir(), '.config', 'opencode');
+export function manifestAdapter(m: HostManifest, records: HostEvidence[], opts: { projectRoot?: string; env?: HostEnv } = {}): HostAdapter {
+  const env = opts.env ?? hostEnv(opts.projectRoot);
+  const level = (f: 'skills' | 'mcp') => featureStatus(m, f, records);
+  const proven = ['end-to-end verified', 'native verified'].includes(level('skills').level) || ['end-to-end verified', 'native verified'].includes(level('mcp').level);
+  const agents = m.agents?.user?.format === 'markdown' || m.agents?.project?.format === 'markdown';
+  const mcpTarget = m.mcp?.project ?? m.mcp?.user;
+  const place: McpPlace | null = mcpTarget ? { format: mcpTarget.format, key: mcpTarget.key, shape: shapeFor(mcpTarget) } : null;
+  const mcp = place ? mcpOpsFor(place) : null;
+  const ops = targetOpsFor(mcp ?? mcpOps);
+  const kinds: Kind[] = [...(m.skills ? (['skill'] as Kind[]) : []), ...(agents ? (['agent', 'subagent'] as Kind[]) : []), ...(mcp ? (['mcp-server'] as Kind[]) : [])];
+  const need = (p: string | null, what: string) => {
+    if (!p) throw new Error(`${m.title} has no ${what} on this system`);
+    return p;
+  };
   return {
-    id: 'opencode',
-    title: 'OpenCode',
-    status: 'EXPERIMENTAL',
-    statusEvidence: 'skill location matches the OpenCode documentation (checked 2026-11-12); staged layout only; discovery by a running OpenCode not tested',
-    supportedKinds: ['skill'],
-    detect: () => detectBinary('opencode', root),
-    targetFor(cap, scope, sandboxRoot) {
-      if (scope === 'real') throw new Error(`OpenCode adapter is EXPERIMENTAL: real installs into ${path.join(root, 'skills')} stay disabled until discovery by a running OpenCode is tested (it already reads ~/.claude/skills)`);
-      return path.join(sandboxRoot, 'opencode', 'skills', skillDirName(cap));
+    id: m.id,
+    title: m.title,
+    status: proven ? 'PARTIALLY_VERIFIED' : 'EXPERIMENTAL',
+    statusEvidence: `skills: ${level('skills').level}${level('skills').version ? ` (${level('skills').version})` : ''}; MCP: ${level('mcp').level}${level('mcp').version ? ` (${level('mcp').version})` : ''}`,
+    supportedKinds: kinds,
+    detect: () => {
+      const d = detectHost(m, env);
+      return { present: d.present, detail: d.program ? `found at ${d.program}` : d.folder ? `${d.folder} exists, but its program is not on PATH` : 'not installed', root: d.folder ?? undefined };
     },
-    materialize: (cap, files, target) => writeSkillDir(cap, files, target, 'opencode'),
-    verify: (cap, target) => verifySkillDir(cap, target),
-    remove: removeManaged,
-    ops: dirOps,
+    targetFor(cap, scope, sandboxRoot) {
+      const n = skillDirName(cap);
+      const staged = scope === 'sandbox';
+      const base = path.join(sandboxRoot, m.id);
+      if (cap.kind === 'skill' && m.skills) return path.join(staged ? path.join(base, 'skills') : need(resolveLocation(m, (m.skills.user ?? m.skills.project)!.dir, env), 'skills folder'), n);
+      if ((cap.kind === 'agent' || cap.kind === 'subagent') && agents) return path.join(staged ? path.join(base, 'agents') : need(resolveLocation(m, (m.agents!.user ?? m.agents!.project)!.dir, env), 'agents folder'), `${n}.md`);
+      if (cap.kind === 'mcp-server' && mcpTarget) {
+        if (!staged && m.mcp?.project && !opts.projectRoot) throw new Error(`MCP servers for ${m.title} are installed into a project; name it with --project`);
+        return `${staged ? path.join(base, `mcp.${mcpTarget.format}`) : need(configFile(m, mcpTarget, env), 'MCP configuration file')}#${n}`;
+      }
+      throw new Error(`Synaptome cannot place a ${cap.kind} in ${m.title}`);
+    },
+    materialize(cap, files, target) {
+      const shape = shapeOf(target);
+      if (shape === 'dir') writeSkillDir(cap, files, target, m.id);
+      else if (shape === 'file') writeFileTarget(cap, files, target, m.id, fileKind(cap.kind));
+      else mcp!.write(cap, files, target);
+    },
+    verify(cap, target) {
+      const shape = shapeOf(target);
+      return shape === 'dir' ? verifySkillDir(cap, target) : shape === 'file' ? verifyFileTarget(cap, target, fileKind(cap.kind)) : mcp!.verify(cap, target);
+    },
+    remove(target) {
+      const shape = shapeOf(target);
+      if (shape === 'dir') removeManaged(target);
+      else if (shape === 'file') removeFileTarget(target);
+      else mcp!.remove(target, true);
+    },
+    ops,
+    preflight(cap, files, target) {
+      const shape = shapeOf(target);
+      if (shape === 'mcp') return mcpPreflight(place!, files, target);
+      if (shape === 'file') return agentPreflight(cap, files, target);
+      // The same skill in two folders the host reads is listed twice, or one hides the other.
+      for (const a of m.skills?.user?.alsoReads ?? []) {
+        const p = resolveLocation(m, a, env);
+        if (p && !target.startsWith(p) && path.dirname(target) === resolveLocation(m, m.skills!.user!.dir, env) && fs.existsSync(path.join(p, path.basename(target), 'SKILL.md'))) return `${m.title} also reads ${p}, which already has a skill "${path.basename(target)}"`;
+      }
+      return null;
+    },
   };
 }
 
-/** Hosts that are known but have no adapter yet. Listed so the UI can say so honestly. */
-export const UNSUPPORTED_HOSTS = [
-  { id: 'codex', title: 'OpenAI Codex CLI', status: 'UNSUPPORTED' as const, reason: 'not installed on this machine; no adapter written' },
-  { id: 'gemini-cli', title: 'Gemini CLI', status: 'UNSUPPORTED' as const, reason: 'not installed on this machine; no adapter written' },
-  { id: 'cursor', title: 'Cursor', status: 'UNSUPPORTED' as const, reason: 'no adapter written' },
-  { id: 'vscode', title: 'VS Code agents', status: 'UNSUPPORTED' as const, reason: 'no adapter written' },
-  { id: 'cline', title: 'Cline', status: 'UNSUPPORTED' as const, reason: 'no adapter written' },
-  { id: 'roo', title: 'Roo Code', status: 'UNSUPPORTED' as const, reason: 'no adapter written' },
-  { id: 'windsurf', title: 'Windsurf', status: 'UNSUPPORTED' as const, reason: 'no adapter written' },
-];
+/** Hosts that cannot be installed into: discontinued, or without a place for any capability Synaptome manages. */
+export function unsupportedHosts(home?: string) {
+  return loadHosts(home).hosts.filter((m) => m.lifecycle === 'discontinued' || (!m.skills && !m.mcp)).map((m) => ({ id: m.id, title: m.title, status: 'UNSUPPORTED' as const, reason: m.note ?? 'no skills and no MCP servers' }));
+}
 
-export function buildAdapterRegistry(opts: { claudeRoot?: string; projectRoot?: string } = {}): AdapterRegistry {
-  return new AdapterRegistry().register(claudeCodeAdapter(opts)).register(openCodeAdapter());
+export function buildAdapterRegistry(opts: { claudeRoot?: string; projectRoot?: string; home?: string } = {}): AdapterRegistry {
+  const r = new AdapterRegistry().register(claudeCodeAdapter(opts));
+  const c = loadHosts(opts.home);
+  for (const m of c.hosts) if (m.id !== 'claude-code' && m.lifecycle !== 'discontinued' && (m.skills || m.mcp)) r.register(manifestAdapter(m, c.evidence, { projectRoot: opts.projectRoot }));
+  return r;
 }

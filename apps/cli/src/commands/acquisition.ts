@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Command } from 'commander';
 import { type HostReview, adoptHostCapability, reviewHostCapability, revokeHostApproval, verifyHostApprovals } from '@synaptome/acquisition';
 import { AcquisitionError, type Deps, PERMISSIONS_6, PRESETS, PolicyError, applySuspensions, computeStages, createGrant, listGrants, listLedger, revokeGrant, undoDecision, probeIsolation, promotionPolicy, validateRules, applyUpdate, approve, capabilityDossier, downgrade, evaluateCandidate, evaluateQueue, getInstallation, ingestInventory, inspectUpdate, install, listInstallations, readCapabilityEntry, reject, rollback, uninstall } from '@synaptome/acquisition';
-import { UNSUPPORTED_HOSTS, buildAdapterRegistry } from '@synaptome/adapters';
+import { buildAdapterRegistry, unsupportedHosts } from '@synaptome/adapters';
 import { buildConnectorRegistry } from '@synaptome/connectors';
 import { type Sys, assertOwner, cliOrigin, emit, env, facets, getCapability, listCandidates, listCapabilities, setSetting } from '@synaptome/core';
 import { checkUpdates, syncSources } from '@synaptome/discovery';
@@ -462,7 +462,7 @@ export function registerAcquisition(program: Command) {
         const blockedCaps = listCapabilities(ctx.sys, { status: 'blocked', limit: 200 }).items;
         const recent = ctx.sys.db.all<any>('SELECT id, subject_type, subject_id, tier, trust, critical, summary, created_at FROM audits ORDER BY id DESC LIMIT 15');
         const fct = facets(ctx.sys);
-        ctx.out({ blockedCandidates: blockedCands, blockedCapabilities: blockedCaps, trust: fct.trust, tiers: fct.tier, recentAudits: recent, adapters: [...depsFor(ctx.sys).adapters.list().map((a) => ({ id: a.id, status: a.status, evidence: a.statusEvidence })), ...UNSUPPORTED_HOSTS.map((h) => ({ id: h.id, status: h.status, evidence: h.reason }))] }, () =>
+        ctx.out({ blockedCandidates: blockedCands, blockedCapabilities: blockedCaps, trust: fct.trust, tiers: fct.tier, recentAudits: recent, adapters: [...depsFor(ctx.sys).adapters.list().map((a) => ({ id: a.id, status: a.status, evidence: a.statusEvidence })), ...unsupportedHosts().map((h) => ({ id: h.id, status: h.status, evidence: h.reason }))] }, () =>
           [`trust: ${fct.trust.map((x) => `${x.v}=${x.n}`).join('  ') || '-'}`, `tiers: ${fct.tier.map((x) => `${x.v}=${x.n}`).join('  ') || '-'}`, '', `quarantined and blocked candidates (${blockedCands.length}):`, table(blockedCands.map((c) => ({ id: c.id, name: c.name, source: c.sourceId })), [{ key: 'id' }, { key: 'name', max: 40 }, { key: 'source' }]), '', `blocked capabilities (${blockedCaps.length}):`, table(blockedCaps.slice(0, 20).map((c) => ({ id: c.id, origin: c.origin })), [{ key: 'id', max: 50 }, { key: 'origin' }]), '', 'recent audits:', table(recent, [{ key: 'id' }, { key: 'subject_type', title: 'type' }, { key: 'subject_id', title: 'subject', max: 20 }, { key: 'tier' }, { key: 'critical', title: 'crit' }, { key: 'summary', max: 70 }])].join('\n'),
         );
       }),

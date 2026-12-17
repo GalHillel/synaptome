@@ -1,0 +1,117 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "kilo-code",
+  "title": "Kilo Code",
+  "vendor": "Kilo",
+  "kind": "cli",
+  "lifecycle": "active",
+  "note": "CLI, VS Code and JetBrains share these files. The configuration follows OpenCode version 1.",
+  "docs": "https://kilo.ai/docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "kilo",
+      "kilocode"
+    ],
+    "paths": [
+      "{config}/kilo",
+      "{home}/.kilo"
+    ]
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/kilo.json",
+      "format": "jsonc",
+      "key": [
+        "mcp"
+      ],
+      "stdio": {
+        "type": "local",
+        "command": "$commandLine",
+        "enabled": true,
+        "environment": "$env"
+      },
+      "remote": {
+        "type": "remote",
+        "url": "$url",
+        "headers": "$headers",
+        "enabled": true
+      },
+      "alternatives": [
+        "{project}/kilo.jsonc",
+        "{project}/.kilo/kilo.jsonc",
+        "{project}/.kilo/kilo.json"
+      ]
+    },
+    "user": {
+      "file": "{config}/kilo/kilo.json",
+      "format": "jsonc",
+      "key": [
+        "mcp"
+      ],
+      "stdio": {
+        "type": "local",
+        "command": "$commandLine",
+        "enabled": true,
+        "environment": "$env"
+      },
+      "remote": {
+        "type": "remote",
+        "url": "$url",
+        "headers": "$headers",
+        "enabled": true
+      },
+      "alternatives": [
+        "{config}/kilo/kilo.jsonc",
+        "{config}/kilo/config.json"
+      ]
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills",
+      "alsoReads": [
+        "{project}/.kilo/skills",
+        "{project}/.claude/skills"
+      ]
+    },
+    "user": {
+      "dir": "{home}/.agents/skills",
+      "alsoReads": [
+        "{home}/.kilo/skills",
+        "{home}/.claude/skills"
+      ]
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    }
+  },
+  "agents": {
+    "project": {
+      "dir": "{project}/.kilo/agents"
+    },
+    "user": {
+      "dir": "{config}/kilo/agents"
+    }
+  },
+  "unsupported": {
+    "hooks": "hooks exist only as plugins; Synaptome installs no code into a host",
+    "commands": "not confirmed"
+  },
+  "clientNames": [
+    "kilo",
+    "kilocode"
+  ],
+  "inspect": {
+    "mcp": [
+      "mcp",
+      "list"
+    ],
+    "skills": [
+      "debug",
+      "skill"
+    ]
+  }
+}

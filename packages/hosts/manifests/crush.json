@@ -1,0 +1,84 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "crush",
+  "title": "Crush",
+  "vendor": "Charm",
+  "kind": "cli",
+  "lifecycle": "active",
+  "note": "Its new crushrc configuration is a shell script, which Synaptome does not edit; the entry goes into crush.json, which Crush still reads but has deprecated.",
+  "docs": "https://github.com/charmbracelet/crush",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "crush"
+    ],
+    "paths": [
+      "{config}/crush"
+    ]
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/crush.json",
+      "format": "json",
+      "key": [
+        "mcp"
+      ],
+      "stdio": {
+        "type": "stdio",
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "type": "http",
+        "url": "$url",
+        "headers": "$headers"
+      },
+      "envRef": "$NAME"
+    },
+    "user": {
+      "file": "{home}/.config/crush/crush.json",
+      "format": "json",
+      "key": [
+        "mcp"
+      ],
+      "stdio": {
+        "type": "stdio",
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "type": "http",
+        "url": "$url",
+        "headers": "$headers"
+      },
+      "envRef": "$NAME"
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills",
+      "alsoReads": [
+        "{project}/.crush/skills",
+        "{project}/.claude/skills"
+      ]
+    },
+    "user": {
+      "dir": "{home}/.agents/skills",
+      "alsoReads": [
+        "{home}/.config/crush/skills",
+        "{home}/.claude/skills"
+      ]
+    }
+  },
+  "unsupported": {
+    "hooks": "no prompt event confirmed",
+    "instructions": "its file names were not confirmed",
+    "agents": "not documented",
+    "commands": "not documented"
+  },
+  "clientNames": [
+    "crush"
+  ]
+}

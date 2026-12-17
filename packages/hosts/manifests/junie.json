@@ -1,0 +1,94 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "junie",
+  "title": "JetBrains Junie",
+  "vendor": "JetBrains",
+  "kind": "cli",
+  "lifecycle": "active",
+  "docs": "https://junie.jetbrains.com/docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "junie"
+    ],
+    "paths": [
+      "{root}"
+    ]
+  },
+  "root": {
+    "path": "{home}/.junie"
+  },
+  "mcp": {
+    "project": {
+      "file": "{project}/.junie/mcp/mcp.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url",
+        "headers": "$headers"
+      },
+      "trust": "Junie asks for approval of a new or changed server in a trusted project."
+    },
+    "user": {
+      "file": "{root}/mcp/mcp.json",
+      "format": "json",
+      "key": [
+        "mcpServers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url",
+        "headers": "$headers"
+      }
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills",
+      "alsoReads": [
+        "{project}/.junie/skills"
+      ]
+    },
+    "user": {
+      "dir": "{home}/.agents/skills",
+      "alsoReads": [
+        "{root}/skills"
+      ]
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    },
+    "user": {
+      "file": "{root}/AGENTS.md"
+    }
+  },
+  "agents": {
+    "project": {
+      "dir": "{project}/.junie/agents"
+    },
+    "user": {
+      "dir": "{root}/agents"
+    }
+  },
+  "unsupported": {
+    "hooks": "project hooks are ignored by default and the output format was not confirmed",
+    "commands": "not confirmed"
+  },
+  "clientNames": [
+    "junie",
+    "junie-cli"
+  ]
+}

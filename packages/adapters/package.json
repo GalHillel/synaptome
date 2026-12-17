@@ -7,7 +7,9 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@synaptome/core": "*"
+    "@synaptome/core": "*",
+    "@synaptome/hosts": "*",
+    "@synaptome/ownership": "*"
   },
   "sideEffects": false
 }

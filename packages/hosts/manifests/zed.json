@@ -1,0 +1,74 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "zed",
+  "title": "Zed",
+  "vendor": "Zed Industries",
+  "kind": "ide",
+  "lifecycle": "active",
+  "docs": "https://zed.dev/docs",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "zed"
+    ],
+    "paths": [
+      {
+        "win32": "{appdata}/Zed",
+        "darwin": "{config}/zed",
+        "linux": "{config}/zed"
+      }
+    ]
+  },
+  "mcp": {
+    "user": {
+      "file": {
+        "win32": "{appdata}/Zed/settings.json",
+        "darwin": "{config}/zed/settings.json",
+        "linux": "{config}/zed/settings.json"
+      },
+      "format": "jsonc",
+      "key": [
+        "context_servers"
+      ],
+      "stdio": {
+        "command": "$command",
+        "args": "$args",
+        "env": "$env"
+      },
+      "remote": {
+        "url": "$url",
+        "headers": "$headers"
+      }
+    }
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills"
+    },
+    "user": {
+      "dir": "{home}/.agents/skills"
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md",
+      "note": "An older .rules file in the project is read before AGENTS.md and may hide it."
+    },
+    "user": {
+      "file": {
+        "win32": "{appdata}/Zed/AGENTS.md",
+        "darwin": "{config}/zed/AGENTS.md",
+        "linux": "{config}/zed/AGENTS.md"
+      }
+    }
+  },
+  "unsupported": {
+    "hooks": "none documented",
+    "agents": "its agent profiles live in settings.json",
+    "commands": "not documented"
+  },
+  "clientNames": [
+    "Zed",
+    "zed"
+  ]
+}

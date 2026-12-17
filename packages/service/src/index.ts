@@ -9,7 +9,7 @@ import {
   adoptHostCapability, reviewHostCapability, revokeHostApproval, verifyHostApprovals,
   autonomyOverview, emergencyStop, listAutonomyLog, resumeAutonomy, runAutonomy, setAutonomyProfile } from '@synaptome/acquisition';
 import { AuthorityError, assertMayChangeSetting, assertOwner } from '@synaptome/core';
-import { UNSUPPORTED_HOSTS, buildAdapterRegistry } from '@synaptome/adapters';
+import { buildAdapterRegistry, unsupportedHosts } from '@synaptome/adapters';
 import { HostError } from '@synaptome/hosts';
 import { checkHost, connectHost, disconnectHost, listHostConnections, listHosts, planHost } from './hosts';
 import { buildConnectorRegistry } from '@synaptome/connectors';
@@ -217,7 +217,7 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     'hosts.disconnect': { kind: 'action', title: 'Disconnect a host', run: (a) => hostCall(() => disconnectHost(sys, str(a?.id, 'id'))) },
     'sessions.list': { kind: 'query', title: 'Host sessions', run: (a) => (collectHostEvents(sys), listHostSessions(sys, lim(a?.limit, 30, 200))) },
     'sessions.get': { kind: 'query', title: 'One host session', run: (a) => (collectHostEvents(sys), need(getHostSession(sys, str(a?.id, 'id')), `session "${a?.id}"`)) },
-    'system.adapters': { kind: 'query', title: 'Host adapters', run: () => [...deps.adapters.list().map((x) => ({ id: x.id, title: x.title, status: x.status, evidence: x.statusEvidence, kinds: x.supportedKinds, detected: x.detect() })), ...UNSUPPORTED_HOSTS.map((h) => ({ id: h.id, title: h.title, status: h.status, evidence: h.reason, kinds: [], detected: { present: false, detail: h.reason } }))] },
+    'system.adapters': { kind: 'query', title: 'Host adapters', run: () => [...deps.adapters.list().map((x) => ({ id: x.id, title: x.title, status: x.status, evidence: x.statusEvidence, kinds: x.supportedKinds, detected: x.detect() })), ...unsupportedHosts().map((h) => ({ id: h.id, title: h.title, status: h.status, evidence: h.reason, kinds: [], detected: { present: false, detail: h.reason } }))] },
     'system.schedule': { kind: 'query', title: 'Schedule plan', run: () => ({ registered: false, plan: schedulePlan('synaptome', sys.settings()) }) },
     'capabilities.list': { kind: 'query', title: 'List capabilities', run: (a = {}) => listCapabilities(sys, { q: a.q || undefined, kind: a.kind || undefined, domain: a.domain || undefined, status: a.status || undefined, trust: a.trust || undefined, tier: a.tier || undefined, origin: a.origin || undefined, installed: a.installed === true ? true : a.installed === false ? false : undefined, minQuality: a.minQuality != null && a.minQuality !== '' ? Number(a.minQuality) : undefined, sort: a.sort || undefined, limit: Math.min(200, Number(a.limit) || 60), offset: Number(a.offset) || 0 }) },
     'capabilities.facets': { kind: 'query', title: 'Capability facets', run: () => facets(sys) },

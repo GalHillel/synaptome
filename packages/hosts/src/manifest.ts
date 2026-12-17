@@ -69,7 +69,7 @@ export const manifestSchema = z.object({
   root: z.object({ path: perOs, env: z.string().regex(/^[A-Z][A-Z0-9_]{2,60}$/).optional() }).strict().optional(),
   mcp: scoped(mcpTarget).optional(),
   skills: scoped(z.object({ dir: perOs, alsoReads: z.array(location).max(8).optional() }).strict()).optional(),
-  instructions: scoped(z.object({ file: perOs, note: z.string().max(400).optional() }).strict()).optional(),
+  instructions: scoped(z.object({ file: perOs, alternatives: z.array(location).max(6).optional(), note: z.string().max(400).optional() }).strict()).optional(),
   agents: scoped(fileTarget).optional(),
   commands: scoped(fileTarget).optional(),
   hooks: scoped(hookTarget).optional(),

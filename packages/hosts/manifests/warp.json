@@ -1,0 +1,48 @@
+{
+  "schema": "synaptome.host/1",
+  "id": "warp",
+  "title": "Warp",
+  "vendor": "Warp",
+  "kind": "cli",
+  "lifecycle": "active",
+  "docs": "https://docs.warp.dev/agents/cli",
+  "checked": "2026-12-17",
+  "detect": {
+    "programs": [
+      "warp",
+      "oz"
+    ],
+    "paths": [
+      {
+        "win32": "{home}/AppData/Local/warp",
+        "darwin": "{home}/.warp_cli",
+        "linux": "{config}/warp-terminal"
+      }
+    ]
+  },
+  "skills": {
+    "project": {
+      "dir": "{project}/.agents/skills"
+    },
+    "user": {
+      "dir": "{home}/.agents/skills"
+    }
+  },
+  "instructions": {
+    "project": {
+      "file": "{project}/AGENTS.md"
+    },
+    "user": {
+      "file": "{home}/.agents/AGENTS.md"
+    }
+  },
+  "unsupported": {
+    "mcp": "it has an MCP file, but the shape of an entry was not confirmed; the skill's command-line fallback works",
+    "hooks": "not confirmed",
+    "agents": "not documented",
+    "commands": "not documented"
+  },
+  "clientNames": [
+    "warp"
+  ]
+}

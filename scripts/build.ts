@@ -46,6 +46,8 @@ const cli = await build({
   banner: { js: "import { createRequire as __synaptomeRequire } from 'node:module'; const require = __synaptomeRequire(import.meta.url);" },
   // esbuild is only imported by the development path of the dashboard (when web/ is absent); it is not shipped.
   external: ['esbuild'],
+  // Its CommonJS build hides its own files from a bundler; the ES module build is the same code.
+  alias: { 'jsonc-parser': path.join(root, 'node_modules/jsonc-parser/lib/esm/main.js') },
   plugins: [noDevtools],
   legalComments: 'eof',
   metafile: true,
