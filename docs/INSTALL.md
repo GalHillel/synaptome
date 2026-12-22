@@ -17,14 +17,14 @@
 Synaptome is one npm package with no dependencies.
 
 ```
-npm install -g synaptome
+npm install -g https://github.com/GalHillel/synaptome/releases/download/v1.0.0/synaptome-1.0.0.tgz
 ```
 
-Version 0.2.0 is on npm (a pre-release; the `next` tag). To install a build of your own instead, make a package file
+The npm registry still has 0.2.1, an earlier version with much less in it. To install a build of your own instead, make a package file
 from this repository (`npm run build`, then `npm pack` inside `dist/`):
 
 ```
-npm install -g ./synaptome-0.2.0.tgz
+npm install -g ./synaptome-1.0.0.tgz
 ```
 
 Then set it up:
@@ -60,7 +60,7 @@ synaptome repair          # finds drift: missing records, deleted installs, dama
 synaptome repair --fix    # applies the safe fixes; edited files and damaged data are reported, never overwritten
 ```
 
-If program files were deleted, reinstall the package (`npm install -g synaptome`); the data folder is separate.
+If program files were deleted, reinstall the package with the same command; the data folder is separate.
 
 ### Windows: Claude Code inside the Claude desktop app
 

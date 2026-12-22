@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 — unreleased
+## 1.0.0 — 2026-12-22
 
 Contains everything listed under 0.3.0-beta.1 and beta.2, which were never published. The database moves to schema 22; the
 upgrade makes a copy first.
