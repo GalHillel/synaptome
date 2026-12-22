@@ -5,8 +5,8 @@
 export const PRODUCT = {
   name: 'Synaptome',
   bin: 'synaptome',
-  version: '0.3.0-beta.2',
-  tagline: 'One intelligence layer. Every capability. Always evolving.',
+  version: '1.0.0',
+  tagline: 'The right skill for the task, without asking for it.',
   /** Environment variables are `${envPrefix}_<NAME>`. */
   envPrefix: 'SYNAPTOME',
   /** Directory name under %LOCALAPPDATA% (or `.${dataDir}` under the user's home). */
