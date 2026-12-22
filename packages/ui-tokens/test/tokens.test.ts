@@ -21,7 +21,7 @@ describe('design tokens', () => {
     expect(css).toContain(':root[data-theme="dark"]');
     expect(css).toContain('@media (prefers-color-scheme: dark)');
     expect(css).toContain(`--ink-3: ${PALETTES.light.ink3};`);
-    expect(css).toContain('--t-base: 13px;');
+    expect(css).toContain('--t-base: 14px;');
   });
 
   it('gives the terminal the same colours as the web', () => {

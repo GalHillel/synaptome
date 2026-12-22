@@ -7,97 +7,6 @@ const sum = (o: Record<string, number> = {}) => Object.entries(o).map(([k, v]) =
 /* =====================================================================
  * Overview — every figure is read from the database; nothing is decorative.
  * ===================================================================== */
-export function Overview() {
-  const { go, events } = useApp();
-  const q = useQuery('system.overview');
-  const diag = useQuery('system.diagnostics', {}, { live: false });
-  return (
-    <>
-      <PageHeader title="Overview">What the system knows and what needs a decision.</PageHeader>
-      <Loaded q={q}>
-        {(o) => (
-          <>
-            <dl className="ledger">
-              {(
-                [
-                  ['Capabilities', o.capabilities.total, sum(o.capabilities.byStatus), 'library'],
-                  ['Pending approval', o.pendingApproval, 'registered, awaiting a decision', 'queue'],
-                  ['Managed installs', o.installations.active, `${o.installations.real} in real host dirs · ${o.installations.external} pre-existing`, 'queue'],
-                  ['Candidates', o.candidates.total, sum(o.candidates.byState), 'discovery'],
-                  ['Blocked', o.security.blocked, `${o.security.criticalAudits} audits with critical findings`, 'security'],
-                  ['Routing decisions', o.routing.decisions, `${o.routing.activations} activations · ${o.routing.openGaps} open gaps`, 'routing'],
-                  ['Forge candidates', o.forge.candidates, `${o.forge.evalRuns} evaluation runs recorded`, 'forge'],
-                  ['Updates available', o.candidates.updates, 'upstream changed since audit', 'discovery'],
-                ] as const
-              ).map(([label, value, note, view]) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd className="num"><button onClick={() => go(view)} aria-label={`${label}: ${value}. Open ${view}`}>{value}</button></dd>
-                  <dd className="ledger-note">{note}</dd>
-                </div>
-              ))}
-            </dl>
-            <div className="cols">
-              <section>
-                <h2 className="sect">Discovery sources</h2>
-                <DataTable
-                  label="Discovery sources"
-                  rows={o.sources}
-                  rowKey={(s: any) => s.id}
-                  cols={[
-                    { key: 'id', title: 'Source', render: (s: any) => <span className="name">{s.title}</span> },
-                    { key: 'h', title: 'Connectivity', width: '120px', render: (s: any) => <Mark s={s.health} /> },
-                    { key: 'l', title: 'Last complete scan', width: '140px', render: (s: any) => (s.last_complete_at ? <span className="muted">{ago(s.last_complete_at)}</span> : <strong>never scanned</strong>) },
-                  ]}
-                />
-                <p className="muted">
-                  {o.lastScan ? `Last scan #${o.lastScan.id}: ${o.lastScan.source_id}, ${o.lastScan.mode}, ${o.lastScan.found} found, ${o.lastScan.added} new.` : 'No scan has run yet.'}{' '}
-                  <a href="#discovery" onClick={(e) => (e.preventDefault(), go('discovery'))}>
-                    Open Discovery
-                  </a>
-                </p>
-              </section>
-              <section>
-                <h2 className="sect">Recent activity</h2>
-                {events.length ? (
-                  <DataTable
-                    label="Recent events"
-                    rows={events.slice(0, 9)}
-                    rowKey={(e: any) => String(e.id)}
-                    cols={[
-                      { key: 't', title: 'When', width: '88px', render: (e: any) => <span className="muted num">{e.ts.slice(11, 19)}</span> },
-                      { key: 'e', title: 'Event', width: '42%', render: (e: any) => <span className="mono">{e.type}</span> },
-                      { key: 's', title: 'Subject', render: (e: any) => <span className="muted">{e.subject}</span> },
-                    ]}
-                  />
-                ) : (
-                  <p className="muted">Nothing has happened since this page was opened. Events appear here live.</p>
-                )}
-              </section>
-            </div>
-          </>
-        )}
-      </Loaded>
-      <h2 className="sect">
-        Diagnostics <button className="btn quiet" onClick={diag.reload}>Run again</button>
-      </h2>
-      <Loaded q={diag} rows={4}>
-        {(d: any[]) => (
-          <DataTable
-            label="Diagnostics"
-            rows={d}
-            rowKey={(x) => x.id}
-            cols={[
-              { key: 's', title: 'Result', width: '90px', render: (x) => <Mark s={x.status} label={x.status === 'ok' ? 'ok' : x.status === 'warn' ? 'warning' : 'failed'} /> },
-              { key: 'l', title: 'Check', width: '230px', render: (x) => x.label },
-              { key: 'd', title: 'Detail', render: (x) => <span className="muted">{x.detail}</span> },
-            ]}
-          />
-        )}
-      </Loaded>
-    </>
-  );
-}
 
 /* =====================================================================
  * Capability Library
@@ -130,7 +39,7 @@ export function Library() {
   ];
   return (
     <>
-      <PageHeader title="Capability Library">The canonical registry. Registered is not approved; approved is not installed.</PageHeader>
+      <PageHeader title="Library">The canonical registry. Registered is not approved; approved is not installed.</PageHeader>
       <div className="toolbar" role="search">
         <input className="field grow" type="search" placeholder="Search names, descriptions, tags and content" aria-label="Search capabilities" value={params.q ?? ''} onChange={(e) => go('library', { q: e.target.value })} />
         {sel('kind', 'Kind')}
@@ -314,7 +223,7 @@ export function Queue() {
   };
   return (
     <>
-      <PageHeader title="Installation Queue">Review, approve, install per host, and undo. Real host installs are never automatic.</PageHeader>
+      <PageHeader title="Review queue">Review, approve, install per host, and undo. Real host installs are never automatic.</PageHeader>
       <Loaded q={q} rows={8}>
         {(d) => (
           <>
@@ -403,7 +312,6 @@ export function Queue() {
 export function Security() {
   const { open } = useApp();
   const q = useQuery('security.get');
-  const adapters = useQuery('system.adapters', {}, { live: false });
   return (
     <>
       <PageHeader title="Security">Everything imported is untrusted until audited. Blocked items stay in quarantine.</PageHeader>
@@ -451,22 +359,6 @@ export function Security() {
           </>
         )}
       </Loaded>
-      <h2 className="sect">Host adapters</h2>
-      <Loaded q={adapters} rows={4}>
-        {(a: any[]) => (
-          <DataTable
-            label="Host adapters"
-            rows={a}
-            rowKey={(x) => x.id}
-            cols={[
-              { key: 't', title: 'Host', width: '180px', render: (x) => <span className="name">{x.title}</span> },
-              { key: 's', title: 'Adapter status', width: '170px', render: (x) => <Mark s={x.status} /> },
-              { key: 'd', title: 'Detected', width: '90px', render: (x) => (x.detected.present ? 'yes' : <span className="faint">no</span>) },
-              { key: 'e', title: 'Evidence', cls: 'hide-sm', render: (x) => <span className="muted">{x.evidence}</span> },
-            ]}
-          />
-        )}
-      </Loaded>
     </>
   );
 }
@@ -487,7 +379,7 @@ export function Routing() {
   };
   return (
     <>
-      <PageHeader title="Routing Explorer">Describe a task and see which capabilities would be used, why, and what is missing.</PageHeader>
+      <PageHeader title="Routing">Describe a task and see which capabilities would be used, why, and what is missing.</PageHeader>
       <form onSubmit={(e) => (e.preventDefault(), void go())}>
         <textarea className="field" rows={3} aria-label="Task" placeholder="e.g. Build an interactive WebGL product configurator with three.js" value={task} onChange={(e) => setTask(e.target.value)} onKeyDown={(e) => (e.ctrlKey || e.metaKey) && e.key === 'Enter' && void go()} />
         <div className="toolbar" style={{ marginTop: 8 }}>
@@ -726,11 +618,11 @@ export function Settings({ theme, setTheme }: { theme: string; setTheme(t: strin
             </div>
             <h2 className="sect">Installation policy</h2>
             <div className="formrow">
-              <div>Automatic promotion<small>Applies only to Tier A capabilities that pass every gate check.</small></div>
+              <div>When a policy approves<small>Only for tier A that a standing grant of yours covers. Without a grant, every approval is yours.</small></div>
               <div className="toolbar" style={{ margin: 0 }}>
                 <select className="field" aria-label="Automatic installation" value={s.policy.autoInstall} onChange={(e) => run('settings.set', { key: 'policy.autoInstall', value: e.target.value }, 'Policy updated')}>
-                  <option value="sandbox">Approve and stage in the sandbox host</option>
-                  <option value="off">Approve only; never install automatically</option>
+                  <option value="sandbox">Also stage it in the sandbox host</option>
+                  <option value="off">Approve only</option>
                 </select>
               </div>
             </div>

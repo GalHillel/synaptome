@@ -2,32 +2,27 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { createRoot } from 'react-dom/client';
 import { type AppContext, Button, type ConfirmOptions, Ctx, DataTable, KV, type LiveEvent, Loaded, Mark, PageHeader, Quality, type Selection, Tier, call, openEventStream, useApp, useDebounced, useQuery, when } from './lib';
 import { Graph } from './graph';
+import { Home } from './home';
+import { Hosts } from './hosts';
+import { Brand, Icon } from './icons';
 import { GetStarted, Agents, EvalLab, EvalSetInspector, HostIntegration, Policy, Integrations, Notifications, SessionInspector, Sessions, SourceInspector, Sources } from './screens';
-import { Activity, Decision, Discovery, Forge, Library, Overview, Queue, Routing, RunInspector, Security, Settings, Workflows } from './views';
+import { Activity, Decision, Discovery, Forge, Library, Queue, Routing, RunInspector, Security, Settings, Workflows } from './views';
 
-const VIEWS = [
-  { id: 'overview', title: 'Overview', group: 'Workspace' },
-  { id: 'start', title: 'Get started', group: 'Workspace' },
-  { id: 'library', title: 'Capability Library', group: 'Registry' },
-  { id: 'graph', title: 'Capability Graph', group: 'Registry' },
-  { id: 'discovery', title: 'Discovery', group: 'Registry' },
-  { id: 'sources', title: 'Sources', group: 'Registry' },
-  { id: 'queue', title: 'Installation Queue', group: 'Registry' },
-  { id: 'security', title: 'Security', group: 'Registry' },
-  { id: 'routing', title: 'Routing Explorer', group: 'Intelligence' },
-  { id: 'forge', title: 'Skill Forge', group: 'Intelligence' },
-  { id: 'workflows', title: 'Workflows', group: 'Intelligence' },
-  { id: 'agents', title: 'Agents', group: 'Intelligence' },
-  { id: 'evals', title: 'Evaluation Lab', group: 'Intelligence' },
-  { id: 'sessions', title: 'Sessions', group: 'System' },
-  { id: 'autonomy', title: 'Autonomous Operations', group: 'System' },
-  { id: 'host', title: 'Host integration', group: 'System' },
-  { id: 'policy', title: 'Standing grants', group: 'System' },
-  { id: 'notifications', title: 'Notifications', group: 'System' },
-  { id: 'integrations', title: 'Integrations', group: 'System' },
-  { id: 'activity', title: 'Activity', group: 'System' },
-  { id: 'settings', title: 'Settings', group: 'System' },
+/** Ten places; a place with several screens shows them as tabs. The ids are the addresses (#library) and stay stable. */
+const PLACES: { id: string; title: string; icon: string; views: [string, string][] }[] = [
+  { id: 'home', title: 'Home', icon: 'home', views: [['overview', 'Home'], ['start', 'Get started']] },
+  { id: 'agents', title: 'Agents', icon: 'hosts', views: [['hosts', 'Agents'], ['sessions', 'Sessions'], ['host', 'Claude Code map']] },
+  { id: 'library', title: 'Library', icon: 'library', views: [['library', 'Capabilities'], ['graph', 'Graph']] },
+  { id: 'discovery', title: 'Discovery', icon: 'discovery', views: [['discovery', 'Candidates'], ['sources', 'Sources']] },
+  { id: 'review', title: 'Review', icon: 'review', views: [['queue', 'Queue'], ['security', 'Security']] },
+  { id: 'routing', title: 'Routing', icon: 'routing', views: [['routing', 'Routing']] },
+  { id: 'studio', title: 'Studio', icon: 'studio', views: [['forge', 'Skill Forge'], ['evals', 'Evaluations']] },
+  { id: 'work', title: 'Teamwork', icon: 'work', views: [['workflows', 'Workflows'], ['agents', 'Specialists']] },
+  { id: 'autonomy', title: 'Autonomy', icon: 'autonomy', views: [['autonomy', 'Decisions'], ['policy', 'Standing grants']] },
+  { id: 'activity', title: 'Activity', icon: 'activity', views: [['activity', 'Events'], ['notifications', 'Notifications']] },
+  { id: 'settings', title: 'Settings', icon: 'settings', views: [['settings', 'Settings'], ['integrations', 'Model providers']] },
 ];
+const VIEWS = PLACES.flatMap((p) => p.views.map(([id, title]) => ({ id, title: p.views.length > 1 && title !== p.title ? `${p.title}: ${title}` : p.title, place: p.id })));
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 /* ---------- inspectors ---------- */
@@ -107,13 +102,13 @@ function AutonomyOps() {
   const log = useQuery('autonomy.log', { limit: 50 }, { live: true });
   return (
     <>
-      <PageHeader title="Autonomous Operations" actions={<Button kind="primary" onClick={async () => { const ok = await confirm({ title: 'Emergency stop?', consequences: ['Nothing is authorized or installed automatically', 'Only the owner resumes it, in a terminal or the Terminal Workbench'], confirmLabel: 'Stop', danger: true }); if (ok) await run('autonomy.stop', { reason: 'stopped from the Command Center' }, 'Autonomy stopped'); }}>Emergency stop</Button>}>
+      <PageHeader title="Autonomy" actions={<Button kind="primary" onClick={async () => { const ok = await confirm({ title: 'Emergency stop?', consequences: ['Nothing is authorized or installed automatically', 'Only the owner resumes it, in a terminal or the Terminal Workbench'], confirmLabel: 'Stop', danger: true }); if (ok) await run('autonomy.stop', { reason: 'stopped from the Command Center' }, 'Autonomy stopped'); }}>Emergency stop</Button>}>
         Decisions are made by the policy engine within the owner's scope and recorded with their reasons. Changing the scope is the owner's, in an interactive terminal.
       </PageHeader>
       <Loaded q={o} rows={4}>
         {(d: any) => (
           <>
-            <KV items={[['Mode', `${d.state.mode} (effective: ${d.state.effective})${d.state.emergencyStop ? ' — EMERGENCY STOP' : ''}${d.state.tripped ? ' — circuit breaker tripped' : ''}`], ['Scope', `host installs ${d.state.localInventory ? 'yes' : 'no'}; publishers ${d.state.publishers.join(', ') || 'none'}; install roots ${d.state.installRoots.join(', ') || 'none'}`], ['Budgets', `${d.state.allowedToday}/${d.state.dailyBudget} today, ${d.state.perTaskBudget} per task`], ['Decision log', d.log.ok ? `${d.log.entries} entries, chain intact` : `chain broken at entry ${d.log.brokenAt}`]]} />
+            <KV items={[['Mode', `${d.state.mode} (effective: ${d.state.effective})${d.state.emergencyStop ? ' — EMERGENCY STOP' : ''}${d.state.tripped ? ' — circuit breaker tripped' : ''}`], ['Scope', `host installs ${d.state.localInventory ? 'yes' : 'no'}; publishers ${d.state.publishers.join(', ') || 'none'}; install roots ${d.state.installRoots.join(', ') || 'none'}`], ['Budgets', `${d.state.allowedToday}/${d.state.dailyBudget} today, ${d.state.perTaskBudget} per task`], ['Decision log', d.log.ok ? `${d.log.entries} entries, signed chain intact` : `not trusted: ${d.log.reason}`]]} />
             <KV items={[['Discovered', String(d.discovered)], ['Evaluated', String(d.evaluated)], ['Auto-authorized', String(d.autoAuthorized)], ['Installed', String(d.installed)], ['Loaded', String(d.loaded)], ['Applied', String(d.applied)], ['Rejected', String(d.rejected)], ['Quarantined', String(d.quarantined)], ['Rolled back', String(d.rolledBack)]]} />
           </>
         )}
@@ -615,7 +610,7 @@ function App() {
       if (e.key === '/') (e.preventDefault(), searchRef.current?.focus());
       else if (e.key === '?') setHelp(true);
       else if (e.key === 't') cycleTheme();
-      else if (/^[1-9]$/.test(e.key) && VIEWS[Number(e.key) - 1]) go(VIEWS[Number(e.key) - 1].id);
+      else if (/^[0-9]$/.test(e.key)) go(PLACES[(Number(e.key) + 9) % 10].views[0][0]);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -644,7 +639,7 @@ function PaletteHost({ onClose, setTheme }: { onClose(): void; setTheme(t: strin
   const { go, run } = useApp();
   const actions = useMemo(
     () => [
-      ...VIEWS.map((v, i) => ({ label: `Go to ${v.title}`, hint: `view · ${i + 1}`, run: () => go(v.id) })),
+      ...VIEWS.map((v) => ({ label: `Go to ${v.title}`, hint: 'screen', run: () => go(v.id) })),
       { label: 'Scan for new capabilities', hint: 'broad discovery on GitHub and the MCP registry', run: () => void run('scan.run', { mode: 'broad' }, (r: any) => r.reports.map((x: any) => `${x.sourceId}: ${x.added} new`).join(' · ')) },
       { label: 'Check for updates', hint: 'ask sources about acquired capabilities', run: () => void run('updates.check', {}, (r: any[]) => `${r.filter((x) => x.changed).length} update(s) among ${r.length} checked`) },
       { label: 'Evaluate next queued candidate', hint: 'quarantine, audit, score, gate', run: () => void run('queue.evaluateNext', { n: 1 }, (r: any[]) => (r[0] ? r[0].summary ?? r[0].error : 'The evaluation queue is empty')) },
@@ -667,15 +662,15 @@ function Shell({ view, navOpen, setNavOpen, searchRef, theme, cycleTheme, setPal
   const counts: Record<string, [number, boolean]> = o.data ? { library: [o.data.capabilities.total, false], discovery: [o.data.candidates.byState.queued ?? 0, false], queue: [o.data.pendingApproval, o.data.pendingApproval > 0], security: [o.data.security.blocked, false], routing: [o.data.routing.openGaps, false], forge: [o.data.forge.candidates, false] } : {};
   const fails = (diag.data ?? []).filter((d: any) => d.status === 'fail').length;
   const warns = (diag.data ?? []).filter((d: any) => d.status === 'warn').length;
-  const groups = [...new Set(VIEWS.map((v) => v.group))];
+  const place = PLACES.find((p) => p.views.some(([id]) => id === view)) ?? PLACES[0];
+  const badge = (p: (typeof PLACES)[number]) => p.views.map(([id]) => counts[id]).find((c) => c && c[1]);
   const last = events[0];
   return (
     <div className="app">
       <a className="skip" href="#main">Skip to content</a>
       <div className="topbar" role="banner">
         <button className="btn quiet navtoggle" aria-label="Toggle navigation" aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}>Menu</button>
-        <span className="wordmark">SYNAPT<i>O</i>ME</span>
-        <span className="sub">Command Center</span>
+        <button className="wordmark" onClick={() => go('overview')} aria-label="Synaptome, home"><Brand />Synaptome</button>
         <div className="search">
           <input ref={searchRef} type="search" aria-label="Search the capability library" placeholder="Search capabilities" value={view === 'library' ? params.q ?? '' : ''} onChange={(e) => go('library', { q: e.target.value })} onFocus={() => view !== 'library' && go('library', {})} />
           <kbd>/</kbd>
@@ -685,27 +680,26 @@ function Shell({ view, navOpen, setNavOpen, searchRef, theme, cycleTheme, setPal
         <span className={`lamp ${!online || fails ? 'fail' : warns ? 'warn' : 'ok'}`} title={(diag.data ?? []).filter((d: any) => d.status !== 'ok').map((d: any) => `${d.label}: ${d.detail}`).join('\n')}>
           {!online ? 'offline' : fails ? `${fails} check${fails > 1 ? 's' : ''} failing` : warns ? `healthy · ${warns} notice${warns > 1 ? 's' : ''}` : 'healthy'}
         </span>
-        <button className="btn" onClick={cycleTheme} aria-label={`Theme: ${theme}. Activate to change`}><span className="hide-sm">Theme: </span>{theme}</button>
+        <button className="btn quiet iconbtn" onClick={cycleTheme} title={`Theme: ${theme}`} aria-label={`Theme: ${theme}. Activate to change`}><Icon name={theme === 'light' ? 'sun' : theme === 'dark' ? 'moon' : 'auto'} /></button>
         <button className="btn quiet hide-sm" onClick={() => setHelp(true)} aria-label="Keyboard shortcuts">?</button>
       </div>
       <div className="banner">{authLost ? <div className="offline" role="alert">This page belongs to an earlier start of the service and can no longer receive updates. <button className="btn quiet" onClick={() => location.reload()}>Reload</button></div> : !online ? <div className="offline" role="alert">{offlineSince ? `The local service has not responded since ${new Date(offlineSince).toLocaleTimeString()}` : 'The local service is not responding'}. What you see is from before then and may be stale; nothing updates until it is back. Restart it with <span className="mono">synaptome dashboard</span>, then reload this page.</div> : null}</div>
       <nav className={`nav ${navOpen ? 'open' : ''}`} aria-label="Primary">
-        {groups.map((g) => (
-          <div key={g}>
-            <h2>{g}</h2>
-            {VIEWS.filter((v) => v.group === g).map((v) => (
-              <button key={v.id} aria-current={view === v.id ? 'page' : undefined} onClick={() => go(v.id)}>
-                <span className="key" aria-hidden="true">{VIEWS.indexOf(v) + 1}</span>
-                {v.title}
-                {counts[v.id] && counts[v.id][0] > 0 ? <span className={`count ${counts[v.id][1] ? 'alert' : ''}`}>{counts[v.id][0]}</span> : null}
-              </button>
-            ))}
-          </div>
-        ))}
+        {PLACES.map((p) => {
+          const n = badge(p);
+          return (
+            <button key={p.id} aria-current={p === place ? 'page' : undefined} onClick={() => go(p.views[0][0])}>
+              <Icon name={p.icon} />
+              <span>{p.title}</span>
+              {n ? <span className="count alert">{n[0]}</span> : null}
+            </button>
+          );
+        })}
       </nav>
       <div className={`main ${selection ? 'with-inspector' : ''}`}>
         <main id="main" className="view" tabIndex={-1}>
-          {view === 'overview' ? <Overview /> : view === 'start' ? <GetStarted /> : view === 'library' ? <Library /> : view === 'graph' ? <Graph /> : view === 'discovery' ? <Discovery /> : view === 'queue' ? <Queue /> : view === 'security' ? <Security /> : view === 'routing' ? <Routing /> : view === 'forge' ? <Forge /> : view === 'workflows' ? <Workflows /> : view === 'agents' ? <Agents /> : view === 'evals' ? <EvalLab /> : view === 'sources' ? <Sources /> : view === 'sessions' ? <Sessions /> : view === 'autonomy' ? <AutonomyOps /> : view === 'host' ? <HostIntegration /> : view === 'policy' ? <Policy /> : view === 'notifications' ? <Notifications /> : view === 'integrations' ? <Integrations /> : view === 'activity' ? <Activity /> : <Settings theme={theme} setTheme={setTheme} />}
+          {place.views.length > 1 ? <div className="subnav" role="navigation" aria-label={place.title}>{place.views.map(([id, title]) => <button key={id} aria-current={id === view ? 'page' : undefined} onClick={() => go(id)}>{title}{counts[id]?.[0] ? <span className="count">{counts[id][0]}</span> : null}</button>)}</div> : null}
+          {view === 'overview' ? <Home /> : view === 'hosts' ? <Hosts /> : view === 'start' ? <GetStarted /> : view === 'library' ? <Library /> : view === 'graph' ? <Graph /> : view === 'discovery' ? <Discovery /> : view === 'queue' ? <Queue /> : view === 'security' ? <Security /> : view === 'routing' ? <Routing /> : view === 'forge' ? <Forge /> : view === 'workflows' ? <Workflows /> : view === 'agents' ? <Agents /> : view === 'evals' ? <EvalLab /> : view === 'sources' ? <Sources /> : view === 'sessions' ? <Sessions /> : view === 'autonomy' ? <AutonomyOps /> : view === 'host' ? <HostIntegration /> : view === 'policy' ? <Policy /> : view === 'notifications' ? <Notifications /> : view === 'integrations' ? <Integrations /> : view === 'activity' ? <Activity /> : <Settings theme={theme} setTheme={setTheme} />}
         </main>
         {selection ? (
           <aside className="inspector" aria-label="Inspector">

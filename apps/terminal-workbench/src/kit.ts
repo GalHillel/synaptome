@@ -83,7 +83,7 @@ export const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 /* ---------- inspector line helpers ---------- */
 
-export const H = (t: string): Line => [{ t: t.toUpperCase(), c: 'accent', b: true }];
+export const H = (t: string): Line => [{ t, c: 'accent', b: true }];
 export const P = (t: string, c: Tone = 'fg'): Line => [{ t, c }];
 export const KV = (k: string, v: unknown, c: Tone = 'fg'): Line => [{ t: `${k.padEnd(13)} `, c: 'dim' }, { t: v == null || v === '' ? '-' : String(v), c }];
 export const BLANK: Line = [{ t: '' }];

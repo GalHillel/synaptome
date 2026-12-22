@@ -8,17 +8,21 @@ export function GetStarted() {
   const o = useQuery('system.overview');
   const diag = useQuery('system.diagnostics', {}, { live: false });
   const providers = useQuery('providers.list');
-  const ready = o.data && diag.data && providers.data;
-  if (!ready) return <Loaded q={o} rows={6}>{() => null}</Loaded>;
+  const hosts = useQuery('hosts.list');
+  const ready = o.data && diag.data && providers.data && hosts.data;
+  // The checks take longer than the overview: wait on whichever is missing, never show an empty page.
+  if (!ready) return <><PageHeader title="Get started" /><Loaded q={[o, diag, providers, hosts].find((q) => q.data === undefined)! as any} rows={6}>{() => null}</Loaded></>;
   const ov: any = o.data;
   const failing = (diag.data as any[]).filter((d) => d.status === 'fail');
   const verified = (providers.data as any[]).filter((p) => p.status === 'VERIFIED');
+  const connected = ((hosts.data as any).hosts as any[]).filter((h) => h.connections.length);
   const steps: { done: boolean; title: string; detail: string; action?: { label: string; run(): unknown } }[] = [
     { done: !failing.length, title: 'The system checks pass', detail: failing.length ? `${failing.length} check(s) failing: ${failing.map((f) => f.label).join(', ')}` : 'database, home folder and hosts look right', action: { label: 'See checks', run: () => go('settings') } },
+    { done: connected.length > 0, title: 'An agent is connected', detail: connected.length ? connected.map((h) => h.title).join(', ') : 'Synaptome helps the agents you connect; every change is shown first and can be undone', action: { label: 'Choose an agent', run: () => go('hosts') } },
     { done: !!ov.inventory, title: 'Your existing skills are indexed', detail: ov.inventory ? `${ov.inventory.indexed} skill(s) already on this machine indexed and audited (read only), ${ov.inventory.flagged} flagged` : 'Synaptome has not looked at the skills already installed on this machine', action: { label: 'Index them', run: () => run('inventory.run', {}, (r: any) => `${r.indexed} indexed, ${r.flagged.length} flagged`) } },
     { done: ov.candidates.total > 0, title: 'Discovery has run at least once', detail: ov.candidates.total ? `${ov.candidates.total} candidate(s) found across sources` : 'no scan yet', action: { label: 'Open Sources', run: () => go('sources') } },
-    { done: verified.length > 0, title: 'A model provider is verified', detail: verified.length ? `verified: ${verified.map((p) => p.title).join(', ')}` : 'needed for the forge, evaluations and agent teams; check one on Integrations', action: { label: 'Open Integrations', run: () => go('integrations') } },
-    { done: ov.routing.decisions > 0, title: 'Routing has seen real tasks', detail: ov.routing.decisions ? `${ov.routing.decisions} routing decision(s) recorded` : 'connect a project so its prompts are routed: synaptome bridge init <project folder>', action: { label: 'Open Routing Explorer', run: () => go('routing') } },
+    { done: verified.length > 0, title: 'A model provider is verified', detail: verified.length ? `verified: ${verified.map((p) => p.title).join(', ')}` : 'needed for the forge, evaluations and agent teams; optional', action: { label: 'Open Model providers', run: () => go('integrations') } },
+    { done: ov.routing.decisions > 0, title: 'Routing has seen real tasks', detail: ov.routing.decisions ? `${ov.routing.decisions} routing decision(s) recorded` : 'work as usual in a connected agent, or try a task here', action: { label: 'Open Routing', run: () => go('routing') } },
   ];
   const done = steps.filter((s) => s.done).length;
   return (
@@ -73,13 +77,13 @@ export function Sources() {
             selected={selection?.type === 'source' ? selection.id : null}
             onOpen={(s) => open({ type: 'source', id: s.id })}
             cols={[
-              { key: 't', title: 'Source', width: '26%', render: (s) => <span className="name">{s.title}{s.official ? <span className="faint"> · official</span> : null}</span> },
+              { key: 't', title: 'Source', width: '30%', render: (s) => <span className="name">{s.title}{s.official ? <span className="faint"> · official</span> : null}</span> },
               { key: 'h', title: 'Connectivity', width: '120px', render: (s) => <Mark s={s.health} /> },
-              { key: 'd', title: 'Scanned', width: '170px', render: (s) => <span className={s.scanState === 'complete' ? '' : 'muted'}>{s.scanState === 'never-scanned' ? <strong>never scanned</strong> : scanText(s)}</span> },
-              { key: 'g', title: 'May scan now', width: '30%', render: (s) => (!s.enabled ? <span className="muted">switched off</span> : s.gate.ok ? <span>yes</span> : <span className="muted">{s.gate.reason}</span>) },
-              { key: 'u', title: 'Today', width: '120px', cls: 'hide-sm', render: (s) => <span className="num muted">{s.gate.today.scans} scan{s.gate.today.scans === 1 ? '' : 's'} · {s.gate.today.requests} req</span> },
+              { key: 'd', title: 'Scanned', width: '124px', render: (s) => <span className={s.scanState === 'complete' ? '' : 'muted'}>{s.scanState === 'never-scanned' ? <strong>never scanned</strong> : scanText(s)}</span> },
+              { key: 'g', title: 'May scan now', render: (s) => (!s.enabled ? <span className="muted">switched off</span> : s.gate.ok ? <span>yes</span> : <span className="muted">{s.gate.reason}</span>) },
+              { key: 'u', title: 'Today', width: '136px', cls: 'hide-sm', render: (s) => <span className="num muted">{s.gate.today.scans} scan{s.gate.today.scans === 1 ? '' : 's'} · {s.gate.today.requests} req</span> },
               { key: 'c', title: 'Found', width: '70px', render: (s) => <span className="num">{s.candidates}</span> },
-              { key: 'l', title: 'Last attempt', cls: 'hide-sm', render: (s) => <span className="muted">{s.lastAttemptAt ? ago(s.lastAttemptAt) : 'never'}</span> },
+              { key: 'l', title: 'Last attempt', width: '108px', cls: 'hide-sm', render: (s) => <span className="muted">{s.lastAttemptAt ? ago(s.lastAttemptAt) : 'never'}</span> },
             ]}
           />
         )}
@@ -185,11 +189,27 @@ export function versionRows(v: any): { k: string; v: string; warn?: boolean }[] 
 export function Integrations() {
   const { run, confirm } = useApp();
   const providers = useQuery('providers.list');
-  const adapters = useQuery('system.adapters', {}, { live: false });
   const versions = useQuery('versions.panel', {}, { live: false });
   return (
     <>
-      <PageHeader title="Integrations">A provider is VERIFIED only by a recorded live call. Credentials are read from the environment when a call is made and never stored.</PageHeader>
+      <PageHeader title="Model providers">A provider is VERIFIED only by a recorded live call. Credentials are read from the environment when a call is made and never stored.</PageHeader>
+      <Loaded q={providers} rows={5}>
+        {(rows: any[]) => (
+          <DataTable
+            label="Model providers"
+            rows={rows}
+            rowKey={(p) => p.id}
+            cols={[
+              { key: 't', title: 'Provider', width: '28%', render: (p) => <span className="name">{p.title}</span> },
+              { key: 's', title: 'Status', width: '120px', render: (p) => <Mark s={p.status === 'VERIFIED' ? 'VERIFIED' : p.status === 'FAILED' ? 'fail' : 'UNSUPPORTED'} label={p.status.toLowerCase()} /> },
+              { key: 'w', title: 'Task text', width: '156px', render: (p) => <span className="muted">{p.location === 'local' ? 'stays here' : 'leaves this machine'}</span> },
+              { key: 'm', title: 'Model', width: '150px', cls: 'hide-sm', render: (p) => <span className="mono faint">{p.model ?? 'not set'}</span> },
+              { key: 'l', title: 'Last check', cls: 'hide-sm', render: (p) => <span className="muted">{p.lastCheck ? `${ago(p.lastCheck.at)} — ${p.lastCheck.detail}` : 'never checked'}</span> },
+              { key: 'a', title: '', width: '104px', render: (p) => <Button kind="quiet" onClick={async () => { const ok = await confirm({ title: `Check ${p.title}?`, consequences: [p.location === 'remote' ? 'Sends one short test prompt off this machine.' : 'Calls the local server once.'], confirmLabel: 'Check' }); if (ok) await run('providers.test', { id: p.id }, (r: any) => `${p.id}: ${r.ok ? 'verified' : 'not verified'} — ${r.detail}`); }}>Check…</Button> },
+            ]}
+          />
+        )}
+      </Loaded>
       <h2 className="sect">Versions</h2>
       <Loaded q={versions} rows={5}>
         {(v: any) =>
@@ -208,40 +228,6 @@ export function Integrations() {
           )
         }
       </Loaded>
-      <h2 className="sect">Model providers</h2>
-      <Loaded q={providers} rows={5}>
-        {(rows: any[]) => (
-          <DataTable
-            label="Model providers"
-            rows={rows}
-            rowKey={(p) => p.id}
-            cols={[
-              { key: 't', title: 'Provider', width: '28%', render: (p) => <span className="name">{p.title}</span> },
-              { key: 's', title: 'Status', width: '120px', render: (p) => <Mark s={p.status === 'VERIFIED' ? 'VERIFIED' : p.status === 'FAILED' ? 'fail' : 'UNSUPPORTED'} label={p.status.toLowerCase()} /> },
-              { key: 'w', title: 'Task text', width: '130px', render: (p) => <span className="muted">{p.location === 'local' ? 'stays on this machine' : 'leaves this machine'}</span> },
-              { key: 'm', title: 'Model', width: '150px', cls: 'hide-sm', render: (p) => <span className="mono faint">{p.model ?? 'not set'}</span> },
-              { key: 'l', title: 'Last check', cls: 'hide-sm', render: (p) => <span className="muted">{p.lastCheck ? `${ago(p.lastCheck.at)} — ${p.lastCheck.detail}` : 'never checked'}</span> },
-              { key: 'a', title: '', width: '90px', render: (p) => <Button kind="quiet" onClick={async () => { const ok = await confirm({ title: `Check ${p.title}?`, consequences: [p.location === 'remote' ? 'Sends one short test prompt off this machine.' : 'Calls the local server once.'], confirmLabel: 'Check' }); if (ok) await run('providers.test', { id: p.id }, (r: any) => `${p.id}: ${r.ok ? 'verified' : 'not verified'} — ${r.detail}`); }}>Check…</Button> },
-            ]}
-          />
-        )}
-      </Loaded>
-      <h2 className="sect">Host adapters</h2>
-      <Loaded q={adapters} rows={4}>
-        {(rows: any[]) => (
-          <DataTable
-            label="Host adapters"
-            rows={rows}
-            rowKey={(a) => a.id}
-            cols={[
-              { key: 't', title: 'Host', width: '22%', render: (a) => <span className="name">{a.title}</span> },
-              { key: 's', title: 'Status', width: '150px', render: (a) => <Mark s={a.status} /> },
-              { key: 'k', title: 'Installs', width: '22%', render: (a) => <span className="muted">{a.kinds.join(', ') || '—'}</span> },
-              { key: 'e', title: 'Evidence', cls: 'wrap', render: (a) => <span className="muted">{a.evidence}</span> },
-            ]}
-          />
-        )}
-      </Loaded>
     </>
   );
 }
@@ -253,7 +239,7 @@ export function Agents() {
   const q = useQuery('agents.list', {}, { live: false });
   return (
     <>
-      <PageHeader title="Agents">Specialists run as steps of a workflow, so ordering, approvals, budgets and resume come from one place. Start a team from Workflows (“Build a small change with a specialist team”).</PageHeader>
+      <PageHeader title="Specialists">Specialists run as steps of a workflow, so ordering, approvals, budgets and resume come from one place. Start a team from Workflows (“Build a small change with a specialist team”).</PageHeader>
       <Loaded q={q} rows={5}>
         {(rows: any[]) => (
           <ol className="steps">
@@ -414,7 +400,7 @@ export function HostIntegration() {
   const q = useQuery('host.report', {}, { live: false });
   return (
     <>
-      <PageHeader title="Host integration">
+      <PageHeader title="Claude Code map">
         What acts on Claude Code on this machine and in the configured project, read without changing anything. Fixes are suggestions; files outside Synaptome are never edited for you.
       </PageHeader>
       <Loaded q={q} rows={6}>

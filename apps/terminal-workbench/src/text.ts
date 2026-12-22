@@ -35,13 +35,18 @@ export function fitLine(line: Line, width: number): Line {
   if (left > 0) out.push({ t: ' '.repeat(left) });
   return out;
 }
-/** Word-wraps a styled line; continuation lines keep the style of the segment being wrapped. */
+/** Word-wraps a styled line; a line break in the text starts a new row (printed raw it would break the grid); continuation lines keep the style of the segment being wrapped. */
 export function wrapLine(line: Line, width: number): Line[] {
   const rows: Line[] = [[]];
   let used = 0;
   for (const seg of line) {
     for (const word of seg.t.split(/(\s+)/)) {
       if (!word) continue;
+      if (/[\r\n]/.test(word)) {
+        for (let n = word.split(/\r\n|\r|\n/).length - 1; n > 0; n--) rows.push([]);
+        used = 0;
+        continue;
+      }
       let w = word;
       while (stringWidth(w) > width) {
         const head = clip(w, width - used > 4 ? width - used : width).replace(/…$/, '');

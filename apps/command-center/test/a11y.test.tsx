@@ -33,6 +33,8 @@ vi.mock('../src/lib', async (importOriginal) => {
 
 const views = await import('../src/views');
 const screens = await import('../src/screens');
+const home = await import('../src/home');
+const hostsView = await import('../src/hosts');
 const graph = await import('../src/graph');
 const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
@@ -72,7 +74,8 @@ async function audit(html: string) {
 }
 
 const SCREENS: [string, () => ReturnType<typeof createElement>][] = [
-  ['Overview', () => createElement(views.Overview)],
+  ['Overview', () => createElement(home.Home)],
+  ['Agents and hosts', () => createElement(hostsView.Hosts)],
   ['Library', () => createElement(views.Library)],
   ['Discovery', () => createElement(views.Discovery)],
   ['Queue', () => createElement(views.Queue)],
@@ -106,8 +109,8 @@ describe('truthful source state (M3)', () => {
     expect(html).not.toContain('>Health<');
     // Continuous discovery (M4.5): the same status the CLI and TUI show, here never started.
     expect(html).toContain('Continuous discovery has never run. Start it in a terminal: synaptome discover watch');
-    // Every other place that lists sources says the same thing (found in the browser: Overview still said Health).
-    for (const screen of [views.Overview, views.Discovery]) {
+    // Every other place that lists sources says the same thing.
+    for (const screen of [views.Discovery]) {
       const page = await render(createElement(screen));
       expect(page).toContain('Connectivity');
       expect(page).toContain('never scanned');

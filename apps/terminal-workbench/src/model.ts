@@ -17,6 +17,7 @@ import { view as settings } from './views/settings';
 import { view as sources } from './views/sources';
 import { view as notifications } from './views/notifications';
 import { view as integrations } from './views/integrations';
+import { view as hosts } from './views/hosts';
 import { view as agents } from './views/agents';
 import { view as evals } from './views/evals';
 import { view as start } from './views/start';
@@ -44,6 +45,7 @@ export const ABOUT: Record<string, string> = {
   network: 'The capability graph as text: domains as a tree, each capability with its links. On a domain, a then Enter expands or collapses it; on a capability, a lists jumps to linked capabilities. A filter opens every domain with a match.',
   sources: 'Where capabilities are discovered: health, access terms, backoff, daily budgets and recent checks. Switch a source off or set its budget.',
   notifications: 'Things that need a person: approvals waiting, updates that change risk, failing sources, publisher changes. Each cause appears once.',
+  hosts: 'Agent hosts Synaptome works with: what is on this machine, what has been seen working, and connecting one to this folder.',
   integrations: 'Model providers (where task text may go; VERIFIED only by a recorded live call) and host adapters (where capabilities can be installed).',
   agents: 'The specialists an agent team is made of. They run as workflow steps; start a team from Workflows.',
   evals: 'Evaluation sets with their training and held-out split and authors, and every evaluation run. Promotion uses held-out cases only.',
@@ -51,4 +53,4 @@ export const ABOUT: Record<string, string> = {
   start: 'Five setup steps, each read from the current state of the system, with the next action for each.',
 };
 /** Keys 1-9 open the first nine; the rest are reached with Tab, left/right or the command palette. */
-export const VIEWS: ViewDef[] = [overview, discover, skills, queue, security, routing, forge, workflows, logs, sessions, autonomy, host, grants, network, sources, notifications, integrations, agents, evals, settings, start];
+export const VIEWS: ViewDef[] = [overview, discover, skills, queue, security, routing, forge, workflows, logs, hosts, sessions, autonomy, host, grants, network, sources, notifications, integrations, agents, evals, settings, start];

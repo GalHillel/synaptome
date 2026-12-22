@@ -1,4 +1,5 @@
 import { tokensCss } from '@synaptome/ui-tokens';
+import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +14,7 @@ const HTML = `<!doctype html>
 <meta name="synaptome-token" content="__SYNAPTOME_TOKEN__">
 <meta name="color-scheme" content="light dark">
 <title>Synaptome Command Center</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231f1d1a'/%3E%3Cpath d='M11 8a8 8 0 0 1 0 16' fill='none' stroke='%23e9e4d8' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M21 8a8 8 0 0 0 0 16' fill='none' stroke='%23e9e4d8' stroke-width='2.4' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='2' fill='%23c9925a'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b5c60'/%3E%3Cpath d='M11 8a8 8 0 0 1 0 16' fill='none' stroke='%23eef6f5' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M21 8a8 8 0 0 0 0 16' fill='none' stroke='%23eef6f5' stroke-width='2.4' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='2.6' fill='%23f2a03d'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -21,6 +22,12 @@ const HTML = `<!doctype html>
 <script type="module" src="/app.js"></script>
 </body>
 </html>`;
+
+/** The interface font, inside the stylesheet: the page works offline and asks nobody for it. SIL Open Font License 1.1. */
+export function fontCss(): string {
+  const file = createRequire(import.meta.url).resolve('@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2');
+  return `@font-face { font-family: "Instrument Sans Variable"; font-weight: 400 700; font-display: swap; src: url(data:font/woff2;base64,${fs.readFileSync(file).toString('base64')}) format("woff2"); }`;
+}
 
 /**
  * The Command Center's assets. In a built distribution they were prebuilt by `scripts/build.ts` into `web/` beside the
@@ -43,6 +50,7 @@ export async function buildWebAssets(): Promise<{ html: string; js: string; css:
     define: { 'process.env.NODE_ENV': JSON.stringify((process.env.SYNAPTOME_DEV ?? process.env.DRELQAVO_DEV) ? 'development' : 'production') },
     logLevel: 'silent',
   });
-  return { html: HTML, js: out.outputFiles[0].text, css: `${tokensCss()}
+  return { html: HTML, js: out.outputFiles[0].text, css: `${fontCss()}
+${tokensCss()}
 ${fs.readFileSync(path.join(here, 'styles.css'), 'utf8')}` };
 }

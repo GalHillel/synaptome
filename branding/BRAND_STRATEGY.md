@@ -13,7 +13,7 @@ Not: a marketplace, a skill pack, a chat interface, or a rebrand of another proj
 
 ## Character
 
-Exact, calm, unhurried. A well-kept ledger rather than a mission-control wall. It tells you what it does not know.
+Exact, calm, unhurried. A clear path rather than a mission-control wall. It tells you what it does not know.
 
 ## Name
 
@@ -21,7 +21,7 @@ The product is called **Synaptome**: the complete map of the synapses in a nervo
 keeps, a map of every capability and the connections between them. Pronounced "sih-NAP-tome".
 
 Clearance evidence, the alternatives that were considered and the open legal items are in
-[`docs/NAMING_CLEARANCE.md`](../docs/NAMING_CLEARANCE.md). The name is not legally cleared; that is a release gate.
+[`docs/history/NAMING_CLEARANCE.md`](../docs/history/NAMING_CLEARANCE.md). The name is not legally cleared; that is a release gate.
 
 ## Voice and copy
 

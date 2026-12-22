@@ -51,7 +51,7 @@ export function Graph() {
   const toggle = (s: string) => setStatuses((xs) => (xs.includes(s) ? xs.filter((x) => x !== s) : [...xs, s]));
   return (
     <>
-      <PageHeader title="Capability Graph" actions={<Button kind="quiet" onClick={() => setTable((t) => !t)}>{table ? 'Show graph' : 'Show as table'}</Button>}>
+      <PageHeader title="Graph" actions={<Button kind="quiet" onClick={() => setTable((t) => !t)}>{table ? 'Show graph' : 'Show as table'}</Button>}>
         Capabilities grouped by domain. Lines join capabilities related to each other or chosen together for the same task. Scroll to zoom, drag to move, click to select.
       </PageHeader>
       <fieldset className="filters">
@@ -245,7 +245,7 @@ function GraphCanvas({ g, onOpen }: { g: { nodes: GNode[]; edges: GEdge[] }; onO
     <div className="graph">
       <div className="graph-bar">
         <label className="sr-only" htmlFor="graph-search">Find a capability</label>
-        <input id="graph-search" type="search" placeholder="Find a capability" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => {
+        <input id="graph-search" className="field" type="search" placeholder="Find a capability" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => {
             if (e.key !== 'Enter' || !matches?.size) return;
             // Keyboard path to a node: zoom to the results and select the first, so "Open" is one Tab away.
             fitTo([...matches]);

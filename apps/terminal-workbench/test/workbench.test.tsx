@@ -42,6 +42,7 @@ describe('text fitting', () => {
     expect(pad('7', 4, true)).toBe('   7');
     expect(fitLine([{ t: 'abc' }, { t: 'defgh' }], 5).map((s) => s.t).join('')).toBe('abcd…');
     expect(fitLine([{ t: 'ab' }], 5).map((s) => s.t).join('')).toBe('ab   ');
+    expect(wrapLine([{ t: 'write\nan evaluation\n\nsuite' }], 40).map((l) => l.map((s) => s.t).join(''))).toEqual(['write', 'an evaluation', '', 'suite']);
     const wrapped = wrapLine([{ t: 'one two three four five six seven', c: 'mid' }], 12);
     expect(wrapped.length).toBeGreaterThan(2);
     for (const l of wrapped) expect(stringWidth(l.map((s) => s.t).join(''))).toBeLessThanOrEqual(12);
@@ -76,7 +77,7 @@ describe('view models', () => {
     expect(rows.map((r) => r.id)).toEqual(['acme.release-notes']);
     const lines = (await skills.inspect(api, rows[0])).map((l) => l.map((s) => s.t).join('')).join('\n');
     expect(lines).toMatch(/release-notes/);
-    expect(lines).toMatch(/PROMOTION GATE/);
+    expect(lines).toMatch(/Promotion gate/);
     expect(skills.actions(rows[0], []).map((a) => a.label)).toEqual(['Install to sandbox host', 'Show entry file']);
     const pending = (await skills.load(api, 'status')).find((r) => r.id === 'acme.status-update')!;
     expect(skills.actions(pending, []).map((a) => a.label)).toEqual(expect.arrayContaining(['Approve', 'Reject']));
@@ -105,7 +106,7 @@ describe('every view', () => {
   it('opens on the view it is asked to start with (Get started on a first run)', async () => {
     const r = render(<Workbench api={api} size={{ columns: 120, rows: 30 }} pollMs={0} theme="dark" initialView="start" />);
     await settle(300);
-    expect(frame(r)).toMatch(/Get started\s+\d+\/5/);
+    expect(frame(r)).toMatch(/Get started\s+\d+\/6/);
     expect(frame(r)).toContain('The system checks pass');
     r.unmount();
   });
@@ -219,7 +220,7 @@ describe('every view', () => {
     expect(text).toMatch(/last attempt\s+never/);
     // The overview's source rows say the same.
     const ov = await VIEWS.find((x) => x.id === 'overview')!.load(api, '');
-    expect(ov.some((r) => String(r.id).startsWith('src-') && r.cells.some((c: any) => c?.t === 'NEVER SCANNED'))).toBe(true);
+    expect(ov.some((r) => String(r.id).startsWith('src-') && r.cells.some((c: any) => /NEVER SCANNED/.test(c?.t)))).toBe(true);
   });
 
   it('Sources: switching a source off asks first and changes the shared state', async () => {
@@ -274,15 +275,15 @@ describe('every view', () => {
     expect(frame(r)).toContain('release-notes');
     r.stdin.write('j'); // the most linked capability comes first
     await settle(250);
-    expect(frame(r)).toMatch(/LINKS 1[\s\S]*complements[\s\S]*status-update/);
+    expect(frame(r)).toMatch(/Links 1[\s\S]*complements[\s\S]*status-update/);
     r.stdin.write('a');
     await settle();
     expect(frame(r)).toContain('Go to status-update');
     r.stdin.write('\r');
     // Wait until the jump has landed and the inspector shows the linked capability (time varies under a busy run).
-    for (const end = Date.now() + 5000; !/INSPECTOR[\s\S]*acme\.status-update/.test(frame(r)) && Date.now() < end; ) await settle(50);
+    for (const end = Date.now() + 5000; !/Inspector[\s\S]*acme\.status-update/.test(frame(r)) && Date.now() < end; ) await settle(50);
     expect(frame(r)).toContain('at status-update');
-    expect(frame(r)).toMatch(/INSPECTOR[\s\S]*acme\.status-update/); // the selection moved to the linked capability
+    expect(frame(r)).toMatch(/Inspector[\s\S]*acme\.status-update/); // the selection moved to the linked capability
     r.unmount();
   });
 
@@ -300,7 +301,7 @@ describe('every view', () => {
     await goTo(r, 'Go to Get started');
     expect(frame(r)).toContain('A model provider is verified');
     expect(frame(r)).toMatch(/to do/);
-    for (let i = 0; i < 3; i++) (r.stdin.write('j'), await settle(60)); // step 4: provider
+    for (let i = 0; i < 4; i++) (r.stdin.write('j'), await settle(60)); // step 5: provider
     await settle(200);
     expect(frame(r)).toMatch(/Next[\s\S]*Open Integrations/i);
     r.stdin.write('a');
@@ -340,7 +341,7 @@ describe('help, themes and mouse', () => {
     expect(frame(r)).toMatch(/Skills\s+1\/3/);
     r.stdin.write(click(at(r, 'status-update', LIST)));
     await settle(250);
-    expect(frame(r)).toMatch(/INSPECTOR[\s\S]*acme\.status-update/);
+    expect(frame(r)).toMatch(/Inspector[\s\S]*acme\.status-update/);
     r.stdin.write(click(at(r, 'status-update', LIST)));
     await settle(200);
     expect(frame(r)).toContain('Actions for'); // second click = Enter: the actions menu
@@ -418,6 +419,20 @@ describe('workbench', () => {
   const frame = (r: ReturnType<typeof render>) => strip(r.lastFrame() ?? '');
   const open = (columns: number, rows = 28) => render(<Workbench api={api} size={{ columns, rows }} pollMs={0} theme="dark" />);
 
+  it('never says a view is empty before its rows have arrived', async () => {
+    const said: string[] = [];
+    const r = render(<Workbench api={api} size={{ columns: 140, rows: 28 }} pollMs={0} theme="dark" onFrame={(l) => void said.push(l.join('\n'))} />);
+    await settle();
+    said.length = 0;
+    r.stdin.write('3'); // Skills has rows in this registry
+    await settle(300);
+    expect(frame(r)).toContain('acme.release-notes'.slice(5));
+    const empty = VIEWS.find((v) => v.id === 'skills')!.empty.slice(0, 20);
+    expect(said.filter((f) => f.includes(empty))).toEqual([]);
+    expect(said.some((f) => f.includes('loading…'))).toBe(true);
+    r.unmount();
+  });
+
   it('shows an event written by another process without a key press, and reloads the view', async () => {
     const r = render(<Workbench api={api} size={{ columns: 140, rows: 28 }} pollMs={40} theme="dark" />);
     await settle();
@@ -440,8 +455,8 @@ describe('workbench', () => {
       const lines = f.split('\n');
       expect(lines.length).toBeLessThanOrEqual(28);
       for (const l of lines) expect(stringWidth(l), `width at ${cols}`).toBeLessThanOrEqual(cols);
-      expect(f.includes(' VIEWS')).toBe(nav);
-      expect(f.includes('INSPECTOR')).toBe(insp);
+      expect(f.includes(' Views')).toBe(nav);
+      expect(f.includes('Inspector')).toBe(insp);
       expect(f).toContain('Overview');
       r.unmount();
     }
@@ -462,7 +477,7 @@ describe('workbench', () => {
     expect(frame(r)).not.toContain('status-update');
     r.stdin.write('\r');
     await settle(200);
-    expect(frame(r)).toMatch(/PROMOTION GATE|QUALITY/); // inspector filled for the selected row
+    expect(frame(r)).toMatch(/Promotion gate|Quality/); // inspector filled for the selected row
     r.stdin.write('\x1b'); // Esc clears the filter
     await settle(200);
     expect(frame(r)).toContain('status-update');
@@ -540,7 +555,7 @@ describe('workbench', () => {
     expect(frame(r)).toContain('Go to Logs');
     r.stdin.write('\r');
     await settle(200);
-    expect(frame(r)).toMatch(/EVENT/);
+    expect(frame(r)).toMatch(/Event/);
     r.stdin.write('?');
     await settle();
     expect(frame(r)).toContain('command palette');

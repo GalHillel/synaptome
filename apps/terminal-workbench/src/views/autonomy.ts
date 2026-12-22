@@ -16,7 +16,7 @@ export const view: ViewDef = {
     return [
       [strong(`#${r.id} ${r.action} ${r.decision}`)], P(`${r.actor} via ${r.origin}, ${when(r.at)}`, 'mid'), BLANK,
       H('Why'), ...r.reasons.map((x: string) => P(x, 'mid')), BLANK,
-      H('Engine'), KV('mode', `${o.state.mode} (effective ${o.state.effective})`), KV('today', `${o.state.allowedToday}/${o.state.dailyBudget}`), KV('log', o.log.ok ? `chain intact (${o.log.entries})` : `BROKEN at ${o.log.brokenAt}`, o.log.ok ? 'ok' : 'danger'),
+      H('Engine'), KV('mode', `${o.state.mode} (effective ${o.state.effective})`), KV('today', `${o.state.allowedToday}/${o.state.dailyBudget}`), KV('log', o.log.ok ? `chain intact (${o.log.entries})` : `NOT TRUSTED: ${o.log.reason}`, o.log.ok ? 'ok' : 'danger'),
       KV('stages', `evaluated ${o.evaluated} · authorized ${o.autoAuthorized} · installed ${o.installed} · loaded ${o.loaded} · applied ${o.applied} · rejected ${o.rejected} · quarantined ${o.quarantined} · rolled back ${o.rolledBack}`),
     ];
   },

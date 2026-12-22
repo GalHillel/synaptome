@@ -70,8 +70,10 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
   // acted on while the next view loads (ids can repeat across views: a source id appears in Overview and Sources).
   const [loaded, setLoaded] = useState<{ view: string; rows: Item[] }>({ view: '', rows: [] });
   const items = loaded.view === view.id ? loaded.rows : NO_ROWS;
-  const [loading, setLoading] = useState(true);
+  const [fetching, setLoading] = useState(true);
   const [error, setError] = useState('');
+  // Until this view's own rows have arrived it is loading, never empty: "no critical findings" must not flash by.
+  const loading = fetching || (loaded.view !== view.id && !error);
   const [sel, setSel] = useState(0);
   const [marked, setMarked] = useState<Set<string>>(new Set());
   const [inspector, setInspector] = useState<Line[]>([]);
@@ -408,7 +410,7 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
     const title = `${view.title}${filter ? `  /${filter}` : ''}`;
     const count = loading && !items.length ? 'loading…' : `${selectable.length ? selectable.indexOf(sel) + 1 : 0}/${selectable.length}${marked.size ? `  ${marked.size} marked` : ''}`;
     out.push(fitLine([{ t: title, b: true, c: 'fg' }, { t: ' '.repeat(Math.max(1, w - stringWidth(title) - stringWidth(count))) }, { t: count, c: 'dim' }], w));
-    out.push(fitLine([{ t: '  ' }, ...cols.flatMap((c, k) => [{ t: pad(c.title.toUpperCase(), widths[k], c.right), c: 'dim' as Tone }, { t: ' ' }])], w));
+    out.push(fitLine([{ t: '  ' }, ...cols.flatMap((c, k) => [{ t: pad(c.title, widths[k], c.right), c: 'dim' as Tone }, { t: ' ' }])], w));
     const rowsH = h - 2;
     if (error) return [...out, ...wrapLine([{ t: `Could not load ${view.title}: ${error}`, c: 'danger' }], w), fitLine([{ t: 'Press r to try again.', c: 'mid' }], w)].slice(0, h);
     if (!loading && !selectable.length) return [...out, BLANK, ...wrapLine([{ t: filter ? `Nothing matches "${filter}". Press Esc to clear the filter.` : view.empty, c: 'mid' }], w)].slice(0, h);
@@ -462,11 +464,11 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
 
   const screen: Line[] = [];
   const health = toast ? { t: clip(toast.text, Math.max(10, W - 34)), c: toast.tone } : busy ? { t: `working: ${busy}…`, c: 'accent' as Tone } : { t: '', c: 'dim' as Tone };
-  screen.push(fitLine([{ t: ' SYNAPT', b: true }, { t: 'O', c: 'accent', b: true }, { t: 'ME', b: true }, { t: `  Terminal Workbench  `, c: 'dim' }, ...(layout === 'narrow' ? [{ t: `‹ ${vi + 1} ${view.title} ›`.replace('‹', '<').replace('›', '>'), c: 'accent' as Tone, b: true }] : []), { t: ' '.repeat(Math.max(1, W - 47 - (layout === 'narrow' ? view.title.length + 6 : 0))) }, { t: `theme ${theme}`, c: 'dim' }], W));
+  screen.push(fitLine([{ t: ' Synaptome', c: 'accent', b: true }, { t: `  Terminal Workbench  `, c: 'dim' }, ...(layout === 'narrow' ? [{ t: `‹ ${vi + 1} ${view.title} ›`.replace('‹', '<').replace('›', '>'), c: 'accent' as Tone, b: true }] : []), { t: ' '.repeat(Math.max(1, W - 47 - (layout === 'narrow' ? view.title.length + 6 : 0))) }, { t: `theme ${theme}`, c: 'dim' }], W));
   screen.push(fitLine(rule(W), W));
   const over = overlay(listW + (layout === 'wide' ? 0 : 0), bodyH);
   const main = over ?? (showInspector && layout !== 'wide' ? inspectorPane(listW, bodyH, inspector.length ? inspector : [P('Nothing selected.', 'mid')], 'Inspector   Esc back   a actions') : listPane(listW, bodyH));
-  const side = inspW ? inspectorPane(inspW, bodyH, inspector.length ? inspector : [P(current ? 'Loading…' : 'Select an item to inspect it.', 'mid')], 'INSPECTOR') : [];
+  const side = inspW ? inspectorPane(inspW, bodyH, inspector.length ? inspector : [P(current ? 'Loading…' : 'Select an item to inspect it.', 'mid')], 'Inspector') : [];
   // The view list scrolls with the current view when the terminal is too short to show every view.
   const navRows = bodyH - 1;
   const navStart = VIEWS.length <= navRows ? 0 : Math.max(0, Math.min(vi - Math.floor(navRows / 2), VIEWS.length - navRows));
@@ -475,7 +477,7 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
     if (navW) {
       const k = navStart + r - 1;
       const v = r > 0 && r <= navRows ? VIEWS[k] : undefined;
-      if (r === 0) row.push(...fitLine([{ t: ' VIEWS', c: 'dim' }, { t: VIEWS.length > navRows ? `  ${vi + 1}/${VIEWS.length}` : '', c: 'dim' }], navW));
+      if (r === 0) row.push(...fitLine([{ t: ' Views', c: 'dim' }, { t: VIEWS.length > navRows ? `  ${vi + 1}/${VIEWS.length}` : '', c: 'dim' }], navW));
       else if (v) row.push(...fitLine([{ t: k === vi ? `${GLYPH.sel}` : ' ', c: 'accent', b: true }, { t: k < 9 ? `${k + 1} ` : '  ', c: 'dim' }, { t: v.title, b: k === vi, c: k === vi ? 'fg' : 'mid' }], navW));
       else row.push({ t: ' '.repeat(navW) });
       row.push({ t: GLYPH.vrule, c: 'dim' });
@@ -500,7 +502,7 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
           {line.map((s, k) => {
             const on = (s as any).sel;
             return (
-              <Text key={k} color={color(s.c)} bold={s.b || on} dimColor={!NO_COLOR && theme === 'auto' && s.c === 'mid'} inverse={on && (NO_COLOR || !pal.sel)} backgroundColor={NO_COLOR ? undefined : on && pal.sel ? pal.sel : pal.bg}>
+              <Text key={k} color={color(on && !pal.sel ? 'accent' : s.c)} bold={s.b || on} inverse={on && (NO_COLOR || !pal.sel)} backgroundColor={NO_COLOR ? undefined : on && pal.sel ? pal.sel : pal.bg}>
                 {s.t}
               </Text>
             );

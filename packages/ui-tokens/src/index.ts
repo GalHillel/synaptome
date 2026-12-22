@@ -1,6 +1,6 @@
 /**
  * Synaptome design tokens: the single source for the Web Command Center (as CSS custom properties) and the Terminal
- * Workbench (as its colour palette). "Ledger": paper and graphite, hairline rules, one bronze accent.
+ * Workbench (as its colour palette). "Signal path": cool paper and deep petrol, with one warm colour kept for a live signal.
  */
 
 export type ThemeName = 'light' | 'dark';
@@ -18,6 +18,8 @@ export interface Palette {
   accent: string;
   accentInk: string;
   accentWash: string;
+  /** The live signal: drawn shapes only, never text. */
+  signal: string;
   ok: string;
   warn: string;
   danger: string;
@@ -32,32 +34,32 @@ export interface Palette {
 
 export const PALETTES: Record<ThemeName, Palette> = {
   light: {
-    paper: '#f6f3ec', surface: '#fbf9f4', sunken: '#efebe1', raised: '#ffffff',
-    ink: '#1f1d1a', ink2: '#55514a', ink3: '#655f55',
-    rule: '#dcd6c8', ruleStrong: '#b9b2a1',
-    accent: '#8a5a2b', accentInk: '#6e4520', accentWash: '#efe4d3',
-    ok: '#55682f', warn: '#7d5508', danger: '#8c2f2a', info: '#3f5566',
-    okWash: '#e6ead7', warnWash: '#f2e6c8', dangerWash: '#f1dcd8',
-    select: '#e9e1cf', focus: '#8a5a2b',
-    shadow: '0 1px 0 rgba(31,29,26,.04), 0 8px 24px rgba(31,29,26,.10)',
+    paper: '#f2f6f6', surface: '#fafcfc', sunken: '#e6eded', raised: '#ffffff',
+    ink: '#0f201f', ink2: '#405352', ink3: '#4f6361',
+    rule: '#d3dedd', ruleStrong: '#a3b5b3',
+    accent: '#0b5c60', accentInk: '#08494c', accentWash: '#d5eae9', signal: '#dd7a1a',
+    ok: '#28643a', warn: '#784e00', danger: '#a02c21', info: '#295683',
+    okWash: '#dcefe1', warnWash: '#f8ead0', dangerWash: '#f9e0dc',
+    select: '#d7e8e7', focus: '#0b5c60',
+    shadow: '0 1px 2px rgba(10,40,40,.06), 0 12px 32px rgba(10,40,40,.12)',
   },
   dark: {
-    paper: '#171614', surface: '#1d1c19', sunken: '#121110', raised: '#262420',
-    ink: '#e9e4d8', ink2: '#b6af9f', ink3: '#9c9587',
-    rule: '#33302a', ruleStrong: '#4c483f',
-    accent: '#c9925a', accentInk: '#dba873', accentWash: '#2e261c',
-    ok: '#9fae72', warn: '#d2a24c', danger: '#d57f74', info: '#93abbc',
-    okWash: '#23281a', warnWash: '#2c2515', dangerWash: '#2e1c19',
-    select: '#2d2a23', focus: '#c9925a',
-    shadow: '0 1px 0 rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.45)',
+    paper: '#0b1415', surface: '#101b1c', sunken: '#081011', raised: '#172526',
+    ink: '#e4eeed', ink2: '#a9bdbb', ink3: '#8fa5a3',
+    rule: '#1f3031', ruleStrong: '#38504f',
+    accent: '#5fc4c0', accentInk: '#83d8d4', accentWash: '#11302f', signal: '#f2a03d',
+    ok: '#80cc95', warn: '#e6b658', danger: '#f29184', info: '#91bee8',
+    okWash: '#12291a', warnWash: '#2c220d', dangerWash: '#331815',
+    select: '#193536', focus: '#5fc4c0',
+    shadow: '0 1px 2px rgba(0,0,0,.4), 0 14px 36px rgba(0,0,0,.5)',
   },
 };
 
 export const SPACE = { s1: 4, s2: 8, s3: 12, s4: 16, s5: 24, s6: 32, s7: 48 };
-export const TYPE = { xs: 11, sm: 12, base: 13, md: 14, lg: 16, xl: 20, '2xl': 28 };
+export const TYPE = { xs: 11, sm: 12, base: 14, md: 15, lg: 17, xl: 21, '2xl': 30 };
 export const FONTS = {
-  display: '"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif',
-  ui: '"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif',
+  display: '"Instrument Sans Variable", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif',
+  ui: '"Instrument Sans Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif',
   mono: '"Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, monospace',
 };
 
@@ -68,7 +70,7 @@ const varsOf = (p: Palette) => Object.entries(p).map(([k, v]) => `${cssName(k)}:
 /** CSS custom properties for both themes: explicit choice via data-theme, otherwise the system preference. */
 export function tokensCss(): string {
   return [
-    `:root { --font-display: ${FONTS.display}; --font-ui: ${FONTS.ui}; --font-mono: ${FONTS.mono}; ${Object.entries(SPACE).map(([k, v]) => `--${k}: ${v}px;`).join(' ')} ${Object.entries(TYPE).map(([k, v]) => `--t-${k}: ${v}px;`).join(' ')} --radius: 2px; --row: 30px; --ease: cubic-bezier(.2,.7,.2,1); }`,
+    `:root { --font-display: ${FONTS.display}; --font-ui: ${FONTS.ui}; --font-mono: ${FONTS.mono}; ${Object.entries(SPACE).map(([k, v]) => `--${k}: ${v}px;`).join(' ')} ${Object.entries(TYPE).map(([k, v]) => `--t-${k}: ${v}px;`).join(' ')} --radius: 7px; --row: 36px; --ease: cubic-bezier(.2,.7,.2,1); }`,
     `:root, :root[data-theme="light"] { ${varsOf(PALETTES.light)} }`,
     `:root[data-theme="dark"] { ${varsOf(PALETTES.dark)} }`,
     `@media (prefers-color-scheme: dark) { :root:not([data-theme]) { ${varsOf(PALETTES.dark)} } }`,
