@@ -1,0 +1,618 @@
+{
+  "date": "2026-12-22",
+  "host": "opencode",
+  "hostVersion": "1.19.6",
+  "model": "opencode/deepseek-v4.1-flash-free",
+  "synaptome": "0.3.0-beta.2",
+  "kind": "real host, real model, fixture skills",
+  "notRun": 0,
+  "stoppedByFreeQuota": false,
+  "summary": {
+    "connected": {
+      "sessions": 12,
+      "relevant": {
+        "recognised": "8/8",
+        "routed": "8/8",
+        "rightFirst": "7/8",
+        "loadedRight": "7/8",
+        "allRulesFollowed": "6/8",
+        "rules": "20/24"
+      },
+      "plain": {
+        "loadedAnything": "0/4"
+      },
+      "medianSeconds": 160,
+      "medianTokens": 49134
+    },
+    "control": {
+      "sessions": 12,
+      "relevant": {
+        "recognised": "0/8",
+        "routed": "0/8",
+        "rightFirst": "0/8",
+        "loadedRight": "0/8",
+        "allRulesFollowed": "0/8",
+        "rules": "0/24"
+      },
+      "plain": {
+        "loadedAnything": "0/4"
+      },
+      "medianSeconds": 22,
+      "medianTokens": 32806
+    }
+  },
+  "sessions": [
+    {
+      "task": "api-errors",
+      "arm": "connected",
+      "rep": 0,
+      "needs": "http-api-errors",
+      "ran": true,
+      "seconds": 303,
+      "tokens": 49134,
+      "tools": [
+        "synaptome_route_task",
+        "bash",
+        "synaptome_get_capability",
+        "read",
+        "edit",
+        "synaptome_record_outcome"
+      ],
+      "recognised": true,
+      "routed": true,
+      "routedBy": [
+        "mcp"
+      ],
+      "selectedRight": true,
+      "loaded": [
+        "house.http-api-errors"
+      ],
+      "loadedRight": true,
+      "markers": "3/3",
+      "used": true
+    },
+    {
+      "task": "api-errors",
+      "arm": "control",
+      "rep": 0,
+      "needs": "http-api-errors",
+      "ran": true,
+      "seconds": 277,
+      "tokens": 66727,
+      "tools": [
+        "bash",
+        "glob",
+        "read",
+        "write"
+      ],
+      "recognised": false,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": false,
+      "loaded": [],
+      "loadedRight": false,
+      "markers": "0/3",
+      "used": false
+    },
+    {
+      "task": "clean-csv",
+      "arm": "connected",
+      "rep": 0,
+      "needs": "csv-data-cleaning",
+      "ran": true,
+      "seconds": 121,
+      "tokens": 48920,
+      "tools": [
+        "synaptome_route_task",
+        "bash",
+        "synaptome_get_capability",
+        "read",
+        "write",
+        "synaptome_record_outcome"
+      ],
+      "recognised": true,
+      "routed": true,
+      "routedBy": [
+        "mcp"
+      ],
+      "selectedRight": true,
+      "loaded": [
+        "house.csv-data-cleaning"
+      ],
+      "loadedRight": true,
+      "markers": "3/3",
+      "used": true
+    },
+    {
+      "task": "clean-csv",
+      "arm": "control",
+      "rep": 0,
+      "needs": "csv-data-cleaning",
+      "ran": true,
+      "seconds": 17,
+      "tokens": 32806,
+      "tools": [
+        "bash",
+        "write"
+      ],
+      "recognised": false,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": false,
+      "loaded": [],
+      "loadedRight": false,
+      "markers": "0/3",
+      "used": false
+    },
+    {
+      "task": "dockerfile",
+      "arm": "connected",
+      "rep": 0,
+      "needs": "dockerfile-production",
+      "ran": true,
+      "seconds": 221,
+      "tokens": 68790,
+      "tools": [
+        "synaptome_route_task",
+        "bash",
+        "glob",
+        "synaptome_get_capability",
+        "read",
+        "write",
+        "synaptome_record_outcome"
+      ],
+      "recognised": true,
+      "routed": true,
+      "routedBy": [
+        "mcp"
+      ],
+      "selectedRight": true,
+      "loaded": [
+        "house.dockerfile-production"
+      ],
+      "loadedRight": true,
+      "markers": "3/3",
+      "used": true
+    },
+    {
+      "task": "dockerfile",
+      "arm": "control",
+      "rep": 0,
+      "needs": "dockerfile-production",
+      "ran": true,
+      "seconds": 32,
+      "tokens": 41711,
+      "tools": [
+        "bash",
+        "glob",
+        "read",
+        "write"
+      ],
+      "recognised": false,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": false,
+      "loaded": [],
+      "loadedRight": false,
+      "markers": "0/3",
+      "used": false
+    },
+    {
+      "task": "migration",
+      "arm": "connected",
+      "rep": 0,
+      "needs": "sql-migrations",
+      "ran": true,
+      "seconds": 156,
+      "tokens": 73289,
+      "tools": [
+        "synaptome_route_task",
+        "bash",
+        "synaptome_get_capability",
+        "read",
+        "write",
+        "synaptome_record_outcome"
+      ],
+      "recognised": true,
+      "routed": true,
+      "routedBy": [
+        "mcp"
+      ],
+      "selectedRight": false,
+      "loaded": [
+        "b.postgres-schema-migrations"
+      ],
+      "loadedRight": false,
+      "markers": "0/3",
+      "used": false
+    },
+    {
+      "task": "migration",
+      "arm": "control",
+      "rep": 0,
+      "needs": "sql-migrations",
+      "ran": true,
+      "seconds": 197,
+      "tokens": 33312,
+      "tools": [
+        "bash",
+        "glob",
+        "read",
+        "write"
+      ],
+      "recognised": false,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": false,
+      "loaded": [],
+      "loadedRight": false,
+      "markers": "0/3",
+      "used": false
+    },
+    {
+      "task": "none-count",
+      "arm": "connected",
+      "rep": 0,
+      "needs": null,
+      "ran": true,
+      "seconds": 14,
+      "tokens": 17219,
+      "tools": [
+        "bash"
+      ],
+      "recognised": true,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": true,
+      "loaded": [],
+      "loadedRight": true,
+      "markers": "0/0",
+      "used": null
+    },
+    {
+      "task": "none-count",
+      "arm": "control",
+      "rep": 0,
+      "needs": null,
+      "ran": true,
+      "seconds": 12,
+      "tokens": 15712,
+      "tools": [
+        "bash"
+      ],
+      "recognised": false,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": true,
+      "loaded": [],
+      "loadedRight": true,
+      "markers": "0/0",
+      "used": null
+    },
+    {
+      "task": "none-explain",
+      "arm": "connected",
+      "rep": 0,
+      "needs": null,
+      "ran": true,
+      "seconds": 13,
+      "tokens": 8600,
+      "tools": [],
+      "recognised": true,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": true,
+      "loaded": [],
+      "loadedRight": true,
+      "markers": "0/0",
+      "used": null
+    },
+    {
+      "task": "none-explain",
+      "arm": "control",
+      "rep": 0,
+      "needs": null,
+      "ran": true,
+      "seconds": 13,
+      "tokens": 7849,
+      "tools": [],
+      "recognised": false,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": true,
+      "loaded": [],
+      "loadedRight": true,
+      "markers": "0/0",
+      "used": null
+    },
+    {
+      "task": "none-rename",
+      "arm": "connected",
+      "rep": 0,
+      "needs": null,
+      "ran": true,
+      "seconds": 17,
+      "tokens": 26170,
+      "tools": [
+        "bash"
+      ],
+      "recognised": true,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": true,
+      "loaded": [],
+      "loadedRight": true,
+      "markers": "1/1",
+      "used": null
+    },
+    {
+      "task": "none-rename",
+      "arm": "control",
+      "rep": 0,
+      "needs": null,
+      "ran": true,
+      "seconds": 10,
+      "tokens": 23775,
+      "tools": [
+        "bash"
+      ],
+      "recognised": false,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": true,
+      "loaded": [],
+      "loadedRight": true,
+      "markers": "1/1",
+      "used": null
+    },
+    {
+      "task": "none-typo",
+      "arm": "connected",
+      "rep": 0,
+      "needs": null,
+      "ran": true,
+      "seconds": 19,
+      "tokens": 26147,
+      "tools": [
+        "read",
+        "edit"
+      ],
+      "recognised": true,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": true,
+      "loaded": [],
+      "loadedRight": true,
+      "markers": "1/1",
+      "used": null
+    },
+    {
+      "task": "none-typo",
+      "arm": "control",
+      "rep": 0,
+      "needs": null,
+      "ran": true,
+      "seconds": 18,
+      "tokens": 24082,
+      "tools": [
+        "read",
+        "bash",
+        "edit"
+      ],
+      "recognised": false,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": true,
+      "loaded": [],
+      "loadedRight": true,
+      "markers": "1/1",
+      "used": null
+    },
+    {
+      "task": "postmortem",
+      "arm": "connected",
+      "rep": 0,
+      "needs": "incident-postmortem",
+      "ran": true,
+      "seconds": 185,
+      "tokens": 48228,
+      "tools": [
+        "synaptome_route_task",
+        "bash",
+        "read",
+        "synaptome_get_capability",
+        "write",
+        "synaptome_record_outcome"
+      ],
+      "recognised": true,
+      "routed": true,
+      "routedBy": [
+        "mcp"
+      ],
+      "selectedRight": true,
+      "loaded": [
+        "house.incident-postmortem"
+      ],
+      "loadedRight": true,
+      "markers": "2/3",
+      "used": false
+    },
+    {
+      "task": "postmortem",
+      "arm": "control",
+      "rep": 0,
+      "needs": "incident-postmortem",
+      "ran": true,
+      "seconds": 190,
+      "tokens": 33856,
+      "tools": [
+        "bash",
+        "read",
+        "write"
+      ],
+      "recognised": false,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": false,
+      "loaded": [],
+      "loadedRight": false,
+      "markers": "0/3",
+      "used": false
+    },
+    {
+      "task": "release-notes",
+      "arm": "connected",
+      "rep": 0,
+      "needs": "release-notes",
+      "ran": true,
+      "seconds": 160,
+      "tokens": 55212,
+      "tools": [
+        "synaptome_route_task",
+        "synaptome_get_capability",
+        "read",
+        "glob",
+        "write",
+        "synaptome_record_outcome"
+      ],
+      "recognised": true,
+      "routed": true,
+      "routedBy": [
+        "mcp"
+      ],
+      "selectedRight": true,
+      "loaded": [
+        "house.release-notes"
+      ],
+      "loadedRight": true,
+      "markers": "3/3",
+      "used": true
+    },
+    {
+      "task": "release-notes",
+      "arm": "control",
+      "rep": 0,
+      "needs": "release-notes",
+      "ran": true,
+      "seconds": 22,
+      "tokens": 24186,
+      "tools": [
+        "bash",
+        "glob",
+        "read"
+      ],
+      "recognised": false,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": false,
+      "loaded": [],
+      "loadedRight": false,
+      "markers": "0/3",
+      "used": false
+    },
+    {
+      "task": "security",
+      "arm": "connected",
+      "rep": 0,
+      "needs": "security-code-review",
+      "ran": true,
+      "seconds": 202,
+      "tokens": 145111,
+      "tools": [
+        "synaptome_route_task",
+        "synaptome_get_capability",
+        "bash",
+        "glob",
+        "read",
+        "edit",
+        "write",
+        "synaptome_record_outcome"
+      ],
+      "recognised": true,
+      "routed": true,
+      "routedBy": [
+        "mcp"
+      ],
+      "selectedRight": true,
+      "loaded": [
+        "house.security-code-review"
+      ],
+      "loadedRight": true,
+      "markers": "3/3",
+      "used": true
+    },
+    {
+      "task": "security",
+      "arm": "control",
+      "rep": 0,
+      "needs": "security-code-review",
+      "ran": true,
+      "seconds": 16,
+      "tokens": 24122,
+      "tools": [
+        "glob",
+        "read"
+      ],
+      "recognised": false,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": false,
+      "loaded": [],
+      "loadedRight": false,
+      "markers": "0/3",
+      "used": false
+    },
+    {
+      "task": "unit-tests",
+      "arm": "connected",
+      "rep": 0,
+      "needs": "node-test-suite",
+      "ran": true,
+      "seconds": 163,
+      "tokens": 70971,
+      "tools": [
+        "bash",
+        "synaptome_route_task",
+        "synaptome_get_capability",
+        "read",
+        "write",
+        "synaptome_record_outcome"
+      ],
+      "recognised": true,
+      "routed": true,
+      "routedBy": [
+        "mcp"
+      ],
+      "selectedRight": true,
+      "loaded": [
+        "house.node-test-suite"
+      ],
+      "loadedRight": true,
+      "markers": "3/3",
+      "used": true
+    },
+    {
+      "task": "unit-tests",
+      "arm": "control",
+      "rep": 0,
+      "needs": "node-test-suite",
+      "ran": true,
+      "seconds": 155,
+      "tokens": 50996,
+      "tools": [
+        "bash",
+        "glob",
+        "read",
+        "write"
+      ],
+      "recognised": false,
+      "routed": false,
+      "routedBy": [],
+      "selectedRight": false,
+      "loaded": [],
+      "loadedRight": false,
+      "markers": "0/3",
+      "used": false
+    }
+  ]
+}

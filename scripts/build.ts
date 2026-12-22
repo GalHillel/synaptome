@@ -18,6 +18,7 @@ import { type Plugin, build } from 'esbuild';
 import { PRODUCT } from '@synaptome/core';
 import { tokensCss } from '@synaptome/ui-tokens';
 import { writeThirdPartyLicenses } from './licenses';
+import { fontCss } from '../apps/command-center/src/build';
 import { sourceRevision } from './revision.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -79,7 +80,7 @@ const web = await build({
   metafile: true,
   logLevel: 'warning',
 });
-fs.writeFileSync(path.join(out, 'web', 'app.css'), `${tokensCss()}\n${fs.readFileSync(path.join(root, 'apps/command-center/src/styles.css'), 'utf8')}`);
+fs.writeFileSync(path.join(out, 'web', 'app.css'), `${fontCss()}\n${tokensCss()}\n${fs.readFileSync(path.join(root, 'apps/command-center/src/styles.css'), 'utf8')}`);
 
 fs.writeFileSync(
   path.join(out, `${PRODUCT.bin}.mjs`),
@@ -133,6 +134,7 @@ const bundled = (meta: { inputs: Record<string, { bytes: number }> }) => {
 // Everything in the hook bundle is also in the CLI bundle; the inventory covers both.
 const packages = new Map([...bundled(cli.metafile!), ...bundled(hookBundle.metafile!)]);
 const webPackages = bundled(web.metafile!);
+webPackages.set('@fontsource-variable/instrument-sans', Buffer.byteLength(fontCss()));
 // Provenance (D-074): the full commit, and whether the tree that was built differed from it (a build from uncommitted
 // changes must not claim to be that commit).
 const { commit, dirty: sourceDirty } = sourceRevision(root);

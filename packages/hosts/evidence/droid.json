@@ -1,0 +1,36 @@
+{
+  "host": "droid",
+  "hostVersion": "1.38.1",
+  "synaptome": "1.0.0",
+  "os": "Debian GNU/Linux 12 (bookworm) (container)",
+  "date": "2026-12-22",
+  "method": "host",
+  "checks": [
+    {
+      "feature": "mcp",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "droid mcp list",
+      "detail": "user scope: the host started the server and completed the MCP handshake as \"factory-cli\" 1.38.1 (protocol 2025-11-25)"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "user scope: 3 file(s) written; after disconnecting, every file is byte-identical to before"
+    },
+    {
+      "feature": "mcp",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "droid mcp list",
+      "detail": "project scope: the host started the server and completed the MCP handshake as \"factory-cli\" 1.38.1 (protocol 2025-11-25)"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "project scope: 3 file(s) written; after disconnecting, every file is byte-identical to before"
+    }
+  ]
+}

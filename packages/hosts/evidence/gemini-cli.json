@@ -1,9 +1,9 @@
 {
   "host": "gemini-cli",
-  "hostVersion": "0.74.0",
-  "synaptome": "0.3.0-beta.2",
+  "hostVersion": "0.74.1",
+  "synaptome": "1.0.0",
   "os": "Debian GNU/Linux 12 (bookworm) (container)",
-  "date": "2026-12-17",
+  "date": "2026-12-22",
   "method": "host",
   "checks": [
     {
@@ -11,7 +11,7 @@
       "stage": "loaded",
       "result": "pass",
       "command": "gemini mcp list",
-      "detail": "user scope: the host started the server and completed the MCP handshake as \"gemini-cli-mcp-client\" 0.74.0 (protocol 2025-11-25)"
+      "detail": "user scope: the host started the server and completed the MCP handshake as \"gemini-cli-mcp-client\" 0.74.1 (protocol 2025-11-25)"
     },
     {
       "feature": "skills",
@@ -31,7 +31,7 @@
       "stage": "loaded",
       "result": "pass",
       "command": "gemini mcp list",
-      "detail": "project scope: the host started the server and completed the MCP handshake as \"gemini-cli-mcp-client\" 0.74.0 (protocol 2025-11-25)"
+      "detail": "project scope: the host started the server and completed the MCP handshake as \"gemini-cli-mcp-client\" 0.74.1 (protocol 2025-11-25)"
     },
     {
       "feature": "skills",

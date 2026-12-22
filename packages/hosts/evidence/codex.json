@@ -1,9 +1,9 @@
 {
   "host": "codex",
-  "hostVersion": "0.178.0",
-  "synaptome": "0.3.0-beta.2",
+  "hostVersion": "0.179.0",
+  "synaptome": "1.0.0",
   "os": "Debian GNU/Linux 12 (bookworm) (container)",
-  "date": "2026-12-17",
+  "date": "2026-12-22",
   "method": "host",
   "checks": [
     {
@@ -11,7 +11,7 @@
       "stage": "loaded",
       "result": "pass",
       "command": "codex mcp list --json",
-      "detail": "user scope: the host started the server and completed the MCP handshake as \"codex-mcp-client\" 0.178.0 (protocol 2026-07-28)"
+      "detail": "user scope: the host started the server and completed the MCP handshake as \"codex-mcp-client\" 0.179.0 (protocol 2026-07-28)"
     },
     {
       "feature": "skills",
@@ -31,7 +31,7 @@
       "stage": "loaded",
       "result": "pass",
       "command": "codex mcp list --json",
-      "detail": "project scope: the host started the server and completed the MCP handshake as \"codex-mcp-client\" 0.178.0 (protocol 2026-07-28)"
+      "detail": "project scope: the host started the server and completed the MCP handshake as \"codex-mcp-client\" 0.179.0 (protocol 2026-07-28)"
     },
     {
       "feature": "skills",

@@ -1,0 +1,57 @@
+{
+  "host": "copilot-cli",
+  "hostVersion": "1.0.129",
+  "synaptome": "1.0.0",
+  "os": "Debian GNU/Linux 12 (bookworm) (container)",
+  "date": "2026-12-22",
+  "method": "host",
+  "checks": [
+    {
+      "feature": "mcp",
+      "stage": "config-read",
+      "result": "pass",
+      "command": "copilot mcp list --json",
+      "detail": "user scope: the host lists the server from the file Synaptome wrote"
+    },
+    {
+      "feature": "skills",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "copilot skill list --json",
+      "detail": "user scope: the host lists the bridge skill"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "user scope: 2 file(s) written; after disconnecting, every file is byte-identical to before"
+    },
+    {
+      "feature": "mcp",
+      "stage": "config-read",
+      "result": "fail",
+      "command": "copilot mcp list --json",
+      "detail": "project scope: not in the output of the command (exit 0): { \"mcpServers\": { \"computer-use\": { \"tools\": [ \"*\" ], \"notifications\": [ \"user.abort\" ], \"command\": \"/root/.cache/copilot/pkg/linux-x64/1.0.129/plugins/computer-use/computer-use-mcp\", \"args\": [], \"cwd\": \"${PLUGIN_ROOT}\","
+    },
+    {
+      "feature": "skills",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "copilot skill list --json",
+      "detail": "project scope: the host lists the bridge skill"
+    },
+    {
+      "feature": "instructions",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "copilot instruction list --json",
+      "detail": "project scope: AGENTS.md is listed as an instruction source"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "project scope: 3 file(s) written; after disconnecting, every file is byte-identical to before"
+    }
+  ]
+}

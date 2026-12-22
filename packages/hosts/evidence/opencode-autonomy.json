@@ -1,0 +1,24 @@
+{
+  "host": "opencode",
+  "hostVersion": "1.19.6",
+  "synaptome": "0.3.0-beta.2",
+  "os": "Debian GNU/Linux 12 (bookworm) (container)",
+  "date": "2026-12-22",
+  "method": "model",
+  "model": "opencode/big-pickle",
+  "checks": [
+    {
+      "feature": "mcp",
+      "stage": "used",
+      "result": "pass",
+      "detail": "12 ordinary tasks that never mention Synaptome, with each of two models. Of 16 sessions that a capability fits, the model called route_task in 16, loaded the right one in 14 and followed every house rule in 13 (none of 16 without Synaptome). Of 8 that need none, it loaded nothing in 8",
+      "command": "node scripts/autonomy-lab/run.mjs"
+    },
+    {
+      "feature": "instructions",
+      "stage": "used",
+      "result": "pass",
+      "detail": "the block in AGENTS.md is what made the model route the task; nothing in the request did"
+    }
+  ]
+}

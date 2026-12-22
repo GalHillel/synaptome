@@ -1,0 +1,50 @@
+{
+  "host": "cline",
+  "hostVersion": "3.0.77",
+  "synaptome": "1.0.0",
+  "os": "Debian GNU/Linux 12 (bookworm) (container)",
+  "date": "2026-12-22",
+  "method": "host",
+  "checks": [
+    {
+      "feature": "mcp",
+      "stage": "config-read",
+      "result": "pass",
+      "command": "cline config mcp --json",
+      "detail": "user scope: the host lists the server from the file Synaptome wrote"
+    },
+    {
+      "feature": "skills",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "cline config skills --json",
+      "detail": "user scope: the host lists the bridge skill"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "user scope: 2 file(s) written; after disconnecting, every file is byte-identical to before"
+    },
+    {
+      "feature": "mcp",
+      "stage": "config-read",
+      "result": "fail",
+      "command": "cline config mcp --json",
+      "detail": "project scope: not in the output of the command (exit 0): []Cannot open directory /etc/ssl/certs to load OpenSSL certificates. "
+    },
+    {
+      "feature": "skills",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "cline config skills --json",
+      "detail": "project scope: the host lists the bridge skill"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "project scope: 2 file(s) written; after disconnecting, every file is byte-identical to before"
+    }
+  ]
+}

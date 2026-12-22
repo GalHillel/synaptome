@@ -1,0 +1,50 @@
+{
+  "host": "amp",
+  "hostVersion": "0.0.1797883240-geaeb9e",
+  "synaptome": "1.0.0",
+  "os": "Debian GNU/Linux 12 (bookworm) (container)",
+  "date": "2026-12-22",
+  "method": "host",
+  "checks": [
+    {
+      "feature": "mcp",
+      "stage": "config-read",
+      "result": "fail",
+      "command": "amp mcp doctor",
+      "detail": "user scope: not in the output of the command (exit null): No API key found. Starting login flow... To log in, visit: https://ampcode.com/auth/cli/device?user_code=(removed) and confirm that the code shown matches: (removed) Waiting for confirmation in the browser... "
+    },
+    {
+      "feature": "skills",
+      "stage": "config-read",
+      "result": "fail",
+      "command": "amp skills list --json",
+      "detail": "user scope: not in the output of the command (exit null): No API key found. Starting login flow... To log in, visit: https://ampcode.com/auth/cli/device?user_code=(removed) and confirm that the code shown matches: (removed) Waiting for confirmation in the browser... "
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "user scope: 2 file(s) written; after disconnecting, every file is byte-identical to before"
+    },
+    {
+      "feature": "mcp",
+      "stage": "config-read",
+      "result": "fail",
+      "command": "amp mcp doctor",
+      "detail": "project scope: not in the output of the command (exit null): No API key found. Starting login flow... To log in, visit: https://ampcode.com/auth/cli/device?user_code=(removed) and confirm that the code shown matches: (removed) Waiting for confirmation in the browser... "
+    },
+    {
+      "feature": "skills",
+      "stage": "config-read",
+      "result": "fail",
+      "command": "amp skills list --json",
+      "detail": "project scope: not in the output of the command (exit null): No API key found. Starting login flow... To log in, visit: https://ampcode.com/auth/cli/device?user_code=(removed) and confirm that the code shown matches: (removed) Waiting for confirmation in the browser... "
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "project scope: 3 file(s) written; after disconnecting, every file is byte-identical to before"
+    }
+  ]
+}

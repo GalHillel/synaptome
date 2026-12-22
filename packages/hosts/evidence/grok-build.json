@@ -1,0 +1,64 @@
+{
+  "host": "grok-build",
+  "hostVersion": "1.0.116",
+  "synaptome": "1.0.0",
+  "os": "Debian GNU/Linux 12 (bookworm) (container)",
+  "date": "2026-12-22",
+  "method": "host",
+  "checks": [
+    {
+      "feature": "mcp",
+      "stage": "config-read",
+      "result": "pass",
+      "command": "grok mcp list --json",
+      "detail": "user scope: the host lists the server from the file Synaptome wrote"
+    },
+    {
+      "feature": "skills",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "grok inspect --json",
+      "detail": "user scope: the host lists the bridge skill"
+    },
+    {
+      "feature": "mcp",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "grok mcp doctor --json",
+      "detail": "user scope: the host tested the server"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "user scope: 2 file(s) written; after disconnecting, every file is byte-identical to before"
+    },
+    {
+      "feature": "mcp",
+      "stage": "config-read",
+      "result": "pass",
+      "command": "grok mcp list --json",
+      "detail": "project scope: the host lists the server from the file Synaptome wrote"
+    },
+    {
+      "feature": "skills",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "grok inspect --json",
+      "detail": "project scope: the host lists the bridge skill"
+    },
+    {
+      "feature": "mcp",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "grok mcp doctor --json",
+      "detail": "project scope: the host tested the server"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "project scope: 3 file(s) written; after disconnecting, every file is byte-identical to before"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "host": "claude-code",
+  "hostVersion": "2.1.354",
+  "synaptome": "1.0.0",
+  "os": "Debian GNU/Linux 12 (bookworm) (container)",
+  "date": "2026-12-22",
+  "method": "host",
+  "checks": [
+    {
+      "feature": "mcp",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "claude mcp list",
+      "detail": "project scope: the host started the server and completed the MCP handshake as \"claude-code\" 2.1.354 (protocol 2026-07-28)"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "project scope: 3 file(s) written; after disconnecting, every file is byte-identical to before, except settings.local.json, which the host itself changed while running (its change is kept, nothing of Synaptome is left)"
+    }
+  ]
+}

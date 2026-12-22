@@ -7,6 +7,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -87,7 +88,9 @@ check('settings kept', /dark/.test(run(home, '--json', 'config', 'get', 'ui.them
 const backups = fs.existsSync(path.join(home, 'backups')) ? fs.readdirSync(path.join(home, 'backups'), { recursive: true }).map(String) : [];
 check('a database copy is kept for rollback', backups.some((f) => /\.db$/.test(f)), backups.slice(0, 4).join(', '));
 
-// ---------- an owner approval of a host install, given through the candidate's Command Center API ----------
+// ---------- an owner approval of a host install ----------
+// The API must refuse it (D-079). The approval itself goes through the owner's own channel: `synaptome approve` in a
+// terminal, here a pseudo terminal on this disposable home (node-pty, installed in the scratch folder).
 const id = 'local.release-notes';
 const review = run(home, '--json', 'review', id);
 check(`${V}: review of a host install (reads only)`, review.code === 0 && /^[0-9a-f]{64}$/.test(review.json?.fingerprint ?? ''), review.err.slice(0, 160));
@@ -104,14 +107,35 @@ try {
   const token = /[0-9a-f]{48}/.exec(html)?.[0];
   const call = (name, args) => fetch(`http://127.0.0.1:${port}/api/call/${name}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-synaptome-token': token ?? '' }, body: JSON.stringify(args) }).then((r) => r.json());
   const fp = review.json.fingerprint;
-  const wrong = await call('hostReview.approve', { id, fingerprint: fp, confirm: 'not-the-prefix' });
-  check('Command Center API refuses an approval without the typed confirmation', wrong.ok === false);
-  const ok = await call('hostReview.approve', { id, fingerprint: fp, confirm: fp.slice(0, 12) });
-  check('Command Center API approves with the typed confirmation (any local process that reads the page can do this: see the readiness report)', ok.ok !== false && capOf(dbFile, id)?.status === 'approved', JSON.stringify(ok).slice(0, 120));
+  const refused = await call('hostReview.approve', { id, fingerprint: fp, confirm: fp.slice(0, 12) });
+  check(`${V}: the Command Center API refuses to approve, even with the right confirmation (owner only)`, refused.ok === false && capOf(dbFile, id)?.status !== 'approved', JSON.stringify(refused).slice(0, 140));
 } finally {
   dash.kill();
   await new Promise((r) => setTimeout(r, 500));
 }
+const ptyDir = path.join(scratch, 'pty');
+fs.mkdirSync(ptyDir, { recursive: true });
+const pi = spawnSync(process.execPath, [NPM, 'install', '--prefix', ptyDir, 'node-pty@1', '--no-audit', '--no-fund'], { cwd: ptyDir, env, encoding: 'utf8' });
+if (pi.status !== 0) throw new Error(`npm install node-pty: ${pi.stderr.slice(-300)}`);
+const pty = createRequire(path.join(ptyDir, 'package.json'))('node-pty');
+async function approveInTerminal(answer) {
+  const args = [path.join(scratch, 'prefix', 'node_modules', 'synaptome', 'synaptome.mjs'), '--home', home, 'approve', id, '--fingerprint', review.json.fingerprint];
+  const p = pty.spawn(process.execPath, args, { cols: 200, rows: 50, cwd: scratch, env });
+  let out = '';
+  let asked = false;
+  return new Promise((resolve) => {
+    const t = setTimeout(() => p.kill(), 60_000);
+    p.onData((d) => {
+      out += d;
+      if (!asked && /anything else cancels/.test(out)) (asked = true), p.write(`${answer}\r`);
+    });
+    p.onExit(({ exitCode }) => (clearTimeout(t), resolve({ code: exitCode, out, asked })));
+  });
+}
+const wrong = await approveInTerminal('not-the-one');
+check(`${V}: a wrong confirmation in the terminal approves nothing`, wrong.asked && wrong.code !== 0 && capOf(dbFile, id)?.status !== 'approved');
+const typed = await approveInTerminal(review.json.fingerprint.slice(0, 12));
+check(`${V}: the owner approves in a terminal`, typed.asked && typed.code === 0 && capOf(dbFile, id)?.status === 'approved', typed.out.slice(-120).replace(/\s+/g, ' '));
 check(`${V}: re-check after approval`, /ok\s+local\.release-notes/.test(run(home, 'review').out));
 
 // ---------- rollback to the previous version, then upgrade again ----------
@@ -178,4 +202,4 @@ if (realDb) {
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
 fs.writeFileSync(path.join(scratch, 'data-gate-results.json'), JSON.stringify({ candidate: path.basename(candidate), sha256: sha(candidate), previous: path.basename(previous), results }, null, 2));
-process.exitCode = failed.length ? 1 : 0;
+process.exit(failed.length ? 1 : 0); // the pseudo terminal keeps a handle open

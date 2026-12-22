@@ -1,0 +1,36 @@
+{
+  "host": "pi",
+  "hostVersion": "1.11.0",
+  "synaptome": "1.0.0",
+  "os": "Debian GNU/Linux 12 (bookworm) (container)",
+  "date": "2026-12-22",
+  "method": "host",
+  "checks": [
+    {
+      "feature": "mcp",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "pi mcp list",
+      "detail": "user scope: the host started the server and completed the MCP handshake as \"pi\" 1.11.0 (protocol 2025-11-25)"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "user scope: 2 file(s) written; after disconnecting, every file is byte-identical to before"
+    },
+    {
+      "feature": "mcp",
+      "stage": "config-read",
+      "result": "fail",
+      "command": "pi mcp list",
+      "detail": "project scope: not in the output of the command (exit 0): No MCP servers configured. Add them to /root/.pi/agent/mcp.json or .pi/mcp.json. /work/project/.pi/mcp.json is ignored because the project is not trusted. Start pi in the project to trust it. "
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "project scope: 3 file(s) written; after disconnecting, every file is byte-identical to before"
+    }
+  ]
+}

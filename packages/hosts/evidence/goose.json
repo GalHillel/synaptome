@@ -1,0 +1,50 @@
+{
+  "host": "goose",
+  "hostVersion": "1.64.0",
+  "synaptome": "1.0.0",
+  "os": "Debian GNU/Linux 12 (bookworm) (container)",
+  "date": "2026-12-22",
+  "method": "host",
+  "checks": [
+    {
+      "feature": "mcp",
+      "stage": "config-read",
+      "result": "pass",
+      "command": "goose info -v",
+      "detail": "user scope: the host lists the server from the file Synaptome wrote"
+    },
+    {
+      "feature": "skills",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "goose skills list",
+      "detail": "user scope: the host lists the bridge skill"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "user scope: 2 file(s) written; after disconnecting, every file is byte-identical to before"
+    },
+    {
+      "feature": "mcp",
+      "stage": "config-read",
+      "result": "fail",
+      "command": "goose info -v",
+      "detail": "project scope: not in the output of the command (exit 0): goose Version: Version: 1.64.0 Paths: Config dir: /root/.config/goose Config yaml: /root/.config/goose/config.yaml Sessions DB (sqlite): /root/.local/share/goose/sessions/sessions.db missing (can create) Logs dir: /root/"
+    },
+    {
+      "feature": "skills",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "goose skills list",
+      "detail": "project scope: the host lists the bridge skill"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "project scope: 2 file(s) written; after disconnecting, every file is byte-identical to before"
+    }
+  ]
+}

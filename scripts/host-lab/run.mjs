@@ -50,7 +50,8 @@ for (const id of list) {
   const spec = { id, ...HOSTS[id] };
   const r = spawnSync('docker', ['run', '--rm', '-i', '--memory', '3g', '-e', `LAB_SPEC=${JSON.stringify(spec)}`, '-v', 'synaptome-lab-npm:/root/.npm', '-v', `${dist}:/opt/synaptome:ro`, '-v', `${path.join(root, 'scripts', 'host-lab', 'inside.mjs')}:/lab/inside.mjs:ro`, 'node:24-slim', 'node', '/lab/inside.mjs'], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 900_000, env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
   fs.writeFileSync(path.join(outDir, `${id}.log`), `${r.stdout}\n----- stderr\n${r.stderr}`);
-  const line = /^@@EVIDENCE (.+)$/m.exec(r.stdout ?? '');
+  // One-time sign-in codes that a host prints are not evidence.
+  const line = /^@@EVIDENCE (.+)$/m.exec((r.stdout ?? '').replace(/\b(?=[A-Z0-9-]*\d)[A-Z0-9]{3,4}(-[A-Z0-9]{3,4}){1,2}\b/g, '(code removed)'));
   const ev = line ? JSON.parse(line[1]) : null;
   if (!ev || ev.installFailed) {
     failed++;

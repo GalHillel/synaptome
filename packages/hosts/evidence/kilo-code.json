@@ -1,0 +1,50 @@
+{
+  "host": "kilo-code",
+  "hostVersion": "7.10.0",
+  "synaptome": "1.0.0",
+  "os": "Debian GNU/Linux 12 (bookworm) (container)",
+  "date": "2026-12-22",
+  "method": "host",
+  "checks": [
+    {
+      "feature": "mcp",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "kilo mcp list",
+      "detail": "user scope: the host started the server and completed the MCP handshake as \"kilo\" 7.10.0 (protocol 2025-11-25)"
+    },
+    {
+      "feature": "skills",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "kilo debug skill",
+      "detail": "user scope: the host lists the bridge skill"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "user scope: 2 file(s) written; after disconnecting, every file is byte-identical to before, except kilo.json, which the host itself changed while running (its change is kept, nothing of Synaptome is left)"
+    },
+    {
+      "feature": "mcp",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "kilo mcp list",
+      "detail": "project scope: the host started the server and completed the MCP handshake as \"kilo\" 7.10.0 (protocol 2025-11-25)"
+    },
+    {
+      "feature": "skills",
+      "stage": "loaded",
+      "result": "pass",
+      "command": "kilo debug skill",
+      "detail": "project scope: the host lists the bridge skill"
+    },
+    {
+      "feature": "lifecycle",
+      "stage": "loaded",
+      "result": "pass",
+      "detail": "project scope: 3 file(s) written; after disconnecting, every file is byte-identical to before, except kilo.json, which the host itself changed while running (its change is kept, nothing of Synaptome is left)"
+    }
+  ]
+}

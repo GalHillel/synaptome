@@ -1,15 +1,17 @@
 # Evidence
 
-The raw evidence for Phases 0 to 11 (command transcripts, benchmark and measurement output, install matrices, the
-clean-room report and terminal screenshots) was recorded in the private development repository and is kept there,
-because much of it describes the development machine. Paths under `docs/evidence/` named in `docs/PROGRESS.md`,
-`docs/ACCEPTANCE_MATRIX.md` and the other documents refer to that record.
+Raw results behind the claims in this repository, without personal data. Each file says which versions, models and
+settings produced it.
 
-What can be checked here instead:
+| File | What it is | How to repeat it |
+|---|---|---|
+| [autonomy-opencode-1.json](autonomy-opencode-1.json) | Real OpenCode sessions with a free model: twelve ordinary tasks with and without Synaptome | `scripts/autonomy-lab/run.mjs` |
+| [autonomy-opencode-2.json](autonomy-opencode-2.json) | The same twelve tasks with a second free model | `scripts/autonomy-lab/run.mjs --model` |
+| [performance-1.0.0.json](performance-1.0.0.json) | Speed at 1,000, 10,000 and 50,000 capabilities on one laptop | `scripts/perf.ts` |
+| `packages/hosts/evidence/*.json` | What real host programs loaded, in containers without accounts | `scripts/host-lab/run.mjs --record` |
 
-- the results, summarised per phase in `docs/PROGRESS.md` and per subsystem in `docs/ACCEPTANCE_MATRIX.md`;
-- the tests behind each claim (`npm test`; the matrix names them);
-- the scripts that produced the measurements: `scripts/perf.ts`, `scripts/clean-room.ps1`, `scripts/tui-matrix.ps1`;
-- `npm run ci`, which runs the same release checks as the workflow.
-
-Evidence for releases from 0.2.0 on is recorded here. See `docs/internal/PROVENANCE.md` and decision D-030.
+**How to read the autonomy run.** The skills are fixtures with house rules that a model cannot guess, so a rule in the
+finished file shows use, not only loading. It measures delivery and use. It does not measure how well
+routing picks among many unknown skills, and it is one run per task and model, with two models. For the tasks a capability fits, the
+median session with Synaptome used about 1.6 times as many tokens (52,000 against 32,000): the server, the routing step and
+the skill are read on top of the task. Numbers in context: [docs/BENCHMARKS.md](../BENCHMARKS.md).
