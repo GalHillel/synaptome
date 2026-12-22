@@ -50,7 +50,7 @@ Checked 2026-12-17 against official docs, specifications, repositories and paper
 - [Vercel](https://vercel.com/blog/agents-md-outperforms-skills-in-our-agent-evals) (vendor, one framework): never loaded in 56% of cases. Explicit instructions raised loading above 95%.
 - [A developer's test](https://scottspence.com/posts/measuring-claude-code-skill-activation-with-sandboxed-evals) (22 prompts, two runs, one older model): 50–55% with no hook. A hook forcing a yes/no decision per skill gave 100%; a one-line reminder gave almost nothing.
 - SRA-Bench: most models load skills about as often when none is relevant, so more loading is not always better.
-- **Ours: [0 of 12](history/ACCEPTANCE_1_0.md).** One likely cause, not yet tested: Claude Code gives its skill list [1% of the context window and drops the descriptions of least-used skills first](https://code.claude.com/docs/en/skills). Our development machine lists over 1,000 skills.
+- **Ours, Claude Code: [0 of 12](history/ACCEPTANCE_1_0.md); OpenCode later: [14 of 16](BENCHMARKS.md).** For the first, one likely cause, not yet tested: Claude Code gives its skill list [1% of the context window and drops the descriptions of least-used skills first](https://code.claude.com/docs/en/skills). Our development machine lists over 1,000 skills.
 
 ### Evaluation, orchestration, memory
 
@@ -91,12 +91,11 @@ No single part is unique. The combination is what we did not find elsewhere:
 
 **Where it is not better:**
 
-- `npx skills` supports 79 agents. We support Claude Code, and OpenCode experimentally.
+- `npx skills` supports 79 agents. We describe 26, and [how far each is proven](HOSTS.md) differs a lot.
 - Docker isolates MCP servers today. We cannot.
 - Trained routers rank better on large public tests. We have not run ours on one.
 - Our audit passes our own small test set, not an independent one.
-- Automatic use does not work yet.
-- [Known gaps in the policy engine](DECISIONS.md) are still open (D-078).
+- Unprompted use is [measured in OpenCode only](BENCHMARKS.md), on a small set of tasks. The last trial with Claude Code loaded 0 of 12.
 
 **What would make it redundant:** hosts that tie approval to content across all sources, choose skills well from large sets, and undo installs. Claude Code already does part of the first for MCP skills ("Allow this version"). For one host and a few trusted skills, its built-in plugins are enough.
 
