@@ -4,7 +4,7 @@ Append-only. Newest last. Earlier architectural decisions are in `ARCHITECTURE.m
 
 ## D-001 — Product name is Synaptome, not Synapse OS (2026-11-11, owner)
 **Context.** "Synapse OS" collides with an active same-category npm package and many repositories and marks.
-**Decision.** Use Synaptome; executable `synaptome`. **Evidence.** `docs/NAMING_CLEARANCE.md`.
+**Decision.** Use Synaptome; executable `synaptome`. **Evidence.** `docs/history/NAMING_CLEARANCE.md`.
 **Status.** Accepted, with one open risk (D-006).
 
 ## D-002 — Licence Apache-2.0 for eligible original code (2026-11-11, owner)
@@ -16,7 +16,7 @@ The project stays at its existing path so the working session is never interrupt
 legacy filesystem path; no product behaviour or text may depend on it. All other identifiers are rebranded.
 
 ## D-004 — One master plan, continuous execution, fixed approval gates (2026-11-12, owner)
-`docs/MASTER_PLAN.md` (Phases 0–12) is approved in full. Phases run in sequence without stopping at
+`docs/history/MASTER_PLAN.md` (Phases 0–12) is approved in full. Phases run in sequence without stopping at
 boundaries. Approval is still required for: installs into personal AI hosts, global Claude Code
 configuration, persistent scheduled tasks or services, domain purchases, npm publish, creating or changing
 remotes, pushing, visibility changes, public releases, history rewriting or exclusion.
@@ -288,7 +288,7 @@ only" (the validation runs on discovered, hostile data), adding a secret scanner
 applied with a script instead), and publishing performance targets for 50k before measuring.
 
 ## D-030 — Publish from a fresh public history built from a reviewed tree; the full history stays private (2026-11-13)
-The owner chose option C of `docs/RELEASE_AUDIT.md`. The public repository will start with one parentless commit whose
+The owner chose option C of `docs/history/RELEASE_AUDIT.md`. The public repository will start with one parentless commit whose
 tree is built by `scripts/public-tree.ts` from a committed revision of this repository, and this repository keeps its
 whole history unchanged and private. The tree leaves out `docs/internal/` and `docs/evidence/` (raw evidence that
 describes the development machine, the four Phase 9 screenshots, milestone notes and the upstream tracker that names
@@ -313,7 +313,7 @@ the public commit; a dry run showed exactly that. The package manifest now carri
 repository public, `npm publish --tag next`, the release and the site.
 
 ## D-032 — Next-generation plan adopted; independent black-box tests; real-session runs only with an approved budget (2026-11-13)
-The owner approved `docs/MASTER_PLAN_NG.md` (revision 2 with five binding amendments). Order: reliability and data
+The owner approved `docs/history/MASTER_PLAN_NG.md` (revision 2 with five binding amendments). Order: reliability and data
 safety, then automatic integration and observability, productive discovery, autonomous policy and bootstrap, learning
 and operations, hardening and 1.0. Independent validation: `tests/blackbox/` drives only the built package (command
 line, HTTP API, files) with expectations taken from the documented behaviour; a confirmed defect is kept as
@@ -707,7 +707,7 @@ Evidence: `docs/evidence/ng-11/workflow-safety.md`.
 **Claude Desktop:** `desktop bundle` writes an MCPB 0.3 bundle running the existing stdio MCP server from the built
 package. Synaptome never edits Claude Desktop's configuration (user-level, plan §0.5).
 
-**Claude.ai** cannot reach a loopback server. The design (`docs/REMOTE_CONNECTOR_DESIGN.md`) publishes a signed
+**Claude.ai** cannot reach a loopback server. The design (`docs/history/REMOTE_CONNECTOR_DESIGN.md`) publishes a signed
 snapshot of approved instruction-only capabilities to an owner-hosted, read-only server with three tools.
 
 **Rejected:**
@@ -1203,7 +1203,7 @@ lockfile test (non-owner places nothing) and the service test (real install is o
 4. **A third independent verification** of these fixes is required before any autonomous testing beyond disposable
    homes.
 
-## D-078 — Third independent verification of D-077: partial fixes and new findings (2026-11-20; OPEN, not fixed)
+## D-078 — Third independent verification of D-077: partial fixes and new findings (2026-11-20; closed by D-079)
 
 Reproduced by a third independent security-auditor agent in disposable homes (scripts in the session scratchpad
 `review3\`, not in the repository). Verified fixed: the narrow H1 case, M3, L6, and L7 as stated.
@@ -1234,3 +1234,74 @@ Reproduced by a third independent security-auditor agent in disposable homes (sc
    ALLOW row satisfies the install check). The per-task budget is per call. Same-user processes are a limit.
 
 **Status: NO-GO for autonomous testing on real hosts. Only disposable homes and copied skills.**
+
+## D-079 — The D-078 findings closed (2026-12-17)
+
+- Unreadable content is reported at any depth and quarantined.
+- A person's revocation, undo or rejection follows the capability's lineage: same id, same content, same name and holder,
+  or nearly the same text.
+- Bootstrap places only what is approved, licensed and not withdrawn; a lockfile's claims are shown, never believed.
+- A sensitive workflow step and a real install need the owner or a policy that names the permission; the refusal has the
+  stable code `owner-only`.
+- The autonomy log has a signed anchor (`packages/acquisition/src/anchor.ts`). When it does not match, the engine stops
+  acting. A process of the same user that reads the key can still forge it.
+- The per-task budget holds across calls.
+
+Checked by an independent review (D-081): all of it held, except that a capability a person had retired could come back
+after an edit. That is closed too.
+
+## D-080 — When unsure, the host's own model gets a short list and decides (2026-12-22)
+
+**Problem:** the router selects only what it is sure of. On unfamiliar tasks a fitting capability is often registered and
+not offered: right first on 8, 4 and 6 of 16 tasks (hard, sealed, validation sets; copy of a real registry).
+
+**Decision:** `route_task` adds up to five `near_matches` (id and one line each) when nothing was selected or the best
+confidence is below 0.7, marked as only sharing words with the task. The model that reads them is the one that will do
+the work; it costs no extra call. Nothing on the list counts as a recommendation or a load.
+
+**Evidence** (`scripts/shortlist-eval.ts`): a fitting capability is among what the model sees on 13, 9 and 8 of 16 tasks.
+The first two sets were used to choose between variants; the third was run once, afterwards. The gain there is small
+(6 to 8), and that is the number to expect.
+
+**Tried and dropped:** weighing words by rarity in the registry. It halved the gain: the useful words are the common ones.
+
+## D-081 — Independent review of the host layer: twelve findings, all closed (2026-12-22)
+
+A reviewer who had not written the code attacked it in disposable homes. Each finding has a test that reproduces it
+(`packages/hosts/test/hostile.test.ts`, `apps/cli/test/forged-records.test.ts`).
+
+1. **Custom host manifests could run programs.** They may now write only to a folder named after the host, may use only
+   placeholders where a program is named, and their program runs only after `hosts check --run`.
+2. **Files that are not UTF-8 were damaged.** They are refused and stay as they are.
+3. **A cloned repository could delete files outside itself** through a forged skill ledger. Only names Synaptome could have
+   written are read, links are refused, and options in project files need this home's seal (`packages/core/src/seal.ts`).
+4. Retired capabilities stay retired after an edit.
+5. A project connection follows no link out of the project, checked before every write and removal.
+6. A forged bridge record names no paths, restores no bytes and switches nothing on.
+7. Places are checked as they resolve; other hosts' folders, editors and package scripts are out of reach.
+8. A host skill edited since its audit is not served until it is audited again.
+9. A preview shows only inserted characters, and connection records hold no copy of a person's file.
+10. One lock per home for all host connections.
+11. A served skill carries only its name, description, licence and text: no tools, hooks or model of its own.
+12. Crafted homes cannot aim paths outside themselves; refused entries are not shown to models; control characters are
+    removed from what a client says about itself.
+
+**Known limit:** a process of the same user can write the home and use its key. The home is trusted; projects are not.
+
+## D-082 — No model provider through a headless OpenCode (2026-12-22)
+
+**Tried:** OpenCode's free models as a model provider for the Forge and Teamwork, so that they need no account or money.
+Removed before any release, for two reasons found on the first real call:
+
+1. **It mixed in personal files.** OpenCode also reads the folders above its working folder. The temporary folder is often
+   inside the person's home, so personal skills and MCP servers were loaded although the program had a home of its own.
+   A trivial prompt became 61,000 tokens, mostly names and descriptions of installed skills. Two switches
+   (`OPENCODE_DISABLE_PROJECT_CONFIG`, `OPENCODE_DISABLE_EXTERNAL_SKILLS`) stop it: 6,600 tokens.
+2. **The service refuses text-only calls.** With every tool denied, the free service answers "Free usage limit reached. Free
+   models work in OpenCode", while an ordinary session at the same moment works. Offering a tool only to get past that
+   would be working around the service's limit; allowing the tools would let untrusted text act on the machine.
+
+**Consequence:** the Forge and Teamwork need a local model (Ollama and similar), an API key, or a Claude Code login. The
+labs run ordinary OpenCode sessions in containers, which cannot see personal files.
+
+**Lesson:** a separate home folder is not isolation. Measure what is sent, not which switches are set.

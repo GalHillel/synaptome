@@ -3,7 +3,7 @@
 ## Working rules
 
 - Build vertical slices: implement, test, run the tests, verify the user-facing behaviour, record evidence in
-  `docs/PROGRESS.md`, commit.
+  `docs/history/PROGRESS.md`, commit.
 - Use the status words exactly: VERIFIED, IMPLEMENTED, PARTIAL, BLOCKED, NOT STARTED. Do not mark something
   verified because its code exists.
 - No placeholder features, no mock data in either interface, no fabricated metrics.
@@ -20,7 +20,7 @@ node apps/cli/bin/synaptome.mjs <command>
 ```
 
 A pull request passes `npm run ci` on Windows. Behaviour changes come with a test; anything a person sees comes with
-evidence (a test, a measurement or a screenshot) and an update to `docs/ACCEPTANCE_MATRIX.md` when a status changes.
+evidence (a test, a measurement or a screenshot) and an update to `docs/history/ACCEPTANCE_MATRIX.md` when a status changes.
 New dependencies are bundled into the package, so they must have a licence on the allow list in `scripts/licenses.ts`
 (the build fails otherwise) and no high or critical advisory.
 

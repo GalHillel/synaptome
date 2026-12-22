@@ -5,8 +5,8 @@ Updated 2026-11-12. Statuses: **VERIFIED** (implemented, tested, and observed wo
 
 The product is being completed under [`MASTER_PLAN.md`](MASTER_PLAN.md) (Phases 0–12). This file records
 what each phase delivered. Release-level status per subsystem is in
-[`ACCEPTANCE_MATRIX.md`](ACCEPTANCE_MATRIX.md); the resume point is [`NEXT_SESSION.md`](NEXT_SESSION.md);
-decisions are in [`DECISIONS.md`](DECISIONS.md). The first milestone's own record, written when the product
+[`ACCEPTANCE_MATRIX.md`](ACCEPTANCE_MATRIX.md);
+decisions are in [`DECISIONS.md`](../DECISIONS.md). The first milestone's own record, written when the product
 was called DRELQAVO, is preserved unchanged in
 `internal/MILESTONE_1_PROGRESS.md`.
 
@@ -323,7 +323,7 @@ S1: public README, security policy, contributing, code of conduct, issue and pul
 a test checks that every command and option shown in the public docs exists. S2: screenshots of the Web Command Center
 and the Terminal Workbench from a neutral demo home (no personal path on screen). S3: landing page in `site/`, built
 from the product tokens, checked at desktop and phone width in both themes. S4: release audit
-(`docs/RELEASE_AUDIT.md`): what the tree and the full history would make public, four options, a recommendation (a
+(`docs/history/RELEASE_AUDIT.md`): what the tree and the full history would make public, four options, a recommendation (a
 fresh public history from a reviewed tree, full history kept private) and the decisions it needs. Found on the way:
 Get started counted existing skills as indexed when the inventory had never run (fixed). Not done, by design: every S5
 step (repository, push, npm, release, site) needs the owner's approval, after the history decision.
@@ -341,7 +341,7 @@ branches, no object from the private record reachable). The owner then confirmed
 
 ## Next generation — M0 and M1 (2026-11-13)
 
-Plan: `docs/MASTER_PLAN_NG.md` (approved revision 2 with five amendments). **M0**: development and installed copies
+Plan: `docs/history/MASTER_PLAN_NG.md` (approved revision 2 with five amendments). **M0**: development and installed copies
 keep separate homes (`status` names the running copy); independent black-box suite against the built package
 (`tests/blackbox`, in `npm run ci`) with every confirmed defect reproduced first as `it.fails`; real-session runner
 `scripts/host-bench.ts` (dry run unless an approved budget is given) with 24 baseline tasks including the owner's

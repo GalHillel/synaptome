@@ -6,7 +6,7 @@ connecting, and the whole bridge skill folder, including files you added or edit
 Synaptome wrote and can still prove unchanged, and reports everything it kept. Until you upgrade, do not run those
 three commands on a connected project where you changed `.mcp.json` or `.claude/skills/`, or back those up first.
 
-Full list of changes: [`CHANGELOG.md`](../CHANGELOG.md).
+Full list of changes: [`CHANGELOG.md`](../../CHANGELOG.md).
 
 ## Fixed
 

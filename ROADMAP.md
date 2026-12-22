@@ -4,7 +4,7 @@ Status words used everywhere in this repository:
 **VERIFIED** (implemented, tested, and observed working end to end) · **IMPLEMENTED** (code and tests exist, end-to-end
 behaviour not yet observed) · **PARTIAL** · **BLOCKED** (with the exact blocker) · **NOT STARTED**.
 
-Current, evidence-backed status lives in [`docs/PROGRESS.md`](docs/PROGRESS.md). This file is the long-term direction.
+Current, evidence-backed status lives in [`docs/history/PROGRESS.md`](docs/history/PROGRESS.md). This file is the long-term direction.
 Nothing here is removed because it falls outside the first milestone.
 
 ## Milestone 1 — working foundation (this milestone)

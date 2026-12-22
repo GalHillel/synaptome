@@ -96,7 +96,7 @@ synaptome desktop bundle --out .        # writes synaptome-<version>.mcpb
 
 Then in Claude Desktop: Settings, Extensions, install the file. Leave the data folder empty to use the default one.
 Synaptome never edits Claude Desktop's configuration itself. Claude.ai (web) cannot reach a program on your computer;
-a read-only remote connector is designed (`docs/REMOTE_CONNECTOR_DESIGN.md`) but not available.
+a read-only remote connector is designed (`docs/history/REMOTE_CONNECTOR_DESIGN.md`) but not available.
 
 ## Upgrade
 

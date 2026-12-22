@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.0.0 — unreleased
+
+Contains everything listed under 0.3.0-beta.1 and beta.2, which were never published. The database moves to schema 22; the
+upgrade makes a copy first.
+
+### Added
+
+- **Any agent, not only Claude Code.** `synaptome hosts` finds, connects, checks and disconnects 26 agent hosts. Each is a
+  JSON file read by one engine, and you can add your own. What is proven for each is computed from recorded checks:
+  [docs/HOSTS.md](docs/HOSTS.md).
+- **An autonomy policy** you sign: within its limits capabilities are approved and installed without asking, every decision
+  is recorded in a signed chain, and an emergency stop ends it ([docs/AUTONOMY.md](docs/AUTONOMY.md)).
+- **`synaptome demo`**: the life of a capability in one command, on example data, without a network.
+- **The MCP server speaks the 2026-07-28 protocol** as well as the older one, and offers approved skills through MCP's own
+  skills extension.
+- **Near matches.** When the router is unsure it lists other candidates, so the agent's own model can choose.
+- **A new interface**: Home shows how far capabilities got, Agents shows every host; one palette for web and terminal.
+  The terminal's Overview shows the same path, and `synaptome demo` prints in colour.
+
+### Changed
+
+- A capability whose text changed after approval is not served at all until it is approved again.
+
+### Fixed
+
+- Stopping a program also stops what it started, on Linux and macOS; arguments with spaces reach it unchanged.
+- A data folder that was moved or copied can serve its skills again.
+- Writing a settings file keeps its permissions and links, and refuses one that is not UTF-8.
+- Records in a project count only when this data folder wrote them.
+- The terminal no longer says "no critical findings" while it is still loading, and a line break in a text keeps the columns.
+- On Windows, a data folder seen through an app package is explained instead of being called damaged.
+
 ## 0.3.0-beta.2 — unreleased (local candidate)
 
 Everything in 0.3.0-beta.1, plus the following. The database schema is unchanged (21), so a home works with both
@@ -209,7 +241,7 @@ and 13). Upgrade from 0.2.0 with `synaptome upgrade synaptome@0.2.1`. To undo it
 
 ### Added
 - `synaptome migrate`: copies a home written by the previous version to a new home without modifying the
-  original; verified, idempotent, with a guarded rollback and a post-migration delta export (`docs/MIGRATION.md`).
+  original; verified, idempotent, with a guarded rollback and a post-migration delta export (`docs/history/MIGRATION.md`).
 - Refusal to open an un-migrated legacy home.
 - Master plan, decision log, acceptance matrix, naming clearance and resume documents under `docs/`.
 - Routing v2 (`lexical-graph-v2`): classification, activation and exclusion conditions, confidence gate, per-prompt
@@ -282,4 +314,4 @@ and 13). Upgrade from 0.2.0 with `synaptome upgrade synaptome@0.2.1`. To undo it
   synchronously.
 
 ### Known gaps
-See `docs/PROGRESS.md`.
+See `docs/history/PROGRESS.md`.

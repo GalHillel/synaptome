@@ -22,7 +22,7 @@ further down is kept because v1 stays selectable (`synaptome config set routing.
    only occur in an "about …" clause.
 7. **Host context.** Summaries only, at most 800 tokens per prompt and 300 per capability, empty when nothing qualifies.
 
-Measured results and their limits: `docs/PROGRESS.md`, Phase 2. Reproduce: `synaptome bench routing --registry`.
+Measured results and their limits: `docs/history/PROGRESS.md`, Phase 2. Reproduce: `synaptome bench routing --registry`.
 
 ### lexical-graph-v1 (milestone 1)
 

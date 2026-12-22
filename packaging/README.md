@@ -1,48 +1,45 @@
 # Synaptome
 
-A local-first capability layer for AI coding hosts. Synaptome discovers skills, agents and MCP servers from public
-sources, audits them before anything can run, keeps one registry on your machine, installs only what you approve (with
-rollback), and routes each task to the few capabilities that fit it, so a host loads summaries instead of everything.
+**Your AI agent gets the right skill for the task, without you asking for it.**
 
-Everything runs on your machine. Nothing is installed into an AI host until you ask, and installs go to a sandbox copy
-of the host directory first.
+Synaptome runs on your machine, between your AI coding agents and the thousands of skills, agents and MCP servers made
+for them. It finds capabilities, checks them before anything can run, and gives each task the few that fit.
 
-## Requirements
+## See it in ten seconds
 
-- Node.js 24 or later (Synaptome uses the built-in `node:sqlite`).
-- Windows is the tested platform. macOS and Linux are expected to work and are not yet verified.
-
-## Start
+Needs Node.js 24 or later.
 
 ```
-synaptome            # Terminal Workbench
-synaptome dashboard  # Web Command Center on 127.0.0.1 (its access token is placed in the page, never in the URL)
-synaptome status     # what is in the registry, what is installed, what needs a decision
-synaptome doctor     # checks (exit 1 when a check fails)
+npm install -g synaptome
+synaptome demo
 ```
 
-Data lives in one folder: `%LOCALAPPDATA%\synaptome` on Windows, `~/.synaptome` elsewhere, or wherever
-`SYNAPTOME_HOME` / `--home` points.
+The demo runs in a folder of its own: no network, no account, nothing of yours is read.
 
-## Typical use
+## Use it
 
 ```
-synaptome inventory                      # index and audit the skills already installed for Claude Code (read only)
-synaptome scan                           # discover candidates from the enabled sources
-synaptome evaluate --next 1              # quarantine, audit, score and gate the next queued candidate
-synaptome approve <capability>           # approve (does not install)
-synaptome install <capability>           # install into a sandbox copy of the host
-synaptome install <capability> --real --yes   # then into the real host directory
-synaptome rollback <installation>        # put back exactly what the install replaced
-synaptome route "describe a task"        # which capabilities fit, and why
-synaptome bridge init <project folder>   # connect one project's Claude Code to Synaptome (project files only)
+synaptome init                                   # its own data folder; changes nothing else
+synaptome inventory                              # audits the skills you already have (reads only)
+synaptome hosts list                             # which agents are on this machine
+synaptome hosts connect opencode --project .     # shows every change, then asks
 ```
 
-`synaptome --help` lists every command; `--json` gives machine-readable output.
+Then work as usual. `synaptome` opens the terminal interface, `synaptome dashboard` the browser one, and every command
+takes `--json`. `synaptome hosts disconnect` takes out exactly what was put in.
 
-## Safety
+## What to expect
 
-- Downloaded content is quarantined, never executed and never read as instructions.
-- A capability that fails the security audit is blocked from routing and installation.
-- Hosts get summaries; full instructions are loaded only when the host asks for one capability.
-- Global Claude Code configuration is never changed; `bridge init` writes only into the project you name.
+- 26 agent hosts are described, and how far each is proven differs a lot:
+  [the table](https://github.com/GalHillel/synaptome/blob/main/docs/HOSTS.md).
+- Downloaded content is quarantined, never executed, and never treated as instructions. An audit lowers the risk of a
+  hostile skill; it cannot rule it out.
+- Nothing is approved or installed without you, unless you sign a policy that covers it.
+- Data stays in one folder: `%LOCALAPPDATA%\synaptome` on Windows, `~/.synaptome` elsewhere, or where `SYNAPTOME_HOME`
+  or `--home` points.
+
+[Documentation](https://github.com/GalHillel/synaptome#readme) ·
+[Measured results, with the weak ones](https://github.com/GalHillel/synaptome/blob/main/docs/BENCHMARKS.md) ·
+[Changelog](https://github.com/GalHillel/synaptome/blob/main/CHANGELOG.md)
+
+Apache-2.0.

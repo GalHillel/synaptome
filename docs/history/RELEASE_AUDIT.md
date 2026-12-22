@@ -11,13 +11,13 @@ twice: what is in the current tree, and what is in the history.
 
 | # | Item | Current tree | History | Sensitivity |
 |---|---|---|---|---|
-| 1 | Owner's user-folder path (Windows user name) | none in text files; visible in 4 screenshots `docs/evidence/phase-9/tui-*.png` | 15 occurrences: 14 in an old `docs/evidence/demo-trace.txt`, 1 in an earlier `docs/MASTER_PLAN.md`; the 4 screenshots | personal (reveals the account name) |
+| 1 | Owner's user-folder path (Windows user name) | none in text files; visible in 4 screenshots `docs/evidence/phase-9/tui-*.png` | 15 occurrences: 14 in an old `docs/evidence/demo-trace.txt`, 1 in an earlier `docs/history/MASTER_PLAN.md`; the 4 screenshots | personal (reveals the account name) |
 | 2 | Owner's name and e-mail address | none in file contents | author and committer of all 76 commits | personal; a public push shows them |
 | 3 | Credentials, tokens, keys | none (scanned: GitHub, Anthropic, OpenAI, AWS, Slack, Google, private keys) | none | — |
-| 4 | Third-party people and audit results | `docs/internal/UPSTREAM_TRACKER.md` names two individual GitHub accounts and records the audit result and licence terms of their project; `docs/internal/MILESTONE_1_PROGRESS.md` and (until 2026-11-13) `docs/MASTER_PLAN.md` mention the project by name | the same, plus earlier wording | reputational for a third party; not code |
+| 4 | Third-party people and audit results | `docs/internal/UPSTREAM_TRACKER.md` names two individual GitHub accounts and records the audit result and licence terms of their project; `docs/internal/MILESTONE_1_PROGRESS.md` and (until 2026-11-13) `docs/history/MASTER_PLAN.md` mention the project by name | the same, plus earlier wording | reputational for a third party; not code |
 | 5 | Third-party code | none (no upstream code, text or assets; decision recorded 2026-11-11) | none | — |
 | 6 | Details of the owner's machine | evidence files describe audits and installs against the owner's Claude Code setup (`docs/evidence/phase-1`, `-2`, `-4`, `-6`, `docs/internal/milestone-1-evidence/`): counts and some names of locally installed skills, the existence of local research folders | same | low to moderate: reveals what tools the owner uses |
-| 7 | Development history and internal notes | `docs/internal/` (milestone notes, provenance, forge evidence); `docs/PROGRESS.md`, `docs/NEXT_SESSION.md` describe the working process | all of it | low; truthful history the plan wants kept |
+| 7 | Development history and internal notes | `docs/internal/` (milestone notes, provenance, forge evidence); `docs/history/PROGRESS.md`, `docs/history/NEXT_SESSION.md` describe the working process | all of it | low; truthful history the plan wants kept |
 | 8 | Name | "Synaptome" passed a preliminary check only; a neighbouring mark (SYNAPTOMIX) was noted (D-006) | — | legal; needs a decision before anything public |
 
 The built npm package is separate and already clean: it contains only the program, its licences and a README (tested
@@ -38,7 +38,7 @@ Recommendation: **C**, with these decisions by the owner:
    `UPSTREAM_TRACKER.md` and milestone notes private, or rewrite them without naming individuals or publishing
    another project's audit results.
 3. **Evidence:** publish evidence files after replacing descriptions of the owner's machine with neutral wording, or
-   keep `docs/evidence/` private and publish the summaries (`docs/PROGRESS.md`, `docs/ACCEPTANCE_MATRIX.md`).
+   keep `docs/evidence/` private and publish the summaries (`docs/history/PROGRESS.md`, `docs/history/ACCEPTANCE_MATRIX.md`).
 4. **Screenshots:** use only `site/assets/screens/` (taken from a neutral demo home); drop the four Phase 9 screenshots.
 5. **Name:** confirm "Synaptome" after a legal check, or choose another name before the first public commit.
 
@@ -55,7 +55,7 @@ has not decided otherwise (decision D-030):
   refuses on a broken relative link, a secret-like string, an identifier of this machine or of the Git author
   (computed at run time), or a binary outside `site/assets/` and `branding/`.
 - The tree passes those checks, and `npm ci` plus `npm run ci` pass inside a copy of it with no `.git` and none of
-  the private files (`docs/PROGRESS.md`, Phase 12).
+  the private files (`docs/history/PROGRESS.md`, Phase 12).
 - **Author identity (owner, 2026-11-13):** the owner's current Git identity. `public/main` holds one parentless
   commit under it, built from the latest commit of `rebrand/synaptome` (`--commit --replace --author …`; rebuilt the
   same way whenever the private branch moves on before the push).
@@ -73,7 +73,7 @@ has not decided otherwise (decision D-030):
 2. Create the GitHub repository (private first, then public when ready).
 3. Push the chosen tree; watch CI (`.github/workflows/ci.yml`) go green on Windows.
 4. `npm publish --tag next` (prerelease), install from npm on a clean environment following `docs/QUICKSTART.md`.
-5. GitHub release with `docs/RELEASE_NOTES_0.2.0.md`.
+5. GitHub release with `docs/history/RELEASE_NOTES_0.2.0.md`.
 6. Publish the site (`npx tsx scripts/site.ts`, then `site/dist/` to a host the owner chooses), with
    `SYNAPTOME_REPO_URL` set to the repository address.
 

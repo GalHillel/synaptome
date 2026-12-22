@@ -25,8 +25,8 @@ Anthropic and OpenAI keys, AWS access keys, private-key blocks, Slack tokens, Go
 | No credential of any kind | tracked files and all history | — |
 | A key-shaped string | `packages/providers/test/providers.test.ts` (`sk-test-0123456789abcdef`) | A fake value, used to prove keys are never logged. Kept |
 | The owner's e-mail address | nowhere | — |
-| The owner's user-folder path | `docs/MASTER_PLAN.md` (1, tracked) | Removed from the tracked file |
-| The owner's user-folder path | history: `docs/evidence/demo-trace.txt` (14, a file no longer in the tree) and the earlier `docs/MASTER_PLAN.md` (1) | **Open, for the Phase 12 publication review:** history can only be cleaned by rewriting it, which needs the owner's approval |
+| The owner's user-folder path | `docs/history/MASTER_PLAN.md` (1, tracked) | Removed from the tracked file |
+| The owner's user-folder path | history: `docs/evidence/demo-trace.txt` (14, a file no longer in the tree) and the earlier `docs/history/MASTER_PLAN.md` (1) | **Open, for the Phase 12 publication review:** history can only be cleaned by rewriting it, which needs the owner's approval |
 | Paths under the owner's user folder visible in images | `docs/evidence/phase-9/tui-*.png` (4 screenshots of the development data) | **Open, Phase 12:** retake public screenshots from a neutral demo home; the existing ones are in history |
 | The built package | `build.test.ts` scans every packed file for token shapes, dev-data folder names, `docs/internal`, the repository path and the user's home path | 0 in each build |
 

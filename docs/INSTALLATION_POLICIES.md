@@ -18,7 +18,7 @@ installed into hosts.
 Install lifecycle (D-021, D-022): every change to a host location is serialised by a lock, fingerprinted, preceded by
 a copy of what it replaces, and reverted exactly on failure. Rollback and uninstall refuse when the installed files
 were edited afterwards (`--force` keeps a copy first). Downgrade only to versions Synaptome installed and verified
-before. Evidence: `docs/evidence/phase-4/s4-install-matrix.md`, `s5-adapters.md`.
+before. Tests: `packages/acquisition/test`, `packages/adapters/test`.
 
 Versions: every evaluated content hash is kept in `capability_versions` with its snapshot path, so a previous
 version can be restored.

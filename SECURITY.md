@@ -3,7 +3,7 @@
 Synaptome treats everything it imports as untrusted: skills, repositories, registry records, scripts, tool metadata
 and the instructions inside them. How that is enforced, threat by threat, with the test for each control:
 [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) and [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md). The most
-recent review and its findings: [`docs/SECURITY_REVIEW.md`](docs/SECURITY_REVIEW.md).
+recent review and its findings: [`docs/history/SECURITY_REVIEW.md`](docs/history/SECURITY_REVIEW.md).
 
 ## Supported versions
 

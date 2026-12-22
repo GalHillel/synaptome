@@ -3,8 +3,8 @@
 ## Shape
 
 ```
-        Terminal Workbench (Ink)      Web Command Center (React)       CLI            AI host (Claude Code)
-              in-process                   HTTP + SSE (loopback)     in-process        MCP stdio / hook / skill
+        Terminal Workbench (Ink)      Web Command Center (React)       CLI            AI hosts (26, as data)
+              in-process                   HTTP + SSE (loopback)     in-process        MCP stdio / skill / hook
                     \                            |                      |                    /
                      +---------------- packages/service: createApi(sys).call(name, args) ---+
                                                  |
@@ -41,6 +41,15 @@ decision as it happened.
   actions; `theme.ts` takes its palette from `packages/ui-tokens`. Live updates come from `watchEvents`. Mouse is
   opt-in (SGR reports, presses and wheel only). `SYNAPTOME_TUI_REPORT` makes it write a startup report, used by
   `scripts/tui-matrix.ps1` to run it in real terminals (D-027).
+
+## Hosts
+
+`packages/hosts` holds one JSON manifest for each agent host (where its settings, skills, instructions and hooks live, and in
+what shape) and one engine that reads them: `detect`, `planConnection` (every change, with a fingerprint), `connect`
+(journal, atomic writes, own text edits that keep comments and order), `status`, `disconnect` and `recover`. The
+compatibility levels are computed from records in `evidence/`, never typed in. `packages/adapters` installs a capability
+into a host through the same manifests. Records Synaptome leaves in a project are sealed with a key of its data folder, so a
+record that arrives with a repository is not believed (D-079, D-081). See `docs/HOSTS.md`.
 
 ## Distribution and lifecycle
 
@@ -85,7 +94,7 @@ Default home: `%LOCALAPPDATA%\synaptome` (or `~/.synaptome`); override with `SYN
 
 A home written under the previous product name is never opened in place. `openSystem` refuses it and
 `synaptome migrate` copies it to a new home as one verified, staged operation with a guarded rollback
-(`docs/MIGRATION.md`, `packages/core/src/migrate.ts`).
+(`docs/history/MIGRATION.md`, `packages/core/src/migrate.ts`).
 
 ## Extension interfaces
 
@@ -95,7 +104,7 @@ Defined in `packages/core/src/schema.ts`. Each has a real implementation and tes
 |---|---|---|
 | `DiscoveryConnector` | GitHub, MCP registry, local Claude inventory, skills.sh (policy-blocked) | `discovery.test.ts` defines a connector inside the test file and scans with it |
 | `CapabilityProvider` | snapshot store | integrity test in `core.test.ts` |
-| `HostAdapter` (+ `TargetOps`) | Claude Code (skills as directories; agents and commands as one file with a sidecar record; MCP servers as one entry in a project `.mcp.json` with a sidecar ledger), OpenCode (experimental, skills) | `acquisition.test.ts` installs through both; `install-matrix.test.ts` and `adapter-kinds.test.ts` run the lifecycle through every target shape; a test swaps in a broken adapter |
+| `HostAdapter` (+ `TargetOps`) | one adapter made from each host manifest, and Claude Code's own (skills as directories; agents and commands as one file with a sidecar record; MCP servers as one entry in a project `.mcp.json` with a sidecar ledger), all hosts in `packages/hosts` | `acquisition.test.ts` installs through both; `install-matrix.test.ts` and `adapter-kinds.test.ts` run the lifecycle through every target shape; a test swaps in a broken adapter |
 | `RoutingStrategy` | `lexical-graph-v1` | `routeTask` accepts any strategy; the forge passes a configured one |
 | `PermissionPolicy` | tiered promotion gate | used by acquisition and by the forge |
 | `EvaluationRunner` | model runner, imported-transcript runner | `forge.test.ts` |
@@ -103,15 +112,17 @@ Defined in `packages/core/src/schema.ts`. Each has a real implementation and tes
 | `WorkflowExecutor` | plan-only executor (router), and the workflow engine in `packages/workflow` (runs in SQLite, step runners: api-call, model, approval, noop, shell) | `engine.test.ts` injects its own runners; a test kills the executing process and resumes elsewhere |
 | Agents | `packages/agents`: five specialists as `agent` steps of the workflow engine, with hand-offs, blackboard, budgets and per-call trace | `agents.test.ts` runs the shipped team with a deterministic fake provider |
 
-Adding a source is one `register()` call in `packages/connectors/src/index.ts`. Adding a host is one adapter in
-`packages/adapters`.
+Adding a source is one `register()` call in `packages/connectors/src/index.ts`. Adding a host is one
+JSON file in `packages/hosts/manifests`, or in the data folder for a private one.
 
 ## Selective activation
 
 The registry can hold thousands of capabilities because it is never copied into a host's skill listing. A host
 reaches it through:
 
-1. **MCP server** (`synaptome mcp`): `route_task`, `get_capability`, `search_capabilities`, `record_outcome`.
+1. **MCP server** (`synaptome mcp`): `route_task`, `get_capability`, `search_capabilities`, `record_outcome`; both the
+   2026-07-28 protocol and the older handshake. Approved skills are also served through MCP's own skills extension, with
+   their SHA-256 digests. When the router is unsure it adds near matches, so the host's model can choose (D-080).
 2. **Hook** (`synaptome hook user-prompt`): deterministic injection of the routed capability for a prompt.
 3. **Bridge skill**: one small skill that tells the model to call the above.
 

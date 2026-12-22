@@ -1,7 +1,7 @@
 # Synaptome 0.2.0 — release notes (pre-release)
 
 The first release under the name Synaptome. It is a pre-release: Windows is the tested platform, and the items under
-"Known limits" are real. Full list of changes: [`CHANGELOG.md`](../CHANGELOG.md).
+"Known limits" are real. Full list of changes: [`CHANGELOG.md`](../../CHANGELOG.md).
 
 ## Highlights
 
@@ -26,7 +26,7 @@ The first release under the name Synaptome. It is a pre-release: Windows is the 
 ## Upgrading from DRELQAVO
 
 A home written under the previous name is never opened in place. `synaptome migrate` copies it to a new home and
-verifies it; the original is untouched ([`docs/MIGRATION.md`](MIGRATION.md)).
+verifies it; the original is untouched ([`docs/history/MIGRATION.md`](MIGRATION.md)).
 
 ## Known limits
 
@@ -36,9 +36,9 @@ verifies it; the original is untouched ([`docs/MIGRATION.md`](MIGRATION.md)).
 - Of the model providers, only headless Claude Code is verified by a live call; the others are implemented and
   contract-tested.
 - Whether a host model loads a capability it was offered without being asked is not yet observed.
-- At 50,000 capabilities, overview, search and routing take a few hundred milliseconds ([`PERFORMANCE.md`](PERFORMANCE.md)).
+- At 50,000 capabilities, overview, search and routing take a few hundred milliseconds ([`PERFORMANCE.md`](../PERFORMANCE.md)).
 
 ## Security
 
-Threat model, review and reporting: [`THREAT_MODEL.md`](THREAT_MODEL.md), [`SECURITY_REVIEW.md`](SECURITY_REVIEW.md),
-[`../SECURITY.md`](../SECURITY.md).
+Threat model, review and reporting: [`THREAT_MODEL.md`](../THREAT_MODEL.md), [`SECURITY_REVIEW.md`](SECURITY_REVIEW.md),
+[`../SECURITY.md`](../../SECURITY.md).

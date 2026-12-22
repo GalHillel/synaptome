@@ -1,110 +1,110 @@
-# Synaptome
+<h1><img src="branding/mark.svg" alt="" width="34" height="34" align="top"> Synaptome</h1>
 
-Synaptome is a local tool for discovering and reviewing skills, agents and MCP servers for AI coding hosts such as Claude Code. It quarantines discovered content, records audit results in a local registry, and suggests a short list of capabilities for a task. A suggestion is not an installation: approval, installation and host activation are separate steps.
+**Your AI agent gets the right skill for the task, without you asking for it.**
 
-The terminal, browser dashboard and CLI share a local SQLite database and a store for rollback snapshots. Discovery and configured model providers can make network requests.
+There are thousands of skills, agents and MCP servers for AI coding agents. Installing them all fills the context;
+choosing by hand means knowing they exist; and any of them can carry hostile instructions. Synaptome runs on your machine
+between your agents and those capabilities. It finds them, checks them before anything can run, and gives each task the
+few that fit.
 
-| Interface | Start it with | For |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/path-dark.svg">
+  <img src="docs/media/path-light.svg" alt="A capability is found, checked, approved, offered for a task, loaded by the agent, and learned from.">
+</picture>
+
+[![CI](https://github.com/GalHillel/synaptome/actions/workflows/ci.yml/badge.svg)](https://github.com/GalHillel/synaptome/actions/workflows/ci.yml)
+[![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-0b5c60)](LICENSE)
+
+## See it in ten seconds
+
+Needs [Node.js](https://nodejs.org) 24 or later.
+
+```
+npm install -g synaptome
+synaptome demo
+```
+
+`synaptome demo` plays the whole story in a folder of its own: it connects two agents, meets a task nothing fits, finds two
+candidates, blocks the hostile one, serves the good one over MCP, refuses a broken upgrade and puts everything back. No
+network, no account, nothing of yours is read. It says which parts are stand-ins.
+
+## Use it
+
+```
+synaptome init                                   # its own data folder; changes nothing else
+synaptome inventory                              # audits the skills you already have (reads only)
+synaptome hosts list                             # which agents are on this machine
+synaptome hosts connect opencode --project .     # shows every change, then asks
+```
+
+Then work as usual. The agent asks Synaptome when a task may need more than it knows, and gets an approved text or
+nothing. `synaptome hosts disconnect` takes out exactly what was put in.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/home-dark.webp">
+  <img src="docs/media/home-light.webp" alt="The home screen: how many capabilities were found, checked, approved, offered, loaded and helped, what is waiting for you, and which agents are connected.">
+</picture>
+
+<sub>Example data. The same state is in the browser (`synaptome dashboard`), the terminal (`synaptome`) and the command line
+(`--json` everywhere).</sub>
+
+## Does it work?
+
+We gave a real agent (OpenCode, with two different models) twelve everyday requests such as "Write the release notes for version
+1.4.0 from commits.txt". None mentions a skill or Synaptome. The skills hold house rules a model cannot guess, so a rule in
+the result shows the skill was used.
+
+| | With Synaptome | Without |
 |---|---|---|
-| Terminal Workbench | `synaptome` | working next to an AI coding tool in a terminal |
-| Web Command Center | `synaptome dashboard` | reviewing, inspecting and approving in a browser (loopback only) |
-| CLI | `synaptome <command> [--json]` | scripts and agents; stable exit codes |
+| Loaded the right skill, when one fits | **14 of 16** | 0 of 16 |
+| House rules followed | **42 of 48** | 0 of 48 |
+| Loaded something when nothing was needed | 0 of 8 | 0 of 8 |
 
-## Status
+One run for each task and model, with 82 capabilities to choose from. In a registry of a thousand real skills the harder part is
+finding the right one, and there Synaptome still misses often. [Method, raw data and the weaker
+numbers](docs/BENCHMARKS.md).
 
-**Pre-release: [v0.2.1](https://github.com/GalHillel/synaptome/releases/tag/v0.2.1).** This hotfix protects user-owned project files during cleanup and verifies recovery from failed upgrades. If you are on 0.2.0, read the release notes and upgrade before running cleanup on projects with edited bridge files.
+## Which agents?
 
-The release notes and [acceptance matrix](docs/ACCEPTANCE_MATRIX.md) describe the historical Windows verification. The [December 14 CI run](https://github.com/GalHillel/synaptome/actions/runs/49246398950) failed, so do not treat the current branch as green. A real install on macOS and Linux is not yet verified.
+OpenCode, Codex, Claude Code, Gemini CLI, Qwen Code, Kilo Code, Copilot CLI, Cursor, Zed and others: 26 in all, and you
+can add one with a JSON file. How far each is proven differs a lot, from "a model used it in a real session" to "written
+from its documentation". [The full table](docs/HOSTS.md) is computed from recorded checks.
 
-Executable content requires manual approval; dynamic isolation is not verified. Explicit invocation is supported for the tested Claude Code workflow. In the measured sessions, Claude Code did not automatically load an offered capability. Most providers other than headless Claude Code have not been verified with a live call.
+## What it does on its own, and what it does not
 
-## Reviewer route: recommendation is not execution
+| On its own | Only with your yes | Never |
+|---|---|---|
+| Route a task, offer and serve approved texts | Approve a capability, unless you signed a policy that covers it | Run code from something it downloaded |
+| Audit what is found, and block what fails | Connect an agent or change its settings | Switch off a host's own trust question |
+| Suspend a capability whose text changed | Scan public sources, or send text to a model | Let a model approve, or count its own praise as evidence |
 
-Start with the [acceptance matrix](docs/ACCEPTANCE_MATRIX.md) to separate verified behavior from planned or partial support. The useful demo is one local fixture: inspect the reasoning behind a suggestion, show where human approval is required, and point to rollback behavior. Use the [packaged black-box test guide](tests/blackbox/README.md) for repeatable checks rather than installing third-party capabilities for a demo.
+An [autonomy policy](docs/AUTONOMY.md) widens the first column within limits you sign: sources, publishers, risk, daily
+budget. An emergency stop ends it at once. The dashboard listens on this machine only.
 
-## Install
+## What is inside
 
-Requires Node.js 24 or later.
+- **Router.** Full-text retrieval and evidence rules, local and fast ([numbers](docs/PERFORMANCE.md)). When it is unsure it
+  says so and lists near matches, so the agent's own model can choose at no extra cost.
+- **Supply chain.** Quarantine, static audit, licences, pinned content, signed decisions, rollback.
+  [Threats and controls](docs/THREAT_MODEL.md).
+- **Skill Forge.** A task nothing fits becomes a draft skill, promoted only on tests its author did not write.
+  [How](docs/SKILL_FORGE.md).
+- **Teamwork.** Workflows with specialists, approvals and budgets that survive a restart.
+- **Hosts as data.** One engine, one JSON file for each agent. [How](docs/HOSTS.md).
 
-```
-npm install -g synaptome@0.2.1
-synaptome init
-```
+## Limits
 
-To install a build of your own, make a package file from this repository (`npm run build`, then `npm pack` in
-`dist/`). Details, data locations, upgrade, repair and uninstall: [`docs/INSTALL.md`](docs/INSTALL.md). Fifteen steps
-from nothing to a working setup and back: [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
+- An audit reads text and files. It lowers the risk of a hostile skill; it cannot rule it out.
+- The router finds a fitting capability for some tasks and misses others. [Measured recall](docs/BENCHMARKS.md).
+- Asking costs tokens. In the runs above, sessions that used a skill took about 1.6 to 2 times as many.
+- Forge and Teamwork need a model you choose and allow. Everything else works offline, once the package is installed.
 
-## What a session looks like
+## Read more
 
-```
-synaptome inventory                       # index and audit the skills already installed for Claude Code (read only)
-synaptome scan                            # discover candidates from public sources
-synaptome evaluate --next 3               # quarantine, audit, score and gate the next three
-synaptome approve <capability>            # approve (does not install)
-synaptome install <capability>            # into a sandbox copy of the host; --real --yes for the real one
-synaptome route "write release notes from the merged changes" --explain
-synaptome init --project <folder>         # let that project's Claude Code ask Synaptome for capabilities
-```
+[Quick start](docs/QUICKSTART.md) · [Install, upgrade, remove](docs/INSTALL.md) · [Hosts](docs/HOSTS.md) ·
+[Benchmarks](docs/BENCHMARKS.md) · [Architecture](docs/ARCHITECTURE.md) · [Decisions](docs/DECISIONS.md) ·
+[Research](docs/RESEARCH.md) · [Privacy](docs/PRIVACY_AND_RISKS.md) · [Security](SECURITY.md) ·
+[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-## The lifecycle
-
-```
-DISCOVERY     discovered -> ranked -> queued
-ACQUISITION   quarantined -> audited -> scored -> tested -> registered -> approved | rejected | blocked
-INSTALLATION  installed for one host (sandbox first; a real host only with explicit confirmation)
-ACTIVATION    served for one task, recorded with its outcome
-```
-
-Approved is not installed. Installed is not activated. Each stage has its own records and commands.
-
-## Safety
-
-- Discovered content is treated as untrusted and quarantined. The audit does not run downloaded executable content.
-- A capability that fails the audit is blocked from routing and installation; executable content needs a person.
-- Installs and cleanup track file ownership. The 0.2.1 cleanup fixes preserve user-owned and edited files when disconnecting a project.
-- The Claude Code project bridge writes configuration inside the selected project rather than changing global Claude Code settings.
-- The local dashboard listens on loopback, needs a per-start token sent in a header, and refuses foreign origins and
-  Host names.
-
-Threats and their controls: [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md). Reporting a vulnerability:
-[`SECURITY.md`](SECURITY.md).
-
-## Working on Synaptome
-
-```
-npm install
-npm run ci          # typecheck, all tests, build, licence check, npm audit
-```
-
-[`INSTALLATION.md`](INSTALLATION.md) (working from source) · [`CONTRIBUTING.md`](CONTRIBUTING.md) ·
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/DECISIONS.md`](docs/DECISIONS.md) ·
-[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) · [`CHANGELOG.md`](CHANGELOG.md).
-
-```
-packages/core          identity, schema, SQLite and migrations, events, registry, snapshot store, home migration
-packages/discovery     connector contract, scan engine, ranking, overlap, scheduler, update monitor
-packages/connectors    GitHub, MCP registry, npm, PyPI, GitLab, curated lists, local Claude Code inventory
-packages/security      static audit, licences, supply chain, tiers, scorecard
-packages/acquisition   quarantine pipeline, promotion gate, installer, rollback, update inspection, repair checks
-packages/adapters      host adapters (Claude Code; OpenCode experimental)
-packages/router        task analysis, retrieval, selection, budgets, gaps, activation records
-packages/mcp-server    stdio MCP server for hosts
-packages/evaluation    graders, runners, headless model provider
-packages/forge         Skill Forge: gaps to tested, evaluated skills
-packages/workflow      workflow engine (runs in SQLite, approvals, resume)
-packages/providers     model providers with recorded verification
-packages/agents        specialist agents as workflow steps
-packages/ui-tokens     the one palette and type scale for Web and terminal
-packages/service       one command surface for every interface, loopback HTTP server
-apps/cli               the synaptome command (init, repair, upgrade, uninstall and everything else)
-apps/terminal-workbench  Ink terminal interface
-apps/command-center    React web interface
-```
-
-## Licence
-
-Apache-2.0 ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)). The package bundles third-party code under its own licences,
-listed with their texts in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md). Capabilities Synaptome discovers are
-downloaded to your machine and keep their own licences; none are bundled. The name "Synaptome" has had a preliminary
-clearance check only ([`docs/NAMING_CLEARANCE.md`](docs/NAMING_CLEARANCE.md)).
+Apache-2.0. Bundled third-party code keeps its own licences ([list](THIRD_PARTY_LICENSES.md)). Capabilities you find keep
+theirs; none are included.

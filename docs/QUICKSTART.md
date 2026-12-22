@@ -7,7 +7,7 @@ gives machine-readable output. These are also the steps of the clean-room check 
 |---|---|---|---|
 | 1 | Node.js 24 or later | `node --version` | `v24.` or later |
 | 2 | Install | `npm install -g synaptome` | one package added |
-| 3 | It runs | `synaptome --version` | `0.2.0` |
+| 3 | It runs | `synaptome --version` | the version you installed |
 | 4 | Set up | `synaptome init` | storage created, hosts listed (none changed), checks pass, next steps |
 | 5 | Checks | `synaptome doctor` | every check `ok` or a notice; exit 0 |
 | 6 | Existing skills | `synaptome inventory` | the skills already installed for Claude Code indexed and audited (none on a new machine) |

@@ -39,4 +39,4 @@ development machine, macOS/Linux validation, packaging, legal name clearance. Th
 ## Decision log
 
 Architecture decisions and their reasons are recorded in `docs/ARCHITECTURE.md` ("Decisions"). Deviations from the plan
-are recorded in `docs/PROGRESS.md`.
+are recorded in `docs/history/PROGRESS.md`.

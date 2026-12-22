@@ -4,8 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="Synaptome finds skills, agents and MCP servers, audits them before anything runs, installs only what you approve, and routes each task to the few that fit. Local-first, open source.">
-<title>Synaptome — a local capability layer for AI coding hosts</title>
+<title>Synaptome: the right skill for the task, without asking for it</title>
+<meta name="description" content="Synaptome finds skills, agents and MCP servers for AI coding agents, audits them before anything can run, and gives each task the few that fit. It runs on your machine and is open source.">
+<meta property="og:title" content="Synaptome">
+<meta property="og:description" content="Your AI agent gets the right skill for the task, without you asking for it.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://galhillel.github.io/synaptome/">
+<meta property="og:image" content="https://galhillel.github.io/synaptome/assets/social.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/mark.svg">
 <style>{{TOKENS}}</style>
 <link rel="stylesheet" href="site.css">
@@ -13,70 +19,79 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="#"><img src="assets/mark.svg" alt="" width="28" height="28"> <span>SYNAPT<b>O</b>ME</span></a>
-  <nav aria-label="Sections"><a href="#how">How it works</a><a href="#safety">Safety</a><a href="#install">Install</a><a href="#status">Status</a></nav>
+  <a class="brand" href="#"><img src="assets/mark.svg" alt="" width="28" height="28"> Synaptome</a>
+  <nav aria-label="Sections"><a href="#proof">Does it work</a><a href="#control">Control</a><a href="#install">Install</a><a href="{{REPO}}">GitHub</a></nav>
 </header>
 
 <main id="main">
   <section class="hero">
-    <p class="kicker">Pre-release · open source · runs on your machine</p>
-    <h1>One intelligence layer.<br>Every capability.</h1>
-    <p class="lede">Synaptome finds skills, agents and MCP servers in public sources, audits each one as untrusted
-      input before anything can run, installs only what you approve, and routes each task to the few that fit — so your
-      AI coding host reads short summaries instead of everything you have installed.</p>
-    <p class="actions"><a class="btn primary" href="#install">Install</a><a class="btn" href="{{REPO}}">Source</a></p>
-    <figure class="shot"><img src="assets/screens/web-overview.jpg" width="800" height="499" alt="The Web Command Center overview: capabilities, pending approvals, installs, discovery sources and recent activity."></figure>
+    <h1>Your agent gets the right skill for the task, without you asking for it.</h1>
+    <p class="lede">There are thousands of skills, agents and MCP servers. Installing them all fills the context, choosing by
+      hand means knowing they exist, and any of them can carry hostile instructions. Synaptome sits between them and your
+      agent, on your own machine.</p>
+    <pre class="cmd"><code>npm install -g synaptome
+synaptome demo</code></pre>
+    <p class="hint">Needs Node.js 24. The demo takes ten seconds, works without a network and reads nothing of yours.</p>
   </section>
 
-  <section id="how" class="grid">
-    <h2>How it works</h2>
-    <article><h3>Discover</h3><p>Nine sources — GitHub, the official MCP registry, npm, PyPI, GitLab, official skill repositories, curated lists and the skills already on your machine — each read within its terms, backoff and daily budget.</p></article>
-    <article><h3>Vet</h3><p>Everything downloaded is quarantined and audited: prompt injection, hidden characters, pipe-to-shell, exfiltration, licences, permissions. Executable content always needs a person.</p></article>
-    <article><h3>Install, with a way back</h3><p>Into a sandbox copy of the host first. A real install needs explicit confirmation, never overwrites what Synaptome did not create, and can always be rolled back exactly.</p></article>
-    <article><h3>Route</h3><p>A connected project asks which capabilities fit a task and gets short summaries within a token budget — and nothing at all for trivial prompts.</p></article>
-    <article><h3>Improve</h3><p>The Skill Forge turns a gap into a tested skill and promotes it only on held-out evidence from an independent author.</p></article>
-    <article><h3>Three interfaces, one state</h3><p>A terminal workbench, a web command center on loopback, and a CLI with JSON output. A change in one appears in the others.</p></article>
+  <figure class="path">
+    <picture><source media="(prefers-color-scheme: dark)" srcset="assets/path-dark.svg"><img src="assets/path-light.svg" width="1080" height="250" alt="A capability is found, checked, approved, offered for a task, loaded by the agent, and learned from."></picture>
+  </figure>
+
+  <section id="proof" class="split">
+    <div>
+      <h2>Does it work?</h2>
+      <p>We gave a real agent everyday requests, such as writing release notes from a list of commits. None mentions a skill
+        or Synaptome. The skills hold house rules a model cannot guess, so a rule in the result shows the skill was used.</p>
+      <p class="quiet">OpenCode with two models, one run for each of twelve tasks and model, 82 capabilities to choose from.
+        Sessions that used a skill took 1.6 to 2 times as many tokens. In a registry of a thousand skills it still misses often.
+        <a href="{{REPO}}/blob/main/docs/BENCHMARKS.md">Method and raw data</a></p>
+    </div>
+    <table>
+      <thead><tr><th scope="col"><span class="vh">Measure</span></th><th scope="col">With</th><th scope="col">Without</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Loaded the right skill, when one fits</th><td>14 of 16</td><td>0 of 16</td></tr>
+        <tr><th scope="row">House rules followed</th><td>42 of 48</td><td>0 of 48</td></tr>
+        <tr><th scope="row">Loaded something when nothing was needed</th><td>0 of 8</td><td>0 of 8</td></tr>
+      </tbody>
+    </table>
   </section>
 
-  <section class="gallery" aria-label="Screens">
-    <figure><img src="assets/screens/tui-overview.png" loading="lazy" width="1499" height="770" alt="The Terminal Workbench in Windows Terminal: views on the left, the registry overview, discovery sources and diagnostics."><figcaption>Terminal Workbench</figcaption></figure>
-    <figure><img src="assets/screens/web-graph.jpg" loading="lazy" width="800" height="499" alt="The capability graph: capabilities clustered by domain."><figcaption>Capability graph</figcaption></figure>
-    <figure><img src="assets/screens/web-routing.jpg" loading="lazy" width="800" height="499" alt="The Routing Explorer: routed tasks, how many capabilities were selected, and capability gaps."><figcaption>Routing Explorer</figcaption></figure>
-    <figure><img src="assets/screens/web-library.jpg" loading="lazy" width="800" height="499" alt="The capability library: name, kind, domain, status, tier, quality and installation."><figcaption>Capability library</figcaption></figure>
+  <figure class="shot">
+    <picture><source media="(prefers-color-scheme: dark)" srcset="assets/home-dark.webp"><img src="assets/home-light.webp" width="1800" height="1125" alt="The home screen: how many capabilities were found, checked, approved, offered, loaded and helped, what is waiting for you, and which agents are connected."></picture>
+    <figcaption>The home screen, with example data. The same state is in the terminal and on the command line.</figcaption>
+  </figure>
+
+  <section id="control">
+    <h2>You set the limits</h2>
+    <div class="three">
+      <div><h3>On its own</h3><ul><li>Routes a task and serves approved texts</li><li>Audits what is found and blocks what fails</li><li>Suspends a capability whose text changed</li></ul></div>
+      <div><h3>Only with your yes</h3><ul><li>Approves a capability, unless you signed a policy that covers it</li><li>Connects an agent or changes its settings</li><li>Scans public sources or sends text to a model</li></ul></div>
+      <div><h3>Never</h3><ul><li>Runs code from something it downloaded</li><li>Switches off a host's own trust question</li><li>Counts a model's praise of itself as evidence</li></ul></div>
+    </div>
+    <p>An audit lowers the risk of a hostile skill; it cannot rule it out. <a href="{{REPO}}/blob/main/docs/THREAT_MODEL.md">Threats, controls and the test behind each</a></p>
   </section>
 
-  <section id="safety" class="prose">
-    <h2>Safety, stated plainly</h2>
-    <ul>
-      <li>Downloaded content is never executed by Synaptome and never read as instructions.</li>
-      <li>Global Claude Code configuration is never changed; connecting a project writes only into that project.</li>
-      <li>The dashboard listens on loopback, needs a per-start token sent in a header, and refuses foreign origins and Host names.</li>
-      <li>Upgrades keep the previous version and a copy of your data; rollback never silently drops newer data.</li>
-      <li>Every threat and its control is written down with the test that proves it: <a href="{{REPO}}/blob/main/docs/THREAT_MODEL.md">threat model</a>.</li>
-    </ul>
+  <section id="hosts" class="split">
+    <div>
+      <h2>The agents you already use</h2>
+      <p>OpenCode, Codex, Claude Code, Gemini CLI, Qwen Code, Kilo Code, Copilot CLI, Cursor, Zed and others. Each is one JSON
+        file, and you can add your own. How far each is proven differs a lot, and
+        <a href="{{REPO}}/blob/main/docs/HOSTS.md">the table</a> says so for every one.</p>
+    </div>
+    <picture><source media="(prefers-color-scheme: dark)" srcset="assets/agents-dark.webp"><img src="assets/agents-light.webp" loading="lazy" width="1800" height="1125" alt="The Agents screen: every agent host found on the machine and how far its connection is proven."></picture>
   </section>
 
-  <section id="install" class="prose">
-    <h2>Install</h2>
-    <p>Requires Node.js 24 or later.</p>
-    <pre><code>npm install -g synaptome
-synaptome init
-synaptome            # Terminal Workbench
-synaptome dashboard  # Web Command Center</code></pre>
-    <p><a href="{{REPO}}/blob/main/docs/QUICKSTART.md">Quick start in fifteen steps</a> · <a href="{{REPO}}/blob/main/docs/INSTALL.md">Install, upgrade and uninstall</a></p>
-  </section>
-
-  <section id="status" class="prose">
-    <h2>Status</h2>
-    <p>Version 0.2.0 is a pre-release. Windows is the tested platform, including a clean install from npm; on macOS and Linux
-      the test suite passes in CI, and a real install there is not yet verified. Executable capability content is never tested dynamically, so it always needs approval. Of the model
-      providers, only headless Claude Code is verified by a live call. What works and what does not, with evidence:
-      <a href="{{REPO}}/blob/main/docs/ACCEPTANCE_MATRIX.md">acceptance matrix</a>.</p>
+  <section id="install">
+    <h2>Start with one project</h2>
+    <pre class="cmd"><code>synaptome init
+synaptome inventory
+synaptome hosts connect opencode --project .</code></pre>
+    <p>Every change is shown before it is made, and <code>synaptome hosts disconnect</code> takes out exactly what was put in.
+      <a href="{{REPO}}/blob/main/docs/QUICKSTART.md">Quick start</a></p>
   </section>
 </main>
 
-<footer class="foot">
-  <p>Synaptome is open source under the Apache License 2.0. <a href="{{REPO}}/blob/main/SECURITY.md">Report a vulnerability</a>.</p>
-</footer>
+<footer class="foot"><p>Apache-2.0. <a href="{{REPO}}">Source</a> · <a href="{{REPO}}/blob/main/SECURITY.md">Report a vulnerability</a></p></footer>
 </body>
 </html>

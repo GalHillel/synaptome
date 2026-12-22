@@ -578,7 +578,7 @@ G-8 Status line and any fix to user-level hooks in the personal environment: onl
 M0 → M1 (0.2.1 ready) → M2 → M3 (0.3.0 ready) → M4 → M5 → M6 → M7 → M8 → M9 → M10 → M11 → M12 → M13. M3's
 visual polish, M11 and parts of M12 run alongside later milestones when they do not touch the same packages. Work
 does not pause between milestones; it pauses only for the approvals in §10 and for release steps. Every open issue
-and limit stays listed in `docs/ACCEPTANCE_MATRIX.md` and `docs/NEXT_SESSION.md`.
+and limit stays listed in `docs/history/ACCEPTANCE_MATRIX.md` and `docs/history/NEXT_SESSION.md`.
 
 ## Verification summary
 

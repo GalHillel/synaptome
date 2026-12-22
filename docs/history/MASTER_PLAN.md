@@ -36,8 +36,8 @@ hook fired in a fresh session yet injected 20.5 KB of weakly relevant skills int
 - **Slices.** Each phase is cut into vertical slices (listed as S1, S2…). A slice ends with: `npm test`,
   `npm run typecheck`, evidence under `docs/evidence/<phase>/`, one local commit.
 - **Item 19 (commit and docs), identical for all phases:** local commit per slice on `rebrand/synaptome`
-  (later `main` after merge); update `docs/PROGRESS.md`, `docs/NEXT_SESSION.md` (exact next action),
-  `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` (ADR entries), `docs/ACCEPTANCE_MATRIX.md`, `ROADMAP.md`, `CHANGELOG.md`.
+  (later `main` after merge); update `docs/history/PROGRESS.md`, `docs/history/NEXT_SESSION.md` (exact next action),
+  `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` (ADR entries), `docs/history/ACCEPTANCE_MATRIX.md`, `ROADMAP.md`, `CHANGELOG.md`.
 - **Item 17 (rollback), default for all phases:** every phase starts from a tag `phase-N-start`; a failed
   slice is reverted with `git revert`/reset to the last green commit; data changes are copy-based with a
   verified backup. Phase-specific additions are listed where they exist.
@@ -66,8 +66,8 @@ Numbered fields below: 1 Objectives · 2 Functional requirements · 3 Architectu
 14. Clearance report covers USPTO, EUIPO, WIPO Global Brand Database, Israeli register (classes 9/42); npm
     unscoped `synaptome` and `@synaptome` scope; PyPI, crates.io, Docker Hub; GitHub user/org/repos;
     .com/.dev/.io/.ai availability; commercial products. Every reported MVP claim is marked re-verified or not.
-15. Network access. 16. `docs/NAMING_CLEARANCE.md`, `docs/NEXT_SESSION.md`, `docs/DECISIONS.md`,
-    `docs/ACCEPTANCE_MATRIX.md` (skeleton, all subsystems A–N), branch `rebrand/synaptome`, tag `drelqavo-0.1.0`.
+15. Network access. 16. `docs/history/NAMING_CLEARANCE.md`, `docs/history/NEXT_SESSION.md`, `docs/DECISIONS.md`,
+    `docs/history/ACCEPTANCE_MATRIX.md` (skeleton, all subsystems A–N), branch `rebrand/synaptome`, tag `drelqavo-0.1.0`.
 17. Nothing to roll back. 18. Report committed; **if a material conflict appears, stop and ask before Phase 1**;
     final legal validation remains a Phase 12 gate.
 
@@ -116,7 +116,7 @@ Slices: S1 branch, tag, docs skeleton · S2 clearance report · S3 live reruns a
     login allows; whether the *current* session hot-reloads is recorded as observed, not assumed, and is not a prerequisite.
 14. `git grep -i drelqavo` hits only shim, migration code, changelog, `docs/internal/`; row counts and
     snapshot hashes identical pre/post; second migrate run changes nothing; rollback restores the prior state; ≥95 tests green.
-15. Phase 0 clearance without material conflict. 16. Rebranded tree, migration tool, `docs/MIGRATION.md`,
+15. Phase 0 clearance without material conflict. 16. Rebranded tree, migration tool, `docs/history/MIGRATION.md`,
     `docs/internal/PROVENANCE.md` (upstream tracker, audit findings, naming history moved here, not deleted).
 17. Old home intact at all times; `synaptome migrate --rollback` as defined in 10 (refuses when post-migration data exists); tag `phase-1-start`; shim keeps old config valid.
 18. All of 14 plus manual pass of CLI/Web/TUI/MCP/router/forge under the new name.
@@ -380,7 +380,7 @@ S5 onboarding · S6 clean-room.
 2. Security review; privacy review; dependency scan; licence compliance; performance; accessibility; reliability; platform matrix.
 3. CI workflows in `.github/workflows` (run locally with the same scripts until a remote exists): typecheck,
    unit, integration, benchmark thresholds, audit, pack validation, installer tests; Windows required, macOS/Linux reported.
-4. CI, `scripts/`, `docs/SECURITY_REVIEW.md`, `docs/THREAT_MODEL.md`, `docs/PERFORMANCE.md`, `THIRD_PARTY_LICENSES.md`, `NOTICE`, `LICENSE`.
+4. CI, `scripts/`, `docs/history/SECURITY_REVIEW.md`, `docs/THREAT_MODEL.md`, `docs/PERFORMANCE.md`, `THIRD_PARTY_LICENSES.md`, `NOTICE`, `LICENSE`.
 5. All. 6–9. Fixes found by the reviews.
 10. Threat model covering malicious skills, prompt injection, MCP tool poisoning, supply chain, credential
     exposure, unsafe shell, filesystem/network access, hooks, privilege escalation, unsafe updates, local HTTP,
@@ -421,7 +421,7 @@ Slices: S1 docs set · S2 screenshots + demo · S3 landing page · S4 release au
 
 ---
 
-## Final acceptance matrix (`docs/ACCEPTANCE_MATRIX.md`)
+## Final acceptance matrix (`docs/history/ACCEPTANCE_MATRIX.md`)
 
 One row per subsystem A–N and per Definition-of-Done item (clean install, onboarding, discovery, update
 monitoring, auditing, controlled install, rollback, host integration, routing, forge, workflow execution,

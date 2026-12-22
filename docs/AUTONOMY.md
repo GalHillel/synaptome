@@ -1,7 +1,8 @@
 # Autonomous Policy Engine (D-075)
 
-Branch `autonomy/policy-engine` (from the 0.3.0-beta.2 candidate commit `be0bff5`). **Not merged or released.** It
-needs the independent review of the authorization boundary that §7 asks for.
+Part of Synaptome since 1.0.0, and off until you sign a policy. The authorization boundary was reviewed four times by reviewing
+agents that did not write it; what they found and how it was fixed is in [DECISIONS.md](DECISIONS.md) (D-076 to D-079,
+and D-081).
 
 ## 1. Architecture: who does what
 
@@ -89,7 +90,8 @@ The approval is the D-070 binding (fingerprint and snapshot), with `approvedBy: 
   `get_capability` prompts depends on the user's own permission mode and allow lists. Synaptome does not change them
   (global settings are never written).
 - **Project skills:** placed in `.claude/skills` by bootstrap or materialize, and loaded by Claude Code's Skill tool.
-  Loading is the model's decision; real sessions so far show 0/12 native loads of offers.
+  Loading is the model's decision. In twelve early Claude Code sessions no offer was loaded; later sessions in OpenCode
+  loaded the right one in 14 of 16 ([BENCHMARKS.md](BENCHMARKS.md)).
 - **Commands a skill suggests:** these always go through Claude Code's own permission prompts. Synaptome cannot grant
   execution and does not claim to.
 
@@ -128,21 +130,11 @@ The approval is the D-070 binding (fingerprint and snapshot), with `approvedBy: 
   evaluation (5.4 ms each). What is not allowed is decided, not queued: 662 quarantined and 14 denied, each with its
   reason in the log.
 
-**Not measured:**
-- **Task benefit with versus without Synaptome:** needs paid real sessions (the A/B/C harness in
-  `docs/internal/release-2026-11-19/3-evaluation-baseline.md`). It is not run without the owner's budget, so **no
-  benefit is claimed**.
-- **A real isolated Claude Code session:** the same budget question; not run.
+## 7. What is not proven
 
-## 7. Readiness
-
-**Not ready to merge or release.** Ready for the independent review this change requires.
-
-**Open before any release:**
-1. An independent review of `authority.ts`, `autonomy.ts`, `effectiveEligibility` and the service and CLI guards.
-2. The A/B/C real-session measurement, which needs the owner's budget.
-3. The data gate (`scripts/release-gate-data.mjs`) still approves through the Web API as a fixture; on this branch that
-   is correctly refused. Its fixture must move to the owner channel before it is run here.
-4. Migration 22 (`autonomy_log`) means a rollback to beta.2 uses the pre-upgrade copy.
-5. Discovery of capabilities not yet installed (network sources) feeds the same engine through `evaluateCandidate`, but
-   that path was not exercised end to end here.
+- **Benefit in Claude Code.** The sessions that show a benefit ran in OpenCode, with two models. Claude Code was not
+  measured again with this version.
+- **Discovery to use, without a person, against public sources.** The engine decides on discovered capabilities the same
+  way and tests cover it with example sources. It was not run for long against the real ones.
+- **Isolation.** No isolation provider was verified, so anything that runs code is quarantined, never approved by policy.
+- **The policy log and the user's own account.** A process that runs as you and reads the key can forge the log.

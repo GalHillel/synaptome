@@ -39,7 +39,7 @@ says "live" (real public sources) or "real copy" (a copy of a real database).
 
 ## Not supported in 1.0 unless verified first (§8 scope list)
 
-Claude.ai remote connector (designed: `docs/REMOTE_CONNECTOR_DESIGN.md`), Claude Desktop (bundle built and its server
+Claude.ai remote connector (designed: `docs/history/REMOTE_CONNECTOR_DESIGN.md`), Claude Desktop (bundle built and its server
 verified; Desktop observed calling a tool needs the owner to install it), extra model providers (no keys), key-gated
 catalogs, isolation providers and so automatic MCP installation, automatic self-update (notify and manual apply only),
 the Advanced autonomous preset, macOS and Linux.
