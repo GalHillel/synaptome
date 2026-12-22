@@ -20,11 +20,9 @@ few that fit.
 Needs [Node.js](https://nodejs.org) 24 or later.
 
 ```
-npm install -g https://github.com/GalHillel/synaptome/releases/download/v1.0.0/synaptome-1.0.0.tgz
+npm install -g synaptome
 synaptome demo
 ```
-
-<sub>The npm registry still has 0.2.1, which lacks the demo and most of what is described here.</sub>
 
 `synaptome demo` plays the whole story in a folder of its own: it connects two agents, meets a task nothing fits, finds two
 candidates, blocks the hostile one, serves the good one over MCP, refuses a broken upgrade and puts everything back. No

@@ -17,10 +17,10 @@
 Synaptome is one npm package with no dependencies.
 
 ```
-npm install -g https://github.com/GalHillel/synaptome/releases/download/v1.0.0/synaptome-1.0.0.tgz
+npm install -g synaptome
 ```
 
-The npm registry still has 0.2.1, an earlier version with much less in it. To install a build of your own instead, make a package file
+To install a build of your own instead, make a package file
 from this repository (`npm run build`, then `npm pack` inside `dist/`):
 
 ```
