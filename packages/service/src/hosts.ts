@@ -36,7 +36,7 @@ export function connectHost(sys: Sys, t: HostTarget & { expect?: string }) {
 }
 export function disconnectHost(sys: Sys, id: string) {
   const rec = listConnections(sys.home).find((r) => r.id === id);
-  const r = disconnect(context(sys, rec?.project ?? undefined), id);
+  const r = disconnect(context(sys, rec?.project ?? undefined), id, loadHosts(sys.home).hosts.find((h) => h.id === rec?.host));
   emit(sys.db, 'host.disconnected', rec?.host ?? id, { connection: id, kept: r.kept });
   return r;
 }
@@ -57,7 +57,7 @@ export function hostSightings(sys: Sys): Record<string, { at: string; client: st
   return out;
 }
 
-export function listHosts(sys: Sys, opts: { version?: boolean } = {}) {
+export function listHosts(sys: Sys, opts: { version?: boolean; /** Ask only this host's program for its version. */ only?: string } = {}) {
   const c = loadHosts(sys.home);
   const e = hostEnv();
   const seen = hostSightings(sys);
@@ -65,7 +65,7 @@ export function listHosts(sys: Sys, opts: { version?: boolean } = {}) {
   return {
     hosts: c.hosts.map((m) => ({
       id: m.id, title: m.title, vendor: m.vendor, kind: m.kind, lifecycle: m.lifecycle, note: m.note ?? null, docs: m.docs, checked: m.checked, custom: c.custom.has(m.id),
-      detected: detectHost(m, e, opts),
+      detected: detectHost(m, e, { version: !!opts.version && !c.custom.has(m.id) && (!opts.only || opts.only === m.id) }),
       features: FEATURES.map((f) => featureStatus(m, f, c.evidence)),
       scopes: (['project', 'user'] as const).filter((s) => m.lifecycle !== 'discontinued' && (m.mcp?.[s] || m.skills?.[s] || m.instructions?.[s])),
       connections: connections.filter((x) => x.host === m.id),
@@ -76,11 +76,13 @@ export function listHosts(sys: Sys, opts: { version?: boolean } = {}) {
 }
 
 /** Asks the host's own program what it loaded. Runs only the read-only commands its manifest names. */
-export function checkHost(sys: Sys, t: HostTarget) {
+export function checkHost(sys: Sys, t: HostTarget & { /** The person agreed to run this host's program (hosts they added themselves). */ mayRun?: boolean }) {
   const m = hostManifest(sys, t.host);
   const e = hostEnv(projectOf(t));
   const program = m.detect.programs.map((p) => findProgram(p, e)).find(Boolean);
   if (!program) return { host: m.id, program: null, version: null, checks: [] as { what: string; command: string; sees: boolean; status: number | null; output: string }[], note: `${m.title} was not found on this machine` };
+  const commands = [m.detect.versionArgs, m.inspect?.mcp, m.inspect?.skills].filter(Boolean).map((a) => `${program} ${a!.join(' ')}`);
+  if (loadHosts(sys.home).custom.has(m.id) && !t.mayRun) return { host: m.id, program, version: null, checks: [], commands, note: `${m.title} is a host you added. Checking it runs: ${commands.join(' ; ')}` };
   const before = sys.db.get<{ id: number }>('SELECT COALESCE(MAX(id),0) id FROM events')!.id;
   const checks = (['mcp', 'skills'] as const).flatMap((what) => {
     const args = m.inspect?.[what];

@@ -4,6 +4,7 @@ import { registerAcquisition, registerPolicy } from './commands/acquisition';
 import { registerAutonomy } from './commands/autonomy';
 import { registerDiscovery } from './commands/discovery';
 import { registerHosts } from './commands/hosts';
+import { registerDemo } from './commands/demo';
 import { registerForge } from './commands/forge';
 import { registerMigrate } from './commands/migrate';
 import { registerRouting } from './commands/routing';
@@ -25,6 +26,7 @@ export function buildProgram(): Command {
     .showHelpAfterError('(run with --help for usage)');
   registerSystem(program);
   registerSetup(program);
+  registerDemo(program);
   registerUpgrade(program);
   registerUpdate(program);
   registerHosts(program);

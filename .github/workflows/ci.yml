@@ -1,5 +1,4 @@
-# Release checks. Windows is the supported platform and must pass; macOS and Linux run the same checks and are
-# reported, not required, until they have been verified. The steps live in scripts/ci.mjs, which also runs locally
+# Release checks: Windows, Linux and macOS must all pass. The steps live in scripts/ci.mjs, which also runs locally
 # (npm run ci), so the two cannot drift.
 name: ci
 
@@ -15,7 +14,6 @@ jobs:
   checks:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os != 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:

@@ -116,10 +116,11 @@ describe('owner review and approval of host installs (D-070)', () => {
     expect(verifyHostApproval(sys, id)).toMatchObject({ ok: false, suspended: true, reason: 'its files changed since review' });
     expect(getCapability(sys, id)!.status).toBe('registered');
     expect(listLedger(sys, { capabilityId: id })[0]).toMatchObject({ action: 'suspend' });
-    expect(readCapabilityEntry(sys, id)!.base).toBe(skillDir('notes')); // unapproved: read from the host as before
+    expect(readCapabilityEntry(sys, id)).toBeNull(); // changed since it was audited: nobody has seen this text (D-081)
     expect((getCapability(sys, id)!.record as any).adoption.suspendReason).toMatch(/changed/);
     // A rescan indexes the new content; the approval history is kept, still suspended.
     await index();
+    expect(readCapabilityEntry(sys, id)!.base).toBe(skillDir('notes')); // audited again: an unapproved host install, read in place
     expect((getCapability(sys, id)!.record as any).adoption.suspendedAt).toBeTruthy();
     expect(getCapability(sys, id)!.status).toBe('registered');
   });

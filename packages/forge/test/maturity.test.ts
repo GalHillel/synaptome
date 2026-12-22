@@ -67,7 +67,7 @@ function candidate(trainN = 5, heldoutN = 6, known = heldoutN) {
 }
 const decide = async (id: string, known?: (p: string) => boolean) => {
   await forgeEvaluate(sys, id, modelRunner(provider({ heldoutKnown: known ?? ((p) => p.includes('[known]')) })));
-  return forgeDecide(sys, deps, id);
+  return forgeDecide(sys, deps, id, { origin: 'owner-cli' });
 };
 
 describe('evaluation sets', () => {
@@ -129,14 +129,14 @@ describe('versions', () => {
     expect(v2.record.versions).toHaveLength(2);
     expect(getCapability(sys, c.capabilityId)!.contentHash).not.toBe(v1);
 
-    const rb = forgeRollback(sys, deps, c.id);
+    const rb = forgeRollback(sys, deps, c.id, { origin: 'owner-cli' });
     expect(rb.record.versions).toHaveLength(1);
     expect(fs.readFileSync(path.join(c.path, 'SKILL.md'), 'utf8')).toBe(skill());
     const cap = getCapability(sys, c.capabilityId)!;
     expect(cap).toMatchObject({ contentHash: v1, status: 'approved' });
     const installed = path.join(sys.paths.sandboxHosts, 'claude-code', 'skills', 'release-notes-writer', 'SKILL.md');
     expect(fs.readFileSync(installed, 'utf8')).toBe(skill());
-    expect(() => forgeRollback(sys, deps, c.id)).toThrow(/rollback needs an earlier one/);
+    expect(() => forgeRollback(sys, deps, c.id, { origin: 'owner-cli' })).toThrow(/rollback needs an earlier one/);
   });
 
   it('deprecation takes a promoted skill out of routing and keeps its record', async () => {

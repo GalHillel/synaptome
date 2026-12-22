@@ -79,6 +79,26 @@ describe('policy engine: nothing is automatic without a standing grant (M6)', ()
     expect(listLedger(sys, { capabilityId: cap.id })[0].undoneAt).toBeTruthy();
   });
 
+  it('D-079: a grant never brings back what the owner undid or rejected, and approves nothing during an emergency stop', async () => {
+    createGrant(sys, { preset: 'balanced', publishers: ['acme'], by: 'owner' });
+    const cand = await discover('release-notes');
+    setSetting(sys.db, 'policy.autoInstall', 'off'); // a rejection needs it not installed
+    setSetting(sys.db, 'autonomy.emergencyStop', true);
+    const r = await evaluateCandidate(sys, deps, cand);
+    expect(r.summary).toMatch(/emergency stop is on/);
+    expect(getCapability(sys, r.capabilityId!)!.status).toBe('registered');
+    setSetting(sys.db, 'autonomy.emergencyStop', false);
+    await evaluateCandidate(sys, deps, cand);
+    expect(getCapability(sys, r.capabilityId!)!.status).toBe('approved');
+    undoDecision(sys, listLedger(sys, { capabilityId: r.capabilityId! })[0].id, 'owner');
+    expect((await evaluateCandidate(sys, deps, cand)).summary).toMatch(/undone by the owner/);
+    expect(getCapability(sys, r.capabilityId!)!.status).toBe('registered');
+    // Re-evaluating a rejected capability registers it again (a fresh audit); no grant approves it.
+    reject(sys, r.capabilityId!, 'no');
+    await evaluateCandidate(sys, deps, cand);
+    expect(getCapability(sys, r.capabilityId!)!.status).not.toBe('approved');
+  });
+
   it('a grant covers only its publishers, risk class, budget and lifetime; a revoked grant covers nothing', async () => {
     upstream.tooling = { ref: 'b'.repeat(40), files: [f('SKILL.md', skillMd('tooling')), f('scripts/run.py', 'print(1)'), f('LICENSE', MIT)] };
     upstream['other-notes'] = { ref: 'c'.repeat(40), publisher: 'stranger', files: [f('SKILL.md', skillMd('other-notes')), f('LICENSE', MIT)] };

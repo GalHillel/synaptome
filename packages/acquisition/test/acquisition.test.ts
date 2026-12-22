@@ -180,7 +180,7 @@ describe('installation, rollback and the real-host guardrails', () => {
   it('refuses real installs through an experimental adapter', async () => {
     const r = await evaluateCandidate(sys, deps, await discover('release-notes'));
     install(sys, deps, r.capabilityId!, { host: 'opencode', scope: 'sandbox' });
-    expect(() => install(sys, deps, r.capabilityId!, { host: 'opencode', scope: 'real', confirmReal: true })).toThrow(/EXPERIMENTAL|not detected/);
+    expect(() => install(sys, deps, r.capabilityId!, { host: 'kimi-code', scope: 'real', confirmReal: true })).toThrow(/EXPERIMENTAL|not detected/);
   });
 
   it('inspects updates, flags permission expansion, upgrades in the sandbox and rolls back to the previous version', async () => {

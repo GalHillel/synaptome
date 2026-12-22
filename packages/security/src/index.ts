@@ -269,6 +269,14 @@ export function auditPackage(input: AuditInput): AuditResult {
       permissions.shell = true;
       permissions.configuration = true;
     }
+    // Claude Code runs !`command` and ```! blocks in a skill's text while loading it, before the model reads anything:
+    // whatever the sentence around it says, that is execution (D-079).
+    const onLoad = code ? null : /(?:^|\s)!`[^`\n]+`|^\s*```!/m.exec(f.content);
+    if (onLoad) {
+      const line = f.content.slice(0, onLoad.index + onLoad[0].search(/\S/)).split('\n').length;
+      findings.push({ id: 'exec-on-load', severity: 'high', category: 'execution', file: f.path, line, excerpt: sanitizeExcerpt(lines[line - 1] ?? ''), message: 'Runs a command when the host loads it (!`command`)' });
+      permissions.shell = true;
+    }
     if (/(^|\/)\.mcp\.json$|(^|\/)server\.json$/.test(f.path)) {
       findings.push({ id: 'pkg-mcp', severity: 'medium', category: 'network', file: f.path, line: 1, excerpt: '', message: 'Package defines or references an MCP server (external process or remote endpoint)' });
       permissions.network = true;

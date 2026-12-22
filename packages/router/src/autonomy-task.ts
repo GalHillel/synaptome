@@ -12,7 +12,8 @@ import { evidenceStrategy } from './v2';
  * The router never authorizes anything itself; the proposal is recorded as a proposal.
  */
 export function autonomyForTask(sys: Sys, deps: Deps, task: string, opts: { origin: string; dryRun?: boolean; host?: string }) {
-  const taskId = `t-${sha256(`${task}\n${Date.now()}`).slice(0, 12)}`;
+  // The same task is the same id on every call and surface, so its budget binds across calls (D-079).
+  const taskId = `t-${sha256(task.trim().toLowerCase().replace(/\s+/g, ' ')).slice(0, 12)}`;
   const registered = new Set(sys.db.all<{ id: string }>("SELECT id FROM capabilities WHERE status='registered'").map((r) => r.id));
   const proposal = evidenceStrategy(sys, { assumeEligible: registered }).route(task);
   const proposed = proposal.selected.map((s) => s.capabilityId);

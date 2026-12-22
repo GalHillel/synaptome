@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Command } from 'commander';
-import { PRODUCT, type Sys, emit, pathsFor, privacyReport, purgeHistory } from '@synaptome/core';
+import { PRODUCT, type Sys, cliOrigin, emit, pathsFor, privacyReport, purgeHistory } from '@synaptome/core';
 import { checkInstallations, listInstallations, restoreMissingInstall, rollback } from '@synaptome/acquisition';
 import { createApi, disconnectHost, listHostConnections, listHosts, recoverHosts, runDiagnostics } from '@synaptome/service';
 import { snapshotProvider } from '@synaptome/core';
@@ -131,8 +131,8 @@ export function registerSetup(program: Command) {
         }
         const deps = depsFor(ctx.sys, { project: dir });
         if (opts.fromLock) {
-          const r = await bootstrapFromLock(ctx.sys, deps, dir, path.resolve(opts.fromLock), { approve: opts.approve });
-          ctx.out(r, () => [`placed ${r.placed.length} capabilit(ies) from the lockfile`, ...r.problems.map((p) => `problem: ${p}`), ...r.skipped.map((s) => `not placed: ${s.capabilityId} (${s.reason})`)].join('\n'));
+          const r = await bootstrapFromLock(ctx.sys, deps, dir, path.resolve(opts.fromLock), { approve: opts.approve, origin: cliOrigin(ctx.json) });
+          ctx.out(r, () => [`placed ${r.placed.length} capabilit(ies) from the lockfile`, ...r.problems.map((p) => `problem: ${p}`), ...r.claims.map((c) => `the lockfile says ${c.capabilityId} was approved by "${c.approvedBy}": a claim, not checked and not used`), ...r.skipped.map((s) => `not placed: ${s.capabilityId} (${s.reason})`)].join('\n'));
           return;
         }
         const plan = planBootstrap(ctx.sys, dir, { max: Number(opts.max) });
@@ -155,7 +155,7 @@ export function registerSetup(program: Command) {
         }
         let r;
         try {
-          r = applyBootstrap(ctx.sys, deps, plan, { approve: opts.approve });
+          r = applyBootstrap(ctx.sys, deps, plan, { approve: opts.approve, origin: cliOrigin(ctx.json) });
         } catch (e) {
           throw new CliError((e as Error).message, EXIT.blocked);
         }
@@ -288,7 +288,7 @@ async function repair(ctx: Ctx, fix: boolean) {
       add({ area: 'project', item: b.dir, problem: 'the bridge record is gone from the project (removed by hand?)', fix: 'forget the project' }, () => void emit(sys.db, 'bridge.removed', b.dir, { by: 'repair' }));
       continue;
     }
-    const state = bridgeStatus(b.dir);
+    const state = bridgeStatus(b.dir, sys.home);
     const problems = [
       ...state.parts.filter((p) => p.state === 'missing').map((p) => `${p.name} missing`),
       b.launcher && !fs.existsSync(b.launcher) && `launcher ${b.launcher} no longer exists`,

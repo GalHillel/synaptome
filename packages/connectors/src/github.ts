@@ -176,12 +176,19 @@ export function createGitHubConnector(opts: GitHubClientOptions = {}): Discovery
       if (!c.repo || !c.ref) throw new Error('GitHub candidate is missing repo or pinned commit');
       const isDir = c.raw?.isDir !== false;
       const prefix = c.path ? (isDir ? `${c.path}/` : c.path) : '';
-      const tree = await gh.get<{ tree: { path: string; type: string; sha: string; size?: number }[]; truncated: boolean }>(`/repos/${c.repo}/git/trees/${c.ref}?recursive=1`);
-      const blobs = tree.tree.filter((t) => t.type === 'blob' && (isDir ? t.path.startsWith(prefix) : t.path === prefix) && !/(^|\/)(node_modules|\.git)\//.test(t.path));
+      const tree = await gh.get<{ tree: { path: string; type: string; mode?: string; sha: string; size?: number }[]; truncated: boolean }>(`/repos/${c.repo}/git/trees/${c.ref}?recursive=1`);
+      const inside = tree.tree.filter((t) => t.type !== 'tree' && (isDir ? t.path.startsWith(prefix) : t.path === prefix));
       const files: FetchedFile[] = [];
       const skipped: { path: string; reason: string }[] = [];
-      for (const b of blobs) {
+      for (const b of inside) {
         const rel = isDir ? b.path.slice(prefix.length) : b.path.slice(b.path.lastIndexOf('/') + 1);
+        // Reported, never silently left out (D-079): vendored folders (once each), links and submodules.
+        const vendored = /^(?:.*?\/)?(?:node_modules|\.git)(?=\/)/i.exec(rel)?.[0];
+        if (vendored || b.type !== 'blob' || b.mode === '120000') {
+          const at = vendored ?? rel;
+          if (!skipped.some((s) => s.path === at)) skipped.push({ path: at, reason: vendored ? 'vendored folder not read' : b.type !== 'blob' ? 'submodule not fetched' : 'symbolic link not followed' });
+          continue;
+        }
         if (files.length >= MAX_FILES) {
           skipped.push({ path: rel, reason: `file limit (${MAX_FILES}) reached` });
           continue;

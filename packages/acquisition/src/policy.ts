@@ -56,6 +56,14 @@ export function decideByRules(settings: Settings, facts: ReturnType<typeof polic
   return { rule: null, effect: d, explanation: `no rule matched; default ${d}` };
 }
 
+/** Why the owner's deny lists or deny rules refuse this capability, or null. */
+export function deniedByPolicy(settings: Settings, cap: CapabilityRow, source: string | null): string | null {
+  const pol = settings.policy;
+  if (pol.denyPublishers.map((p) => p.toLowerCase()).includes(String(cap.record.publisher).toLowerCase()) || pol.denyNamePatterns.some((p) => safeRegex(p)?.test(cap.name))) return 'a deny rule matches its publisher or name';
+  const rule = decideByRules(settings, policyFacts(cap, source));
+  return rule.effect === 'deny' ? `policy rule: ${rule.explanation}` : null;
+}
+
 /** Validates rules before they are saved: known fields, known effects, unique ids, valid patterns. */
 export function validateRules(rules: unknown): string[] {
   const errors: string[] = [];

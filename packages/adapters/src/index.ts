@@ -4,8 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { type EntryAddress, type HostEnv, type HostEvidence, type HostManifest, type McpTarget, addEntry, configFile, detectHost, featureStatus, fill, hostEnv, loadHosts, parseConfig, readEntry, removeEntry, resolveLocation, stdioEntry } from '@synaptome/hosts';
-import { writeAtomic } from '@synaptome/ownership';
+import { readText, writeAtomic } from '@synaptome/ownership';
+import { AdapterRegistry, retryTransient, treeDigest } from './base';
 import { type CapabilityRecord, type FetchedFile, type HostAdapter, type HostDetection, type Kind, type TargetOps, LEGACY, PRODUCT, hashFiles, parseFrontmatter, readTree, safeRel, slug } from '@synaptome/core';
+
+export * from './base';
 
 const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 /** JSON with object keys sorted, so equal values compare equal whatever their key order. */
@@ -23,22 +26,6 @@ export function markerPath(target: string): string | null {
   return null;
 }
 
-export class AdapterRegistry {
-  private map = new Map<string, HostAdapter>();
-  register(a: HostAdapter): this {
-    this.map.set(a.id, a);
-    return this;
-  }
-  get(id: string): HostAdapter {
-    const a = this.map.get(id);
-    if (!a) throw new Error(`Unknown host "${id}". Known: ${[...this.map.keys()].join(', ')}`);
-    return a;
-  }
-  list(): HostAdapter[] {
-    return [...this.map.values()];
-  }
-}
-
 function detectBinary(bin: string, home: string): HostDetection {
   const where = spawnSync(process.platform === 'win32' ? 'where' : 'which', [bin], { encoding: 'utf8' });
   const present = where.status === 0;
@@ -53,24 +40,6 @@ export function skillDirName(cap: { name: string; id: string }): string {
 /* =====================================================================
  * Directory targets (skills): <root>/skills/<name>/ with a marker file inside.
  * ===================================================================== */
-
-/** Fingerprint of a directory: every file's relative path and bytes (marker included). Null when it does not exist. */
-export function treeDigest(dir: string): string | null {
-  if (!fs.existsSync(dir)) return null;
-  if (fs.statSync(dir).isFile()) return sha(`\0file\0${sha(fs.readFileSync(dir))}`);
-  const parts: string[] = [];
-  const walk = (d: string) => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-      const full = path.join(d, e.name);
-      const rel = path.relative(dir, full).replace(/\\/g, '/');
-      if (e.isSymbolicLink()) parts.push(`${rel}\0link:${fs.readlinkSync(full)}`);
-      else if (e.isDirectory()) walk(full);
-      else parts.push(`${rel}\0${sha(fs.readFileSync(full))}`);
-    }
-  };
-  walk(dir);
-  return sha(parts.join('\n'));
-}
 
 const readJsonFile = (file: string): any => {
   try {
@@ -109,23 +78,6 @@ export const dirOps: TargetOps = {
  * would then see a half-removed folder (found by the six-process stress test under load). Retries busy files, then
  * waits up to 3 s for the folder to disappear.
  */
-/**
- * Repeats a file operation that failed with an error Windows raises transiently while another process (often an
- * antivirus scan) holds a just-written file: EIO, EPERM, EBUSY, EACCES. Up to 5 tries over about 0.75 s; any other
- * error, or the last failure, is thrown unchanged. Seen in the six-process stress test under load.
- */
-export function retryTransient<T>(fn: () => T): T {
-  const wait = new Int32Array(new SharedArrayBuffer(4));
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return fn();
-    } catch (e: any) {
-      if (attempt >= 5 || !['EIO', 'EPERM', 'EBUSY', 'EACCES'].includes(e?.code)) throw e;
-      Atomics.wait(wait, 0, 0, 50 * attempt);
-    }
-  }
-}
-
 export function removeTree(t: string) {
   fs.rmSync(t, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   const wait = new Int32Array(new SharedArrayBuffer(4));
@@ -307,7 +259,6 @@ function writeLedger(file: string, l: Ledger) {
   if (!Object.keys(l.entries).length) fs.rmSync(sidecarOf(file), { force: true });
   else writeAtomic(sidecarOf(file), JSON.stringify(l, null, 2));
 }
-const readText = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
 
 const envName = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
 
@@ -469,7 +420,7 @@ export function mcpOpsFor(place: McpPlace): TargetOps & { write(cap: CapabilityR
     },
   };
 }
-export const mcpOps = mcpOpsFor(CLAUDE_MCP);
+export const mcpOps = /* @__PURE__ */ mcpOpsFor(CLAUDE_MCP);
 
 function mcpPreflight(place: McpPlace, files: FetchedFile[], target: string): string | null {
   try {
@@ -502,7 +453,7 @@ export function targetOpsFor(mcp: TargetOps): TargetOps {
     discard: (t) => ops[shapeOf(t)].discard(t),
   };
 }
-export const targetOps: TargetOps = targetOpsFor(mcpOps);
+export const targetOps: TargetOps = /* @__PURE__ */ targetOpsFor(mcpOps);
 const fileKind = (k: string): 'agent' | 'command' => (k === 'prompt' ? 'command' : 'agent');
 
 /**
@@ -563,7 +514,7 @@ export function claudeCodeAdapter(opts: { claudeRoot?: string; projectRoot?: str
  * host uses that format, MCP servers as entries in its own file and shape. A real install goes to the user's own
  * folders, except MCP servers, which go into a project where the host has a project file.
  */
-export function manifestAdapter(m: HostManifest, records: HostEvidence[], opts: { projectRoot?: string; env?: HostEnv } = {}): HostAdapter {
+export function manifestAdapter(m: HostManifest, records: HostEvidence[], opts: { projectRoot?: string; env?: HostEnv; /** Tests only: place into a host nobody has checked. */ allowUnproven?: boolean } = {}): HostAdapter {
   const env = opts.env ?? hostEnv(opts.projectRoot);
   const level = (f: 'skills' | 'mcp') => featureStatus(m, f, records);
   const proven = ['end-to-end verified', 'native verified'].includes(level('skills').level) || ['end-to-end verified', 'native verified'].includes(level('mcp').level);
@@ -590,6 +541,8 @@ export function manifestAdapter(m: HostManifest, records: HostEvidence[], opts: 
     targetFor(cap, scope, sandboxRoot) {
       const n = skillDirName(cap);
       const staged = scope === 'sandbox';
+      // A folder nobody has seen this host load from is not a place for a real install: the skill would look installed.
+      if (!staged && !proven && !opts.allowUnproven) throw new Error(`${m.title} adapter is EXPERIMENTAL: real installs stay disabled until a real ${m.title} has been seen loading from its folder (${PRODUCT.bin} hosts show ${m.id})`);
       const base = path.join(sandboxRoot, m.id);
       if (cap.kind === 'skill' && m.skills) return path.join(staged ? path.join(base, 'skills') : need(resolveLocation(m, (m.skills.user ?? m.skills.project)!.dir, env), 'skills folder'), n);
       if ((cap.kind === 'agent' || cap.kind === 'subagent') && agents) return path.join(staged ? path.join(base, 'agents') : need(resolveLocation(m, (m.agents!.user ?? m.agents!.project)!.dir, env), 'agents folder'), `${n}.md`);

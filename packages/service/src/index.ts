@@ -7,14 +7,14 @@ import {
   AcquisitionError, type Deps, applyUpdate, approve, capabilityDossier, evaluateCandidate, evaluateQueue, ingestInventory, inspectUpdate, install, latestGate, listInstallations,
   readCapabilityEntry, reject, rollback, uninstall, PolicyError, listGrants, listLedger, revokeGrant, undoDecision,
   adoptHostCapability, reviewHostCapability, revokeHostApproval, verifyHostApprovals,
-  autonomyOverview, emergencyStop, listAutonomyLog, resumeAutonomy, runAutonomy, setAutonomyProfile } from '@synaptome/acquisition';
-import { AuthorityError, assertMayChangeSetting, assertOwner } from '@synaptome/core';
+  POLICY_ACTOR, assertMayRollBack, autonomyOverview, changeSetting, defaultClaudeRoot, emergencyStop, logAutonomy, listAutonomyLog, resumeAutonomy, runAutonomy, setAutonomyProfile, verifyAutonomyLog } from '@synaptome/acquisition';
+import { AuthorityError, assertOwner, isOwnerChannel } from '@synaptome/core';
 import { buildAdapterRegistry, unsupportedHosts } from '@synaptome/adapters';
 import { HostError } from '@synaptome/hosts';
 import { checkHost, connectHost, disconnectHost, listHostConnections, listHosts, planHost } from './hosts';
 import { buildConnectorRegistry } from '@synaptome/connectors';
 import { inspectHost } from '@synaptome/host-doctor';
-import { MIGRATIONS, type ModelProvider, PRODUCT, type Sys, collectHostEvents, env, getHostSession, listHostSessions, eventsSince, listNotifications, markNotificationsRead, facets, getCandidate, getSettings, listCandidates, listCapabilities, overview, pj, recentEvents, setOrigin, setSetting, watchEvents } from '@synaptome/core';
+import { MIGRATIONS, type ModelProvider, PRODUCT, type Sys, collectHostEvents, env, getHostSession, listHostSessions, eventsSince, listNotifications, markNotificationsRead, facets, getCandidate, getSettings, listCandidates, listCapabilities, overview, pj, recentEvents, setOrigin, watchEvents } from '@synaptome/core';
 import { type ScanReport, checkSourceHealth, checkUpdates, evaluationQueue, listSources, scan, scanHistory, schedulePlan, setSourceBudget, setSourceEnabled, sourceChecks, sourceGate, sourceSyncState, syncSources, watchStatus } from '@synaptome/discovery';
 import { claudeCliProvider, evalSetSummary, listEvalCases, listEvals } from '@synaptome/evaluation';
 import { ForgeError, forgeAuthor, forgeCheck, forgeDecide, forgeNew, getForge, listForge } from '@synaptome/forge';
@@ -166,6 +166,25 @@ const str = (v: unknown, name: string): string => {
 
 export * from './hosts';
 
+/**
+ * Decides a waiting workflow step for whoever asks, on every surface (D-079). Rejecting only stops something: anyone may,
+ * on the command line. Approving is the owner's, or the owner's standing policy (`workflow.policyApproves` names every
+ * permission the step waits for): then it is logged and attributed to the policy. A workflow never approves a step, and a
+ * step that asks a person a question is never answered by policy.
+ */
+export function decideWorkflowStep(sys: Sys, runId: string, stepId: string, o: { origin: string; approve: boolean; note?: string }) {
+  if (isOwnerChannel(o.origin) || (!o.approve && o.origin === 'cli')) return approveStep(sys, runId, stepId, { by: o.origin, approve: o.approve, note: o.note });
+  const step = o.approve && (o.origin === 'cli' || o.origin === 'web') ? getRun(sys, runId)?.steps.find((s) => s.id === stepId) : undefined;
+  const wf = sys.settings().workflow;
+  const needs = step?.permissions.filter((p) => wf.approvalRequiredFor.includes(p)) ?? [];
+  const allowed = step?.status === 'waiting' && step.kind !== 'approval' && needs.length > 0 && needs.every((p) => wf.policyApproves.includes(p)) && !sys.settings().autonomy.emergencyStop && verifyAutonomyLog(sys).ok;
+  if (!allowed) assertOwner(o.origin, 'Approving a waiting workflow step');
+  return sys.db.tx(() => {
+    logAutonomy(sys, { action: 'workflow-approve', decision: 'ALLOW', actor: POLICY_ACTOR, origin: o.origin, reasons: [`step "${stepId}" of run ${runId}: workflow.policyApproves covers ${needs.join(', ')}`], evidence: { runId, stepId, permissions: needs } });
+    return approveStep(sys, runId, stepId, { by: `${POLICY_ACTOR} via ${o.origin}`, approve: true, note: o.note });
+  });
+}
+
 export type CommandKind = 'query' | 'action';
 export interface CommandDef {
   kind: CommandKind;
@@ -200,6 +219,22 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
   const commands: Record<string, CommandDef> = {
     /* ---- queries ---- */
     'system.overview': { kind: 'query', title: 'System overview', run: () => ({ product: PRODUCT, home: sys.home, ...overview(sys) }) },
+    // How many capabilities have got how far. Each number is a different fact: loaded is not used, used is not helpful.
+    'system.path': {
+      kind: 'query', title: 'The path of a capability',
+      run: () => {
+        const n = (sql: string) => sys.db.get<{ n: number }>(sql)!.n;
+        const found = n('SELECT (SELECT COUNT(*) FROM candidates) + (SELECT COUNT(*) FROM capabilities WHERE candidate_id IS NULL) n');
+        return [
+          { id: 'found', n: found, view: 'discovery' },
+          { id: 'checked', n: n("SELECT COUNT(*) n FROM capabilities WHERE tier IS NOT NULL AND tier <> ''") , view: 'security' },
+          { id: 'approved', n: n("SELECT COUNT(*) n FROM capabilities WHERE status='approved'"), view: 'library' },
+          { id: 'offered', n: n("SELECT COUNT(DISTINCT s.value ->> 'capabilityId') n FROM route_decisions d, json_each(d.selected) s"), view: 'routing' },
+          { id: 'loaded', n: n('SELECT COUNT(DISTINCT capability_id) n FROM activations'), view: 'sessions' },
+          { id: 'helped', n: n("SELECT COUNT(DISTINCT capability_id) n FROM signals WHERE kind='good'"), view: 'evals' },
+        ];
+      },
+    },
     'system.diagnostics': { kind: 'query', title: 'Run diagnostics', run: (a) => runDiagnostics(sys, { full: a?.full !== false }) },
     'system.events': { kind: 'query', title: 'Recent events', run: (a) => (a?.after != null ? eventsSince(sys.db, Number(a.after), lim(a.limit, 200, 500)) : recentEvents(sys.db, lim(a?.limit, 100, 500), optStr(a?.type, 'type'))) },
     'system.settings': { kind: 'query', title: 'Settings', run: () => getSettings(sys.db) },
@@ -219,10 +254,10 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     'sessions.get': { kind: 'query', title: 'One host session', run: (a) => (collectHostEvents(sys), need(getHostSession(sys, str(a?.id, 'id')), `session "${a?.id}"`)) },
     'system.adapters': { kind: 'query', title: 'Host adapters', run: () => [...deps.adapters.list().map((x) => ({ id: x.id, title: x.title, status: x.status, evidence: x.statusEvidence, kinds: x.supportedKinds, detected: x.detect() })), ...unsupportedHosts().map((h) => ({ id: h.id, title: h.title, status: h.status, evidence: h.reason, kinds: [], detected: { present: false, detail: h.reason } }))] },
     'system.schedule': { kind: 'query', title: 'Schedule plan', run: () => ({ registered: false, plan: schedulePlan('synaptome', sys.settings()) }) },
-    'capabilities.list': { kind: 'query', title: 'List capabilities', run: (a = {}) => listCapabilities(sys, { q: a.q || undefined, kind: a.kind || undefined, domain: a.domain || undefined, status: a.status || undefined, trust: a.trust || undefined, tier: a.tier || undefined, origin: a.origin || undefined, installed: a.installed === true ? true : a.installed === false ? false : undefined, minQuality: a.minQuality != null && a.minQuality !== '' ? Number(a.minQuality) : undefined, sort: a.sort || undefined, limit: Math.min(200, Number(a.limit) || 60), offset: Number(a.offset) || 0 }) },
+    'capabilities.list': { kind: 'query', title: 'List capabilities', run: (a = {}) => listCapabilities(sys, { q: a.q != null && a.q !== '' ? String(a.q) : undefined, kind: a.kind || undefined, domain: a.domain || undefined, status: a.status || undefined, trust: a.trust || undefined, tier: a.tier || undefined, origin: a.origin || undefined, installed: a.installed === true ? true : a.installed === false ? false : undefined, minQuality: a.minQuality != null && a.minQuality !== '' ? Number(a.minQuality) : undefined, sort: a.sort || undefined, limit: Math.min(200, Number(a.limit) || 60), offset: Number(a.offset) || 0 }) },
     'capabilities.facets': { kind: 'query', title: 'Capability facets', run: () => facets(sys) },
     'capabilities.get': { kind: 'query', title: 'Capability dossier', run: (a) => { const d = need(capabilityDossier(sys, str(a?.id, 'id')), `capability "${a.id}"`); return { ...d, entry: a.content ? readCapabilityEntry(sys, a.id) : null }; } },
-    'candidates.list': { kind: 'query', title: 'List candidates', run: (a = {}) => { const r = listCandidates(sys, { state: a.state || undefined, source: a.source || undefined, kind: a.kind || undefined, q: a.q || undefined, sort: a.sort || undefined, limit: 500 }); const items = a.source || a.includeLocal ? r.items : r.items.filter((c) => c.sourceId !== 'local-claude'); return { total: items.length, items: items.slice(0, Math.min(200, Number(a.limit) || 80)) }; } },
+    'candidates.list': { kind: 'query', title: 'List candidates', run: (a = {}) => { const r = listCandidates(sys, { state: a.state || undefined, source: a.source || undefined, kind: a.kind || undefined, q: a.q != null && a.q !== '' ? String(a.q) : undefined, sort: a.sort || undefined, limit: 500 }); const items = a.source || a.includeLocal ? r.items : r.items.filter((c) => c.sourceId !== 'local-claude'); return { total: items.length, items: items.slice(0, Math.min(200, Number(a.limit) || 80)) }; } },
     'candidates.get': { kind: 'query', title: 'Candidate detail', run: (a) => { const c = need(getCandidate(sys, str(a?.id, 'id')), `candidate "${a.id}"`); const au = sys.db.get<any>('SELECT * FROM audits WHERE subject_id=? ORDER BY id DESC LIMIT 1', c.id); return { ...c, audit: au ? { id: au.id, tier: au.tier, trust: au.trust, summary: au.summary, findings: pj(au.findings, []), licence: pj(au.license, null), at: au.created_at } : null }; } },
     'candidates.queue': { kind: 'query', title: 'Evaluation queue', run: (a) => evaluationQueue(sys, lim(a?.limit, 30)) },
     'policy.grants': { kind: 'query', title: 'Standing grants', run: () => listGrants(sys, { all: true }).map((g) => ({ ...g, usedToday: sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM decision_ledger WHERE rule=? AND substr(at,1,10)=? AND undone_at IS NULL', g.id, new Date().toISOString().slice(0, 10))!.n, state: g.revokedAt ? 'revoked' : Date.parse(g.expiresAt) < Date.now() ? 'expired' : 'active' })) },
@@ -295,7 +330,7 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     'hostReview.revoke': { kind: 'action', title: 'Revoke the approval of a host install', run: (a) => ({ ledgerId: revokeHostApproval(sys, str(a?.id, 'id'), { by: `owner@${origin}`, reason: str(a?.reason, 'reason') }) }) },
     'hostReview.verify': { kind: 'action', title: 'Re-check approved host installs', run: () => verifyHostApprovals(sys) },
     'capabilities.install': { kind: 'action', title: 'Install a capability', run: (a) => (a?.real && assertOwner(origin, 'A real install outside the policy engine'), install(sys, deps, str(a?.id, 'id'), { host: a.host || 'claude-code', scope: a.real ? 'real' : 'sandbox', confirmReal: a.confirm === true, by: origin })) },
-    'installations.rollback': { kind: 'action', title: 'Roll back an installation', run: (a) => rollback(sys, deps, str(a?.id, 'id'), { force: a?.force === true }) },
+    'installations.rollback': { kind: 'action', title: 'Roll back an installation', run: (a) => (assertMayRollBack(sys, str(a?.id, 'id'), origin), rollback(sys, deps, str(a?.id, 'id'), { force: a?.force === true })) },
     'installations.uninstall': { kind: 'action', title: 'Uninstall', run: (a) => uninstall(sys, deps, str(a?.id, 'id'), { force: a?.force === true }) },
     'routing.route': {
       kind: 'action', title: 'Route a task',
@@ -312,8 +347,7 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
       run: (a) => {
         const key = str(a?.key, 'key');
         // D-075: limits on what Synaptome may do by itself are loosened only through the owner's channel (S17).
-        assertMayChangeSetting(key, a.value, key.split('.').reduce((o: any, k) => o?.[k], getSettings(sys.db)), origin);
-        try { setSetting(sys.db, key, a.value); } catch (e: any) { throw new ApiError(400, 'invalid', e.message); }
+        try { changeSetting(sys, key, a.value, { origin, claudeRoot }); } catch (e: any) { if (e instanceof AuthorityError) throw e; throw new ApiError(400, 'invalid', e.message); }
         return getSettings(sys.db);
       },
     },
@@ -324,13 +358,13 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     'autonomy.task': { kind: 'action', title: 'Route a task with autonomous authorization', run: (a) => autonomyForTask(sys, deps, str(a?.task, 'task'), { origin, dryRun: a?.dryRun === true }) },
     'autonomy.stop': { kind: 'action', title: 'Emergency stop (any surface)', run: (a) => emergencyStop(sys, { origin, reason: optStr(a?.reason, 'reason') ?? `stopped via ${origin}` }) },
     'autonomy.resume': { kind: 'action', title: 'Resume after a stop (owner only)', run: () => resumeAutonomy(sys, { origin }) },
-    'autonomy.setProfile': { kind: 'action', title: 'Change the autonomy profile (loosening: owner only)', run: (a) => setAutonomyProfile(sys, (a?.profile ?? {}) as any, { origin }) },
+    'autonomy.setProfile': { kind: 'action', title: 'Change the autonomy profile (loosening: owner only)', run: (a) => setAutonomyProfile(sys, (a?.profile ?? {}) as any, { origin, claudeRoot: claudeRoot ?? defaultClaudeRoot() }) },
     'inventory.run': { kind: 'action', title: 'Index local host inventory', run: () => ingestInventory(sys, deps) },
     'updates.check': { kind: 'action', title: 'Check for updates', run: () => checkUpdates(sys, connectors) },
     'updates.inspect': { kind: 'action', title: 'Inspect an update', run: (a) => inspectUpdate(sys, deps, str(a?.id, 'id')) },
     'updates.apply': { kind: 'action', title: 'Apply an update', run: (a) => applyUpdate(sys, deps, str(a?.id, 'id')) },
     'forge.check': { kind: 'action', title: 'Run forge checks', run: (a) => forgeCheck(sys, deps, str(a?.id, 'id')) },
-    'forge.decide': { kind: 'action', title: 'Decide a forge candidate', run: (a) => forgeDecide(sys, deps, str(a?.id, 'id'), { reject: a.reject || undefined }) },
+    'forge.decide': { kind: 'action', title: 'Decide a forge candidate', run: (a) => forgeDecide(sys, deps, str(a?.id, 'id'), { reject: a.reject || undefined, origin }) },
     'forge.new': { kind: 'action', title: 'Create a forge draft for a gap', run: (a) => forgeNew(sys, { gap: str(a?.gap, 'gap'), name: optStr(a?.name, 'name'), author: origin }) },
     'forge.author': { kind: 'action', title: 'Write a forge draft with a model', run: (a) => forgeAuthor(sys, str(a?.id, 'id'), opts.model ?? claudeCliProvider()) },
 
@@ -352,7 +386,7 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
         return { runId };
       },
     },
-    'workflows.approve': { kind: 'action', title: 'Approve or reject a waiting step', run: (a) => { assertOwner(origin, 'Approving a waiting workflow step'); const v = approveStep(sys, str(a?.id, 'id'), str(a?.step, 'step'), { by: origin, approve: a.approve !== false, note: a.note || '' }); void runWorkflow(sys, v.id, { runners: workflowRunners() }).catch(() => undefined); return v; } },
+    'workflows.approve': { kind: 'action', title: 'Approve or reject a waiting step', run: (a) => { const v = decideWorkflowStep(sys, str(a?.id, 'id'), str(a?.step, 'step'), { origin, approve: a.approve !== false, note: a.note || '' }); void runWorkflow(sys, v.id, { runners: workflowRunners() }).catch(() => undefined); return v; } },
     'workflows.resume': { kind: 'action', title: 'Resume a run', run: (a) => { const id = str(a?.id, 'id'); need(getRun(sys, id), `workflow run "${id}"`); void runWorkflow(sys, id, { runners: workflowRunners() }).catch(() => undefined); return { runId: id }; } },
     'workflows.trace': { kind: 'query', title: 'Agent trace of a run', run: (a) => need(trace(sys, str(a?.id, 'id')), `workflow run "${a?.id}"`) },
     'graph.get': {
@@ -501,7 +535,7 @@ export function startServer(sys: Sys, opts: { port?: number; assets?: () => WebA
 
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
         const a = await getAssets();
-        return send(res, 200, a.html.replace('__SYNAPTOME_TOKEN__', token), 'text/html; charset=utf-8', { 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" });
+        return send(res, 200, a.html.replace('__SYNAPTOME_TOKEN__', token), 'text/html; charset=utf-8', { 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" });
       }
       if (req.method === 'GET' && url.pathname === '/app.js') return send(res, 200, (await getAssets()).js, 'text/javascript; charset=utf-8');
       if (req.method === 'GET' && url.pathname === '/app.css') return send(res, 200, (await getAssets()).css, 'text/css; charset=utf-8');

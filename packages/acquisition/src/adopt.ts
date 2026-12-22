@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { treeDigest } from '@synaptome/adapters';
+import { treeDigest } from '@synaptome/adapters/base';
 import { type Sys, getCandidate, getCapability, hashFiles, notify, nowIso, parseFrontmatter, sha256, transitionCapability, upsertCapability, writeSnapshot } from '@synaptome/core';
 import { pluginOf, readHostPackage } from '@synaptome/connectors';
 import { auditPackage } from '@synaptome/security';
-import { decideByRules, policyFacts } from './policy';
+import { deniedByPolicy } from './policy';
 import { codeHolder, recordStages, riskClass, suspendCapability, writeLedger } from './grants';
+import { withdrawCopies, writeAdoption } from './lineage';
 import { AcquisitionError, type Deps, type GateOutcome, promotionPolicy, recordGate, storeAudit } from './index';
 
 /* =====================================================================
@@ -248,7 +249,9 @@ export function revokeHostApproval(sys: Sys, capabilityId: string, opts: { by: s
   return sys.db.tx(() => {
   transitionCapability(sys, capabilityId, 'registered', { reason: `approval revoked by ${opts.by}: ${opts.reason.trim()}`, by: opts.by });
   upsertCapability(sys, { ...cap.record, adoption: { ...a, revokedAt: at, revokedBy: opts.by, revokeReason: opts.reason.trim() } });
-  return writeLedger(sys, { capabilityId, version: a.contentHash, action: 'revoke', permission: 'serve-guidance', rule: 'owner decision', why: opts.reason.trim(), evidence: [`fingerprint ${a.fingerprint}`], changes: `${capabilityId}: approved → registered (offered only as not approved; host files untouched)`, undo: `synaptome review ${capabilityId}, then approve it again`, actor: opts.by });
+  const id = writeLedger(sys, { capabilityId, version: a.contentHash, action: 'revoke', permission: 'serve-guidance', rule: 'owner decision', why: opts.reason.trim(), evidence: [`fingerprint ${a.fingerprint}`], changes: `${capabilityId}: approved → registered (offered only as not approved; host files untouched)`, undo: `synaptome review ${capabilityId}, then approve it again`, actor: opts.by });
+  withdrawCopies(sys, opts.by);
+  return id;
   });
 }
 
@@ -281,18 +284,15 @@ export function verifyHostApproval(sys: Sys, capabilityId: string): { ok: boolea
     reason = `it can no longer be read at ${dir} (${e.message})`;
   }
   if (!reason) {
-    const pol = sys.settings().policy;
-    const denied = pol.denyPublishers.map((p) => p.toLowerCase()).includes(String(cap.record.publisher).toLowerCase()) || pol.denyNamePatterns.some((p) => { try { return new RegExp(p, 'i').test(cap.name); } catch { return false; } });
     const source = cap.candidateId ? sys.db.get<{ source_id: string }>('SELECT source_id FROM candidates WHERE id = ?', cap.candidateId)?.source_id ?? null : null;
-    const rule = decideByRules(sys.settings(), policyFacts(cap, source));
-    if (denied) reason = 'a deny rule now matches its publisher or name';
-    else if (rule.effect === 'deny') reason = `policy now denies it (${rule.explanation})`;
+    const denied = deniedByPolicy(sys.settings(), cap, source);
+    if (denied) reason = denied.startsWith('policy rule') ? `policy now denies it (${denied})` : 'a deny rule now matches its publisher or name';
   }
   if (!reason) return { ok: true, suspended: false };
   // One transaction, status first: never "approved" with an inactive approval, even if interrupted (D-074).
   const suspended = sys.db.tx(() => {
     const s = suspendCapability(sys, capabilityId, `owner approval suspended: ${reason}`);
-    upsertCapability(sys, { ...cap.record, adoption: { ...a, suspendedAt: nowIso(), suspendReason: reason } });
+    writeAdoption(sys, cap, { ...a, suspendedAt: nowIso(), suspendReason: reason });
     return s;
   });
   if (!suspended) notify(sys, { level: 'warning', kind: 'policy', subject: capabilityId, title: `${cap.name}: approval suspended`, body: reason, dedupeKey: `adopt-suspend:${capabilityId}:${a.fingerprint}` });

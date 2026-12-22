@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { backup } from 'node:sqlite';
 import type { Command } from 'commander';
-import { Db, PRODUCT, emit } from '@synaptome/core';
+import { Db, PRODUCT, type Sys, assertOwner, cliOrigin, emit, isProtectedSetting } from '@synaptome/core';
 import { CliError, type Ctx, EXIT, action, kv } from '../ctx';
 import { launcherPath } from './routing';
 
@@ -221,6 +221,13 @@ export async function upgrade(ctx: Ctx, inst: Installation, spec: string, record
   );
 }
 
+/** The owner's limits recorded since `at`, in words: going back to an older database would drop them (D-079). */
+export function ownerLimitsSince(sys: Sys, at: string): string[] {
+  const n = sys.db.get<{ n: number }>("SELECT (SELECT COUNT(*) FROM decision_ledger WHERE (action='revoke' AND at >= ?) OR undone_at >= ?) + (SELECT COUNT(*) FROM capability_transitions WHERE to_status='rejected' AND at >= ?) n", at, at, at)!.n;
+  const keys = sys.db.all<{ key: string }>('SELECT key FROM settings WHERE updated_at >= ? ORDER BY key', at).map((r) => r.key).filter(isProtectedSetting);
+  return [...(n ? [`${n} withdrawal(s) or rejection(s)`] : []), ...(keys.length ? [`settings ${keys.join(', ')}`] : [])];
+}
+
 export function rollbackUpgrade(ctx: Ctx, inst: Installation, records: UpgradeRecord[], discardNewer: boolean) {
   const sys = ctx.sys;
   const rec = [...records].reverse().find((r) => r.status === 'completed');
@@ -230,6 +237,8 @@ export function rollbackUpgrade(ctx: Ctx, inst: Installation, records: UpgradeRe
   const plan = rollbackDatabasePlan(rec, schemaOf(sys.db), lastEvent(sys.db), discardNewer);
   if (plan.action === 'refuse')
     throw new CliError(`${plan.newerEvents} change(s) were recorded after the upgrade, and the upgrade changed the database schema (${rec.fromSchema} -> ${rec.toSchema}); version ${rec.from} cannot read the current database and returning to the pre-upgrade copy would drop those changes. Nothing was changed.`, EXIT.blocked, `keep version ${rec.to}; or, to return anyway, repeat with --discard-newer-data (the current database is copied to backups first)`);
+  const limits = plan.action === 'restore' ? ownerLimitsSince(sys, rec.at) : [];
+  if (limits.length) assertOwner(cliOrigin(ctx.json), `Going back to the database of before the upgrade, which drops limits set since (${limits.join('; ')}),`);
   if (plan.action === 'restore' && !fs.existsSync(rec.dbBackup)) throw new CliError(`The pre-upgrade database copy is missing: ${rec.dbBackup}`, EXIT.blocked, 'nothing was changed');
 
   npmInstall(inst, rec.previousPackage);

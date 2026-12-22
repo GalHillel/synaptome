@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LEGACY, PRODUCT, type Sys, emit, env } from '@synaptome/core';
+import { LEGACY, PRODUCT, type Sys, emit, env, isSealed, sealRecord } from '@synaptome/core';
 import { OwnershipError, Transaction, jsonText, readJsonStrict, removeEmptyDirs, sha256, valueSha } from '@synaptome/ownership';
 import { CliError, EXIT } from '../ctx';
 import { placedSkills, preplaceForProject, removeAllPlaced } from '../materialize';
@@ -156,7 +156,44 @@ interface Loaded {
   status: 'installing' | 'installed';
 }
 
-function load(dir: string): Loaded | null {
+/**
+ * The record lies in the project, so its paths and commands are not believed: the bridge only ever wrote these three
+ * files, and only commands that run a Synaptome hook. A record this home did not seal also cannot bring "original"
+ * bytes to restore, or switch options on.
+ */
+function confine(dir: string, r: Loaded, sealed: boolean): Loaded {
+  const settings = path.join(dir, '.claude', 'settings.local.json');
+  const ours = (c: unknown): c is string => typeof c === 'string' && /^node "[^"\r\n]+" --home "[^"\r\n]+" hook (user-prompt|observe|status-line)\b/.test(c);
+  const inside = (d: unknown) => typeof d === 'string' && !path.relative(dir, path.resolve(d)).startsWith('..') && !path.isAbsolute(path.relative(dir, path.resolve(d)));
+  return {
+    ...r,
+    mcp: { ...r.mcp, path: path.join(dir, '.mcp.json'), ...(sealed ? {} : { original: undefined, written: undefined }) },
+    skill: { ...r.skill, path: path.join(dir, '.claude', 'skills', 'synaptome', 'SKILL.md') },
+    hook: r.hook && ours(r.hook.command) ? { ...r.hook, path: settings } : null,
+    observers: r.observers && ours(r.observers.command) ? { ...r.observers, path: settings, events: (r.observers.events ?? []).filter((e) => OBSERVED_EVENTS.some((o) => o.event === e?.event)) } : null,
+    statusLine: r.statusLine && ours((r.statusLine.value as any)?.command) ? { ...r.statusLine, path: settings, previous: sealed ? r.statusLine.previous : null } : null,
+    materialize: sealed && r.materialize,
+    inline: sealed && r.inline,
+    dirs: (r.dirs ?? []).filter(inside),
+  };
+}
+/** A link in the way would send a write or a removal out of the project. */
+function assertProjectFiles(dir: string) {
+  for (const f of [path.join(dir, '.mcp.json'), path.join(dir, '.claude', 'settings.local.json'), path.join(dir, '.claude', 'skills', 'synaptome', 'SKILL.md')]) {
+    let p = f;
+    while (!fs.existsSync(p)) p = path.dirname(p);
+    const rel = path.relative(fs.realpathSync(dir), fs.realpathSync(p));
+    if (rel.startsWith('..') || path.isAbsolute(rel)) throw new CliError(`${f} leads outside the project through a link; nothing was changed`, EXIT.blocked);
+  }
+}
+
+/** `home` is required on purpose: without it a record's seal cannot be checked, and our own record reads as a stranger's. */
+function load(dir: string, home: string): Loaded | null {
+  const r = loadRaw(dir);
+  return r && confine(dir, r, isSealed(home, dir, 'bridge', readJsonStrict(r.markerPath)));
+}
+
+function loadRaw(dir: string): Loaded | null {
   const markerPath = [MARKER, LEGACY.bridgeFile].map((n) => path.join(dir, n)).find((p) => fs.existsSync(p));
   if (!markerPath) return null;
   const m = readJsonStrict(markerPath);
@@ -218,7 +255,8 @@ export function bridgeInit(sys: Sys, projectDir: string, opts: { hook: boolean; 
     const mcpPath = path.join(dir, '.mcp.json');
     const skillPath = path.join(dir, '.claude', 'skills', 'synaptome', 'SKILL.md');
     const settingsPath = path.join(dir, '.claude', 'settings.local.json');
-    if (load(dir)) throw new CliError(`Bridge already initialised in ${dir}`, EXIT.blocked, `check it: ${PRODUCT.bin} bridge status "${dir}"`);
+    assertProjectFiles(dir);
+    if (load(dir, sys.home)) throw new CliError(`Bridge already initialised in ${dir}`, EXIT.blocked, `check it: ${PRODUCT.bin} bridge status "${dir}"`);
     if (fs.existsSync(skillPath)) throw new CliError(`${skillPath} already exists`, EXIT.blocked, 'Synaptome does not overwrite existing project files');
 
     // Validate first: nothing is written if any file it must edit is unreadable.
@@ -250,7 +288,7 @@ export function bridgeInit(sys: Sys, projectDir: string, opts: { hook: boolean; 
     const markerPath = path.join(dir, MARKER);
     const txn = new Transaction();
     try {
-      txn.write(markerPath, jsonText(record));
+      txn.write(markerPath, jsonText(sealRecord(sys.home, dir, 'bridge', record)));
       const nextMcp = mcp ?? { mcpServers: {} };
       nextMcp.mcpServers = { ...(nextMcp.mcpServers ?? {}), [PRODUCT.mcpName]: server };
       const mcpText = jsonText(nextMcp);
@@ -271,7 +309,7 @@ export function bridgeInit(sys: Sys, projectDir: string, opts: { hook: boolean; 
       }
       record.dirs = txn.createdDirs().filter((d) => d !== dir);
       record.status = 'installed';
-      txn.write(markerPath, jsonText(record));
+      txn.write(markerPath, jsonText(sealRecord(sys.home, dir, 'bridge', record)));
     } catch (e) {
       txn.rollback();
       throw e;
@@ -294,8 +332,9 @@ export interface BridgeRemoval {
 export function bridgeRemove(sys: Sys, projectDir: string): BridgeRemoval {
   return guard(() => {
     const dir = path.resolve(projectDir);
-    const rec = load(dir);
+    const rec = load(dir, sys.home);
     if (!rec) throw new CliError(`No Synaptome bridge in ${dir}`, EXIT.notFound);
+    assertProjectFiles(dir);
     // Validate everything first; a file that does not parse stops the whole removal before anything changes.
     const mcp = fs.existsSync(rec.mcp.path) ? readJsonStrict(rec.mcp.path) : null;
     const settingsFile = rec.hook?.path ?? rec.observers?.path ?? rec.statusLine?.path ?? null;
@@ -372,9 +411,9 @@ export interface BridgeState {
 }
 
 /** Read-only view of a project's bridge: which parts are present and unchanged. */
-export function bridgeStatus(projectDir: string): BridgeState {
+export function bridgeStatus(projectDir: string, home: string): BridgeState {
   const dir = path.resolve(projectDir);
-  const rec = load(dir);
+  const rec = load(dir, home);
   if (!rec) return { dir, connected: false, format: null, status: null, home: null, launcher: null, launcherExists: false, parts: [] };
   const format = rec.mcp.sha ? 2 : 1;
   let mcp: any = null;
@@ -426,8 +465,9 @@ export function bridgeStatus(projectDir: string): BridgeState {
 export function bridgeUpdate(sys: Sys, projectDir: string, opts: { observe?: boolean; materialize?: boolean; inline?: boolean } = {}): { dir: string; updated: string[]; kept: string[] } {
   return guard(() => {
     const dir = path.resolve(projectDir);
-    const rec = load(dir);
+    const rec = load(dir, sys.home);
     if (!rec) throw new CliError(`No Synaptome bridge in ${dir}`, EXIT.notFound);
+    assertProjectFiles(dir);
     const mcp = fs.existsSync(rec.mcp.path) ? readJsonStrict(rec.mcp.path) : null;
     const settingsFile = rec.hook?.path ?? rec.observers?.path ?? rec.statusLine?.path ?? path.join(dir, '.claude', 'settings.local.json');
     const settingsExisted = fs.existsSync(settingsFile);
@@ -504,7 +544,7 @@ export function bridgeUpdate(sys: Sys, projectDir: string, opts: { observe?: boo
       if (wantInline) record.inline = true;
       if (wantInline !== rec.inline) updated.push(`inline core ${wantInline ? 'enabled' : 'disabled'}`);
       const markerPath = path.join(dir, MARKER);
-      txn.write(markerPath, jsonText(record));
+      txn.write(markerPath, jsonText(sealRecord(sys.home, dir, 'bridge', record)));
       if (rec.markerPath !== markerPath) txn.remove(rec.markerPath);
     } catch (e) {
       txn.rollback();
@@ -531,7 +571,7 @@ export function bridgedProjects(sys: Sys): { dir: string; present: boolean; laun
   return [...last].filter(([, t]) => t !== 'bridge.removed').map(([dir]) => {
     let rec: Loaded | null = null;
     try {
-      rec = load(dir);
+      rec = load(dir, sys.home);
     } catch {
       rec = null;
     }
@@ -543,7 +583,7 @@ export function bridgedProjects(sys: Sys): { dir: string; present: boolean; laun
 /** Makes a bridge this home did not record (for example one made by an older version) known to repair and uninstall. */
 export function bridgeAdopt(sys: Sys, projectDir: string) {
   const dir = path.resolve(projectDir);
-  const rec = load(dir);
+  const rec = load(dir, sys.home);
   if (!rec) throw new CliError(`No Synaptome bridge in ${dir}`, EXIT.notFound);
   if (rec.home && path.resolve(rec.home) !== path.resolve(sys.home)) throw new CliError(`That bridge belongs to another home (${rec.home})`, EXIT.blocked, `run the command with --home "${rec.home}"`);
   if (!bridgedProjects(sys).some((b) => b.dir === dir)) emit(sys.db, 'bridge.adopted', dir, { format: rec.mcp.sha ? 2 : 1 });
@@ -566,7 +606,7 @@ function preplaceSafely(sys: Sys, dir: string): Preplaced {
 /** Re-reads the project and places its likely capabilities again (opt-in projects only). */
 export function bridgeRefresh(sys: Sys, projectDir: string): Preplaced & { dir: string } {
   const dir = path.resolve(projectDir);
-  const rec = load(dir);
+  const rec = load(dir, sys.home);
   if (!rec) throw new CliError(`No Synaptome bridge in ${dir}`, EXIT.notFound);
   if (!rec.materialize) throw new CliError('Task skills are off for this project', EXIT.blocked, `turn them on: ${PRODUCT.bin} bridge update "${dir}" --materialize`);
   return { dir, ...preplaceSafely(sys, dir) };

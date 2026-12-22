@@ -64,7 +64,7 @@ export function writeAtomic(file: string, content: string | Buffer) {
 }
 
 /** Windows refuses a rename for a moment while another process (an editor, an antivirus scan) has the target open. */
-function renameRetry(from: string, to: string) {
+export function renameRetry(from: string, to: string) {
   const wait = new Int32Array(new SharedArrayBuffer(4));
   for (let attempt = 1; ; attempt++) {
     try {
@@ -76,9 +76,27 @@ function renameRetry(from: string, to: string) {
   }
 }
 
+/**
+ * A person's text file, or null when there is none. A file in another encoding (UTF-16, Windows-1252) is refused: read as
+ * UTF-8 its bytes would be replaced, and writing it back would damage it for good.
+ */
+export function readText(file: string): string | null {
+  let raw: Buffer;
+  try {
+    raw = fs.readFileSync(file);
+  } catch (e: any) {
+    if (e?.code === 'ENOENT') return null;
+    throw e;
+  }
+  const text = raw.toString('utf8');
+  if (!Buffer.from(text, 'utf8').equals(raw)) throw new OwnershipError(`${file} is not UTF-8 text, so it cannot be edited safely; it was left exactly as it is. Save it as UTF-8 and try again`, file);
+  return text;
+}
+
 /** Parses a JSON file; a file that does not parse is an error that names the file (it is never overwritten). */
 export function readJsonStrict(file: string): any {
-  const text = fs.readFileSync(file, 'utf8');
+  const text = readText(file);
+  if (text == null) throw new OwnershipError(`${file} does not exist`, file);
   try {
     return JSON.parse(text.replace(/^﻿/, ''));
   } catch {

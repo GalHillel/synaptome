@@ -14,5 +14,6 @@ export * from './identity';
 export * from './migrate';
 export * from './lifecycle';
 export * from './authority';
+export * from './seal';
 export * from './notify';
 export { z } from 'zod';

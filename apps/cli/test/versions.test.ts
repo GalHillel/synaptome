@@ -57,6 +57,15 @@ describe('a damaged database', () => {
     expect(err.hint).toMatch(/copy the whole folder .* before anything else/);
     expect(fs.readFileSync(path.join(home, PRODUCT.dbFile)).equals(garbage)).toBe(true);
   });
+  it('says "two data folders", not "damaged", when a Windows app package keeps its own copy (D-066)', () => {
+    const copies = () => ({ redirected: false, copies: [{ package: 'Claude', path: 'P' }] });
+    const e = damagedDatabase({ code: 'ERR_SQLITE_ERROR', errcode: 11, errstr: 'database disk image is malformed' }, work, copies)!;
+    expect(e.message).toMatch(/mix of two .* data folders/);
+    expect(e.message).not.toContain('is damaged');
+    expect(e.hint).toContain('"Claude"');
+    // A file that is not a database at all is not explained by a second copy.
+    expect(damagedDatabase({ code: 'ERR_SQLITE_ERROR', errcode: 26, errstr: 'file is not a database' }, work, copies)!.message).toContain('is damaged');
+  });
   it('leaves other errors alone', () => {
     expect(damagedDatabase(new Error('other'))).toBeNull();
     expect(damagedDatabase({ code: 'ERR_SQLITE_ERROR', errcode: 5, message: 'database is locked' })).toBeNull();
@@ -150,7 +159,7 @@ describe('update check', () => {
   it('notifies once per newer version, flags breaking versions, and installs nothing', async () => {
     const [maj, min, patch] = PRODUCT.version.replace(/-.*/, '').split('.').map(Number);
     const compatible = `${maj}.${min}.${patch + 1}`;
-    const breaking = `${maj}.${min + 1}.0`;
+    const breaking = maj === 0 ? `0.${min + 1}.0` : `${maj + 1}.0.0`; // semver: a minor breaks only in 0.x
     const r1 = updateCheck(sys, await versionPanel(sys, { fetchImpl: fakeFetch(npmDoc(compatible)) }));
     expect(r1).toMatchObject({ available: compatible, newer: true, breaking: false, integrity: `sha512-fake-${compatible}` });
     updateCheck(sys, await versionPanel(sys, { fetchImpl: fakeFetch(npmDoc(compatible)) }));

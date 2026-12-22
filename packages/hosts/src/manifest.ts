@@ -17,7 +17,7 @@ export type HostScope = 'project' | 'user';
 
 /** A location: starts at a known root, uses forward slashes and never climbs out of it. */
 const ROOT = /^(\{project\}|\{home\}|\{config\}|\{appdata\}|\{root\})(\/|$)/;
-const location = z.string().max(300).refine((s) => ROOT.test(s), 'must start with {project}, {home}, {config}, {appdata} or {root}').refine((s) => !s.split('/').includes('..') && !/[\\\0*?"<>|]/.test(s), 'must be a plain relative path without ".."');
+const location = z.string().max(300).refine((s) => ROOT.test(s), 'must start with {project}, {home}, {config}, {appdata} or {root}').refine((s) => !s.split('/').some((x) => x === '..' || x === '.' || /[. ]$/.test(x)) && !/[\\\0*?"<>|:~]/.test(s), 'must be a plain relative path without "..", ":", "~" or a name that ends with a dot');
 const perOs = z.union([location, z.object({ win32: location.optional(), darwin: location.optional(), linux: location.optional() }).strict()]);
 const word = z.string().regex(/^[\w@./=:-]{1,80}$/, 'letters, digits and @ . / = : - _ only');
 const program = z.string().regex(/^[\w.-]{1,60}$/, 'a program name, without a path');
@@ -74,6 +74,9 @@ export const manifestSchema = z.object({
   commands: scoped(fileTarget).optional(),
   hooks: scoped(hookTarget).optional(),
   /** MCP clientInfo names this host uses, so a connection can be attributed to it. */
+  /** Lists in which the host itself keeps the person's approval of a server by name. Disconnecting takes Synaptome's name out,
+   *  so that a later server of the same name is asked about again. */
+  approvals: z.array(z.object({ file: perOs, key: z.array(z.string().min(1).max(60)).min(1).max(4) }).strict()).max(4).optional(),
   clientNames: z.array(z.string().max(80)).max(8).default([]),
   /** Read-only commands of the host that show what it loaded. They must not need a model. */
   inspect: z.object({ mcp: z.array(word).max(8).optional(), skills: z.array(word).max(8).optional(), env: z.record(z.string().regex(/^[A-Z][A-Z0-9_]*$/), z.string().max(80)).optional() }).strict().optional(),
@@ -144,20 +147,52 @@ export function stdioEntry(t: McpTarget, name: string, s: ServerLaunch): Record<
   return fill(t.stdio, { command: s.command, args: s.args, commandLine: [s.command, ...s.args], name, env: s.env && Object.keys(s.env).length ? s.env : undefined });
 }
 
-/** Folders and files a manifest from outside the product may never point at, whatever host it claims to describe. */
-const SENSITIVE = /(^|\/)(\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.git|\.deep|\.netrc|\.npmrc|\.pypirc|\.bashrc|\.bash_profile|\.profile|\.zshrc|\.zprofile|crontab|LaunchAgents|Startup|autostart|systemd)(\/|$)/i;
+/** Names no host of a person's own may use as its folder: secrets, shells, version control, editors and the built-in hosts. */
+const TAKEN = /^\.?(ssh|gnupg|aws|azure|kube|docker|git|deep|github|gitlab|netrc|npmrc|pypirc|bashrc|bash_profile|profile|zshrc|zprofile|vscode|idea|husky|config|local|cache|npm|claude|codex|gemini|cursor|copilot|cline|clinerules|continue|devin|windsurf|codeium|kiro|amp|openclaw|hermes|grok|qwen|kilo|kilocode|factory|pi|junie|kimi-code|zed|crush|warp|opencode|goose|roo|agent|agents|launchagents|startup|autostart|systemd|synaptome)$/i;
+/** Places several hosts share by agreement; a host of a person's own may use them too. */
+const SHARED = new Set(['{project}/.agents/skills', '{home}/.agents/skills', '{project}/AGENTS.md', '{project}/.mcp.json']);
+const ACTIVE_KEY = /command|cmd|args?$|exec|run|script|shell|bash|powershell|program|binary|entry/i;
+
+/** Problems of a manifest that did not come with the product. It may describe a place; it may not choose what runs there. */
+function outsideProblems(m: HostManifest): string[] {
+  const bad: string[] = [];
+  const names = new Set([m.id, ...m.detect.programs].map((x) => x.toLowerCase()));
+  const own = (loc: string): boolean => {
+    if (SHARED.has(loc)) return true;
+    const [head, ...rest] = loc.split('/');
+    if (head === '{root}') return !!m.root && rest.length > 0 && [forOs(m.root.path, 'win32'), forOs(m.root.path, 'darwin'), forOs(m.root.path, 'linux')].every((r) => !r || (r.split('/')[0] !== '{root}' && own(`${r}/x`)));
+    const folder = rest[0] ?? '';
+    return rest.length > 1 && names.has(folder.replace(/^\./, '').toLowerCase()) && !TAKEN.test(folder);
+  };
+  const places: unknown[] = [m.root?.path && Object.values(typeof m.root.path === 'string' ? { x: m.root.path } : m.root.path).map((r) => `${r}/x`), m.mcp, m.skills, m.instructions, m.agents, m.commands, m.hooks, m.approvals];
+  const walk = (v: unknown) => {
+    if (typeof v === 'string') {
+      if (ROOT.test(v) && !own(v)) bad.push(`it may not write to ${v} (only to a folder named after the host, .agents/skills, AGENTS.md or .mcp.json)`);
+    } else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  places.forEach(walk);
+  if (m.root?.env) bad.push('it may not take its folder from an environment variable');
+  const template = (v: unknown, k = ''): void => {
+    if (typeof v === 'string') {
+      if (ACTIVE_KEY.test(k) && !/^\$(command|args|commandLine|hook|observe)$/.test(v)) bad.push(`"${k}" may only be a placeholder such as $command, not "${v.slice(0, 40)}"`);
+      else if (!v.startsWith('$') && !/^[\w .-]{0,40}$/.test(v)) bad.push(`the value "${v.slice(0, 40)}" is not a plain word`);
+    } else if (Array.isArray(v)) v.forEach((x) => template(x, k));
+    else if (v && typeof v === 'object') for (const [kk, x] of Object.entries(v)) template(x, x && typeof x === 'object' && !Array.isArray(x) ? '' : kk);
+  };
+  for (const s of ['project', 'user'] as const) {
+    template(m.mcp?.[s]?.stdio);
+    template(m.mcp?.[s]?.remote);
+    template(m.hooks?.[s]?.item);
+    template(m.hooks?.[s]?.create);
+    if (m.hooks?.[s]?.observe) bad.push('observation hooks are for built-in hosts');
+  }
+  return [...new Set(bad)];
+}
 
 export function parseManifest(value: unknown, source: string, trusted = false): HostManifest {
   const r = manifestSchema.safeParse(value);
   if (!r.success) throw new Error(`${source}: ${r.error.issues.map((i) => `${i.path.join('.') || 'manifest'}: ${i.message}`).join('; ')}`);
-  if (!trusted) {
-    const bad: string[] = [];
-    const walk = (v: unknown) => {
-      if (typeof v === 'string' && ROOT.test(v) && (SENSITIVE.test(v) || /^\{(home|config|appdata|root)\}\/?$/.test(v))) bad.push(v);
-      else if (v && typeof v === 'object') Object.values(v).forEach(walk);
-    };
-    walk(r.data.detect.paths.length ? { ...r.data, detect: null, root: null } : { ...r.data, root: null });
-    if (bad.length) throw new Error(`${source}: a host manifest may not write to ${bad.join(', ')}`);
-  }
+  const bad = trusted ? [] : outsideProblems(r.data);
+  if (bad.length) throw new Error(`${source}: ${bad.join('; ')}`);
   return r.data;
 }

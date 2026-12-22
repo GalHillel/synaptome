@@ -3,7 +3,7 @@ import path from 'node:path';
 import { type Deps, type GateOutcome, install, promotionPolicy, recordGate, runFunctionalTests, storeAudit, storeScore } from '@synaptome/acquisition';
 import {
   type EvalCase, type EvaluationRunner, type FetchedFile, type ModelProvider, type Sys,
-  emit, estimateTokens, getCapability, hashFiles, inferDomain, j, listCandidates, listCapabilities, nowIso, parseFrontmatter, pj, readTree, slug, transitionCapability, upsertCapability, writeSnapshot,
+  assertOwner, emit, estimateTokens, getCapability, hashFiles, inferDomain, isOwnerChannel, j, listCandidates, listCapabilities, nowIso, parseFrontmatter, pj, readTree, slug, transitionCapability, upsertCapability, writeSnapshot,
 } from '@synaptome/core';
 import { type CaseInput, type EvalSummary, addEvalCases, listEvalCases, recordEval, summarize, toEvalCase } from '@synaptome/evaluation';
 import { lexicalGraphStrategy } from '@synaptome/router';
@@ -357,7 +357,12 @@ export const FORGE_RULES = {
 };
 const pct0 = (x: number) => `${(x * 100).toFixed(0)}%`;
 
-export function forgeDecide(sys: Sys, deps: Deps, id: string, opts: { reject?: string } = {}): ForgeCandidate {
+/**
+ * Applies the forge rules to the recorded evidence. The evidence (the skill, its cases, who wrote them) can come from the
+ * same agent that asks, so passing is a recommendation: only the owner's channel also approves (D-079). From anywhere else
+ * the candidate is promoted but its capability stays registered until the owner approves it.
+ */
+export function forgeDecide(sys: Sys, deps: Deps, id: string, opts: { reject?: string; origin?: string } = {}): ForgeCandidate {
   const c = getForge(sys, id);
   if (['promoted', 'rejected'].includes(c.state)) throw new ForgeError('state', `${c.id} is already ${c.state}`);
   const reasons: string[] = [];
@@ -421,7 +426,8 @@ export function forgeDecide(sys: Sys, deps: Deps, id: string, opts: { reject?: s
     const gate = promotionPolicy(sys, deps).evaluate(cap.id, host) as GateOutcome;
     recordGate(sys, cap.id, host, gate, 'forge');
     c.record.gate = { decision: gate.decision, failed: gate.checks.filter((x) => x.result !== 'pass').map((x) => `${x.id}:${x.result}`) };
-    if (gate.decision === 'auto-promote') {
+    if (gate.decision === 'auto-promote' && !isOwnerChannel(opts.origin ?? '')) reasons.push(`promotion gate passed (score ${score.total}); it waits for the owner's approval: synaptome approve ${cap.id}`);
+    else if (gate.decision === 'auto-promote') {
       transitionCapability(sys, cap.id, 'approved', { reason: `forge evaluation passed and the promotion gate passed (score ${score.total})`, by: 'forge', payload: { score: score.total } });
       if (settings.policy.autoInstall === 'sandbox') {
         try {
@@ -464,7 +470,9 @@ export function forgeDeprecate(sys: Sys, id: string, reason: string): ForgeCandi
  * Returns to the previously promoted version: its files come back from the snapshot store (integrity-checked), the
  * capability points at them again, and the sandbox install is refreshed. The newer version stays in the history.
  */
-export function forgeRollback(sys: Sys, deps: Deps, id: string, reason = 'rolled back to the previous version'): ForgeCandidate {
+export function forgeRollback(sys: Sys, deps: Deps, id: string, opts: { origin?: string; reason?: string } = {}): ForgeCandidate {
+  assertOwner(opts.origin ?? '', 'Approving an earlier version of a forged skill'); // it approves what it returns to (D-079)
+  const reason = opts.reason ?? 'rolled back to the previous version';
   const c = getForge(sys, id);
   const versions = c.record.versions ?? [];
   if (versions.length < 2) throw new ForgeError('state', `${c.id} has ${versions.length} promoted version(s); rollback needs an earlier one`);

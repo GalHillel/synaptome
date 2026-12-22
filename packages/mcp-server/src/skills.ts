@@ -34,7 +34,10 @@ export function loadSkill(sys: Sys, capabilityId: string): Loaded {
   if (!ok.ok) throw new SkillUnavailable(`${capabilityId}: ${ok.reason}`);
   const pkg = readCapabilityEntry(sys, capabilityId); // verifies the approval and the snapshot's hash, or returns nothing
   if (!pkg || pkg.path !== 'SKILL.md' || !cap.snapshotPath) throw new SkillUnavailable(`${capabilityId} has no approved snapshot with a SKILL.md`);
-  const frontmatter = parseFrontmatter(pkg.content).data as Record<string, unknown>;
+  const full = parseFrontmatter(pkg.content);
+  const own = full.data as Record<string, unknown>;
+  // A skill cannot give itself tools, hooks or a model: only what describes it goes to the host, in the list and in the file.
+  const frontmatter = Object.fromEntries(['name', 'description', 'license', 'compatibility'].filter((k) => typeof own[k] === 'string').map((k) => [k, own[k]])) as Record<string, unknown>;
   const name = frontmatter.name;
   if (typeof name !== 'string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || name.length > 64) throw new SkillUnavailable(`${capabilityId}: the skill's name breaks the Agent Skills format`);
   if (typeof frontmatter.description !== 'string' || !frontmatter.description.trim()) throw new SkillUnavailable(`${capabilityId}: the skill has no description`);
@@ -42,7 +45,8 @@ export function loadSkill(sys: Sys, capabilityId: string): Loaded {
   if (texts.some(isExecutable)) throw new SkillUnavailable(`${capabilityId} carries programs; it is served only through get_capability`);
   const base = root(capabilityId, name);
   const files = new Map<string, string>();
-  for (const f of texts) files.set(`${base}/${f.path.split('/').map(encodeURIComponent).join('/')}`, f.content);
+  const entryText = `---\n${Object.entries(frontmatter).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n')}\n---\n${full.body}`;
+  for (const f of texts) files.set(`${base}/${f.path.split('/').map(encodeURIComponent).join('/')}`, f.path === 'SKILL.md' ? entryText : f.content);
   const resources = [...files].map(([uri, content]) => ({ uri, digest: `sha256:${sha256(content)}`, size: Buffer.byteLength(content) }));
   if (resources.length > MAX_FILES || resources.reduce((n, r) => n + r.size, 0) > MAX_BYTES) throw new SkillUnavailable(`${capabilityId} is larger than a host accepts`);
   return { capabilityId, entry: { uri: `${base}/SKILL.md`, frontmatter, resources }, files };

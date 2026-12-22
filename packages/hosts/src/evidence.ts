@@ -54,3 +54,9 @@ export function featureStatus(m: HostManifest, feature: Feature, records: HostEv
 export function hostMatrix(manifests: HostManifest[], records: HostEvidence[]) {
   return manifests.map((m) => ({ id: m.id, title: m.title, vendor: m.vendor, kind: m.kind, lifecycle: m.lifecycle, note: m.note ?? null, docs: m.docs, checked: m.checked, features: FEATURES.map((f) => featureStatus(m, f, records)) }));
 }
+
+/** The matrix as a Markdown table (docs/HOSTS.md and `hosts matrix --markdown`). */
+export function matrixMarkdown(m: ReturnType<typeof hostMatrix>): string {
+  const cell = (h: (typeof m)[number], k: string) => { const f = h.features.find((x) => x.feature === k)!; return f.level === 'unsupported' ? '–' : f.level; };
+  return ['| Host | MCP | Skills | Instructions | Prompt hook | Checked version |', '|---|---|---|---|---|---|', ...m.filter((h) => h.lifecycle !== 'discontinued').map((h) => `| [${h.title}](${h.docs}) | ${cell(h, 'mcp')} | ${cell(h, 'skills')} | ${cell(h, 'instructions')} | ${cell(h, 'hooks')} | ${[...new Set(h.features.map((f) => f.version).filter(Boolean))].join(', ') || '–'} |`)].join('\n');
+}

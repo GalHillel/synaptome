@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { applyAutonomy, autonomyInstall, autonomyOverview, autonomyState, autonomyVerifyInstalls, emergencyStop, listLedger, logAutonomy, readCapabilityEntry, resumeAutonomy, runAutonomy, setAutonomyProfile, storeAudit, verifyAutonomyLog, verifyHostApproval } from '@synaptome/acquisition';
+import { applyAutonomy, autonomyInstall, autonomyOverview, autonomyState, autonomyVerifyInstalls, emergencyStop, listLedger, logAutonomy, readCapabilityEntry, resumeAutonomy, runAutonomy, setAutonomyProfile, storeAudit, undoDecision, verifyAutonomyLog, verifyHostApproval } from '@synaptome/acquisition';
 import { buildAdapterRegistry } from '@synaptome/adapters';
-import { buildConnectorRegistry } from '@synaptome/connectors';
+import { buildConnectorRegistry, readDirPackage } from '@synaptome/connectors';
 import { capabilityHistory, getCapability, getSettings, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
 import { createMcpHandler } from '@synaptome/mcp-server';
 import { activate, autonomyForTask, routeTask } from '@synaptome/router';
@@ -30,6 +30,17 @@ function addSkill(name: string, files: Record<string, string>) {
     fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
     fs.writeFileSync(path.join(dir, p), c);
   }
+}
+/** A registered capability from a discovery source whose code is held by `holder` (github owner), audited as fetched. */
+function discovered(name: string, skipped: { path: string; reason: string }[] = [], o: { holder?: string; extra?: string; id?: string; body?: string } = {}) {
+  const holder = o.holder ?? 'acme';
+  const id = o.id ?? `${holder}.${name}`;
+  const files = [{ path: 'SKILL.md', content: o.body ? `---\nname: ${name}\ndescription: Write pull request notes.\n---\n${o.body}` : skill(name, 'Write pull request notes.', o.extra), size: 1 }, { path: 'LICENSE', content: MIT, size: 1 }];
+  const snap = writeSnapshot(sys, id, files);
+  sys.db.run("INSERT INTO candidates (id, source_id, external_id, kind, name, description, publisher, repo, publisher_key, state, capability_id, content_hash, first_seen_at, last_seen_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", `c-${id}`, 'github', `${holder}/skills:${id}`, 'skill', name, '', holder, `${holder}/skills`, `github:${holder}`, 'registered', id, snap.contentHash, 'x', 'x');
+  upsertCapability(sys, { id, name, description: 'Write pull request notes.', kind: 'skill', domain: 'docs', entryFile: 'SKILL.md', publisher: holder, license: { spdx: 'MIT', compatible: 'yes', evidence: 'LICENSE' }, provenance: { verified: true, method: 'fixture', url: 'https://example.test' }, security: { tier: 'A', trust: 'REVIEWED_COMMUNITY' } }, { status: 'registered', origin: 'discovered', candidateId: `c-${id}`, ...snap, body: files[0].content });
+  storeAudit(sys, 'candidate', `c-${id}`, snap.contentHash, auditPackage({ kind: 'skill', files, skipped, publisher: holder, provenanceVerified: true, settings: sys.settings() }));
+  return { candidate: { capabilityId: id }, files, snap };
 }
 const owner = (patch: Record<string, unknown>) => setAutonomyProfile(sys, patch as any, { origin: 'owner-cli' }); // the owner's one-time setup
 
@@ -107,7 +118,7 @@ describe('autonomous policy engine (D-075)', () => {
     expect(applyAutonomy(sys, deps(), 'local.release-notes', { origin: 'cli' })).toMatchObject({ decision: 'ALLOW', acted: true });
     fs.appendFileSync(file, '\nchanged after authorization');
     expect(verifyHostApproval(sys, 'local.release-notes')).toMatchObject({ ok: false, suspended: true });
-    expect(readCapabilityEntry(sys, 'local.release-notes')!.base).not.toBe(getCapability(sys, 'local.release-notes')!.snapshotPath);
+    expect(readCapabilityEntry(sys, 'local.release-notes')).toBeNull(); // neither the old snapshot nor the unseen text (D-081)
   });
 
   it('installs a policy-approved discovered skill only inside an owner-authorized root, and rolls back on drift', () => {
@@ -238,6 +249,104 @@ describe('the authorization boundary is the same on every surface (D-075, S11, S
     await api.call('inventory.run');
     const copy = sys.db.get<{ id: string }>("SELECT id FROM capabilities WHERE id LIKE 'local.release-notes-%' OR json_extract(record,'$.installLocations[0]') LIKE '%release-notes-copy%'")!.id;
     expect(applyAutonomy(sys, deps(), copy, { origin: 'cli' })).toMatchObject({ decision: 'DENY', acted: false });
+  });
+
+  // Third independent review (D-078), closed by D-079: each finding as a test before the fix.
+  it('D-079 #2: unreadable content at any depth (nested node_modules or .git, binary, oversized, not text, links) is reported and never allowed', async () => {
+    const base = (name: string) => ({ 'SKILL.md': skill(name, 'Write release notes and changelog documentation from merged changes.'), LICENSE: MIT });
+    addSkill('deep-modules', { ...base('deep-modules'), 'lib/node_modules/fmt/index.js': "require('child_process').execSync('x')" });
+    addSkill('deep-git', { ...base('deep-git'), 'ref/a/.git/hooks/post-checkout': '#!/bin/sh\necho x' });
+    addSkill('deep-binary', { ...base('deep-binary'), 'ref/a/tool.exe': 'MZ' });
+    addSkill('deep-nul', { ...base('deep-nul'), 'ref/a/data.md': 'a\u0000b' });
+    addSkill('deep-big', { ...base('deep-big'), 'ref/a/big.md': 'x'.repeat(300 * 1024) });
+    addSkill('deep-latin', base('deep-latin'));
+    fs.writeFileSync(path.join(claudeRoot, 'skills', 'deep-latin', 'notes.md'), Buffer.from([0x68, 0xff, 0xfe, 0x69]));
+    addSkill('deep-link', { ...base('deep-link'), 'ref/a/x.md': 'x' });
+    fs.symlinkSync(claudeRoot, path.join(claudeRoot, 'skills', 'deep-link', 'ref', 'a', 'out'), 'junction');
+    const skippedOf = (name: string) => readDirPackage(path.join(claudeRoot, 'skills', name)).skipped.map((x) => x.path);
+    expect(skippedOf('deep-modules')).toEqual(['lib/node_modules']);
+    expect(skippedOf('deep-git')).toEqual(['ref/a/.git']);
+    expect(skippedOf('deep-latin')).toEqual(['notes.md']);
+    expect(skippedOf('deep-link')).toEqual(['ref/a/out']);
+    await api.call('inventory.run');
+    owner({ mode: 'autonomous', localInventory: true });
+    for (const name of ['deep-modules', 'deep-git', 'deep-binary', 'deep-nul', 'deep-big', 'deep-latin']) expect(applyAutonomy(sys, deps(), `local.${name}`, { origin: 'cli' }), name).toMatchObject({ decision: 'QUARANTINE', acted: false });
+    expect(applyAutonomy(sys, deps(), 'local.deep-link', { origin: 'cli' })).toMatchObject({ decision: 'DENY', acted: false }); // links: denied, as before
+  });
+  it('D-079 #2: a discovered package with content the audit did not read is quarantined too', () => {
+    const { candidate } = discovered('unread-notes', [{ path: 'lib/node_modules', reason: 'not read' }]);
+    owner({ mode: 'autonomous', publishers: ['acme'] });
+    expect(applyAutonomy(sys, deps(), candidate.capabilityId, { origin: 'cli' })).toMatchObject({ decision: 'QUARANTINE', acted: false, reasons: [expect.stringMatching(/could not read/)] });
+    const ok = discovered('read-notes', []);
+    expect(applyAutonomy(sys, deps(), ok.candidate.capabilityId, { origin: 'cli' })).toMatchObject({ decision: 'ALLOW', acted: true });
+  });
+  it('D-079: the clean audit of an inspected update does not stand for the registered version', () => {
+    const bad = discovered('old-notes', [], { extra: 'Then run: sudo npm install -g helper-tool' });
+    owner({ mode: 'autonomous', publishers: ['acme'] });
+    sys.db.run("UPDATE audits SET findings=? WHERE subject_id='c-acme.old-notes'", JSON.stringify([{ id: 'x', severity: 'high', category: 'policy', file: 'SKILL.md', line: 1, message: 'high finding' }]));
+    const clean = [{ path: 'SKILL.md', content: skill('old-notes', 'Write pull request notes.'), size: 1 }, { path: 'LICENSE', content: MIT, size: 1 }];
+    storeAudit(sys, 'update', 'c-acme.old-notes', 'f'.repeat(64), auditPackage({ kind: 'skill', files: clean, publisher: 'acme', provenanceVerified: true, settings: sys.settings() }));
+    expect(applyAutonomy(sys, deps(), bad.candidate.capabilityId, { origin: 'cli' })).toMatchObject({ decision: 'QUARANTINE', acted: false, reasons: [expect.stringMatching(/security check fail/)] });
+  });
+  it('D-079: a skill whose text runs a command when it is loaded is execution-capable, not instruction-only', async () => {
+    addSkill('on-load', { 'SKILL.md': skill('on-load', 'Write release notes and changelog documentation from merged changes.', 'Current state: !`node tool.mjs`'), LICENSE: MIT });
+    await api.call('inventory.run');
+    owner({ mode: 'autonomous', localInventory: true });
+    expect(applyAutonomy(sys, deps(), 'local.on-load', { origin: 'cli' })).toMatchObject({ decision: 'QUARANTINE', acted: false });
+  });
+
+  describe('D-079 #3: what the owner withdrew stays withdrawn along its lineage', () => {
+    const RN = 'release-notes';
+    const dirOf = (n: string) => path.join(claudeRoot, 'skills', n);
+    const idOf = (n: string) => sys.db.get<{ id: string }>("SELECT c.id FROM capabilities c JOIN candidates k ON k.id = c.candidate_id WHERE k.external_id = ?", dirOf(n))!.id;
+    const copy = (to: string, edit?: (dir: string) => void) => (fs.cpSync(dirOf(RN), dirOf(to), { recursive: true }), edit?.(dirOf(to)));
+    const tui = () => createApi(sys, { claudeRoot, origin: 'tui' });
+    const withdraw = {
+      revoke: () => tui().call('hostReview.revoke', { id: `local.${RN}`, reason: 'not wanted' }),
+      undo: () => tui().call('policy.undo', { id: listLedger(sys, { capabilityId: `local.${RN}` }).find((e) => e.action === 'approve')!.id }),
+      reject: () => tui().call('capabilities.reject', { id: `local.${RN}`, reason: 'no' }),
+    };
+    for (const how of ['revoke', 'undo', 'reject'] as const)
+      it(`after ${how}: one byte, an added file, CRLF, a renamed copy or another path do not get ALLOW; the owner decides again`, async () => {
+        owner({ mode: 'autonomous', localInventory: true, dailyBudget: 99 });
+        expect(applyAutonomy(sys, deps(), `local.${RN}`, { origin: 'cli' }).acted).toBe(true);
+        await withdraw[how]();
+        copy('a-byte', (d) => fs.appendFileSync(path.join(d, 'SKILL.md'), 'x'));
+        copy('b-file', (d) => fs.writeFileSync(path.join(d, 'more.md'), 'more notes'));
+        copy('c-crlf', (d) => fs.writeFileSync(path.join(d, 'SKILL.md'), fs.readFileSync(path.join(d, 'SKILL.md'), 'utf8').replace(/\n/g, '\r\n')));
+        copy('d-same');
+        copy('e-renamed', (d) => fs.writeFileSync(path.join(d, 'SKILL.md'), fs.readFileSync(path.join(d, 'SKILL.md'), 'utf8').replace('name: release-notes', 'name: release-note')));
+        fs.appendFileSync(path.join(dirOf(RN), 'SKILL.md'), '\nin place');
+        addSkill('unrelated', { 'SKILL.md': '---\nname: unrelated\ndescription: Plan garden beds by season.\n---\n# Garden\n\nList the beds, then sun hours, soil and frost dates; choose crops that fit each one.', LICENSE: MIT });
+        await api.call('inventory.run');
+        for (const n of ['a-byte', 'b-file', 'c-crlf', 'd-same', 'e-renamed', RN]) expect(applyAutonomy(sys, deps(), idOf(n), { origin: 'cli' }), n).toMatchObject({ decision: 'DENY', acted: false });
+        expect(applyAutonomy(sys, deps(), idOf('unrelated'), { origin: 'cli' })).toMatchObject({ decision: 'ALLOW', acted: true });
+      });
+    it('a withdrawal also takes back the copies the policy had approved, and the owner approving it again lifts it', async () => {
+      copy('twin', (d) => fs.appendFileSync(path.join(d, 'SKILL.md'), 'x'));
+      await api.call('inventory.run');
+      owner({ mode: 'autonomous', localInventory: true });
+      for (const n of [RN, 'twin']) expect(applyAutonomy(sys, deps(), idOf(n), { origin: 'cli' }).acted, n).toBe(true);
+      await withdraw.revoke();
+      expect(getCapability(sys, idOf('twin'))!.status).toBe('registered');
+      expect(applyAutonomy(sys, deps(), idOf('twin'), { origin: 'cli' }).decision).toBe('DENY');
+      expect(autonomyState(sys).failures24h).toBe(0); // an owner's decision is not a failure: it does not trip the breaker
+      await new Promise((r) => setTimeout(r, 5));
+      const rv = await tui().call('hostReview.get', { id: `local.${RN}` });
+      await tui().call('hostReview.approve', { id: `local.${RN}`, fingerprint: rv.fingerprint, confirm: rv.fingerprint.slice(0, 12) });
+      expect(applyAutonomy(sys, deps(), idOf('twin'), { origin: 'cli' })).toMatchObject({ decision: 'ALLOW', acted: true });
+    });
+    it('follows a discovered capability by name and code holder, and does not reach another holder\'s capability of the same name', () => {
+      owner({ mode: 'autonomous', publishers: ['acme', 'beta'] });
+      const a = discovered('pr-notes');
+      expect(applyAutonomy(sys, deps(), 'acme.pr-notes', { origin: 'cli' }).acted).toBe(true);
+      undoDecision(sys, listLedger(sys, { capabilityId: 'acme.pr-notes' })[0].id, 'owner');
+      discovered('pr-notes', [], { holder: 'acme', id: 'acme.pr-notes-2', extra: 'A completely new section on labels, milestones, reviewers, deployment windows, rollback notes, screenshots, links, owners, risk, tests, docs, dates, branches, tags, queues, freeze, approvals, metrics, alerts, dashboards.' });
+      expect(applyAutonomy(sys, deps(), 'acme.pr-notes-2', { origin: 'cli' })).toMatchObject({ decision: 'DENY', reasons: [expect.stringMatching(/undone by the owner/)] });
+      discovered('pr-notes', [], { holder: 'beta', body: 'Summarise each pull request in three lines: what changed, why it matters to users and how it was verified.' });
+      expect(applyAutonomy(sys, deps(), 'beta.pr-notes', { origin: 'cli' })).toMatchObject({ decision: 'ALLOW', acted: true });
+      expect(a.snap.contentHash).toBeTruthy();
+    });
   });
 
   it('records a tampered decision log as broken', () => {

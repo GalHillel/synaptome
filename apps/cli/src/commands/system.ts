@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { Command } from 'commander';
-import { AuthorityError, PRODUCT, assertMayChangeSetting, cliOrigin, collectHostEvents, env, getPath, getSettings, overview, recentEvents, setSetting } from '@synaptome/core';
+import { changeSetting } from '@synaptome/acquisition';
+import { AuthorityError, PRODUCT, cliOrigin, collectHostEvents, env, getPath, getSettings, overview, recentEvents } from '@synaptome/core';
 import { inspectHost } from '@synaptome/host-doctor';
 import { runDiagnostics } from '@synaptome/service';
 import { CliError, EXIT, action, kv, table } from '../ctx';
@@ -118,10 +119,9 @@ export function registerSystem(program: Command) {
         }
         try {
           // D-075: a limit on what Synaptome may do by itself is loosened only by a person at a terminal (S17).
-          assertMayChangeSetting(key, parsed, key.split('.').reduce((o: any, k) => o?.[k], ctx.sys.settings()), cliOrigin(ctx.json));
-          setSetting(ctx.sys.db, key, parsed);
+          changeSetting(ctx.sys, key, parsed, { origin: cliOrigin(ctx.json) });
         } catch (e: any) {
-          if (e instanceof AuthorityError) throw new CliError(e.message, EXIT.blocked, e.hint);
+          if (e instanceof AuthorityError) throw e;
           throw new CliError(e.message, EXIT.usage);
         }
         ctx.out({ ok: true, key, value: parsed }, () => `${key} = ${JSON.stringify(parsed)}`);

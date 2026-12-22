@@ -2,10 +2,10 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Command } from 'commander';
 import { type HostReview, adoptHostCapability, reviewHostCapability, revokeHostApproval, verifyHostApprovals } from '@synaptome/acquisition';
-import { AcquisitionError, type Deps, PERMISSIONS_6, PRESETS, PolicyError, applySuspensions, computeStages, createGrant, listGrants, listLedger, revokeGrant, undoDecision, probeIsolation, promotionPolicy, validateRules, applyUpdate, approve, capabilityDossier, downgrade, evaluateCandidate, evaluateQueue, getInstallation, ingestInventory, inspectUpdate, install, listInstallations, readCapabilityEntry, reject, rollback, uninstall } from '@synaptome/acquisition';
+import { AcquisitionError, assertMayRollBack, autonomyInstall, type Deps, PERMISSIONS_6, PRESETS, PolicyError, applySuspensions, computeStages, createGrant, listGrants, listLedger, revokeGrant, undoDecision, probeIsolation, promotionPolicy, validateRules, applyUpdate, approve, capabilityDossier, downgrade, evaluateCandidate, evaluateQueue, getInstallation, ingestInventory, inspectUpdate, install, listInstallations, readCapabilityEntry, reject, rollback, uninstall } from '@synaptome/acquisition';
 import { buildAdapterRegistry, unsupportedHosts } from '@synaptome/adapters';
 import { buildConnectorRegistry } from '@synaptome/connectors';
-import { type Sys, assertOwner, cliOrigin, emit, env, facets, getCapability, listCandidates, listCapabilities, setSetting } from '@synaptome/core';
+import { type Sys, assertOwner, cliOrigin, isOwnerChannel, emit, env, facets, getCapability, listCandidates, listCapabilities, setSetting } from '@synaptome/core';
 import { checkUpdates, syncSources } from '@synaptome/discovery';
 import { CliError, type Ctx, EXIT, action, kv, table } from '../ctx';
 
@@ -114,11 +114,7 @@ export function registerPolicy(program: Command) {
         if (!opts.yes) throw new CliError('read the rules, then run again with --yes to create the grant', EXIT.blocked, summary.join('\n'));
         let g;
         try {
-          try {
-            assertOwner(cliOrigin(ctx.json), 'Creating a standing grant'); // D-075: widens what is automatic
-          } catch (e: any) {
-            throw new CliError(e.message, EXIT.blocked);
-          }
+          assertOwner(cliOrigin(ctx.json), 'Creating a standing grant'); // D-075: widens what is automatic
           g = createGrant(ctx.sys, { preset: opts.preset as any, publishers: list(opts.publishers), projects: list(opts.projects), days: Number(opts.days), dailyBudget: Number(opts.budget), by: 'cli' });
         } catch (e) {
           if (e instanceof PolicyError) throw new CliError(e.message, EXIT.usage);
@@ -225,11 +221,7 @@ export function registerPolicy(program: Command) {
         }
         const errors = validateRules(rules);
         if (errors.length) throw new CliError(`Rules not saved:\n  ${errors.join('\n  ')}`, EXIT.usage);
-        try {
-          assertOwner(cliOrigin(ctx.json), 'Replacing the policy rules'); // D-075
-        } catch (e: any) {
-          throw new CliError(e.message, EXIT.blocked);
-        }
+        assertOwner(cliOrigin(ctx.json), 'Replacing the policy rules'); // D-075
         setSetting(ctx.sys.db, 'policy.rules', rules);
         emit(ctx.sys.db, 'policy.rules', null, { count: (rules as unknown[]).length });
         ctx.out({ ok: true, rules }, () => `${(rules as unknown[]).length} rule(s) saved`);
@@ -318,7 +310,7 @@ export function registerAcquisition(program: Command) {
           if (!opts.fingerprint) throw new CliError(`${id} is a host install: review it first`, EXIT.usage, `synaptome review ${id}, then: synaptome approve ${id} --fingerprint <the fingerprint it shows>`);
           // The owner's act: a person at an interactive terminal types back the start of the fingerprint they reviewed.
           // A non-interactive shell (scripts, agents) cannot approve a host install.
-          if (!process.stdin.isTTY || !process.stdout.isTTY || ctx.json) throw new CliError(`Approving a host install needs a person at an interactive terminal; nothing was approved`, EXIT.blocked, `run it yourself in a terminal: synaptome approve ${id} --fingerprint ${opts.fingerprint}`);
+          if (!process.stdin.isTTY || !process.stdout.isTTY || ctx.json) throw new CliError(`Approving a host install needs a person at an interactive terminal; nothing was approved`, EXIT.blocked, `run it yourself in a terminal: synaptome approve ${id} --fingerprint ${opts.fingerprint}`, { reason: 'owner-only' });
           const r = await guard(() => reviewHostCapability(ctx.sys, deps, id, { by: 'cli' }));
           process.stdout.write(`${reviewText(r, id)}\n\n`);
           if (r.fingerprint !== opts.fingerprint) throw new CliError(`${id} changed since you reviewed it (reviewed ${opts.fingerprint.slice(0, 12)}, now ${r.fingerprint.slice(0, 12)}); nothing was approved`, EXIT.blocked, `review it again: synaptome review ${id}`);
@@ -331,11 +323,7 @@ export function registerAcquisition(program: Command) {
           const out = await guard(() => adoptHostCapability(ctx.sys, deps, id, { fingerprint: opts.fingerprint!, by, acceptLicence: opts.acceptLicence, acknowledgeExecutable: opts.acknowledgeExecutable }));
           return ctx.out({ ok: true, capabilityId: id, status: 'approved', adoption: out.adoption, ledgerId: out.ledgerId }, () => `approved ${id} by ${by} (fingerprint ${out.adoption.fingerprint.slice(0, 12)}; scope: serve guidance only; decision #${out.ledgerId})\nundo: synaptome revoke ${id} --reason "<why>"`);
         }
-        try {
-          assertOwner(cliOrigin(ctx.json), "A manual approval"); // D-076 (review F3)
-        } catch (e: any) {
-          throw new CliError(e.message, EXIT.blocked);
-        }
+        assertOwner(cliOrigin(ctx.json), 'A manual approval'); // D-076 (review F3)
         const g = await guard(() => approve(ctx.sys, deps, id, opts));
         ctx.out({ ok: true, capabilityId: id, status: 'approved', gate: g }, () => `approved ${id}\n${gateText(g)}`);
       }),
@@ -375,6 +363,14 @@ export function registerAcquisition(program: Command) {
           ctx.out({ dryRun: true, ...plan }, () => `dry run — nothing written\n${kv(Object.entries(plan))}`);
           return;
         }
+        // D-079: without the owner at a terminal a real install is the policy engine's decision (inside the owner's install
+        // roots, only what the engine authorized, logged), never a way around it.
+        if (scope === 'real' && opts.yes && !isOwnerChannel(cliOrigin(ctx.json))) {
+          const r = autonomyInstall(ctx.sys, deps, id, { origin: cliOrigin(ctx.json), host: opts.host });
+          if (!r.installed) throw new CliError(`${id} was not installed into the real host: ${r.reasons.join('; ')}`, EXIT.blocked, `a real install outside policy is the owner's: run it yourself in a terminal: synaptome install ${id} --real --yes`, { reason: 'policy-denied', decision: r.decision, reasons: r.reasons });
+          ctx.out({ ok: true, installation: getInstallation(ctx.sys, r.installationId!) }, () => `installed ${id} by policy: ${r.reasons.join('; ')}`);
+          return;
+        }
         const inst = await guard(() => install(ctx.sys, deps, id, { host: opts.host, scope, confirmReal: !!opts.yes }));
         ctx.out({ ok: true, installation: inst }, () => `installed ${id}\n${kv([['installation', inst.id], ['host / scope', `${inst.host} / ${inst.scope}`], ['target', inst.targetPath], ['verified', inst.verifyDetail], ['rollback', `synaptome rollback ${inst.id}`]])}`);
       }),
@@ -389,6 +385,7 @@ export function registerAcquisition(program: Command) {
     .option('--yes', 'confirm a real downgrade')
     .action(
       action(async (ctx, id: string, opts: { to: string; host: string; real?: boolean; yes?: boolean }) => {
+        if (opts.real) assertOwner(cliOrigin(ctx.json), 'Putting an earlier version into a real host'); // D-079
         const inst = await guard(() => downgrade(ctx.sys, depsFor(ctx.sys), id, { host: opts.host, scope: opts.real ? 'real' : 'sandbox', contentHash: opts.to, confirmReal: !!opts.yes }));
         ctx.out({ ok: true, installation: inst }, () => `installed earlier version ${inst.contentHash.slice(0, 12)} of ${id}\n${kv([['installation', inst.id], ['target', inst.targetPath], ['verified', inst.verifyDetail], ['undo', `synaptome rollback ${inst.id}`]])}`);
       }),
@@ -413,6 +410,7 @@ export function registerAcquisition(program: Command) {
           }
           if (!id) throw new CliError(`Missing installation id`, EXIT.usage, `list them with: synaptome installs${name === 'uninstall' ? '   (or remove everything: synaptome uninstall --everything)' : ''}`);
           if (opts.yes || opts.deleteData) throw new CliError('--yes and --delete-data only apply with --everything', EXIT.usage);
+          if (name === 'rollback') assertMayRollBack(ctx.sys, id, cliOrigin(ctx.json));
           const r = await guard(() => fn(ctx.sys, depsFor(ctx.sys), id, { force: !!opts.force }));
           ctx.out({ ok: true, installation: r }, () =>
             [`${r.status.replace('_', ' ')}: ${id}`, `  target ${r.targetPath} ${r.restored ? `restored to installation ${r.restored} (from ${r.restoredFrom})` : r.restoredFrom ? `restored to what was there before (from ${r.restoredFrom})` : 'removed'}`, ...(r.preserved ? [`  your edited files were copied to ${r.preserved}`] : [])].join('\n'),

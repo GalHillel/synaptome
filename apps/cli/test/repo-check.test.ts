@@ -23,5 +23,5 @@ it('accepts placeholders, resolving links, links in code and images in asset fol
 
 it('reports secrets, personal paths and identifiers, broken links and stray binaries', () => {
   const found = checkRepository(repo({ 'a.md': '[x](missing.md) <img src="gone.png">', 'b.ts': `const k = "${'ghp_'}${'a'.repeat(36)}"`, 'c.txt': 'C:\\Users\\janedoe\\notes', 'd.txt': 'written by RealPerson', 'e.bin': PNG }), ['realperson']);
-  expect(found).toEqual(['a.md: broken link to missing.md', 'a.md: broken link to gone.png', 'b.ts: secret-like string', 'c.txt: home path of an account ("janedoe")', 'd.txt: contains a personal identifier', 'e.bin: binary file outside site/assets/, branding/, docs/media/']);
+  expect(found).toEqual(['a.md: broken link to missing.md', 'a.md: broken link to gone.png', 'b.ts: secret-like string', 'c.txt: home path of an account ("janedoe")', 'd.txt: contains a personal identifier', 'e.bin: binary file outside branding/, docs/media/']);
 });

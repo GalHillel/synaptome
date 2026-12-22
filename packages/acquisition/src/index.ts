@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { AdapterRegistry, treeDigest } from '@synaptome/adapters';
+import { AdapterRegistry, treeDigest } from '@synaptome/adapters/base';
+import { readHostPackage } from '@synaptome/connectors';
 import {
   type CandidateRow, type CapabilityRecord, type CapabilityRow, type FetchedFile, type FetchedPackage, type GateCheck, type HostAdapter, type PermissionPolicy, type Sys,
-  PERMISSIONS, emit, estimateTokens, getCandidate, getCapability, hashFiles, inferDomain, j, listCapabilities, normalizedHash, notify, nowIso, parseFrontmatter, pj, relate,
+  PERMISSIONS, assertOwner, emit, estimateTokens, getCandidate, getCapability, hashFiles, inferDomain, j, listCapabilities, normalizedHash, notify, nowIso, parseFrontmatter, pj, relate,
   readTree, sha256, shortHash, slug, snapshotProvider, toList, tokenize, transitionCapability, upsertCapability, writeSnapshot, writeTree,
 } from '@synaptome/core';
 import { type ConnectorRegistry, scan, syncSources } from '@synaptome/discovery';
@@ -17,7 +18,10 @@ export * from './grants';
 import { applyStandingPolicy, codeHolder, grantCovering, recordStages, suspendCapability, writeLedger } from './grants';
 export * from './adopt';
 export * from './autonomy';
+export { type LogCheck, listAutonomyLog, logAutonomy, reanchorAutonomyLog, verifyAutonomyLog } from './anchor';
+export * from './lineage';
 import { activeAdoption, verifyHostApproval } from './adopt';
+import { ownerWithdrawal, withdrawCopies } from './lineage';
 
 export function storeDependencies(sys: Sys, capabilityId: string, files: FetchedFile[], frontmatter: Record<string, any>) {
   const found = extractDependencies(files, frontmatter);
@@ -63,8 +67,10 @@ export interface EvaluationReport {
   summary: string;
 }
 
-function latestAudit(sys: Sys, cap: { id: string; candidateId: string | null }) {
-  const r = sys.db.get<any>('SELECT * FROM audits WHERE subject_id IN (?, ?) ORDER BY id DESC LIMIT 1', cap.id, cap.candidateId ?? '');
+/** The audit of the capability's current content; the newest one only when none covers it. An inspected update is audited
+ *  under the same subject, and its result must not stand for the version that is registered (D-079). */
+function latestAudit(sys: Sys, cap: { id: string; candidateId: string | null; contentHash?: string | null }) {
+  const r = sys.db.get<any>('SELECT * FROM audits WHERE subject_id IN (?, ?) ORDER BY (content_hash IS ?) DESC, id DESC LIMIT 1', cap.id, cap.candidateId ?? '', cap.contentHash ?? null);
   return r ? { ...r, findings: pj<any[]>(r.findings, []), license: pj<any>(r.license, {}), permissions: pj<Record<string, boolean>>(r.permissions, {}) } : null;
 }
 
@@ -278,7 +284,7 @@ export async function evaluateCandidate(sys: Sys, deps: Deps, candidateId: strin
       const sp = applyStandingPolicy(sys, capId, true, gateSummary);
       approvedNow = sp.approved;
       approvalNote = sp.approved ? `approved under ${sp.why}` : `a person decides: ${sp.why}`;
-      if (!sp.approved && settings.policy.legacyAutoApprove) {
+      if (!sp.approved && settings.policy.legacyAutoApprove && !settings.autonomy.emergencyStop && !ownerWithdrawal(sys, cap)) {
         transitionCapability(sys, capId, 'approved', { reason: `promotion gate passed every check (score ${score.total}); policy.legacyAutoApprove is on`, by: 'policy', payload: { score: score.total } });
         writeLedger(sys, { capabilityId: capId, version: String(cap.contentHash ?? ''), action: 'approve', permission: 'approve-static-skill', rule: 'policy.legacyAutoApprove', why: 'every gate check passed and the 0.2.x automatic approval setting is on', evidence: gateSummary, changes: `${capId}: registered -> approved`, undo: `synaptome reject ${capId} --reason <why>`, actor: 'policy' });
         approvedNow = true;
@@ -500,6 +506,7 @@ export function reject(sys: Sys, capabilityId: string, reason: string) {
   if (sys.db.get("SELECT 1 FROM installations WHERE capability_id=? AND status='installed' AND scope != 'external'", capabilityId)) throw new AcquisitionError('conflict', `${capabilityId} is installed; uninstall or roll back first`);
   transitionCapability(sys, capabilityId, 'rejected', { reason: reason || 'rejected', by: 'user' });
   if (cap.candidateId) sys.db.run("UPDATE candidates SET state='rejected', recommended_action='rejected' WHERE id=?", cap.candidateId);
+  withdrawCopies(sys, 'user');
 }
 
 /* =====================================================================
@@ -825,6 +832,8 @@ export function checkInstallations(sys: Sys, deps: Deps): InstallCheck[] {
 export function restoreMissingInstall(sys: Sys, deps: Deps, installationId: string): InstallCheck {
   const inst = getInstallation(sys, installationId);
   if (!inst || inst.status !== 'installed' || inst.scope === 'external') throw new AcquisitionError('invalid', `${installationId} is not a live managed installation`);
+  const status = getCapability(sys, inst.capabilityId)?.status;
+  if (inst.scope === 'real' && status !== 'approved') throw new AcquisitionError('not-approved', `${inst.capabilityId} is not approved any more (${status ?? 'unknown'}): it is not put back into a real host`, `to forget this installation: synaptome uninstall ${installationId}`);
   const adapter = deps.adapters.get(inst.host);
   return withHostLock(sys, inst.targetPath, () => {
     if (adapter.ops.fingerprint(inst.targetPath)) throw new AcquisitionError('conflict', `${inst.targetPath} exists; only missing installations are restored`);
@@ -850,6 +859,13 @@ export function restoreMissingInstall(sys: Sys, deps: Deps, installationId: stri
     emit(sys.db, 'install.repaired', inst.capabilityId, { installationId: inst.id, host: inst.host, scope: inst.scope, target: inst.targetPath });
     return { id: inst.id, capabilityId: inst.capabilityId, host: inst.host, scope: inst.scope, target: inst.targetPath, state: 'ok', detail: 'restored from the stored version' };
   });
+}
+
+/** Rolling back a real install may bring an earlier version of a capability back into the host: that is a real install,
+ *  the owner's (D-079). Removing one (uninstall, or a rollback that restores nothing) is anyone's. */
+export function assertMayRollBack(sys: Sys, installationId: string, origin: string) {
+  const i = getInstallation(sys, installationId);
+  if (i?.scope === 'real' && i.previousId) assertOwner(origin, 'Bringing an earlier version back into a real host');
 }
 
 /** Returns the host to its state before this installation (restores what it replaced, if anything). */
@@ -955,7 +971,8 @@ export async function ingestInventory(sys: Sys, deps: Deps, opts: { limit?: numb
         out.tiers[known.tier]++;
         continue;
       }
-    } else if (known && known.version === currentVersion(cand)) {
+    } else if (known && known.version === currentVersion(cand) && known.contentHash === hashFiles(readHostPackage(cand.externalId).files)) {
+      // The version string covers SKILL.md only; a changed supporting file is new content too, and is audited again (D-081).
       out.unchanged++;
       out.tiers[known.tier]++;
       continue;
@@ -977,7 +994,7 @@ export async function ingestInventory(sys: Sys, deps: Deps, opts: { limit?: numb
       rec.platforms = ['claude-code'];
       const entry = pkg.files.find((f) => f.path === audit.entryFile);
       // A person's rejection stands across re-indexing; a re-audit may block it, or lift an earlier block (lifecycle).
-      const status = known?.status === 'rejected' ? undefined : audit.tier === 'C' ? 'blocked' : 'registered';
+      const status = known?.status === 'rejected' || known?.status === 'deprecated' ? undefined : audit.tier === 'C' ? 'blocked' : 'registered';
       upsertCapability(sys, rec, { status, origin: 'host-inventory', candidateId: cand.id, contentHash, version: currentVersion(cand), body: entry?.content ?? '', reason: known ? 're-indexed: the host copy changed' : undefined });
       storeScore(sys, capId, score);
       // The re-indexed version is now the candidate's version (an inventory entry is read in place, not staged as an update).
@@ -1031,6 +1048,8 @@ export function readCapabilityEntry(sys: Sys, capabilityId: string): { path: str
     }
   };
   walk(dir, 0);
+  // Read in place, but only as it was audited: an edit since then has been seen by nobody.
+  if (cap.contentHash && hashFiles(readHostPackage(dir).files) !== cap.contentHash) return null;
   return { path: entryName, content: fs.readFileSync(path.join(dir, entryName), 'utf8'), files, contents: [], base: dir };
 }
 

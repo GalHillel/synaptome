@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { type Sys, getCapability, parseFrontmatter, snapshotProvider } from '@synaptome/core';
-import { readCapabilityEntry } from '@synaptome/acquisition';
+import { type CapabilityRow, type Sys, getCapability, hashFiles, isSealed, sealRecord, parseFrontmatter, snapshotProvider } from '@synaptome/core';
+import { ownerWithdrawal, placementRefusal, readCapabilityEntry, verifyHostApproval } from '@synaptome/acquisition';
+import { readHostPackage } from '@synaptome/connectors';
 import { removeEmptyDirs, sha256, writeAtomic } from '@synaptome/ownership';
 import { defaultStrategy } from '@synaptome/router';
 import { type ProjectProfile, nameFitsProfile, profileProject, profileQueries } from './project-profile';
@@ -41,13 +42,33 @@ function licenceFiles(sys: Sys, capabilityId: string, base: string, files: strin
 
 const skillsDir = (project: string) => path.join(project, '.claude', 'skills');
 const ledgerPath = (project: string) => path.join(skillsDir(project), LEDGER);
-function readLedger(project: string): Ledger {
+const PLACED_NAME = /^syn-[a-z0-9][a-z0-9-]{0,59}$/;
+/**
+ * The ledger lies in the project, so a cloned repository can bring one of its own. Only names Synaptome could have
+ * written are read from it (never a path), and `sealed` says whether this home wrote it for this folder.
+ */
+function readLedger(project: string, home?: string): Ledger & { sealed: boolean } {
   try {
     const l = JSON.parse(fs.readFileSync(ledgerPath(project), 'utf8'));
-    return { entries: l?.entries ?? {} };
+    const entries: Ledger['entries'] = {};
+    for (const [name, e] of Object.entries<any>(l?.entries ?? {})) {
+      if (!PLACED_NAME.test(name) || typeof e?.sha !== 'string') continue;
+      const extra = Object.entries<string>(e.extra ?? {}).filter(([n]) => LICENCE_FILE.test(n));
+      const { extra: _, ...rest } = e;
+      entries[name] = { ...rest, ...(extra.length ? { extra: Object.fromEntries(extra) } : {}) };
+    }
+    return { entries, sealed: !!home && isSealed(home, project, 'skills', l) };
   } catch {
-    return { entries: {} };
+    return { entries: {}, sealed: false };
   }
+}
+const writeLedgerFile = (sys: Sys, project: string, l: Ledger) => writeAtomic(ledgerPath(project), JSON.stringify(sealRecord(sys.home, project, 'skills', { entries: l.entries }), null, 2) + '\n');
+/** The skills folder really is in this project: a linked .claude or skills folder would send writes and removals elsewhere. */
+function skillsFolderIsOurs(project: string, name?: string): boolean {
+  let dir = name ? path.join(skillsDir(project), name) : skillsDir(project);
+  while (!fs.existsSync(dir)) dir = path.dirname(dir);
+  const rel = path.relative(fs.realpathSync(project), fs.realpathSync(dir));
+  return !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
 /** A valid skill name: lowercase letters, digits and hyphens, at most 64 characters. */
@@ -59,10 +80,24 @@ export function eligibleForMaterialization(sys: Sys, capabilityId: string): { ok
   if (cap.kind !== 'skill') return { ok: false, reason: `kind ${cap.kind} is not a skill` };
   if (cap.tier === 'C' || cap.status === 'blocked' || cap.status === 'rejected') return { ok: false, reason: `audit tier ${cap.tier}, status ${cap.status}` };
   if (cap.status !== 'approved' && !cap.installedHosts.length) return { ok: false, reason: 'neither approved nor already installed on the host' };
+  const refused = placementRefusal(sys, cap);
+  if (refused) return { ok: false, reason: refused };
   // Placing a copy in a project is redistribution (projects get committed and shared): third-party text is copied only
-  // under a licence confirmed to allow it. Otherwise it is still served on demand by get_capability (M12, D-064).
-  if (cap.snapshotPath && cap.record.license?.compatible !== 'yes') return { ok: false, reason: `licence ${cap.record.license?.spdx || 'unknown'} is not confirmed to allow copies in projects; served through get_capability instead` };
+  // under a licence confirmed to allow it, with or without a snapshot (D-079). Otherwise it is still served on demand by
+  // get_capability (M12, D-064).
+  if (cap.record.license?.compatible !== 'yes') return { ok: false, reason: `licence ${cap.record.license?.spdx || 'unknown'} is not confirmed to allow copies in projects; served through get_capability instead` };
   return { ok: true, reason: cap.status === 'approved' ? 'approved' : 'already installed on the host' };
+}
+
+/** Why a host install's files are not the ones that were audited (or approved), or null. Reads the host. */
+function hostDrift(sys: Sys, cap: CapabilityRow): string | null {
+  if (cap.origin !== 'host-inventory') return null;
+  if (cap.status === 'approved') return verifyHostApproval(sys, cap.id).reason ?? null;
+  try {
+    return hashFiles(readHostPackage(cap.record.installLocations[0]).files) === cap.contentHash ? null : 'its files changed since they were indexed and audited; run the inventory again';
+  } catch (e) {
+    return `it cannot be read (${(e as Error).message})`;
+  }
 }
 
 function render(name: string, description: string, origin: string, snapshot: string | null, body: string, licence: { spdx: string; files: string[] }) {
@@ -78,7 +113,8 @@ export interface Materialized { capabilityId: string; skill: string }
 export function materializeSelection(sys: Sys, project: string, capabilityIds: string[], now = new Date(), source: Source = 'prompt'): { placed: Materialized[]; skipped: { capabilityId: string; reason: string }[] } {
   const placed: Materialized[] = [];
   const skipped: { capabilityId: string; reason: string }[] = [];
-  const ledger = readLedger(project);
+  if (!skillsFolderIsOurs(project)) return { placed, skipped: capabilityIds.map((capabilityId) => ({ capabilityId, reason: 'the project\'s skills folder is a link to somewhere else' })) };
+  const ledger = readLedger(project, sys.home);
   const at = now.toISOString();
   for (const id of capabilityIds) {
     const el = eligibleForMaterialization(sys, id);
@@ -87,6 +123,11 @@ export function materializeSelection(sys: Sys, project: string, capabilityIds: s
       continue;
     }
     const cap = getCapability(sys, id)!;
+    const drift = hostDrift(sys, cap);
+    if (drift) {
+      skipped.push({ capabilityId: id, reason: drift });
+      continue;
+    }
     const entry = readCapabilityEntry(sys, id);
     if (!entry) {
       skipped.push({ capabilityId: id, reason: 'no readable entry file' });
@@ -100,6 +141,10 @@ export function materializeSelection(sys: Sys, project: string, capabilityIds: s
     const dir = path.join(skillsDir(project), name);
     const file = path.join(dir, 'SKILL.md');
     const owned = ledger.entries[name];
+    if (!skillsFolderIsOurs(project, name)) {
+      skipped.push({ capabilityId: id, reason: `${name} is a link to somewhere else` });
+      continue;
+    }
     // Never overwrite a skill that is not Synaptome's, or one the user edited after it was placed.
     if (fs.existsSync(file) && (!owned || sha256(fs.readFileSync(file)) !== owned.sha)) {
       skipped.push({ capabilityId: id, reason: `${name} exists and is not an unchanged Synaptome copy` });
@@ -131,7 +176,7 @@ export function materializeSelection(sys: Sys, project: string, capabilityIds: s
   for (const name of names.slice(MAX)) removePlaced(project, ledger, name);
   if (Object.keys(ledger.entries).length || fs.existsSync(ledgerPath(project))) {
     fs.mkdirSync(skillsDir(project), { recursive: true });
-    writeAtomic(ledgerPath(project), JSON.stringify(ledger, null, 2) + '\n');
+    writeLedgerFile(sys, project, ledger);
   }
   return { placed, skipped };
 }
@@ -142,6 +187,7 @@ function removePlaced(project: string, ledger: Ledger, name: string): 'removed' 
   const file = path.join(dir, 'SKILL.md');
   delete ledger.entries[name];
   if (!e || !fs.existsSync(file)) return 'missing';
+  if (!skillsFolderIsOurs(project, name)) return 'kept-edited';
   if (sha256(fs.readFileSync(file)) !== e.sha) return 'kept-edited';
   fs.rmSync(file);
   // Licence files go with the skill, each only while unchanged.
@@ -153,12 +199,26 @@ function removePlaced(project: string, ledger: Ledger, name: string): 'removed' 
   return 'removed';
 }
 
+/** Takes out placed copies of what has since been withdrawn, rejected or blocked (D-079); an edited copy is left alone. */
+export function removeWithdrawnPlaced(sys: Sys, project: string): string[] {
+  const ledger = readLedger(project, sys.home);
+  const out = Object.entries(ledger.entries)
+    .filter(([, e]) => {
+      const cap = getCapability(sys, e.capabilityId);
+      return cap && cap.status !== 'approved' && (cap.status !== 'registered' || !!ownerWithdrawal(sys, cap));
+    })
+    .map(([name]) => name)
+    .filter((name) => removePlaced(project, ledger, name) === 'removed');
+  if (out.length) writeLedgerFile(sys, project, ledger);
+  return out;
+}
+
 /** Read-only: the skills currently placed in a project, and whether each is still exactly what was written. */
-export function placedSkills(project: string): { skill: string; capabilityId: string; lastOfferedAt: string; state: 'ok' | 'missing' | 'changed' }[] {
-  const ledger = readLedger(project);
+export function placedSkills(project: string, home?: string): { skill: string; capabilityId: string; lastOfferedAt: string; state: 'ok' | 'missing' | 'changed' }[] {
+  const ledger = readLedger(project, home);
   return Object.entries(ledger.entries).map(([skill, e]) => {
     const file = path.join(skillsDir(project), skill, 'SKILL.md');
-    const state = !fs.existsSync(file) ? 'missing' : sha256(fs.readFileSync(file)) === e.sha ? 'ok' : 'changed';
+    const state = !fs.existsSync(file) ? 'missing' : (!home || ledger.sealed) && sha256(fs.readFileSync(file)) === e.sha ? 'ok' : 'changed';
     return { skill, capabilityId: e.capabilityId, lastOfferedAt: e.lastOfferedAt, state };
   });
 }
@@ -207,6 +267,7 @@ export function preplaceForProject(sys: Sys, project: string, opts: { max?: numb
       best.set(s.capabilityId, Math.max(best.get(s.capabilityId) ?? 0, score));
     }
   }
+  removeWithdrawnPlaced(sys, project);
   const placed: Materialized[] = [];
   const skipped: { capabilityId: string; reason: string }[] = [];
   for (const [id] of [...best].sort((a, b) => b[1] - a[1])) {

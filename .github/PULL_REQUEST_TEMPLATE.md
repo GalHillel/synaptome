@@ -5,7 +5,7 @@
 - [ ] `npm run ci` passes on Windows
 - [ ] Tests added or changed for the behaviour (name them)
 - [ ] Evidence for anything a person sees (test, measurement or screenshot)
-- [ ] `docs/ACCEPTANCE_MATRIX.md` updated if a status changed; `CHANGELOG.md` entry
+- [ ] `docs/history/ACCEPTANCE_MATRIX.md` updated if a status changed; `CHANGELOG.md` entry
 
 ## Safety
 

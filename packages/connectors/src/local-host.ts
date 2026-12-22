@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -37,6 +38,8 @@ export function findLocalClaudeSkills(claudeRoot = path.join(os.homedir(), '.cla
   return out;
 }
 
+/** Reads a package folder. Whatever is not read as text, at any depth, is named in `skipped`: a reader of this package
+ *  must never take "nothing skipped" for "nothing there" (D-079). Links are reported, never followed. */
 export function readDirPackage(dir: string): { files: FetchedFile[]; skipped: { path: string; reason: string }[] } {
   const files: FetchedFile[] = [];
   const skipped: { path: string; reason: string }[] = [];
@@ -45,16 +48,22 @@ export function readDirPackage(dir: string): { files: FetchedFile[]; skipped: { 
       const full = path.join(d, e.name);
       const rel = path.relative(dir, full).replace(/\\/g, '/');
       if (e.isDirectory()) {
-        if (e.name === 'node_modules' || e.name === '.git') continue;
-        walk(full);
-      } else if (e.isFile()) {
+        if (/^(node_modules|\.git)$/i.test(e.name)) skipped.push({ path: rel, reason: `${e.name} folder not read` });
+        else walk(full);
+      } else if (!e.isFile()) skipped.push({ path: rel, reason: e.isSymbolicLink() ? 'symbolic link not followed' : 'not a regular file' });
+      else {
         if (files.length >= MAX_FILES) skipped.push({ path: rel, reason: `file limit (${MAX_FILES}) reached` });
         else if (BINARY_EXT.test(rel)) skipped.push({ path: rel, reason: 'binary file not read' });
         else if (fs.statSync(full).size > MAX_BYTES) skipped.push({ path: rel, reason: `larger than ${MAX_BYTES} bytes` });
         else {
-          const content = fs.readFileSync(full, 'utf8');
-          if (content.includes('\u0000')) skipped.push({ path: rel, reason: 'binary content' });
-          else files.push({ path: rel, content, size: Buffer.byteLength(content) });
+          const bytes = fs.readFileSync(full);
+          const content = bytes.toString('utf8');
+          if (bytes.includes(0)) skipped.push({ path: rel, reason: 'binary content' });
+          else {
+            files.push({ path: rel, content, size: Buffer.byteLength(content) });
+            // Audited as far as it can be read, and reported: the bytes are not what the audit saw.
+            if (!isUtf8(bytes)) skipped.push({ path: rel, reason: 'not valid UTF-8; read with replacement characters' });
+          }
         }
       }
     }

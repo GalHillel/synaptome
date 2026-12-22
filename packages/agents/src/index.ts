@@ -93,7 +93,11 @@ function checkWorkdir(dir: string, mode: Workspace): string {
   const abs = path.resolve(dir);
   if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) throw new StepError(`workdir ${abs} does not exist`, false);
   // Only inside a git repository, so every change an agent makes can be seen (git diff) and undone (git checkout).
-  if ((mode === 'edit' || mode === 'edit-and-test') && git(abs, ['rev-parse', '--is-inside-work-tree']).stdout.trim() !== 'true') throw new StepError(`workdir ${abs} is not a git repository; agents edit only where every change can be reviewed and undone`, false);
+  if (mode === 'edit' || mode === 'edit-and-test') {
+    const inside = git(abs, ['rev-parse', '--is-inside-work-tree']);
+    if (inside.error) throw new StepError('git is not installed here; agents edit only where every change can be reviewed and undone', false);
+    if (inside.stdout.trim() !== 'true') throw new StepError(`workdir ${abs} is not a git repository; agents edit only where every change can be reviewed and undone`, false);
+  }
   return abs;
 }
 const TOOLS: Record<Workspace, string[]> = {

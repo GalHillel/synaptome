@@ -3,7 +3,7 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import type { Command } from 'commander';
 import { PRODUCT } from '@synaptome/core';
-import { type ConnectionPlan, type FeatureStatus, HostError, MANIFEST_SCHEMA, customHostsDir, hostMatrix, loadHosts, parseManifest } from '@synaptome/hosts';
+import { type ConnectionPlan, type FeatureStatus, HostError, MANIFEST_SCHEMA, customHostsDir, hostMatrix, loadHosts, matrixMarkdown, parseManifest } from '@synaptome/hosts';
 import { OwnershipError } from '@synaptome/ownership';
 import { type HostTarget, checkHost, connectHost, connectionOf, disconnectHost, hostManifest, listHostConnections, listHosts, planHost, recoverHosts } from '@synaptome/service';
 import { CliError, EXIT, action, kv, table } from '../ctx';
@@ -74,7 +74,7 @@ export function registerHosts(program: Command) {
     .action(
       action((ctx, id: string) => {
         const m = guard(() => hostManifest(ctx.sys, id));
-        const h = listHosts(ctx.sys, { version: true }).hosts.find((x) => x.id === id)!;
+        const h = listHosts(ctx.sys, { version: true, only: id }).hosts.find((x) => x.id === id)!;
         ctx.out({ ...h, manifest: m }, () => [`${m.title} (${m.vendor})  ${m.docs}`, ...(m.note ? [m.note] : []), '', kv([['program', h.detected.program ?? 'not found'], ['version', h.detected.version ?? 'unknown'], ['settings', h.detected.folder ?? 'not found'], ['last connection', h.lastSeen ? `${h.lastSeen.at} (${h.lastSeen.client} ${h.lastSeen.clientVersion ?? ''}, MCP ${h.lastSeen.protocol})` : 'never']]), '', ...h.features.map((f) => `${f.feature.padEnd(13)} ${f.level}${f.version ? ` (version ${f.version}, ${f.date})` : ''}\n              ${f.detail}`)].join('\n'));
       }),
     );
@@ -140,9 +140,10 @@ export function registerHosts(program: Command) {
 
   target(hosts.command('check <host>'))
     .description("ask the host's own program what it loaded (runs its read-only list commands; no model, no login)")
+    .option('--run', 'for a host you added yourself: yes, run the commands its manifest names (they are shown without this)')
     .action(
-      action((ctx, id: string, o: TargetOpts) => {
-        const r = guard(() => checkHost(ctx.sys, targetOf(id, o)));
+      action((ctx, id: string, o: TargetOpts & { run?: boolean }) => {
+        const r = guard(() => checkHost(ctx.sys, { ...targetOf(id, o), mayRun: !!o.run }));
         const ok = r.checks.length > 0 && r.checks.every((c) => c.sees);
         ctx.out({ ok, ...r }, () => [r.program ? `${r.host} ${r.version ?? ''}  ${r.program}` : r.note!, ...(r.program && r.note ? [r.note] : []), ...r.checks.map((c) => `${c.sees ? 'sees Synaptome    ' : 'does not see it   '} ${c.command}${c.sees ? '' : `\n${c.output.split('\n').slice(0, 8).map((l) => `    ${l}`).join('\n')}`}`), ...(r.handshake ? [`its MCP client connected: ${(r.handshake as any).client} ${(r.handshake as any).clientVersion ?? ''}, protocol ${(r.handshake as any).protocol}`] : [])].join('\n'));
         if (!ok) process.exitCode = r.program ? EXIT.blocked : EXIT.unavailable;
@@ -193,9 +194,4 @@ export function registerHosts(program: Command) {
     .command('template')
     .description('print a manifest to start from')
     .action(action((ctx) => { const t = { schema: MANIFEST_SCHEMA, id: 'my-host', title: 'My Host', vendor: 'Vendor', kind: 'cli', lifecycle: 'active', docs: 'https://example.com/docs', checked: new Date().toISOString().slice(0, 10), detect: { programs: ['myhost'], paths: ['{home}/.myhost'] }, mcp: { project: { file: '{project}/.myhost/mcp.json', format: 'json', key: ['mcpServers'], stdio: { command: '$command', args: '$args', env: '$env' } } }, skills: { project: { dir: '{project}/.agents/skills' } }, instructions: { project: { file: '{project}/AGENTS.md' } }, clientNames: ['myhost'], inspect: { mcp: ['mcp', 'list'] } }; ctx.out(t, () => JSON.stringify(t, null, 2)); }));
-}
-
-export function matrixMarkdown(m: ReturnType<typeof hostMatrix>): string {
-  const cell = (h: (typeof m)[number], k: string) => { const f = h.features.find((x) => x.feature === k)!; return f.level === 'unsupported' ? '–' : f.level; };
-  return ['| Host | MCP | Skills | Instructions | Prompt hook | Checked version |', '|---|---|---|---|---|---|', ...m.filter((h) => h.lifecycle !== 'discontinued').map((h) => `| [${h.title}](${h.docs}) | ${cell(h, 'mcp')} | ${cell(h, 'skills')} | ${cell(h, 'instructions')} | ${cell(h, 'hooks')} | ${[...new Set(h.features.map((f) => f.version).filter(Boolean))].join(', ') || '–'} |`)].join('\n');
 }

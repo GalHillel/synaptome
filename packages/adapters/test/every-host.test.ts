@@ -20,7 +20,7 @@ describe.each(loadHosts().hosts.filter((m) => m.lifecycle !== 'discontinued' && 
   roots.push(root);
   const project = path.join(root, 'project');
   fs.mkdirSync(project);
-  const a = manifestAdapter(m, [], { projectRoot: project, env: hostEnv(project, { SYNAPTOME_HOST_HOME: path.join(root, 'person') }) });
+  const a = manifestAdapter(m, [], { allowUnproven: true, projectRoot: project, env: hostEnv(project, { SYNAPTOME_HOST_HOME: path.join(root, 'person') }) });
 
   it.runIf(m.skills)('places, verifies, restores and removes a skill in its own folder', () => {
     for (const scope of ['sandbox', 'real'] as const) {

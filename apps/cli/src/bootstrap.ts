@@ -3,11 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { type Deps, applyAutonomy, approve, evaluateCandidate, grantCovering } from '@synaptome/acquisition';
-import { type CandidateDraft, type DiscoveryConnector, PRODUCT, type Sys, cliOrigin, emit, estimateTokens, getCandidate, getCapability, listCapabilities } from '@synaptome/core';
+import { type CandidateDraft, type DiscoveryConnector, PRODUCT, type Sys, emit, isOwnerChannel, estimateTokens, getCandidate, getCapability, listCapabilities } from '@synaptome/core';
 import { ConnectorRegistry, scan, syncSources } from '@synaptome/discovery';
 import { defaultStrategy } from '@synaptome/router';
 import { bridgeInit, bridgeRemove, bridgeStatus } from './commands/bridge';
-import { eligibleForMaterialization, materializeSelection, placedSkills } from './materialize';
+import { eligibleForMaterialization, materializeSelection, placedSkills, removeWithdrawnPlaced } from './materialize';
 import { type ProjectProfile, nameFitsProfile, profileProject, profileQueries } from './project-profile';
 
 /* =====================================================================
@@ -93,7 +93,7 @@ export function planBootstrap(sys: Sys, projectDir: string, o: { max?: number } 
   const max = o.max ?? 6;
   const profile = profileProject(dir);
   const inventory = projectInventory(dir);
-  const bridged = !!bridgeStatus(dir).connected;
+  const bridged = !!bridgeStatus(dir, sys.home).connected;
   const notes: string[] = [];
   const useHook = !inventory.promptHooks.some(isFlow);
   if (!useHook) notes.push('Ruflo / Claude Flow owns the prompt hook: Synaptome connects with observer hooks only (no second router); `ruflo init` is never run');
@@ -118,7 +118,7 @@ export function planBootstrap(sys: Sys, projectDir: string, o: { max?: number } 
         continue;
       }
       const ok = eligibleForMaterialization(sys, id);
-      if (ok.ok) fits.push({ id, status: 'approved', basis: 'approved' });
+      if (ok.ok) fits.push({ id, status: 'approved', basis: ok.reason });
       else if (cap.status === 'registered' && cap.record.security.tier === 'A' && !(cap.record.executables?.length ?? 0)) {
         const g = grantCovering(sys, id, 'approve-static-skill');
         fits.push({ id, status: 'needs-approval', basis: g.grant ? `covered by ${g.grant.id}` : 'needs approval (one confirmation for the whole bundle: --approve)' });
@@ -160,21 +160,27 @@ export function localPath(p: string | null): string | null {
 const portableSource = (s: BundleItem['source']): BundleItem['source'] => (s ? { ...s, externalId: portablePath(s.externalId) ?? s.externalId, path: portablePath(s.path) } : s);
 export interface Lockfile { format: 1; generator: string; generatedAt: string; items: LockItem[]; coexistence: string[]; contextTokens: number }
 
-/** Applies a plan: bridge (if not connected), approvals given with --approve, owned skills, lockfile. */
-export function applyBootstrap(sys: Sys, deps: Deps, plan: BootstrapPlan, o: { approve?: boolean; now?: Date; origin?: string } = {}): { placed: string[]; skipped: { capabilityId: string; reason: string }[]; lockfile: string; bridged: boolean } {
+/** Applies a plan: bridge (if not connected), approvals given with --approve, owned skills, lockfile. `origin` is the
+ *  surface the request came from; without one it is not the owner's. */
+export function applyBootstrap(sys: Sys, deps: Deps, plan: BootstrapPlan, o: { approve?: boolean; now?: Date; origin?: string } = {}): { placed: string[]; skipped: { capabilityId: string; reason: string }[]; lockfile: string; bridged: boolean; withdrawn: string[] } {
   const skipped: { capabilityId: string; reason: string }[] = [];
   const ready: BundleItem[] = [];
+  const origin = o.origin ?? 'cli';
+  // The project's own files are checked and the bridge written first: a foreign lockfile or an unreadable project file
+  // stops the run before anything is approved (D-079).
+  checkLockWritable(plan.dir);
+  if (!plan.bridged) bridgeInit(sys, plan.dir, { hook: plan.useHook, observe: true });
   for (const i of plan.items) {
     if (i.status === 'approved') ready.push(i);
     else if (o.approve) {
       try {
         // D-077 (review 2, H1): an approval by bootstrap is a person's only at the owner's terminal; from any other
         // shell the policy engine decides, within the owner's autonomy scope, and nothing else is placed.
-        if ((o.origin ?? cliOrigin()) === 'owner-cli') {
+        if (isOwnerChannel(origin)) {
           approve(sys, deps, i.capabilityId, { by: 'bootstrap --approve' });
           ready.push({ ...i, status: 'approved', basis: 'approved with bootstrap --approve' });
         } else {
-          const d = applyAutonomy(sys, deps, i.capabilityId, { origin: 'cli' });
+          const d = applyAutonomy(sys, deps, i.capabilityId, { origin });
           if (!d.acted && !d.alreadyApproved) throw new Error(`not authorized by policy: ${d.decision} (${d.reasons.join('; ')})`);
           ready.push({ ...i, status: 'approved', basis: 'authorized by policy' });
         }
@@ -183,11 +189,9 @@ export function applyBootstrap(sys: Sys, deps: Deps, plan: BootstrapPlan, o: { a
       }
     } else skipped.push({ capabilityId: i.capabilityId, reason: i.basis });
   }
-  // The lockfile is checked before anything is written, so a foreign lockfile stops the whole run unchanged.
-  checkLockWritable(plan.dir);
-  if (!plan.bridged) bridgeInit(sys, plan.dir, { hook: plan.useHook, observe: true });
+  const withdrawn = removeWithdrawnPlaced(sys, plan.dir);
   // Skills already placed and unchanged are left alone (a repeat run writes nothing).
-  const already = new Set(placedSkills(plan.dir).filter((p) => p.state === 'ok').map((p) => p.capabilityId));
+  const already = new Set(placedSkills(plan.dir, sys.home).filter((p) => p.state === 'ok').map((p) => p.capabilityId));
   const m = materializeSelection(sys, plan.dir, ready.map((i) => i.capabilityId).filter((id) => !already.has(id)), o.now ?? new Date(), 'profile');
   skipped.push(...m.skipped);
   const placedIds = new Set([...m.placed.map((p) => p.capabilityId), ...ready.map((i) => i.capabilityId).filter((id) => already.has(id))]);
@@ -197,8 +201,8 @@ export function applyBootstrap(sys: Sys, deps: Deps, plan: BootstrapPlan, o: { a
     coexistence: plan.notes.filter((n) => /Ruflo/.test(n)), contextTokens: plan.contextTokens,
   };
   const file = writeLock(plan.dir, lock);
-  emit(sys.db, 'bootstrap.applied', plan.dir, { items: lock.items.length, skipped: skipped.length }, 'bootstrap');
-  return { placed: lock.items.map((i) => i.capabilityId), skipped, lockfile: file, bridged: true };
+  emit(sys.db, 'bootstrap.applied', plan.dir, { items: lock.items.length, skipped: skipped.length, origin }, 'bootstrap');
+  return { placed: lock.items.map((i) => i.capabilityId), skipped, lockfile: file, bridged: true, withdrawn };
 }
 
 function checkLockWritable(dir: string) {
@@ -236,7 +240,7 @@ export function rollbackBootstrap(sys: Sys, projectDir: string): { removed: stri
     fs.rmSync(path.join(dir, RECORD));
     removed.push(path.join(dir, RECORD));
   }
-  if (bridgeStatus(dir).connected) {
+  if (bridgeStatus(dir, sys.home).connected) {
     const r = bridgeRemove(sys, dir);
     removed.push(...r.removed);
     kept.push(...r.kept);
@@ -248,17 +252,25 @@ export function rollbackBootstrap(sys: Sys, projectDir: string): { removed: stri
 /**
  * Reproduces a lockfile in this home: every item must exist at the locked content hash. A missing one is acquired from
  * its source at its pinned ref (quarantine, audit, registration as usual); content that differs from the lock is
- * refused. Approval follows the policy (standing grant) or --approve, as for any bootstrap.
+ * refused. Approval follows the policy (standing grant) or --approve, as for any bootstrap. The file comes from someone
+ * else: what it says about approval or publisher is returned as a claim and never stands for a decision made here, and
+ * it cannot name a folder of this machine as a host install (that would be indexed as one later; D-079).
  */
 export async function bootstrapFromLock(sys: Sys, deps: Deps, projectDir: string, lockPath: string, o: { approve?: boolean; now?: Date; origin?: string } = {}) {
   const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8')) as Lockfile;
   if (lock.format !== 1 || !Array.isArray(lock.items)) throw new Error(`${lockPath} is not a ${PRODUCT.bin} lockfile`);
   const dir = path.resolve(projectDir);
+  checkLockWritable(dir);
   const problems: string[] = [];
+  const claims: { capabilityId: string; approvedBy: string }[] = [];
   const items: BundleItem[] = [];
   for (const it of lock.items) {
     let cap = getCapability(sys, it.capabilityId);
     if ((!cap || cap.contentHash !== it.contentHash) && it.source) {
+      if (it.source.sourceId === 'local-claude') {
+        problems.push(`${it.capabilityId}: the lockfile points at a host install (${it.source.externalId}) that is not in this registry with the locked content; a lockfile cannot add one`);
+        continue;
+      }
       const real = deps.connectors.list().find((c) => c.id === it.source!.sourceId);
       if (!real) {
         problems.push(`${it.capabilityId}: source ${it.source.sourceId} is not registered here`);
@@ -286,9 +298,11 @@ export async function bootstrapFromLock(sys: Sys, deps: Deps, projectDir: string
       problems.push(`${it.capabilityId}: content ${String(cap.contentHash).slice(0, 12)} differs from the locked ${String(it.contentHash).slice(0, 12)}; refused`);
       continue;
     }
-    items.push({ ...it, capabilityId: cap.id, status: cap.status === 'approved' ? 'approved' : 'needs-approval', basis: cap.status === 'approved' ? it.approvedBy : 'needs approval (--approve)' });
+    claims.push({ capabilityId: cap.id, approvedBy: String(it.approvedBy ?? '') });
+    const { approvedBy: _claim, ...rest } = it;
+    items.push({ ...rest, capabilityId: cap.id, name: cap.name, publisher: cap.record.publisher, status: cap.status === 'approved' ? 'approved' : 'needs-approval', basis: cap.status === 'approved' ? 'approved' : 'needs approval (--approve)' });
   }
-  const plan: BootstrapPlan = { dir, profile: profileProject(dir), inventory: projectInventory(dir), bridged: !!bridgeStatus(dir).connected, useHook: !lock.coexistence.some((n) => /owns the prompt hook/.test(n)), items, excluded: [], contextTokens: lock.contextTokens, notes: lock.coexistence };
+  const plan: BootstrapPlan = { dir, profile: profileProject(dir), inventory: projectInventory(dir), bridged: !!bridgeStatus(dir, sys.home).connected, useHook: !lock.coexistence.some((n) => /owns the prompt hook/.test(n)), items, excluded: [], contextTokens: lock.contextTokens, notes: lock.coexistence };
   const res = applyBootstrap(sys, deps, plan, o);
-  return { ...res, problems };
+  return { ...res, problems, claims };
 }

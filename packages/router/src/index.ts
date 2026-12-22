@@ -6,6 +6,7 @@ export * from './gate';
 export * from './compare';
 export * from './autonomy-task';
 export * from './benchmark/run';
+export * from './shortlist';
 export { BENCH_TASKS, type BenchTask, isHeldOut } from './benchmark/tasks';
 export { BENCH_CAPABILITIES } from './benchmark/registry';
 import {

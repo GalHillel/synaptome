@@ -853,6 +853,9 @@ export const DEFAULT_SETTINGS = {
     shell: { enabled: false, allow: [] as string[] },
     /** Steps that ask for these permissions wait for a person's approval before they run. */
     approvalRequiredFor: ['installation', 'configuration', 'publishing', 'delete', 'credentials', 'shell'] as string[],
+    /** Of those, the permissions whose waiting steps policy may approve without a person, outside a terminal (each one is
+     *  logged). Empty: every such step waits for the owner. A step that asks a person a question always does. */
+    policyApproves: [] as string[],
     maxParallel: 4,
     defaultTimeoutMs: 5 * 60_000,
     /** Tokens reserved per call to an agentic provider (headless Claude Code), whose use is not bounded by max_tokens. */
@@ -921,6 +924,9 @@ export const DEFAULT_SETTINGS = {
     mode: 'off' as 'off' | 'observe' | 'autonomous' | 'extended',
     /** Host installs (already on this machine) may be authorized by policy. */
     localInventory: false,
+    /** The Claude Code folder those host installs must be in: the one in use when the owner turned `localInventory` on, so
+     *  a folder someone points the inventory at later is not the owner's host (D-079). Empty: not limited. */
+    inventoryRoots: [] as string[],
     /** Publishers (code holders) whose discovered capabilities may be authorized by policy. */
     publishers: [] as string[],
     /** Folders a policy-authorized capability may be installed into (a Claude root or project). Nothing else. */
@@ -959,7 +965,7 @@ export const DEFAULT_SETTINGS = {
    * `mouse`: the Terminal Workbench reports clicks and the wheel (off by default: it takes over the terminal's own text selection).
    * `onboarded`: set the first time either interface opens; until then both open on Get started.
    */
-  ui: { theme: 'auto' as 'auto' | 'light' | 'dark', accent: 'bronze', mouse: false, onboarded: false },
+  ui: { theme: 'auto' as 'auto' | 'light' | 'dark', mouse: false, onboarded: false },
   /** `synaptome service run` maintenance (plan NG M8). */
   service: {
     /** Host events older than this are pruned (sessions stay as summaries). */
@@ -1050,6 +1056,47 @@ export function openForHook(explicitHome?: string, opts: { busyMs?: number } = {
   }
 }
 
+/** Columns that hold paths inside the home folder. */
+const HOME_PATHS = [['capabilities', 'snapshot_path'], ['capability_versions', 'snapshot_path'], ['candidates', 'quarantine_path'], ['installations', 'backup_path'], ['installations', 'target_path'], ['forge_candidates', 'path']] as const;
+
+/**
+ * A home that was moved, restored from a backup, copied, or mounted elsewhere keeps working: paths recorded inside the
+ * old folder are rewritten to this one. Without it, a moved home could serve nothing, and a copy would quietly read the
+ * original's files. Paths outside the home (real host folders) are never touched. Costs one small file read per open.
+ */
+export function rebaseHome(db: Db, home: string): number {
+  const note = path.join(home, '.location');
+  const known = fs.existsSync(note) ? fs.readFileSync(note, 'utf8').trim() : null;
+  if (known === home) return 0;
+  let old = known;
+  if (!old) {
+    const p = db.get<{ p: string }>('SELECT snapshot_path p FROM capability_versions LIMIT 1')?.p ?? db.get<{ p: string }>('SELECT snapshot_path p FROM capabilities WHERE snapshot_path IS NOT NULL LIMIT 1')?.p;
+    old = p ? (/^(.*)[\\/]store[\\/][^\\/]+[\\/][^\\/]+[\\/]?$/.exec(p)?.[1] ?? null) : null;
+  }
+  let changed = 0;
+  const ours = /^(store|quarantine|sandbox-hosts|forge|backups|cache)$/;
+  if (old && old !== home) {
+    db.tx(() => {
+      for (const [table, col] of HOME_PATHS) {
+        for (const r of db.all<{ rowid: number; p: string }>(`SELECT rowid, ${col} p FROM ${table} WHERE substr(${col}, 1, ?) = ?`, old!.length, old!)) {
+          const rest = r.p.slice(old!.length);
+          const parts = rest.split(/[\\/]/).filter(Boolean);
+          // Only this home's own folders, and never a path that climbs: a crafted home must not aim outside itself.
+          if (!/^[\\/]/.test(rest) || !ours.test(parts[0] ?? '') || parts.includes('..') || parts.includes('.')) continue;
+          db.run(`UPDATE ${table} SET ${col}=? WHERE rowid=?`, path.join(home, ...parts), r.rowid);
+          changed++;
+        }
+      }
+    });
+  }
+  try {
+    if (!fs.lstatSync(note, { throwIfNoEntry: false })?.isSymbolicLink()) fs.writeFileSync(note, home);
+  } catch {
+    /* a read-only home is checked again next time */
+  }
+  return changed;
+}
+
 export function openSystem(explicitHome?: string): Sys {
   const home = resolveHome(explicitHome);
   const paths = pathsFor(home);
@@ -1063,5 +1110,6 @@ export function openSystem(explicitHome?: string): Sys {
     db.close(); // a refused or failed open leaves no handle on the file
     throw e;
   }
+  rebaseHome(db, home);
   return { home, paths, db, settings: () => getSettings(db), close: () => db.close() };
 }

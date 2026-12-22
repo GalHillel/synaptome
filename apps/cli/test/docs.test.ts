@@ -8,7 +8,7 @@ import { buildProgram } from '../src/main';
 // Every `synaptome …` command written in the public docs must exist, with the options it is shown with (Phase 12:
 // "docs commands executed as tests"; the quick start itself is executed by scripts/clean-room.ps1).
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const DOCS = ['README.md', 'packaging/README.md', 'docs/INSTALL.md', 'docs/QUICKSTART.md', 'docs/RELEASE_NOTES_0.2.0.md', 'docs/RELEASE_NOTES_0.2.1.md', 'INSTALLATION.md'];
+const DOCS = ['README.md', 'packaging/README.md', 'docs/INSTALL.md', 'docs/QUICKSTART.md', 'docs/HOSTS.md', 'docs/history/RELEASE_NOTES_0.2.0.md', 'docs/history/RELEASE_NOTES_0.2.1.md', 'INSTALLATION.md'];
 
 /** Command lines in code blocks and inline code that start with the program name. */
 function commandLines(md: string): string[] {
@@ -63,4 +63,17 @@ describe('public documentation', () => {
     const problems = lines.flatMap(({ f, l }) => check(program, l).map((p) => `${f}: ${p}`));
     expect(problems).toEqual([]);
   });
+});
+
+it('docs/HOSTS.md shows exactly what the recorded host checks prove', async () => {
+  const { docFile, withMatrix } = await import('../../../scripts/host-doc');
+  const text = fs.readFileSync(docFile, 'utf8').replace(/\r\n/g, '\n');
+  expect(text, 'run: npx tsx scripts/host-doc.ts').toBe(withMatrix(text));
+  expect(text).toContain('| [OpenCode](');
+});
+
+it('docs/BENCHMARKS.md shows exactly what the recorded sessions say', async () => {
+  const { benchFile, withResults } = await import('../../../scripts/autonomy-doc');
+  const text = fs.readFileSync(benchFile, 'utf8').replace(/\r\n/g, '\n');
+  expect(text, 'run: npx tsx scripts/autonomy-doc.ts').toBe(withResults(text));
 });

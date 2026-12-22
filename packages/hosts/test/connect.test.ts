@@ -108,6 +108,22 @@ describe('connections', () => {
     expect(snapshot(root)).toEqual(before);
   });
 
+  it('take back the approval the host noted for the server, and nothing else the host or person wrote there', () => {
+    const { project, ctx } = machine();
+    const m = host('claude-code');
+    const { record } = connect(ctx, m, opts('project'));
+    const f = path.join(project, '.claude', 'settings.local.json');
+    const s = JSON.parse(fs.readFileSync(f, 'utf8'));
+    fs.writeFileSync(f, JSON.stringify({ ...s, enabledMcpjsonServers: ['mine', 'synaptome'], theme: 'x' }, null, 2)); // as Claude Code rewrites it
+    disconnect(ctx, record.id, m);
+    expect(JSON.parse(fs.readFileSync(f, 'utf8'))).toEqual({ enabledMcpjsonServers: ['mine'], theme: 'x' });
+    const again = connect(ctx, m, opts('project')).record;
+    const t = JSON.parse(fs.readFileSync(f, 'utf8'));
+    fs.writeFileSync(f, JSON.stringify({ hooks: t.hooks, enabledMcpjsonServers: ['synaptome'] }));
+    disconnect(ctx, again.id, m);
+    expect(JSON.parse(fs.readFileSync(f, 'utf8'))).toEqual({});
+  });
+
   it('refuse a name that is already taken, a preview that went stale, and a second connection', () => {
     const { root, project, ctx } = machine();
     const cfg = path.join(project, 'opencode.json');

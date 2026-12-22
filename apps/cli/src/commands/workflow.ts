@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import type { Command } from 'commander';
-import { type Sys, eventsSince } from '@synaptome/core';
+import { type Sys, assertOwner, cliOrigin, eventsSince } from '@synaptome/core';
 import { claudeCliProvider } from '@synaptome/evaluation';
 import { agentRunner } from '@synaptome/agents';
 import { buildProviders } from '@synaptome/providers';
-import { createApi } from '@synaptome/service';
-import { type RunView, WorkflowError, approveStep, cancelRun, resetStepEffect, defaultRunners, findWorkflow, getRun, listRuns, loadWorkflows, runHistory, runWorkflow, startRun, validateWorkflow } from '@synaptome/workflow';
+import { createApi, decideWorkflowStep } from '@synaptome/service';
+import { type RunView, WorkflowError, cancelRun, resetStepEffect, defaultRunners, findWorkflow, getRun, listRuns, loadWorkflows, runHistory, runWorkflow, startRun, validateWorkflow } from '@synaptome/workflow';
 import { CliError, EXIT, action, kv, table } from '../ctx';
 
 async function guard<T>(fn: () => T | Promise<T>): Promise<T> {
@@ -154,6 +154,9 @@ export function registerWorkflow(program: Command) {
     .description('after you checked a side effect that was interrupted (and may or may not have happened): let the step run it again')
     .action(
       action((ctx, runId: string, stepId: string) => {
+        // A sensitive step keeps its approval; running its side effect a second time is a new decision (D-079).
+        const s = getRun(ctx.sys, runId)?.steps.find((x) => x.id === stepId);
+        if (s?.permissions.some((p) => ctx.sys.settings().workflow.approvalRequiredFor.includes(p))) assertOwner(cliOrigin(ctx.json), 'Repeating the side effect of a sensitive step');
         const ok = resetStepEffect(ctx.sys, runId, stepId);
         if (!ok) throw new CliError(`No interrupted side effect for step "${stepId}" of run ${runId}`, EXIT.notFound, `synaptome workflow status ${runId}`);
         ctx.out({ ok: true, runId, stepId }, () => `step ${stepId} may run its side effect again; continue with: synaptome workflow resume ${runId}`);
@@ -166,7 +169,7 @@ export function registerWorkflow(program: Command) {
     .option('--no-resume', 'record the decision without continuing the run')
     .action(
       action(async (ctx, id: string, stepId: string, opts: { reject?: boolean; note?: string; resume: boolean }) => {
-        await guard(() => approveStep(ctx.sys, id, stepId, { by: 'cli', approve: !opts.reject, note: opts.note }));
+        await guard(() => decideWorkflowStep(ctx.sys, id, stepId, { origin: cliOrigin(ctx.json), approve: !opts.reject, note: opts.note })); // D-079
         if (!ctx.json) process.stderr.write(`${opts.reject ? 'rejected' : 'approved'} ${stepId}\n`);
         const v = opts.resume ? await execute(ctx, id) : getRun(ctx.sys, id)!;
         ctx.out(v, () => renderRun(v));

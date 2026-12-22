@@ -80,6 +80,18 @@ describe('GitHub connector', () => {
     expect(calls.some((u) => u.includes(`/git/trees/${COMMIT}`))).toBe(true);
   });
 
+  it('reports vendored folders at any depth, links and submodules instead of leaving them out silently (D-079)', async () => {
+    const at = (p: string, o: object = {}) => ({ path: `skills/pdf/${p}`, type: 'blob', mode: '100644', sha: 'sha-skill', size: 10, ...o });
+    const github = createGitHubConnector({ token: 't', fetchImpl: fakeFetch([
+      [/\/git\/trees\//, () => ({ body: { truncated: false, tree: [at('SKILL.md'), at('lib/node_modules/a/i.js'), at('lib/node_modules/b/node_modules/c.js'), at('ref/out', { mode: '120000' }), at('vendor', { type: 'commit', mode: '160000' })] } })],
+      [/\/git\/blobs\//, () => ({ body: '# text' })],
+      [/\/license/, () => ({ status: 404, body: {} })],
+    ] as any).impl });
+    const pkg = await github.fetchPackage({ externalId: 'x', repo: 'acme/skills', ref: COMMIT, path: 'skills/pdf', raw: { isDir: true } });
+    expect(pkg.files.map((f) => f.path)).toEqual(['SKILL.md']);
+    expect(pkg.skipped!.map((x) => x.path)).toEqual(['lib/node_modules', 'ref/out', 'vendor']);
+  });
+
   it('stops at the search rate limit and keeps partial results instead of failing', async () => {
     let n = 0;
     const routes = githubRoutes();

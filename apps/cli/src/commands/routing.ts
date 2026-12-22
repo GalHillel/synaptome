@@ -368,7 +368,7 @@ export function registerRouting(program: Command) {
     .action(
       action(async (ctx, projectDir: string, opts: { task: string }) => {
         const dir = path.resolve(projectDir);
-        const state = bridgeStatus(dir);
+        const state = bridgeStatus(dir, ctx.sys.home);
         if (!state.connected) throw new CliError(`No Synaptome bridge in ${dir}`, EXIT.notFound, `run: synaptome bridge init "${dir}"`);
         if (!state.parts.some((p) => p.name === 'prompt hook')) throw new CliError('This bridge was initialised with --no-hook', EXIT.blocked, 'remove it and run bridge init again without --no-hook');
         const before = ctx.sys.db.get<{ m: number }>('SELECT COALESCE(MAX(id),0) m FROM activations')!.m;
@@ -421,7 +421,7 @@ export function registerRouting(program: Command) {
     .description('read-only: is this project connected, to which installation and home, and is every part unchanged')
     .action(
       action((ctx, projectDir: string) => {
-        const s = bridgeStatus(projectDir);
+        const s = bridgeStatus(projectDir, ctx.sys.home);
         ctx.out(s, () =>
           !s.connected
             ? `not connected: ${s.dir}`

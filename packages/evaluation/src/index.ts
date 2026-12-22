@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { type EvalCase, type EvalCaseResult, type EvaluationRunner, type ModelProvider, type Sys, emit, j, killProcessTree, nowIso, pj, treeKillable } from '@synaptome/core';
+import { env, type EvalCase, type EvalCaseResult, type EvaluationRunner, type ModelProvider, type Sys, emit, j, killProcessTree, nowIso, pj, treeKillable } from '@synaptome/core';
 
 /* ---------- deterministic grading ---------- */
 
@@ -118,7 +118,7 @@ process.once('exit', () => {
   for (const d of modelWorkDirs) fs.rmSync(d, { recursive: true, force: true });
 });
 
-function run(cmd: string, args: string[], input: string | null, timeoutMs: number, cwd?: string, signal?: AbortSignal): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean; aborted?: boolean }> {
+export function runProcess(cmd: string, args: string[], input: string | null, timeoutMs: number, cwd?: string, signal?: AbortSignal): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean; aborted?: boolean }> {
   return new Promise((resolve) => {
     // Synaptome's own model calls must not be routed by Synaptome's own prompt hook (a project with the bridge would
     // otherwise record gaps and decisions for the forge's and agents' internal prompts). The hook exits on this flag.
@@ -163,8 +163,8 @@ function run(cmd: string, args: string[], input: string | null, timeoutMs: numbe
  * Uses the user's existing Claude Code login (no credentials are read or stored by Synaptome).
  * The prompt is passed on stdin. `exec` is injectable for tests.
  */
-export function claudeCliProvider(opts: { model?: string; exec?: typeof run; bin?: string } = {}): ModelProvider {
-  const exec = opts.exec ?? run;
+export function claudeCliProvider(opts: { model?: string; exec?: typeof runProcess; bin?: string } = {}): ModelProvider {
+  const exec = opts.exec ?? runProcess;
   const bin = opts.bin ?? 'claude';
   // On Windows the command runs through cmd.exe, so nothing from settings may carry shell syntax (T-06).
   if (opts.model && !/^[\w.:@/-]{1,100}$/.test(opts.model)) throw new Error(`Model name "${opts.model}" has characters a model name never needs; refused`);
@@ -181,7 +181,9 @@ export function claudeCliProvider(opts: { model?: string; exec?: typeof run; bin
     }
     return work;
   };
-  const q = (s: string) => (s === '' ? '""' : /[\s"]/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s);
+  // Only the Windows path is one command line for cmd.exe; elsewhere arguments go to the program as they are, and quotes
+  // would become part of them ("--tools" with two quote characters instead of an empty list).
+  const q = (s: string) => (process.platform !== 'win32' ? s : s === '' ? '""' : /[\s"]/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s);
   const baseArgs = () => ['-p', '--output-format', 'json', '--no-session-persistence', '--strict-mcp-config', '--mcp-config', q(path.join(workDir(), 'no-mcp.json')), ...(opts.model ? ['--model', opts.model] : [])];
   let n = 0;
   const parse = (stdout: string) => {

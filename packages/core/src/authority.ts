@@ -16,22 +16,26 @@ export type Origin = string;
 export const OWNER_CHANNELS = new Set(['owner-cli', 'tui']);
 export const isOwnerChannel = (origin: Origin) => OWNER_CHANNELS.has(origin);
 
-/** The CLI's origin: the owner's channel only when both ends are a terminal and no machine output is requested. */
-export const cliOrigin = (json = false) => (process.stdin.isTTY && process.stdout.isTTY && !json ? 'owner-cli' : 'cli');
+/** The CLI's origin: the owner's channel only when both ends are a terminal and no machine output is requested. `json` has
+ *  no default: a call that forgets it would treat a scripted run as the owner's (D-079). */
+export const cliOrigin = (json: boolean) => (process.stdin.isTTY && process.stdout.isTTY && !json ? 'owner-cli' : 'cli');
 
 /** Whole groups, and single keys inside otherwise ordinary groups (D-076: review F1 and suspected keys). */
 const PROTECTED_GROUPS = ['policy', 'autonomy', 'hosts', 'providers']; // providers: D-077 (review 2, M3)
-const PROTECTED_KEYS = ['discovery.sourceAdmission', 'discovery.disabledSources', 'routing.minConfidence', 'routing.strategy', 'routing.semanticGate', 'workflow.approvalRequiredFor', 'workflow.shell', 'providers.privacy']; // not routing.hook.inlineMinConfidence: it changes delivery of eligible capabilities, not what is authorized (D-077)
+const PROTECTED_KEYS = ['discovery.sourceAdmission', 'discovery.disabledSources', 'routing.minConfidence', 'routing.strategy', 'routing.semanticGate', 'workflow.approvalRequiredFor', 'workflow.policyApproves', 'workflow.shell', 'providers.privacy']; // not routing.hook.inlineMinConfidence: it changes delivery of eligible capabilities, not what is authorized (D-077)
 /** Protected: a key in a protected group, a protected key or anything under it, or a PARENT of a protected key
  *  (setting `discovery` as a whole object would otherwise replace `discovery.sourceAdmission`). */
 export const isProtectedSetting = (key: string) =>
   PROTECTED_GROUPS.some((g) => key === g || key.startsWith(`${g}.`)) || PROTECTED_KEYS.some((k) => key === k || key.startsWith(`${k}.`) || k.startsWith(`${key}.`));
 
-const MODE_ORDER = ['off', 'observe', 'autonomous', 'extended'];
+export const AUTONOMY_MODES = ['off', 'observe', 'autonomous', 'extended'];
+/** In these only approved capabilities are routed, served and placed. Leaving them brings unapproved host skills back, so
+ *  it is not a tightening (D-079); the emergency stop is what anyone may use. */
+const approvedOnlyMode = (m: unknown) => m === 'autonomous' || m === 'extended';
 /** True when the change can only reduce what is done automatically. */
 export function isTightening(key: string, value: unknown, current: unknown): boolean {
   if (key === 'autonomy.emergencyStop') return value === true;
-  if (key === 'autonomy.mode') return typeof value === 'string' && MODE_ORDER.indexOf(value) >= 0 && MODE_ORDER.indexOf(value) <= MODE_ORDER.indexOf(String(current));
+  if (key === 'autonomy.mode') return typeof value === 'string' && AUTONOMY_MODES.indexOf(value) >= 0 && AUTONOMY_MODES.indexOf(value) <= AUTONOMY_MODES.indexOf(String(current)) && approvedOnlyMode(value) === approvedOnlyMode(current);
   if (key === 'autonomy.approvedOnly') return value === true;
   if (key === 'policy.legacyAutoApprove') return value === false;
   // The meaning check only removes selections: turning it on, raising its floor, or applying it to shorter prompts.
@@ -53,7 +57,7 @@ export class AuthorityError extends Error {
 export function assertMayChangeSetting(key: string, value: unknown, current: unknown, origin: Origin) {
   if (key.split('.').some((s) => s === '__proto__' || s === 'constructor' || s === 'prototype')) throw new AuthorityError(`"${key}" is not a setting`);
   if (!isProtectedSetting(key) || isOwnerChannel(origin) || isTightening(key, value, current)) return;
-  throw new AuthorityError(`"${key}" limits what Synaptome may do on its own: only the owner changes it, in an interactive terminal or the Terminal Workbench (this request came from "${origin}")`, `run it yourself in a terminal: synaptome config set ${key} <value>`);
+  throw new AuthorityError(`"${key}" limits what Synaptome may do on its own: only the owner changes it, in an interactive terminal or the Terminal Workbench (this request came from "${origin}")`, `run it yourself in a terminal: synaptome config set ${key} <value>${key === 'autonomy.mode' ? '; to stop it from here: synaptome autonomy stop' : ''}`);
 }
 
 /** Throws unless the request comes from the owner's channel (grants, rules, profile, manual approval, resume). */

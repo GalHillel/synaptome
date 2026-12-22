@@ -223,6 +223,15 @@ function conditions(c: CapabilityRow) {
   return { requires, never, exclusionSentences };
 }
 
+/** The technologies a capability's name is built for, when the task mentions none of them; null when there is no conflict. */
+export function qualifierConflict(c: { name: string }, task: string): string[] | null {
+  const lower = task.toLowerCase();
+  const words = tokenize(task.replace(/[-_/]/g, ' '));
+  const quals = [...new Set(tokenize(c.name.replace(/[-_.]/g, ' ')).map(norm).filter((t) => QUALIFIERS.has(t)))];
+  const named = (q: string) => [q, ...(QUALIFIER_ALIASES[q] ?? []), ...(QUALIFIER_FAMILY[q] ?? [])].some((a) => mentions(lower, a)) || words.some((w) => near(w, q));
+  return quals.length && !quals.some(named) ? quals : null;
+}
+
 export function evidenceStrategy(sys: Sys, cfg: V2Config = {}): RoutingStrategy {
   const settings = (sys.settings() as any).routing ?? {};
   const minConfidence = cfg.minConfidence ?? settings.minConfidence ?? 0.55;

@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Command } from 'commander';
 import { type CaseKind, EvalSetError, type Split, addEvalCases, claudeCliProvider, evalSetSummary, importedRunner, listEvalCases, listEvals, modelRunner, removeEvalCase } from '@synaptome/evaluation';
 import { ForgeError, type ForgeCandidate, forgeAuthor, forgeAuthorHeldout, forgeCases, forgeDeprecate, forgeRollback, forgeCheck, forgeDecide, forgeEvaluate, forgeNew, forgeRevise, forgeVariants, getForge, listForge } from '@synaptome/forge';
-import { PRODUCT } from '@synaptome/core';
+import { PRODUCT, cliOrigin } from '@synaptome/core';
 import { CliError, EXIT, action, kv, table } from '../ctx';
 import { depsFor } from './acquisition';
 import { runHook } from '../hook';
@@ -113,12 +113,12 @@ export function registerForge(program: Command) {
   forge
     .command('rollback <id>')
     .description('return to the previously promoted version (files, registry and sandbox install)')
-    .action(action(async (ctx, id: string) => { const c = await guard(() => forgeRollback(ctx.sys, depsFor(ctx.sys), id)); ctx.out(c, () => show(c)); }));
+    .action(action(async (ctx, id: string) => { const c = await guard(() => forgeRollback(ctx.sys, depsFor(ctx.sys), id, { origin: cliOrigin(ctx.json) })); ctx.out(c, () => show(c)); }));
   forge
     .command('decide <id>')
     .description('promote, reject or hold according to the recorded evidence')
     .option('--reject <reason>', 'reject regardless of results')
-    .action(action(async (ctx, id: string, opts: { reject?: string }) => { const c = await guard(() => forgeDecide(ctx.sys, depsFor(ctx.sys), id, opts)); ctx.out(c, () => show(c)); }));
+    .action(action(async (ctx, id: string, opts: { reject?: string }) => { const c = await guard(() => forgeDecide(ctx.sys, depsFor(ctx.sys), id, { ...opts, origin: cliOrigin(ctx.json) })); ctx.out(c, () => show(c)); }));
 
   const es = program.command('evalset').description('evaluation cases: train/held-out split and who wrote each case');
   const forgeOf = (sys: any, id: string) => (id.includes('.') ? null : getForge(sys, id));

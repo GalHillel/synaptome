@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PRODUCT, type RouteDecision, appendSpool, openForHook } from '@synaptome/core';
+import { PRODUCT, type RouteDecision, appendSpool, isSealed, openForHook } from '@synaptome/core';
 import { defaultStrategy, recordHostContext, renderHostContext, routeTask } from '@synaptome/router';
 
 /**
@@ -9,11 +9,12 @@ import { defaultStrategy, recordHostContext, renderHostContext, routeTask } from
  * discovery). Returns the hook output, or null when nothing should be added; `noted` is a problem worth logging.
  */
 
-/** What the project opted in to (`bridge init --materialize`, `--inline`); read only. */
-function projectOptions(project: string | undefined): { materialize: boolean; inline: boolean } {
+/** What the person opted in to for this project (`bridge init --materialize`, `--inline`). A repository cannot opt itself in. */
+function projectOptions(home: string, project: string | undefined): { materialize: boolean; inline: boolean } {
   if (!project) return { materialize: false, inline: false };
   try {
     const r = JSON.parse(fs.readFileSync(path.join(project, PRODUCT.bridgeFile), 'utf8'));
+    if (!isSealed(home, project, 'bridge', r)) return { materialize: false, inline: false };
     return { materialize: r?.materialize === true, inline: r?.inline === true };
   } catch {
     return { materialize: false, inline: false };
@@ -42,7 +43,7 @@ export async function routeForHook(home: string | undefined, text: string, launc
     // Arm C (plan NG, M2): in a project that opted in, the selected capabilities are placed as project skills, where
     // the host already looks, so loading one needs only its own Skill tool. Loaded only when enabled.
     const project = process.env.CLAUDE_PROJECT_DIR || session?.project;
-    const options = projectOptions(project);
+    const options = projectOptions(sys.home, project);
     const placed = new Map<string, string>();
     if (d.selected.length && options.materialize) {
       try {

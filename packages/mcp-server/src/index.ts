@@ -1,7 +1,7 @@
 import readline from 'node:readline';
 import { PRODUCT, type RouteDecision, type Sys, emit, listCapabilities, setOrigin } from '@synaptome/core';
 import { hostOfClient, loadHosts } from '@synaptome/hosts';
-import { ActivationError, activate, approvalOf, recordOutcome, routeTask, summarize } from '@synaptome/router';
+import { ActivationError, activate, approvalOf, nearMatches, recordOutcome, routeTask, summarize } from '@synaptome/router';
 import { SKILLS_EXTENSION, offeredSkills, resourceContents, skillByUri } from './skills';
 
 export * from './skills';
@@ -64,9 +64,10 @@ export function createMcpHandler(sys: Sys, hostLabel?: string, opts: McpOptions 
   function announce(client: any, protocol: string) {
     if (announced) return;
     announced = true;
-    const name = typeof client?.name === 'string' ? client.name.slice(0, 80) : undefined;
+    const clean = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, n) || undefined : undefined);
+    const name = clean(client?.name, 80);
     host = hostLabel ?? hostOfClient(name, loadHosts(sys.home)) ?? (name ? `other:${name}` : 'unknown');
-    emit(sys.db, 'mcp.connected', host, { client: name ?? null, clientVersion: typeof client?.version === 'string' ? client.version.slice(0, 40) : null, protocol });
+    emit(sys.db, 'mcp.connected', host, { client: name ?? null, clientVersion: clean(client?.version, 40) ?? null, protocol });
   }
   const skillsOn = opts.skills !== false;
 
@@ -79,6 +80,9 @@ export function createMcpHandler(sys: Sys, hostLabel?: string, opts: McpOptions 
         const d = routeTask(sys, args.task, { origin: 'mcp', host, filter: opts.filterFor?.(args.task) });
         const row = (id: string) => sys.db.get<{ description: string; status: string; origin: string | null; record?: string }>('SELECT description, status, origin, record FROM capabilities WHERE id = ?', id) ?? { description: '', status: '', origin: null };
         const describe = (id: string) => row(id).description;
+        // Unsure, or nothing found: the host's own model gets the nearest entries and decides (D-080).
+        const near = !d.selected.length || (d.selected[0].confidence ?? 1) < 0.7 ? nearMatches(sys, args.task, { exclude: d.selected.map((s) => s.capabilityId) }) : [];
+        if (near.length) emit(sys.db, 'route.near', String(d.id), { offered: near.map((n) => n.capabilityId) });
         // Compact by design: summaries and reasons only. Full instructions come from get_capability, on demand.
         return text(
           JSON.stringify({
@@ -88,8 +92,9 @@ export function createMcpHandler(sys: Sys, hostLabel?: string, opts: McpOptions 
               const approval = approvalOf(row(s.capabilityId)); // D-069: the host can tell approved from host-installed
               return { capability_id: s.capabilityId, name: s.name, role: s.role, confidence: s.confidence ?? s.score, approved: approval.approved, approval: approval.label, summary: summarize(describe(s.capabilityId), 180), matched_on: (s.evidence ?? []).slice(0, 6) };
             }),
+            ...(near.length ? { near_matches: near.map((n) => ({ capability_id: n.capabilityId, summary: summarize(n.description, 130) })) } : {}),
             gaps: d.gaps.map((g) => g.term),
-            next: d.selected.length ? 'Call get_capability only for a capability you will actually use, then record_outcome when the task is done.' : 'Nothing qualified for this task. Proceed without added capabilities.',
+            next: d.selected.length ? 'Call get_capability only for a capability you will actually use, then record_outcome when the task is done.' : near.length ? 'Nothing was selected with confidence. near_matches only share words with the task: load one with get_capability if its summary clearly describes this work, otherwise proceed without.' : 'Nothing qualified for this task. Proceed without added capabilities.',
           }),
         );
       }
@@ -105,7 +110,10 @@ export function createMcpHandler(sys: Sys, hostLabel?: string, opts: McpOptions 
       }
       case 'search_capabilities': {
         if (typeof args?.query !== 'string') return text('search_capabilities needs "query"', true);
-        const r = listCapabilities(sys, { q: args.query, limit: Math.min(20, Math.max(1, Number(args.limit) || 8)) });
+        // What was refused is not shown to a model: the text of a blocked entry may be the very reason it was blocked.
+        const all = listCapabilities(sys, { q: args.query, limit: 60 });
+        const items = all.items.filter((c) => c.status === 'approved' || (!['blocked', 'rejected', 'deprecated'].includes(c.status) && c.tier !== 'C')).slice(0, Math.min(20, Math.max(1, Number(args.limit) || 8)));
+        const r = { total: items.length, items };
         return text(JSON.stringify({ total: r.total, items: r.items.map((c) => ({ capability_id: c.id, name: c.name, kind: c.kind, domain: c.domain, status: c.status, trust: c.trust, tier: c.tier, quality: c.quality, installed: c.installedHosts, description: c.description.slice(0, 200) })) }, null, 2));
       }
       case 'record_outcome': {

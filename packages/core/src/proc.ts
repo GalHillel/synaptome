@@ -1,5 +1,17 @@
 import { type ChildProcess, spawnSync } from 'node:child_process';
 
+/** Groups asked to end that may still ignore it: they are ended for certain, also when Synaptome itself exits first. */
+const ending = new Set<number>();
+const endNow = (pid: number) => {
+  ending.delete(pid);
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    /* already gone */
+  }
+};
+let onExit = false;
+
 /**
  * Stops a child process and everything it started (plan NG, M1; audit W1, W2). On Windows `child.kill()` ends only
  * the direct child: when that is `cmd.exe` running `claude.cmd`, the real `claude` process kept running. `taskkill /T`
@@ -18,14 +30,10 @@ export function killProcessTree(child: ChildProcess | { pid?: number }): boolean
       } catch {
         process.kill(pid, 'SIGTERM');
       }
-      const t = setTimeout(() => {
-        try {
-          process.kill(-pid, 'SIGKILL');
-        } catch {
-          /* already gone */
-        }
-      }, 2000);
-      t.unref();
+      ending.add(pid);
+      if (!onExit) process.once('exit', () => ending.forEach(endNow));
+      onExit = true;
+      setTimeout(() => endNow(pid), 2000).unref();
     }
     return true;
   } catch {

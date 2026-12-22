@@ -260,5 +260,13 @@
       "mcp",
       "list"
     ]
-  }
+  },
+  "approvals": [
+    {
+      "file": "{project}/.claude/settings.local.json",
+      "key": [
+        "enabledMcpjsonServers"
+      ]
+    }
+  ]
 }

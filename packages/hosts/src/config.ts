@@ -1,6 +1,6 @@
 import { type Node, type ParseError, findNodeAtLocation, parse as parseJsonc, parseTree } from 'jsonc-parser';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
-import { parseDocument } from 'yaml';
+import { parseDocument, stringify as stringifyYaml } from 'yaml';
 import { OwnershipError, stableJson } from '@synaptome/ownership';
 
 /**
@@ -49,6 +49,7 @@ export function parseConfig(text: string, format: ConfigFormat, file = 'configur
 
 function tableAt(root: Record<string, unknown>, key: string[], file: string): Record<string, unknown> | null {
   let at: unknown = root;
+  if (!key.length) return root;
   for (const k of key) {
     if (!isTable(at)) throw new OwnershipError(`${file}: "${key.join('.')}" is not a table, so no entry can be added to it`, file);
     if (!Object.hasOwn(at, k) || at[k] === null) return null;
@@ -148,6 +149,20 @@ const tomlBlock = (a: EntryAddress, value: unknown) => {
   return stringifyToml(nested).replace(/^(\[[^\]\n]+\]\n)+(?=\[)/, '').trim();
 };
 
+/** The entry as text under its table, for block-style YAML: inserted and removed as lines, so nothing else is re-written. */
+function yamlLines(name: string, value: unknown, indent: string, eol: string): string {
+  return stringifyYaml({ [name]: value }, { lineWidth: 0, indent: 2 }).trimEnd().split('\n').map((l) => (l ? indent + l : l)).join(eol) + eol;
+}
+/** Where the lines under a top-level key begin, and their indentation; null for any other shape (flow style, anchors). */
+function yamlTable(body: string, key: string[]): { at: number; indent: string } | null {
+  if (key.length !== 1) return null;
+  const m = new RegExp(`^${key[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:[ \\t]*(#[^\\n]*)?\\r?\\n`, 'm').exec(body);
+  if (!m) return null;
+  const at = m.index + m[0].length;
+  const next = /^([ \t]*)[^\s#]/m.exec(body.slice(at));
+  return { at, indent: next?.[1] || '  ' };
+}
+
 export function addEntry(text: string, a: EntryAddress, value: Record<string, unknown>, file = 'configuration'): string {
   if (readEntry(text, a, file) !== undefined) throw new OwnershipError(`${file} already has an entry "${a.name}"; it was left as it is`, file);
   const bom = text.startsWith(BOM) ? BOM : '';
@@ -158,10 +173,16 @@ export function addEntry(text: string, a: EntryAddress, value: Record<string, un
     const sep = !body.trim() ? '' : body.endsWith('\n') ? eol : eol + eol;
     next = body + sep + tomlBlock(a, value).replace(/\n/g, eol) + eol;
   } else if (a.format === 'yaml') {
+    const table = yamlTable(body, a.key);
+    const has = !!tableAt(parseConfig(body, 'yaml', file), a.key, file);
+    if (table) next = body.slice(0, table.at) + yamlLines(a.name, value, table.indent, eol) + body.slice(table.at);
+    else if (!has && a.key.length === 1) next = `${body}${body && !body.endsWith('\n') ? eol : ''}${a.key[0]}:${eol}${yamlLines(a.name, value, '  ', eol)}`;
+    else {
     const doc = parseDocument(body);
     if (doc.contents == null) doc.contents = doc.createNode({}) as any;
     doc.setIn([...a.key, a.name], doc.createNode(value));
     next = doc.toString({ lineWidth: 0, indent: Math.max(2, Math.min(8, indentUnit(body).length)) }).replace(/\r?\n/g, eol);
+    }
   } else {
     // A file with only comments keeps them; the object goes after them.
     const source = parseTree(body, [], { allowTrailingComma: true }) ? body : `${body.trim() ? body.replace(/\r?\n?$/, eol) : ''}{}${eol}`;
@@ -193,6 +214,12 @@ export function removeEntry(text: string, a: EntryAddress, file = 'configuration
     const head = body.slice(0, at);
     const tail = body.slice(at + block.length).replace(/^\r?\n/, '');
     next = (head.trim() ? head.replace(/(\r?\n)\r?\n$/, '$1') : '') + tail;
+  } else if (a.format === 'yaml' && yamlTable(body, a.key) && body.includes(yamlLines(a.name, current, yamlTable(body, a.key)!.indent, eol))) {
+    const table = yamlTable(body, a.key)!;
+    const lines = yamlLines(a.name, current, table.indent, eol);
+    next = body.replace(lines, () => '');
+    const left = tableAt(parseConfig(next, 'yaml', file) as any, [], file) as any;
+    if (left[a.key[0]] === null) next = next.replace(`${a.key[0]}:${eol}`, () => ''); // the table was made for this entry
   } else if (a.format === 'yaml') {
     const doc = parseDocument(body);
     doc.deleteIn([...a.key, a.name]);

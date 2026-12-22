@@ -100,7 +100,7 @@ describe('headless Claude Code arguments', () => {
     const seen: string[][] = [];
     const exec = (async (_bin: string, args: string[]) => (seen.push(args), { code: 0, stdout: JSON.stringify({ result: 'ok', is_error: false }), stderr: '', timedOut: false })) as any;
     await claudeCliProvider({ exec }).complete({ prompt: 'x', extraArgs: ['--allowedTools', 'Read', 'Bash(node --test:*)'] });
-    expect(seen[0]).toEqual(expect.arrayContaining(['--allowedTools', 'Read', '"Bash(node --test:*)"']));
+    expect(seen[0]).toEqual(expect.arrayContaining(['--allowedTools', 'Read', process.platform === 'win32' ? '"Bash(node --test:*)"' : 'Bash(node --test:*)']));
     expect(seen[0]).not.toContain('--test:*)');
   });
 
@@ -127,7 +127,7 @@ describe('headless Claude Code arguments', () => {
     const exec = (async (_bin: string, args: string[], _input: string, _t: number, cwd?: string) => (seen.push({ args, cwd }), { code: 0, stdout: JSON.stringify({ result: 'ok', is_error: false }), stderr: '', timedOut: false })) as any;
     const p = claudeCliProvider({ exec });
     await p.complete({ prompt: 'Write a CI step for drift detection' });
-    expect(seen[0].args.join(' ')).toContain('--tools ""');
+    expect(seen[0].args[seen[0].args.indexOf('--tools') + 1]).toBe(process.platform === 'win32' ? '""' : '');
     expect(seen[0].cwd).toMatch(/synaptome-model-/);
     await p.complete({ prompt: 'x', cwd: '/repo', extraArgs: ['--allowedTools', 'Read'] });
     expect(seen[1].args).not.toContain('""');

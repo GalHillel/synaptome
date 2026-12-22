@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { type Sys, emit, getCandidate, getCapability, notify, nowIso, parseFrontmatter, transitionCapability } from '@synaptome/core';
 import { readCapabilityEntry } from './index';
+import { ownerWithdrawal, withdrawCopies } from './lineage';
 
 /* =====================================================================
  * Policy engine (plan NG §5, M6): staged decisions, six separate permissions, standing grants, a decision ledger.
@@ -242,8 +243,11 @@ export function undoDecision(sys: Sys, ledgerId: number, by: string): LedgerEntr
   if (r.undone_at) throw new PolicyError(`decision #${ledgerId} was already undone`);
   if (r.action !== 'approve') throw new PolicyError(`decision #${ledgerId} (${r.action}) has nothing to undo`);
   const cap = getCapability(sys, r.capability_id);
-  if (cap?.status === 'approved') transitionCapability(sys, r.capability_id, 'registered', { reason: `automatic approval #${ledgerId} undone by ${by}`, by });
-  sys.db.run('UPDATE decision_ledger SET undone_at=? WHERE id=?', nowIso(), ledgerId);
+  sys.db.tx(() => {
+    if (cap?.status === 'approved') transitionCapability(sys, r.capability_id, 'registered', { reason: `automatic approval #${ledgerId} undone by ${by}`, by });
+    sys.db.run('UPDATE decision_ledger SET undone_at=? WHERE id=?', nowIso(), ledgerId);
+    withdrawCopies(sys, by);
+  });
   return listLedger(sys, { capabilityId: r.capability_id, limit: 1000 }).find((x) => x.id === ledgerId)!;
 }
 
@@ -260,6 +264,10 @@ export function applyStandingPolicy(sys: Sys, capId: string, gatePassed: boolean
   if (cap.status !== 'registered') return { approved: false, why: `status ${cap.status}: only a person can change it` };
   // A host install is approved only by its owner after review (D-070); no grant covers it.
   if (cap.origin === 'host-inventory') return { approved: false, why: 'a host install is approved only by its owner after review' };
+  // The emergency stop covers every automatic approval, and what the owner withdrew no grant brings back (D-079).
+  if (sys.settings().autonomy.emergencyStop) return { approved: false, why: 'the emergency stop is on' };
+  const withdrawn = ownerWithdrawal(sys, cap);
+  if (withdrawn) return { approved: false, why: `${withdrawn.why}; only the owner approves it again` };
   if (!gatePassed) return { approved: false, why: 'the promotion gate did not pass every check' };
   const g = grantCovering(sys, capId, 'approve-static-skill', now);
   if (!g.grant) return { approved: false, why: g.why };
