@@ -29,3 +29,16 @@ it.each([['moved', true], ['copied', false], ['from before locations were noted'
     original.close();
   }
 });
+
+it('a home that was noted with a closing separator still finds its files after a move', () => {
+  const a = path.join(root, 'closed-a');
+  const b = path.join(root, 'closed-b');
+  const sys = openSystem(a);
+  upsertCapability(sys, { id: 'h.x', name: 'x', description: 'd', kind: 'skill' }, { status: 'approved', ...writeSnapshot(sys, 'h.x', [{ path: 'SKILL.md', content: 'x', size: 1 }]) });
+  sys.close();
+  fs.writeFileSync(path.join(a, '.location'), `${a}${path.sep}`);
+  fs.renameSync(a, b);
+  const moved = openSystem(b);
+  expect(snapshotProvider(moved).read('h.x')?.files[0].content).toBe('x');
+  moved.close();
+});

@@ -22,7 +22,7 @@ const decode = (s: string) =>
 const tag = (item: string, name: string) => decode(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`).exec(item)?.[1] ?? '');
 
 export function parseFeed(xml: string): FeedItem[] {
-  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => ({ title: tag(m[1], 'title'), link: tag(m[1], 'link'), description: tag(m[1], 'description'), pubDate: tag(m[1], 'pubDate') }));
+  return [...xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/g)].map((m) => ({ title: tag(m[1], 'title'), link: tag(m[1], 'link'), description: tag(m[1], 'description'), pubDate: tag(m[1], 'pubDate') }));
 }
 
 function linkOf(entry: string): string {

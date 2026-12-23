@@ -30,6 +30,7 @@ export function plainText(text: string): string {
     .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi, (_, hex, dec) => oneLine(hex ? parseInt(hex, 16) : Number(dec)))
     .replace(IGNORABLE, '')
     .normalize('NFKD')
+    .replace(/[łŁđĐøØı]/g, (c) => 'lLdDoOi'['łŁđĐøØı'.indexOf(c)])
     .replace(/([\p{sc=Latn}\p{sc=Grek}\p{sc=Cyrl}\p{sc=Hebr}\p{sc=Arab}])\p{Mn}+/gu, '$1')
     .normalize('NFC');
 }

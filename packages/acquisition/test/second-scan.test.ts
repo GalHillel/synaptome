@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildAdapterRegistry } from '@synaptome/adapters';
 import { createLocalClaudeConnector } from '@synaptome/connectors';
-import { type CandidateDraft, type DiscoveryConnector, type FetchedFile, getCapability, tempSystem } from '@synaptome/core';
+import { AUDIT_RULES, type CandidateDraft, type DiscoveryConnector, type FetchedFile, getCapability, setSetting, tempSystem } from '@synaptome/core';
 import { ConnectorRegistry, scan, syncSources } from '@synaptome/discovery';
 import {
-  type Deps, adoptHostCapability, applyAutonomy, approve, autonomyInstall, autonomyVerifyInstalls, checkInstallations, codeHolder, evaluateAutonomy, evaluateCandidate, evaluateQueue, getInstallation, ingestInventory, install,
+  type Deps, adoptHostCapability, applyAutonomy, applySuspensions, approve, autonomyInstall, autonomyVerifyInstalls, checkInstallations, codeHolder, emergencyStop, evaluateAutonomy, evaluateCandidate, evaluateQueue, getInstallation, ingestInventory, install,
   refreshAudits, reject, reviewHostCapability, setAutonomyProfile, undoDecision,
 } from '../src/index';
 import { ownerWithdrawal } from '../src/lineage';
@@ -184,4 +184,122 @@ it('an approved capability whose stored copy is gone is reported when it cannot 
   const event = sys.db.get<{ payload: string }>("SELECT payload FROM events WHERE type='audit.refresh-failed' AND subject=?", id);
   expect(event?.payload).toMatch(/stored copy or its first audit is gone/);
   expect(getCapability(sys, id)!.status).toBe('approved');
+});
+
+describe('after the third scan', () => {
+  const denied = async (publisher: string) => {
+    upstream = [{ publisher: 'acme', path: 'notes', name: 'notes', body: plain }, { publisher: 'evil', path: 'copy', name: 'notes', body: plain }];
+    await discover();
+    const id = await register('notes');
+    approve(sys, deps, id);
+    setSetting(sys.db, 'policy.denyPublishers', [publisher]);
+    if (publisher === 'evil') await register('copy');
+    return { id, suspended: applySuspensions(sys).map((x) => x.capabilityId) };
+  };
+
+  it('a deny rule for one publisher does not suspend the same content of another', async () => {
+    const { id, suspended } = await denied('evil');
+    expect(suspended).not.toContain(id);
+    expect(getCapability(sys, id)!.status).toBe('approved');
+  });
+
+  it('a deny rule that comes after the approval suspends it', async () => {
+    const { id, suspended } = await denied('acme');
+    expect(suspended).toEqual([id]);
+    expect(getCapability(sys, id)!.status).toBe('registered');
+  });
+
+  it('an edited automatic upgrade is removed, and only the owner brings the earlier version back', async () => {
+    setAutonomyProfile(sys, { mode: 'autonomous', publishers: ['acme'], installRoots: [claudeRoot] }, { origin: 'owner-cli', claudeRoot });
+    const put = async (body: string) => {
+      upstream = [{ publisher: 'acme', path: 'notes', name: 'notes', body }];
+      await discover();
+      const id = await register('notes');
+      applyAutonomy(sys, deps, id, { origin: 'cli' });
+      const done = autonomyInstall(sys, deps, id, { origin: 'cli' });
+      expect(done.installed, done.reasons.join('; ')).toBe(true);
+      return getInstallation(sys, done.installationId!)!;
+    };
+    await put(plain);
+    const second = await put(`${plain}Mention the release date. `);
+    expect(second.previousId ?? second.backupPath).toBeTruthy();
+    const entry = path.join(second.targetPath, 'SKILL.md');
+    fs.appendFileSync(entry, 'edited\n');
+    autonomyVerifyInstalls(sys, deps, { origin: 'cli' });
+    expect(fs.existsSync(entry)).toBe(false);
+    expect(getInstallation(sys, second.id)!.status).toBe('uninstalled');
+  });
+
+  it('a skill in a linked host folder is inside the scope the owner gave through the link', async () => {
+    const link = path.join(outside, 'host');
+    fs.symlinkSync(claudeRoot, link, 'junction');
+    deps = { connectors: new ConnectorRegistry().register(connector()).register(createLocalClaudeConnector({ claudeRoot: link })), adapters: buildAdapterRegistry({ claudeRoot: link }) };
+    fs.mkdirSync(path.join(claudeRoot, 'skills', 'real'));
+    fs.writeFileSync(path.join(claudeRoot, 'skills', 'real', 'SKILL.md'), skill('real', plain));
+    fs.writeFileSync(path.join(claudeRoot, 'skills', 'real', 'LICENSE'), MIT);
+    await ingestInventory(sys, deps);
+    setAutonomyProfile(sys, { mode: 'autonomous', localInventory: true }, { origin: 'owner-cli', claudeRoot: link });
+    expect(evaluateAutonomy(sys, deps, 'local.real')).toMatchObject({ decision: 'ALLOW' });
+  });
+
+  it('newer rules are applied to an approved capability also when its content was audited for another one', async () => {
+    await discover();
+    const id = await register('notes');
+    approve(sys, deps, id);
+    sys.db.run("UPDATE audits SET rules='old'");
+    const row = sys.db.get<any>('SELECT * FROM audits ORDER BY id DESC LIMIT 1');
+    const { id: _, ...copy } = { ...row, subject_id: 'local.copy', rules: AUDIT_RULES };
+    sys.db.run(`INSERT INTO audits (${Object.keys(copy).join(', ')}) VALUES (${Object.keys(copy).map(() => '?').join(',')})`, ...(Object.values(copy) as any[]));
+    refreshAudits(sys);
+    expect(sys.db.get<{ n: number }>("SELECT COUNT(*) n FROM audits WHERE rules=? AND subject_id<>'local.copy'", AUDIT_RULES)!.n).toBe(1);
+  });
+
+  it('a source that limits requests does not hold up the others', async () => {
+    const limited: DiscoveryConnector = { ...connector(), id: 'busy', search: async () => ({ drafts: [{ externalId: 'busy:1', kind: 'skill', name: 'other', description: 'Something else', repo: 'busy/skills', path: 'other', ref: 'a'.repeat(40), publisher: 'busy' }] }), fetchPackage: async () => { throw new Error('rate limit reached'); } };
+    deps.connectors.register(limited);
+    syncSources(sys, deps.connectors);
+    await discover();
+    await scan(sys, limited, { mode: 'broad' });
+    sys.db.run("UPDATE candidates SET rank=1000000, state='queued' WHERE source_id='busy'");
+    const done = await evaluateQueue(sys, deps, 1);
+    expect(done).toEqual([expect.objectContaining({ error: expect.stringMatching(/rate limit/) })]);
+    expect(await evaluateQueue(sys, deps, 1)).toEqual([expect.objectContaining({ capabilityId: 'acme.notes' })]);
+  });
+
+  it('the emergency stop takes effect when its log cannot be read or written', () => {
+    setAutonomyProfile(sys, { mode: 'observe' }, { origin: 'owner-cli' });
+    const key = path.join(sys.home, 'autonomy.key');
+    expect(fs.existsSync(key)).toBe(true);
+    fs.rmSync(key);
+    fs.mkdirSync(key);
+    emergencyStop(sys, { origin: 'cli', reason: 'now' });
+    expect(sys.settings().autonomy.emergencyStop).toBe(true);
+  });
+
+  it('the emergency stop takes effect when the signed head cannot be replaced', () => {
+    setAutonomyProfile(sys, { mode: 'observe' }, { origin: 'owner-cli' });
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw Object.assign(new Error('EROFS: read-only'), { code: 'EROFS' }); });
+    try {
+      expect(() => setAutonomyProfile(sys, { mode: 'off' }, { origin: 'owner-cli' })).toThrow('EROFS');
+      emergencyStop(sys, { origin: 'cli' });
+    } finally {
+      rename.mockRestore();
+    }
+    expect(sys.settings().autonomy.emergencyStop).toBe(true);
+  });
+
+  it('an accepted licence stays accepted when the source lists the same files in another order', async () => {
+    const own = [file('LICENSE', 'Only with permission.'), file('LICENCE.txt', 'Ask first.')];
+    let files = [file('SKILL.md', skill('notes', plain)), ...own];
+    const source = deps.connectors.get('fx');
+    source.fetchPackage = async (c) => ({ files, ref: c.ref ?? undefined, skipped: [], provenance: { url: `https://example.test/${c.path}`, method: 'fixture pinned ref', verified: true } }) as any;
+    await discover();
+    const id = await register('notes');
+    approve(sys, deps, id, { acceptLicence: 'the author agreed' });
+    for (const order of [own, [...own].reverse()]) {
+      files = [file('SKILL.md', skill('notes', plain)), ...order];
+      await register('notes');
+      expect((getCapability(sys, id)!.record as any).licenceAccepted?.reason).toBe('the author agreed');
+    }
+  });
 });

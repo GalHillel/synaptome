@@ -196,6 +196,17 @@ describe('connector documents: runtime (M4.2)', () => {
     expect(next.drafts.map((x) => [x.externalId, x.upstreamStatus ?? 'active'])).toEqual([['fx:acme/three', 'active'], ['fx:acme/two', 'deleted']]);
   });
 
+  it('a listing whose entries all lost their id is a failed read and not a list of deletions', async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-dsl-'));
+    let list: object[] = items;
+    const { impl } = fakeFetch([ROBOTS, [/\/api\/items/, () => ({ body: { data: { items: list } } })]]);
+    const c = createDslConnector(doc(jsonDoc({ strategy: { type: 'json', path: '/api/items', items: 'data.items', pagination: { type: 'none' } } })), { fetchImpl: impl, sleep: noSleep, cacheDir: dir });
+    const full = await c.search({ mode: 'full', limit: Infinity });
+    expect(full.drafts).toHaveLength(3);
+    list = items.map(({ id, ...rest }) => ({ slug: id, ...rest }));
+    await expect(c.search({ mode: 'full', limit: Infinity, cursor: full.cursor })).rejects.toThrow('the listing was not read');
+  });
+
   it('feeds (RSS and Atom) and a GitHub file through the GitHub client', async () => {
     const rss = '<rss><channel><item><title>weather-mcp</title><link>https://src.example/p/weather-mcp/</link><description>An MCP server</description><pubDate>Tue, 17 Nov 2026 00:00:00 GMT</pubDate></item></channel></rss>';
     const atom = '<feed><entry><title>notes-mcp</title><link href="https://src.example/p/notes-mcp/"/><summary>Notes server</summary><updated>2026-11-16T00:00:00Z</updated></entry><entry><title>numpy-extras</title><link href="https://src.example/p/numpy-extras/"/><summary>Arrays</summary><updated>2026-11-16T00:00:00Z</updated></entry></feed>';

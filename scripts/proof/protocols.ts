@@ -74,7 +74,8 @@ export function usageOf(protocol: ProtocolName, response: string): TokenUse | nu
   const seen = events(response);
   if (protocol === 'messages') {
     const merged = Object.assign({}, ...seen.map((e) => e.message?.usage ?? e.usage ?? {}));
-    if (merged.input_tokens === undefined || merged.output_tokens === undefined) return null;
+    const cutOff = seen.some((e) => e.message) && !seen.some((e) => !e.message && e.usage);
+    if (cutOff || merged.input_tokens === undefined || merged.output_tokens === undefined) return null;
     const cacheRead = merged.cache_read_input_tokens ?? 0;
     const cacheWrite = merged.cache_creation_input_tokens ?? 0;
     return { input: merged.input_tokens + cacheRead + cacheWrite, cacheRead, cacheWrite, output: merged.output_tokens };

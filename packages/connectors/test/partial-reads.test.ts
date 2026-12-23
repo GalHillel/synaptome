@@ -124,6 +124,18 @@ describe('a repository with more units than one scan keeps', () => {
     expect(paths([...first.drafts, ...second.drafts])).toEqual([...numbered(14).map((p) => p.split('/')[1]), 'last']);
   });
 
+  it('a list of repositories of which none could be read is a failed read', async () => {
+    const broken = new Set(['o/a', 'o/b']);
+    const github = { search: async (q: { query: string }) => {
+      if (broken.has(q.query.slice(5))) throw new Error('GitHub answered 502');
+      return { drafts: [] };
+    } } as any;
+    const c = createRepoListConnector({ id: 'l', title: 'l', description: 'l', official: false, github, repos: async () => ({ repos: ['o/a', 'o/b'], requests: 0, notes: [] }) });
+    await expect(c.search({ mode: 'broad', limit: 10 })).rejects.toThrow('502');
+    broken.delete('o/b');
+    expect((await c.search({ mode: 'broad', limit: 10 })).notes!.join(' ')).toMatch(/o\/a: GitHub answered 502/);
+  });
+
   it('a list of repositories returns to the one GitHub stopped it at', async () => {
     let limited = true;
     const seen: string[] = [];
@@ -417,6 +429,7 @@ describe('one bad answer in a catalog of many', () => {
 
   it('numbered characters in a feed are read, and the page of an entry is preferred to its other links', () => {
     expect(readFeed('<rss><item><title>&#34;mcp&#x22; &amp;#34; &#0;&#x110000;</title></item></rss>', 'x')[0].title).toBe('"mcp" &#34; &#0;&#x110000;');
+    expect(readFeed('<rdf:RDF><item rdf:about="u"><title>A</title></item></rdf:RDF>', 'x').map((x) => x.title)).toEqual(['A']);
     const atom = (links: string) => readFeed(`<feed><entry><title>t</title>${links}</entry></feed>`, 'x')[0].link;
     expect(atom('<link rel="replies" href="https://ex.test/comments"/><link rel="alternate" href="https://ex.test/post"/>')).toBe('https://ex.test/post');
     expect(atom('<link rel="self" href="https://ex.test/self"/><link href="https://ex.test/plain"/>')).toBe('https://ex.test/plain');

@@ -29,6 +29,7 @@ export function createRepoListConnector(o: {
       const drafts: SearchResult['drafts'] = [];
       let stoppedEarly: string | undefined;
       let visited = 0;
+      const failures: Error[] = [];
       for (let i = 0; i < repos.length && drafts.length < req.limit; i++) {
         const repo = repos[(start + i) % repos.length];
         try {
@@ -47,9 +48,11 @@ export function createRepoListConnector(o: {
           }
         } catch (e) {
           notes.push(`${repo}: ${(e as Error).message}`);
+          failures.push(e as Error);
         }
         visited++;
       }
+      if (failures.length && failures.length === visited && !stoppedEarly) throw failures[0];
       if (!cursor.remaining) delete cursor.remaining;
       if (req.mode !== 'need' && repos.length) cursor.index = (start + visited) % repos.length;
       notes.push(`${visited} of ${repos.length} listed repositories visited this scan${req.mode !== 'need' ? '; the walk continues on the next scan' : ''}`);

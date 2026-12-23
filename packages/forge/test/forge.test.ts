@@ -227,6 +227,8 @@ describe('evaluation runners', () => {
     expect(r.status).toBe('completed');
     expect(summarize(r.results, 3).lift).toBe(1);
     expect(run.id).toBe('imported:test-agent');
+    for (const k of CASES) fs.writeFileSync(path.join(dir, 'with-skill', `${k.id}.md`), Buffer.from('\ufeffKTX2, draw calls, material, keyboard, fallback', 'utf16le'));
+    expect(summarize((await run.run(input)).results, 3).lift).toBe(1);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

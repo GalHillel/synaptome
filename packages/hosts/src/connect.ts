@@ -165,6 +165,16 @@ function textEdit(before: string, after: string): TextEdit {
   return edit;
 }
 export const connectionsLock = (home: string) => path.join(home, 'connections');
+type LockContext = Pick<ConnectContext, 'home' | 'lock'>;
+function whileLocked<T>(ctx: LockContext, files: () => string[], fn: () => T): T {
+  const lock = ctx.lock ?? ((_t, run) => run());
+  return lock(connectionsLock(ctx.home), () => {
+    const targets = new Map(files().map((f) => [path.resolve(f).toLowerCase(), f]));
+    return [...targets.keys()].sort().reduceRight<() => T>((run, key) => () => lock(targets.get(key)!, run), fn)();
+  });
+}
+const filesOf = (records: ConnectionRecord[]) => records.flatMap((r) => r.artifacts.map((a) => a.file));
+const unfinished = (home: string) => listConnections(home).filter((r) => r.status === 'applying');
 
 const sameServer = (a: any, b: any) => !!a?.command && a.command === b?.command && stableJson(a.args ?? []) === stableJson(b?.args ?? []) && stableJson(a.env ?? {}) === stableJson(b?.env ?? {});
 
@@ -260,9 +270,9 @@ function build(ctx: ConnectContext, m: HostManifest, o: ConnectOptions): Built {
 export const planConnection = (ctx: ConnectContext, m: HostManifest, o: ConnectOptions): ConnectionPlan => build(ctx, m, o).plan;
 
 export function connect(ctx: ConnectContext, m: HostManifest, o: ConnectOptions & { expect?: string; failAt?: number }): { plan: ConnectionPlan; record: ConnectionRecord } {
-  const lock = ctx.lock ?? ((_t, fn) => fn());
-  return lock(connectionsLock(ctx.home), () => {
-    const id = connectionId(m.id, o.scope, o.scope === 'project' ? (ctx.env.project ?? null) : null);
+  const id = connectionId(m.id, o.scope, o.scope === 'project' ? (ctx.env.project ?? null) : null);
+  const files = () => [...wantedParts(m, o, ctx.env).parts.map((p) => p.file), ...filesOf([...unfinished(ctx.home), ...listConnections(ctx.home).filter((r) => r.id === id)])];
+  return whileLocked(ctx, files, () => {
     const existing = listConnections(ctx.home).find((r) => r.id === id);
     if (existing?.status === 'connected') throw new HostError('already-connected', `${m.title} is already connected here`, 'disconnect it first, or check it with "hosts status"');
     if (existing?.status === 'applying') recover(ctx, existing);
@@ -342,10 +352,9 @@ function recover(ctx: ConnectContext, r: ConnectionRecord): { file: string; resu
   return out;
 }
 export function recoverConnections(ctx: ConnectContext, except?: string) {
-  const lock = ctx.lock ?? ((_t, fn) => fn());
-  return listConnections(ctx.home).filter((r) => r.status === 'applying' && r.id !== except).map((r) => {
+  return unfinished(ctx.home).filter((r) => r.id !== except).map((r) => {
     try {
-      return { id: r.id, host: r.host, files: lock(connectionsLock(ctx.home), () => (listConnections(ctx.home).find((x) => x.id === r.id)?.status === 'applying' ? recover(ctx, r) : [])), error: null };
+      return { id: r.id, host: r.host, files: whileLocked(ctx, () => filesOf([r]), () => (listConnections(ctx.home).find((x) => x.id === r.id)?.status === 'applying' ? recover(ctx, r) : [])), error: null };
     } catch (e: any) {
       return { id: r.id, host: r.host, files: [], error: String(e.message) };
     }
@@ -369,8 +378,11 @@ export function isOutdated(m: HostManifest, r: ConnectionRecord, launch: Launch,
 
 export interface Renewal { id: string; manifest: HostManifest; env: HostEnv; launch: Launch }
 export function renewConnections(ctx: ConnectContext, renewals: Renewal[]): void {
-  const lock = ctx.lock ?? ((_t, fn) => fn());
-  lock(connectionsLock(ctx.home), () => {
+  const files = () => renewals.flatMap((x) => {
+    const record = listConnections(ctx.home).find((r) => r.id === x.id);
+    return record ? [...filesOf([record]), ...wantedParts(x.manifest, { ...choicesOf(record), ...x.launch }, x.env).parts.map((p) => p.file)] : [];
+  });
+  whileLocked(ctx, () => [...files(), ...filesOf(unfinished(ctx.home))], () => {
     const records = listConnections(ctx.home);
     const todo = renewals.map((x) => ({ ...x, record: records.find((r) => r.id === x.id) })).flatMap((x) => (x.record?.status === 'connected' ? [{ ...x, record: x.record }] : []));
     const edited = todo.flatMap((x) => x.record.artifacts.filter((a) => !a.foreign && !a.leftover && changedByPerson(a)));
@@ -380,6 +392,18 @@ export function renewConnections(ctx: ConnectContext, renewals: Renewal[]): void
     const recordFiles = () => (fs.existsSync(recordsDir(ctx.home)) ? fs.readdirSync(recordsDir(ctx.home)).filter((f) => f.endsWith('.json')).map((f) => path.join(recordsDir(ctx.home), f)) : []);
     const touched = todo.flatMap((x) => [...x.record.artifacts, ...wantedParts(x.manifest, { ...choicesOf(x.record), ...x.launch }, x.env).parts].map((a) => a.file));
     for (const file of [...touched, ...recordFiles()]) before.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
+    const lost = new Set<string>();
+    const putBack = (file: string, was: Buffer | null) => {
+      try {
+        if (was === null) fs.rmSync(file, { force: true });
+        else if (!fs.existsSync(file) || !fs.readFileSync(file).equals(was)) {
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, was);
+        }
+      } catch {
+        lost.add(file);
+      }
+    };
     try {
       for (const x of todo) {
         writeRecord(ctx.home, x.record);
@@ -394,17 +418,12 @@ export function renewConnections(ctx: ConnectContext, renewals: Renewal[]): void
         writeRecord(ctx.home, { ...record, artifacts: [...theirs, ...record.artifacts], options: x.record.options });
       }
     } catch (e) {
-      for (const file of recordFiles()) if (!before.has(file)) fs.rmSync(file, { force: true });
-      for (const [file, was] of before) {
-        if (was == null) fs.rmSync(file, { force: true });
-        else {
-          fs.mkdirSync(path.dirname(file), { recursive: true });
-          fs.writeFileSync(file, was);
-        }
-      }
+      for (const file of recordFiles()) if (!before.has(file)) putBack(file, null);
+      for (const [file, was] of [...before].sort(([a], [b]) => Number(path.dirname(b) === recordsDir(ctx.home)) - Number(path.dirname(a) === recordsDir(ctx.home)))) putBack(file, was);
+      if (lost.size) throw new HostError('conflict', `${(e as Error).message}; ${[...lost].join(', ')} could not be put back`, 'close the program that holds the file, then run: synaptome repair --fix');
       throw e;
     } finally {
-      for (const x of todo) fs.rmSync(renewingFile(ctx.home, x.id), { force: true });
+      for (const x of todo) if (!lost.has(recordFile(ctx.home, x.id))) fs.rmSync(renewingFile(ctx.home, x.id), { force: true });
     }
   });
 }
@@ -432,10 +451,9 @@ export function connectionState(home: string, r: ConnectionRecord): PartState[] 
 }
 
 export function disconnect(ctx: ConnectContext, id: string, m?: HostManifest): { id: string; removed: string[]; kept: string[]; stillUsed: string[]; before: string[]; gone: string | null } {
-  const lock = ctx.lock ?? ((_t, fn) => fn());
   const first = listConnections(ctx.home).find((r) => r.id === id);
   if (!first) throw missing(ctx.home, id);
-  return lock(connectionsLock(ctx.home), () => {
+  return whileLocked(ctx, () => filesOf([...unfinished(ctx.home), ...listConnections(ctx.home)]), () => {
     recoverConnections({ ...ctx, lock: undefined }, id);
     const all = listConnections(ctx.home);
     const r = all.find((x) => x.id === id);

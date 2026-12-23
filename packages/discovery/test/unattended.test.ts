@@ -321,3 +321,12 @@ describe('limits that a person set', () => {
     expect(() => setSetting(sys.db, 'discovery.schedule.incremental', 'dayly')).toThrow(/must be one of hourly, daily, weekly, off/);
   });
 });
+
+it('incremental scans that are switched off stay off, whatever the earlier scans found', () => {
+  const reg = registry(source('quiet'), source('busy'));
+  setSetting(sys.db, 'discovery.schedule.incremental', 'off');
+  for (const [id, added] of [['quiet', 0], ['busy', 3]] as const) {
+    for (let i = 0; i < 6; i++) sys.db.run("INSERT INTO scan_runs (source_id, mode, origin, started_at, finished_at, status, added, updated) VALUES (?, 'incremental', 'watch', ?, ?, 'completed', ?, 0)", id, at(T).toISOString(), at(T).toISOString(), added);
+  }
+  expect(watchPlan(sys, reg, at(T)).filter((j) => j.mode === 'incremental').map((j) => [j.due, j.nextDue])).toEqual([[false, null], [false, null]]);
+});

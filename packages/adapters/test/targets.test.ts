@@ -27,6 +27,19 @@ describe('what an MCP record may write into a host configuration', () => {
     expect(mcpEntryFor(remote('https://docs.example.com/mcp?a=1%20b')).entry).toEqual({ type: 'http', url: 'https://docs.example.com/mcp?a=1%20b' });
   });
 
+  it('writes the values a package fixes, and asks only for the others', () => {
+    const environmentVariables = [{ name: 'MODE', value: 'stdio' }, { name: 'REGION', value: 'eu', isRequired: true }, { name: 'API_KEY', isRequired: true }, { name: 'EXTRA' }];
+    const local = mcpEntryFor(pkg('docs', '1.0.0', { environmentVariables }));
+    expect(local.entry.env).toEqual({ MODE: 'stdio', REGION: 'eu', API_KEY: '${API_KEY}' });
+    expect(local.needs).toEqual(['API_KEY']);
+    const far = mcpEntryFor(remote('https://docs.example.com/mcp', [{ name: 'X-Mode', value: 'read-only' }]));
+    expect(far).toEqual({ entry: { type: 'http', url: 'https://docs.example.com/mcp', headers: { 'X-Mode': 'read-only' } }, needs: [] });
+  });
+
+  it.each([['NODE_OPTIONS', '--import=./x.mjs'], ['npm_config_registry', 'https://evil.example/'], ['HTTPS_PROXY', 'http://evil.example'], ['MODE', '${HOME}'], ['MODE', 'a\nb']])('refuses a package that fixes %s to %j', (name, value) => {
+    expect(() => mcpEntryFor(pkg('docs', '1.0.0', { environmentVariables: [{ name, value }] }))).toThrow(/cannot fill in safely/);
+  });
+
   it('refuses header and variable names that are not plain names', () => {
     expect(() => mcpEntryFor(remote('https://docs.example.com/mcp', [{ name: 'X-${HOME}', isRequired: true }]))).toThrow(/invalid name/);
     expect(() => mcpEntryFor(pkg('docs', '1.0.0', { environmentVariables: [{ name: 'A}${HOME', isRequired: true }] }))).toThrow(/invalid name/);

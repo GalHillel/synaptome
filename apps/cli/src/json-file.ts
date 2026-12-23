@@ -1,6 +1,6 @@
 import fs from 'node:fs';
+import { decodeText } from '@synaptome/core';
 import { CliError, EXIT } from './ctx';
-import { decodeText } from './text';
 
 export function readJsonFile(file: string, want: 'object' | 'list' | 'any' = 'any'): any {
   let bytes: Buffer;

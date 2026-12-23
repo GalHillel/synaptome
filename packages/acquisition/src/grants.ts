@@ -3,7 +3,7 @@ import { type Sys, emit, getCandidate, getCapability, notify, nowIso, parseFront
 import { riskyKeys } from '@synaptome/security';
 import { listDependencies, readCapabilityEntry } from './index';
 import { isAutomatic, ownerWithdrawal, withdrawCopies } from './lineage';
-import { codeHolder } from './policy';
+import { codeHolder, criticalInContent, deniedByPolicy } from './policy';
 
 export const GRANT_PERMISSIONS = ['approve-static-skill', 'auto-upgrade'] as const;
 export type GrantPermission = (typeof GRANT_PERMISSIONS)[number];
@@ -252,8 +252,8 @@ export function applySuspensions(sys: Sys): { capabilityId: string; reason: stri
     if ((r.upstream_status === 'deprecated' || r.upstream_status === 'deleted') && !knownWhenApproved) reason = `the source lists it as ${r.upstream_status}`;
     const moved = pj<any>(r.signals, {}).publisherChange;
     if (!reason && moved && !moved.acknowledgedAt) reason = `the upstream moved from ${moved.from?.repo ?? moved.from?.publisher} to ${moved.to?.repo ?? moved.to?.publisher}`;
-    const audit = sys.db.get<{ critical: number }>('SELECT critical FROM audits WHERE content_hash=? ORDER BY id DESC LIMIT 1', r.content_hash);
-    if (!reason && audit && audit.critical > 0) reason = 'a later audit of its content found a critical problem';
+    if (!reason && criticalInContent(sys, r.content_hash)) reason = 'a later audit of its content found a critical problem';
+    if (!reason) reason = deniedByPolicy(sys, getCapability(sys, r.id)!) ?? '';
     if (reason && suspendCapability(sys, r.id, reason)) out.push({ capabilityId: r.id, reason });
   }
   return out;

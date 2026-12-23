@@ -37,9 +37,16 @@ function write(file: string, text: string) {
   fs.writeFileSync(tmp, text, { mode: 0o600 });
   retryTransient(() => fs.renameSync(tmp, file));
 }
+const read = (file: string) => {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return '';
+  }
+};
 const signed = (key: string, head: Head) => `${JSON.stringify({ head, mac: hmac(key, 'head', JSON.stringify(head)) })}\n`;
 function readHead(file: string, key: string): Head | null {
-  const p = pj<{ head?: Head; mac?: string }>(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '', {});
+  const p = pj<{ head?: Head; mac?: string }>(read(file), {});
   return p.head && p.mac === hmac(key, 'head', JSON.stringify(p.head)) ? p.head : null;
 }
 const writeHeads = (sys: Sys, key: string, head: Head) => {
@@ -53,8 +60,8 @@ function readAnchor(sys: Sys): Anchor {
   const entries = countOf(sys);
   if (!present.length) return entries === 0 && sys.settings().autonomy.mode === 'off' ? { state: 'none' } : { state: 'bad', reason: 'its key and signed head are missing' };
   if (!present.includes(KEY)) return { state: 'bad', reason: `its key file (${KEY}) is missing` };
-  const key = fs.readFileSync(at(sys, KEY), 'utf8').trim();
-  if (!/^[0-9a-f]{64}$/.test(key)) return { state: 'bad', reason: `its key file (${KEY}) is damaged` };
+  const key = read(at(sys, KEY)).trim();
+  if (!/^[0-9a-f]{64}$/.test(key)) return { state: 'bad', reason: `its key file (${KEY}) is damaged or cannot be read` };
   const head = readHead(at(sys, HEAD), key);
   const copy = readHead(at(sys, COPY), key);
   if (!head || !copy) return { state: 'bad', reason: `its signed head (${head ? COPY : HEAD}) is missing or does not match the key`, key, head: head ?? copy ?? undefined };
@@ -84,12 +91,21 @@ export function anchored<T>(sys: Sys, fn: () => T): T {
 export function logAutonomy(sys: Sys, e: LogEntry, change?: () => void): number {
   return anchored(sys, () => {
     let a = readAnchor(sys);
+    const save = (files: () => void) => {
+      try {
+        files();
+      } catch (error) {
+        if (e.action !== 'stop') throw error;
+      }
+    };
     if (a.state === 'none') {
       const key = crypto.randomBytes(32).toString('hex');
       const head: Head = { v: 1, seq: 0, entries: 0, hash: GENESIS, day: today(), allowed: 0, profile: profileDigest(sys), at: nowIso(), base: { seq: 0, entries: 0, digest: sha256('') } };
-      write(at(sys, KEY), `${key}\n`);
-      writeHeads(sys, key, head);
-      a = { state: 'ok', key, head };
+      save(() => {
+        write(at(sys, KEY), `${key}\n`);
+        writeHeads(sys, key, head);
+        a = { state: 'ok', key, head };
+      });
     }
     change?.();
     const tip = tipOf(sys);
@@ -101,8 +117,11 @@ export function logAutonomy(sys: Sys, e: LogEntry, change?: () => void): number 
       const prior: Mark = { seq, entries, hash: last, day: lastDay, allowed, profile };
       const day = today();
       const head: Head = { v, seq: row.id, entries: entries + 1, hash, day, allowed: (lastDay === day ? allowed : 0) + (authorized(e) ? 1 : 0), profile: profileDigest(sys), at: row.at, base, pending: true, prior };
-      write(at(sys, COPY), signed(a.key, a.head));
-      write(at(sys, HEAD), signed(a.key, head));
+      const { key, head: earlier } = a;
+      save(() => {
+        write(at(sys, COPY), signed(key, earlier));
+        write(at(sys, HEAD), signed(key, head));
+      });
     }
     return row.id as number;
   });

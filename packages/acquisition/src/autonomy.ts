@@ -7,7 +7,7 @@ import { adoptHostCapability, hostTree } from './adopt';
 import { anchorBase, anchored, anchoredAllowedToday, logAutonomy, verifyAutonomyLog } from './anchor';
 import { riskClass, writeLedger } from './grants';
 import { ownerWithdrawal } from './lineage';
-import { type Deps, type GateOutcome, AcquisitionError, checkInstallations, install, promotionPolicy, rollback, uninstall } from './index';
+import { type Deps, type GateOutcome, AcquisitionError, checkInstallations, install, promotionPolicy, rollback, getInstallation, uninstall } from './index';
 import { codeHolder, decideByRules, deniedByPolicy, policyFacts, validatePolicySetting } from './policy';
 
 export type Verdict = 'ALLOW' | 'DENY' | 'QUARANTINE' | 'RETRY';
@@ -283,7 +283,8 @@ export function autonomyVerifyInstalls(sys: Sys, deps: Deps, opts: { origin: str
       continue;
     }
     try {
-      (c.state === 'missing' ? uninstall : rollback)(sys, deps, c.id, { force: true });
+      const installed = getInstallation(sys, c.id);
+      (c.state === 'missing' || installed?.previousId || installed?.backupPath ? uninstall : rollback)(sys, deps, c.id, { force: true });
     } catch (e: any) {
       notify(sys, { level: 'warning', kind: 'policy', subject: c.capabilityId, title: `${c.capabilityId} changed on the host and was left there`, body: `${c.target}: ${e.message}`, dedupeKey: `drift:${c.id}:${c.state}` });
       out.push({ installationId: c.id, state: c.state, rolledBack: false, needsPerson: e.message });

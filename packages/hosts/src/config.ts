@@ -1,4 +1,4 @@
-import { type Node, type ParseError, findNodeAtLocation, parse as parseJsonc, parseTree, stripComments } from 'jsonc-parser';
+import { type Node, type ParseError, SyntaxKind, createScanner, findNodeAtLocation, parse as parseJsonc, parseTree, stripComments } from 'jsonc-parser';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { type YAMLMap, isMap, isScalar, parseDocument, stringify as stringifyYaml } from 'yaml';
 import { OwnershipError, stableJson } from '@synaptome/ownership';
@@ -99,6 +99,32 @@ function insertProperty(body: string, object: Node, name: string, value: unknown
   return `${body.slice(0, open)}${JSON.stringify(name)}:${JSON.stringify(value)},${body.slice(open)}`;
 }
 
+function commaBetween(body: string, from: number, to: number): number {
+  const scanner = createScanner(body.slice(from, to));
+  for (let token = scanner.scan(); token !== SyntaxKind.EOF; token = scanner.scan()) if (token === SyntaxKind.CommaToken) return from + scanner.getTokenOffset();
+  return -1;
+}
+
+function cutOut(body: string, nodes: Node[], i: number, close: number): string {
+  const start = nodes[i].offset;
+  const end = start + nodes[i].length;
+  const after = commaBetween(body, end, nodes[i + 1]?.offset ?? close);
+  if (after >= 0) {
+    const kept = body.slice(end, after).trim();
+    const lead = /[ \t]*$/.exec(body.slice(0, start))![0].length;
+    const ownLine = start === lead || body[start - lead - 1] === '\n';
+    const tail = (ownLine && !kept && /^[ \t]*\r?\n/.exec(body.slice(after + 1))) || null;
+    if (tail) return body.slice(0, start - lead) + body.slice(after + 1 + tail[0].length);
+    return body.slice(0, start) + kept + body.slice(after + 1).replace(kept ? /(?!)/ : /^[ \t]+/, '');
+  }
+  const before = nodes[i - 1].offset + nodes[i - 1].length;
+  const comma = commaBetween(body, before, start);
+  const between = body.slice(before, comma) + body.slice(comma + 1, start);
+  const rest = body.slice(end);
+  const kept = !between.trim() ? '' : /^[ \t]*\r?\n/.test(rest) ? between.trimEnd() : between.replace(/[ \t]+$/, '');
+  return body.slice(0, before) + kept + rest;
+}
+
 function deleteProperty(body: string, object: Node, name: string): string {
   const props = propsOf(object);
   const i = props.findIndex((p) => p.children?.[0]?.value === name);
@@ -109,18 +135,7 @@ function deleteProperty(body: string, object: Node, name: string): string {
     const kept = (before + after).trim();
     return body.slice(0, object.offset + 1) + (kept ? before.replace(/[ \t]+$/, '') + after.replace(/^[ \t]*\r?\n/, '') : '') + body.slice(object.offset + object.length - 1);
   }
-  let start = p.offset;
-  let end = p.offset + p.length;
-  const comma = /^\s*,/.exec(body.slice(end));
-  if (comma) end += comma[0].length;
-  else start = props[i - 1].offset + props[i - 1].length;
-  const lead = /[ \t]*$/.exec(body.slice(0, start))![0];
-  const tail = /^[ \t]*\r?\n/.exec(body.slice(end));
-  if (comma && tail && (start - lead.length === 0 || body[start - lead.length - 1] === '\n')) {
-    start -= lead.length;
-    end += tail[0].length;
-  }
-  return body.slice(0, start) + body.slice(end);
+  return cutOut(body, props, i, object.offset + object.length - 1);
 }
 
 const tomlBlock = (a: EntryAddress, value: unknown) => {
@@ -360,9 +375,15 @@ export function removeItem(text: string, a: ListAddress, item: unknown, file = '
   const items = list.children!;
   const around = body.slice(list.offset + 1, items[0].offset) + body.slice(items.at(-1)!.offset + items.at(-1)!.length, list.offset + list.length - 1);
   if (current.length === 1 && keep < a.key.length && !/[^\s,]/.test(around)) return removeEntry(text, { format: a.format, key: a.key.slice(0, -1), name: a.key.at(-1)! }, file, keep);
-  const alone: [number, number] = [items[0].offset, items[0].offset + items[0].length + (/^\s*,/.exec(body.slice(items[0].offset + items[0].length))?.[0].length ?? 0)];
-  const [from, to] = i > 0 ? [items[i - 1].offset + items[i - 1].length, items[i].offset + items[i].length] : items[1] ? [items[0].offset, items[1].offset] : /\S/.test(around.replace(/,/g, '')) ? alone : [list.offset + 1, list.offset + list.length - 1];
-  return checkedList(text, bom + body.slice(0, from) + body.slice(to), a, current.filter((_, n) => n !== i), file);
+  const close = list.offset + list.length - 1;
+  const [first] = items;
+  const alone = commaBetween(body, first.offset + first.length, close);
+  const next = items.length > 1
+    ? cutOut(body, items, i, close)
+    : /[^\s,]/.test(around)
+      ? body.slice(0, first.offset) + (alone < 0 ? body.slice(first.offset + first.length) : body.slice(first.offset + first.length, alone) + body.slice(alone + 1))
+      : body.slice(0, list.offset + 1) + body.slice(close);
+  return checkedList(text, bom + next, a, current.filter((_, n) => n !== i), file);
 }
 
 export function undoItem(text: string, e: TextEdit, a: ListAddress, item: unknown, file = 'configuration'): string | null {

@@ -306,6 +306,7 @@ export async function evaluateCandidate(sys: Sys, deps: Deps, candidateId: strin
 }
 
 const RETRY_AFTER_MS = 5 * 60_000;
+const LIMITED_FOR_MS = 60_000;
 const RETRY_AT_MOST_MS = 24 * 3600_000;
 
 export async function evaluateQueue(sys: Sys, deps: Deps, limit = 5): Promise<(EvaluationReport | { candidateId: string; error: string })[]> {
@@ -315,17 +316,20 @@ export async function evaluateQueue(sys: Sys, deps: Deps, limit = 5): Promise<(E
     j(deps.connectors.list().map((c) => c.id).filter((id) => id !== 'local-claude')), nowIso(), limit,
   ).map((r) => r.id);
   const out: (EvaluationReport | { candidateId: string; error: string })[] = [];
+  const limitedSources = new Set<string>();
   for (const id of ids) {
+    const { sourceId } = getCandidate(sys, id)!;
+    if (limitedSources.has(sourceId)) continue;
     try {
       out.push(await evaluateCandidate(sys, deps, id));
     } catch (e: any) {
       const limited = /rate limit/i.test(e.message);
       const attempts = getCandidate(sys, id)!.attempts + (limited ? 0 : 1);
-      const wait = limited ? 0 : Math.min(RETRY_AT_MOST_MS, RETRY_AFTER_MS * 2 ** (attempts - 1));
-      sys.db.run("UPDATE candidates SET recommended_action='retry', attempts=?, next_try_at=? WHERE id=?", attempts, wait ? new Date(Date.now() + wait).toISOString() : null, id);
+      const wait = limited ? LIMITED_FOR_MS : Math.min(RETRY_AT_MOST_MS, RETRY_AFTER_MS * 2 ** (attempts - 1));
+      sys.db.run("UPDATE candidates SET recommended_action='retry', attempts=?, next_try_at=? WHERE id=?", attempts, new Date(Date.now() + wait).toISOString(), id);
       emit(sys.db, 'candidate.evaluation-failed', id, { error: e.message, attempts });
       out.push({ candidateId: id, error: e.message });
-      if (limited) break;
+      if (limited) limitedSources.add(sourceId);
     }
   }
   return out;
@@ -364,7 +368,7 @@ function materialChanges(sys: Sys, cap: CapabilityRow, approved: ApprovedVersion
 }
 
 const licenceTerms = (audit: Pick<AuditResult, 'licence' | 'frontmatter'>, files: FetchedFile[]) =>
-  sha256([audit.licence.spdx, String(audit.frontmatter.license ?? ''), ...files.filter((f) => LICENCE_FILE.test(f.path) || isRepositoryLicence(f.path)).map((f) => f.content)].join('\0'));
+  sha256([audit.licence.spdx, String(audit.frontmatter.license ?? ''), ...files.filter((f) => LICENCE_FILE.test(f.path) || isRepositoryLicence(f.path)).sort((a, b) => (a.path < b.path ? -1 : 1)).map((f) => f.content)].join('\0'));
 
 export function acceptedLicence(reason: string, by: string, cap: CapabilityRow, files: FetchedFile[]) {
   const licence = cap.record.license as AuditResult['licence'];

@@ -8,6 +8,14 @@ export function defaultClaudeRoot(): string {
   return envPath('CLAUDE_ROOT') ?? (path.isAbsolute(configured) ? configured : path.join(os.homedir(), '.claude'));
 }
 
+const isFile = (file: string) => {
+  try {
+    return !!fs.statSync(file, { throwIfNoEntry: false })?.isFile();
+  } catch {
+    return false;
+  }
+};
+
 export function findProgram(name: string, o: { searchPath?: string; platform?: string } = {}): string | null {
   const search = o.searchPath ?? process.env.PATH ?? process.env.Path ?? '';
   const extensions = (o.platform ?? process.platform) === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
@@ -15,7 +23,7 @@ export function findProgram(name: string, o: { searchPath?: string; platform?: s
     if (!path.isAbsolute(dir)) continue;
     for (const extension of extensions) {
       const file = path.join(dir, name + extension);
-      if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
+      if (isFile(file)) return file;
     }
   }
   return null;

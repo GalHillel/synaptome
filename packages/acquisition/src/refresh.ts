@@ -6,7 +6,7 @@ import { latestAudit, storeAudit } from './index';
 import { isAutomatic } from './lineage';
 import { codeHolder } from './policy';
 
-const isStale = (sys: Sys, cap: CapabilityRow) => !sys.db.get('SELECT 1 FROM audits WHERE content_hash=? AND rules=? LIMIT 1', cap.contentHash, AUDIT_RULES);
+const isStale = (sys: Sys, cap: CapabilityRow) => !sys.db.get('SELECT 1 FROM audits WHERE content_hash=? AND rules=? AND subject_id IN (?, ?) LIMIT 1', cap.contentHash, AUDIT_RULES, cap.id, cap.candidateId ?? '');
 
 export function reauditIfStale(sys: Sys, capabilityId: string): boolean {
   const cap = getCapability(sys, capabilityId);
@@ -36,7 +36,7 @@ export function reauditIfStale(sys: Sys, capabilityId: string): boolean {
 
 export function refreshAudits(sys: Sys): { capabilityId: string; reason: string }[] {
   const suspended: { capabilityId: string; reason: string }[] = [];
-  const stale = sys.db.all<{ id: string }>("SELECT id FROM capabilities c WHERE status='approved' AND content_hash IS NOT NULL AND NOT EXISTS (SELECT 1 FROM audits a WHERE a.content_hash=c.content_hash AND a.rules=?)", AUDIT_RULES);
+  const stale = sys.db.all<{ id: string }>("SELECT id FROM capabilities c WHERE status='approved' AND content_hash IS NOT NULL AND NOT EXISTS (SELECT 1 FROM audits a WHERE a.content_hash=c.content_hash AND a.rules=? AND (c.origin='host-inventory' OR a.subject_id IN (c.id, c.candidate_id)))", AUDIT_RULES);
   for (const { id } of stale) {
     try {
       const cap = getCapability(sys, id)!;

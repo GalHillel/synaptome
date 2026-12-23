@@ -143,6 +143,7 @@ export function sourceSyncState(sys: Sys, reg: ConnectorRegistry, now = new Date
 }
 
 export function adaptiveCadence(sys: Sys, sourceId: string, fallback: string): { cadence: string; why: string } {
+  if (fallback === 'off') return { cadence: 'off', why: 'scans are switched off' };
   const runs = sys.db.all<{ added: number; updated: number }>("SELECT added, updated FROM scan_runs WHERE source_id=? AND mode='incremental' AND status='completed' ORDER BY id DESC LIMIT 6", sourceId);
   const changed = runs.filter((r) => (r.added ?? 0) + (r.updated ?? 0) > 0).length;
   if (runs.length >= 5 && changed >= 5) return { cadence: 'hourly', why: `${changed} of the last ${runs.length} scans found changes` };

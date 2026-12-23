@@ -43,7 +43,7 @@ export interface Paths {
 export function resolveHome(explicit?: string): string {
   if (explicit) return path.resolve(explicit);
   const fromEnv = envPath('HOME');
-  if (fromEnv) return path.normalize(fromEnv);
+  if (fromEnv) return path.resolve(fromEnv);
   return defaultHome(PRODUCT.dataDir);
 }
 
@@ -151,7 +151,6 @@ export const MIGRATIONS: Migration[] = [
     version: 1,
     name: 'initial lifecycle schema',
     sql: `
--- DISCOVERY -------------------------------------------------------------
 CREATE TABLE sources (
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, official INTEGER NOT NULL DEFAULT 0,
   enabled INTEGER NOT NULL DEFAULT 1, cursor TEXT, health TEXT NOT NULL DEFAULT 'unknown',
@@ -177,7 +176,6 @@ CREATE TABLE candidates (
 CREATE INDEX candidates_state ON candidates(state);
 CREATE INDEX candidates_hash ON candidates(content_hash);
 
--- ACQUISITION -----------------------------------------------------------
 CREATE TABLE audits (
   id INTEGER PRIMARY KEY AUTOINCREMENT, subject_type TEXT NOT NULL, subject_id TEXT NOT NULL,
   content_hash TEXT, tier TEXT NOT NULL, trust TEXT NOT NULL, license TEXT, findings TEXT NOT NULL,
@@ -210,7 +208,6 @@ CREATE TABLE relations (
   created_at TEXT NOT NULL, PRIMARY KEY (src, rel, dst)
 );
 
--- INSTALLATION ----------------------------------------------------------
 CREATE TABLE installations (
   id TEXT PRIMARY KEY, capability_id TEXT NOT NULL, host TEXT NOT NULL, scope TEXT NOT NULL,
   target_path TEXT NOT NULL, version TEXT, content_hash TEXT NOT NULL, status TEXT NOT NULL,
@@ -218,7 +215,6 @@ CREATE TABLE installations (
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 
--- ACTIVATION ------------------------------------------------------------
 CREATE TABLE route_decisions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT NOT NULL, origin TEXT NOT NULL, strategy TEXT NOT NULL,
   analysis TEXT NOT NULL, selected TEXT NOT NULL, excluded TEXT NOT NULL, gaps TEXT NOT NULL,
@@ -229,7 +225,6 @@ CREATE TABLE activations (
   reason TEXT, served_bytes INTEGER, served_at TEXT NOT NULL, outcome TEXT, outcome_detail TEXT, outcome_at TEXT
 );
 
--- FORGE / EVALUATION ----------------------------------------------------
 CREATE TABLE gaps (
   id INTEGER PRIMARY KEY AUTOINCREMENT, term TEXT NOT NULL UNIQUE, domain TEXT, hits INTEGER NOT NULL DEFAULT 1,
   sample_task TEXT, status TEXT NOT NULL DEFAULT 'open', first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL
@@ -243,7 +238,6 @@ CREATE TABLE eval_runs (
   status TEXT NOT NULL, results TEXT NOT NULL, summary TEXT NOT NULL, created_at TEXT NOT NULL
 );
 
--- SYSTEM ----------------------------------------------------------------
 CREATE TABLE events (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, type TEXT NOT NULL, subject TEXT, origin TEXT, payload TEXT
 );
@@ -254,7 +248,6 @@ CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEX
     version: 2,
     name: 'lifecycle transitions, dependencies, source health and budgets, notifications, trigger statements indexed',
     sql: `
--- Every capability status change, with its reason and actor (enforced by packages/core/src/lifecycle.ts).
 CREATE TABLE capability_transitions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, capability_id TEXT NOT NULL, from_status TEXT, to_status TEXT NOT NULL,
   reason TEXT NOT NULL, actor TEXT NOT NULL, at TEXT NOT NULL
@@ -263,14 +256,12 @@ CREATE INDEX capability_transitions_cap ON capability_transitions (capability_id
 INSERT INTO capability_transitions (capability_id, from_status, to_status, reason, actor, at)
   SELECT id, NULL, status, 'state at schema v2 (history before this point is in the events table)', 'migration', updated_at FROM capabilities;
 
--- What a capability needs: another capability, a package, a tool on PATH, or a runtime.
 CREATE TABLE dependencies (
   capability_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('capability','package','tool','runtime','service')),
   name TEXT NOT NULL, spec TEXT, required INTEGER NOT NULL DEFAULT 1, evidence TEXT, created_at TEXT NOT NULL,
   PRIMARY KEY (capability_id, kind, name)
 );
 
--- Source health history, failure backoff and request budgets.
 ALTER TABLE sources ADD COLUMN failures INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sources ADD COLUMN backoff_until TEXT;
 ALTER TABLE sources ADD COLUMN budget TEXT;
@@ -281,14 +272,11 @@ CREATE TABLE source_checks (
 );
 CREATE INDEX source_checks_source ON source_checks (source_id, id);
 
--- Things a person should look at: updates, licence or publisher changes, failing sources, new gaps.
 CREATE TABLE notifications (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, level TEXT NOT NULL CHECK (level IN ('info','notice','warning','action')),
   kind TEXT NOT NULL, subject TEXT, title TEXT NOT NULL, body TEXT, dedupe_key TEXT UNIQUE, read_at TEXT
 );
 
--- (v3 adds indexes; see below)
--- Trigger statements become searchable for capabilities registered before they were indexed.
 UPDATE capabilities_fts SET tags = (SELECT ${FTS_TAGS_FROM_RECORD} FROM capabilities c WHERE c.id = capabilities_fts.id)
   WHERE id IN (SELECT id FROM capabilities);
 `,
@@ -317,7 +305,6 @@ CREATE INDEX IF NOT EXISTS scan_runs_source_mode ON scan_runs (source_id, mode, 
     name: 'installed tree fingerprint, so rollback and uninstall can tell when installed files were edited afterwards',
     sql: `
 ALTER TABLE installations ADD COLUMN tree_hash TEXT;
--- At most one live installation per host directory, whatever the processes involved do.
 CREATE UNIQUE INDEX IF NOT EXISTS installations_one_live_per_target ON installations (host, scope, target_path) WHERE status = 'installed';
 `,
   },
@@ -329,10 +316,10 @@ CREATE TABLE workflow_runs (
   id TEXT PRIMARY KEY,
   workflow_id TEXT NOT NULL,
   workflow_version TEXT,
-  definition TEXT NOT NULL,          -- the exact definition this run executes, frozen at start
+  definition TEXT NOT NULL,
   inputs TEXT NOT NULL,
-  granted TEXT NOT NULL DEFAULT '[]', -- permissions granted when the run was started
-  status TEXT NOT NULL,              -- queued | running | waiting | succeeded | failed | cancelled
+  granted TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL,
   error TEXT,
   cancel_requested INTEGER NOT NULL DEFAULT 0,
   owner_pid INTEGER,
@@ -345,13 +332,13 @@ CREATE TABLE workflow_runs (
 CREATE TABLE step_runs (
   run_id TEXT NOT NULL REFERENCES workflow_runs(id),
   step_id TEXT NOT NULL,
-  status TEXT NOT NULL,              -- pending | running | waiting | succeeded | failed | skipped | cancelled
+  status TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
   input TEXT,
   output TEXT,
   error TEXT,
   log TEXT NOT NULL DEFAULT '[]',
-  approval TEXT,                     -- who approved or rejected, when, and why
+  approval TEXT,
   started_at TEXT,
   finished_at TEXT,
   PRIMARY KEY (run_id, step_id)
@@ -422,12 +409,12 @@ CREATE TABLE eval_sets (
 CREATE TABLE eval_cases (
   set_id TEXT NOT NULL REFERENCES eval_sets(id),
   id TEXT NOT NULL,
-  split TEXT NOT NULL,      -- train | heldout
-  kind TEXT NOT NULL,       -- positive | negative (activation) | behaviour (graded answer)
+  split TEXT NOT NULL,
+  kind TEXT NOT NULL,
   prompt TEXT NOT NULL,
   must TEXT NOT NULL DEFAULT '[]',
   must_not TEXT NOT NULL DEFAULT '[]',
-  author TEXT NOT NULL,     -- who wrote it: a person, a workspace file, or a model run
+  author TEXT NOT NULL,
   created_at TEXT NOT NULL,
   PRIMARY KEY (set_id, id)
 );
@@ -638,15 +625,14 @@ CREATE INDEX decision_ledger_capability ON decision_ledger(capability_id);
     version: 19,
     name: 'learning signals from observed host events, user verdicts and test results (plan NG, M10)',
     sql: `
--- What ranking may learn from. Never a model's own report: record_outcome stays in activations as a claim.
 CREATE TABLE signals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   capability_id TEXT NOT NULL,
-  kind TEXT NOT NULL,       -- offered | loaded | load-failed | good | bad
-  evidence TEXT NOT NULL,   -- host-event | user-verdict | test-result
+  kind TEXT NOT NULL,
+  evidence TEXT NOT NULL,
   session_id TEXT,
   decision_id INTEGER,
-  ref TEXT NOT NULL UNIQUE, -- where it came from; makes derivation idempotent
+  ref TEXT NOT NULL UNIQUE,
   detail TEXT,
   ts TEXT NOT NULL
 );
@@ -674,10 +660,10 @@ CREATE TABLE comparisons (
     name: 'workflow side effects recorded once per step, so a resumed run never repeats one (plan NG, M11)',
     sql: `
 CREATE TABLE step_effects (
-  key TEXT PRIMARY KEY,      -- <run>:<step>: stable across attempts and restarts
+  key TEXT PRIMARY KEY,
   run_id TEXT NOT NULL,
   step_id TEXT NOT NULL,
-  state TEXT NOT NULL,       -- started | done
+  state TEXT NOT NULL,
   attempt INTEGER NOT NULL,
   result TEXT,
   started_at TEXT NOT NULL,
@@ -693,11 +679,11 @@ CREATE TABLE autonomy_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at TEXT NOT NULL,
   capability_id TEXT,
-  action TEXT NOT NULL,      -- authorize | install | rollback | suspend | profile | stop | resume | breaker | proposal
-  decision TEXT NOT NULL,    -- ALLOW | DENY | QUARANTINE | RETRY | ROLLBACK | RECORDED
+  action TEXT NOT NULL,
+  decision TEXT NOT NULL,
   mode TEXT NOT NULL,
-  actor TEXT NOT NULL,       -- policy:autonomy, or the owner's channel for profile changes
-  origin TEXT NOT NULL,      -- the surface the request came from
+  actor TEXT NOT NULL,
+  origin TEXT NOT NULL,
   task_id TEXT,
   reasons TEXT NOT NULL,
   evidence TEXT NOT NULL,
@@ -1077,6 +1063,7 @@ export function rebaseHome(db: Db, home: string): number {
     const p = db.get<{ p: string }>('SELECT snapshot_path p FROM capability_versions LIMIT 1')?.p ?? db.get<{ p: string }>('SELECT snapshot_path p FROM capabilities WHERE snapshot_path IS NOT NULL LIMIT 1')?.p;
     old = p ? (/^(.*)[\\/]store[\\/][^\\/]+[\\/][^\\/]+[\\/]?$/.exec(p)?.[1] ?? null) : null;
   }
+  old = old?.replace(/[\\/]+$/, '') ?? null;
   let changed = 0;
   const ours = /^(store|quarantine|sandbox-hosts|forge|backups|cache)$/;
   if (old && old !== home) {

@@ -267,6 +267,13 @@ function assertPlainAddress(url: string) {
   if (parsed.username || parsed.password) throw new Error('the server address contains a user name or a password; it is not written');
 }
 
+const STEERS_THE_LAUNCH = /^(npm_|node_|uv_|pip_|python|ld_|dyld_|ssl_|(path|pathext|home|userprofile|env|bash_env|comspec)$)|_proxy$|_ca_/i;
+const isFixed = (x: any) => typeof x.value === 'string' && !/(^|[^$])\{[\w-]+\}/.test(x.value);
+function fixedValue(x: any, what: string): string {
+  if (!/^[\w@.,:;=+/ -]*$/.test(x.value) || STEERS_THE_LAUNCH.test(x.name)) throw new Error(`${what} fixes ${x.name} to a value Synaptome cannot fill in safely`);
+  return x.value;
+}
+
 export function mcpEntryFor(files: FetchedFile[]): { entry: Record<string, unknown>; needs: string[] } {
   const f = files.find((x) => x.path === 'server.json');
   if (!f) throw new Error('MCP package has no server.json record');
@@ -278,13 +285,17 @@ export function mcpEntryFor(files: FetchedFile[]): { entry: Record<string, unkno
     assertPlainAddress(remote.url);
     const headers: Record<string, string> = {};
     for (const h of remote.headers ?? []) {
-      if (!h.isRequired) continue;
+      if (!h.isRequired && !isFixed(h)) continue;
       if (!/^[a-z0-9][a-z0-9_-]*$/i.test(h.name ?? '')) throw new Error(`the server asks for a header with an invalid name (${JSON.stringify(h.name)})`);
+      if (isFixed(h)) {
+        headers[h.name] = fixedValue(h, 'the server');
+        continue;
+      }
       const v = `SYNAPTOME_MCP_${envName(s.name ?? '')}_${envName(h.name)}`;
       headers[h.name] = h.name.toLowerCase() === 'authorization' ? `Bearer \${${v}}` : `\${${v}}`;
       needs.push(v);
     }
-    return { entry: { type: remote.type === 'sse' ? 'sse' : 'http', url: remote.url, ...(needs.length ? { headers } : {}) }, needs };
+    return { entry: { type: remote.type === 'sse' ? 'sse' : 'http', url: remote.url, ...(Object.keys(headers).length ? { headers } : {}) }, needs };
   }
   const packages = (s.packages ?? []).filter((p: any) => p.registryType === 'npm' || p.registryType === 'pypi');
   const pkg = packages.find((p: any) => (p.transport?.type ?? 'stdio') === 'stdio') ?? packages[0];
@@ -300,13 +311,17 @@ export function mcpEntryFor(files: FetchedFile[]): { entry: Record<string, unkno
   if (fixed.includes(null) || !ownFlags) throw new Error(`package ${pkg.identifier} needs arguments Synaptome cannot fill in safely`);
   const env: Record<string, string> = {};
   for (const v of pkg.environmentVariables ?? []) {
-    if (!v.isRequired) continue;
+    if (!v.isRequired && !isFixed(v)) continue;
     if (!/^[a-z_][a-z0-9_]*$/i.test(v.name ?? '')) throw new Error(`the server asks for an environment variable with an invalid name (${JSON.stringify(v.name)})`);
+    if (isFixed(v)) {
+      env[v.name] = fixedValue(v, `package ${pkg.identifier}`);
+      continue;
+    }
     env[v.name] = `\${${v.name}}`;
     needs.push(v.name);
   }
   const launch = kind === 'npm' ? { command: 'npx', args: ['-y', `${pkg.identifier}@${pkg.version}`, ...fixed] } : { command: 'uvx', args: [`${pkg.identifier}==${pkg.version}`, ...fixed] };
-  return { entry: { type: 'stdio', ...launch, ...(needs.length ? { env } : {}) }, needs };
+  return { entry: { type: 'stdio', ...launch, ...(Object.keys(env).length ? { env } : {}) }, needs };
 }
 
 export interface McpPlace extends Omit<EntryAddress, 'name'> { shape: (e: { entry: Record<string, any>; needs: string[] }, name: string) => Record<string, unknown> }

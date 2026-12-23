@@ -551,7 +551,7 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
         cursor.head = prev.head;
       }
       if (listed) {
-        if (before?.size && !w.items.length) throw new Error(`${doc.title} listed ${before.size} entr${before.size === 1 ? 'y' : 'ies'} before and none now; the listing was not read`);
+        if (before?.size && w.items.length === unreadable) throw new Error(`${doc.title} listed ${before.size} entr${before.size === 1 ? 'y' : 'ies'} before and none${unreadable ? ' with an id and a name' : ''} now; the listing was not read`);
         if (before) {
           if (req.mode === 'incremental' && st.type === 'sitemap') for (let k = drafts.length - 1; k >= 0; k--) if (before.has(drafts[k].externalId)) drafts.splice(k, 1);
           for (const id of before) if (!seen.has(id)) drafts.push({ externalId: id, kind: map.kind, name: id.split(/[/:]/).pop() ?? id, description: '', upstreamStatus: 'deleted' });

@@ -4,7 +4,7 @@ import { treeDigest } from '@synaptome/adapters/base';
 import { AUDIT_RULES, type CapabilityRow, LICENCE_FILE, PRODUCT, type Sys, getCandidate, getCapability, hashFiles, notify, nowIso, parseFrontmatter, sha256, transitionCapability, upsertCapability, writeSnapshot } from '@synaptome/core';
 import { pluginOf, readHostPackage } from '@synaptome/connectors';
 import { auditPackage, riskyKeys } from '@synaptome/security';
-import { codeHolder, deniedByPolicy } from './policy';
+import { codeHolder, criticalInContent, deniedByPolicy } from './policy';
 import { recordStages, riskClass, suspendCapability, writeLedger } from './grants';
 import { withdrawCopies, writeAdoption } from './lineage';
 import { AcquisitionError, acceptedLicence, type Deps, type GateOutcome, promotionPolicy, recordGate, storeAudit, storeDependencies } from './index';
@@ -242,7 +242,10 @@ export const verifyHostApproval = (sys: Sys, capabilityId: string): ApprovalChec
 
 export const verifyStoredApproval = (sys: Sys, capabilityId: string): ApprovalCheck => checkApproval(sys, capabilityId, (_, __, adoption) => storedAudit(sys, adoption.contentHash)?.critical ?? null);
 
-export const storedAudit = (sys: Sys, contentHash: string) => sys.db.get<{ critical: number }>('SELECT critical FROM audits WHERE content_hash=? AND rules=? ORDER BY id DESC LIMIT 1', contentHash, AUDIT_RULES);
+export const storedAudit = (sys: Sys, contentHash: string) => {
+  const critical = criticalInContent(sys, contentHash, AUDIT_RULES);
+  return critical === null ? undefined : { critical };
+};
 
 function checkApproval(sys: Sys, capabilityId: string, criticalFindings: (cap: CapabilityRow, dir: string, adoption: Adoption) => number | null): ApprovalCheck {
   const cap = getCapability(sys, capabilityId);

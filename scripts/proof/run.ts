@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Session } from './analyse.ts';
-import { type MeteredSession, meter, modelServerCount } from './meter.ts';
+import { type MeteredSession, meter, modelServerCount, modelServerLayout } from './meter.ts';
 import { startRecorder } from './recorder.ts';
 import type { ProofTask } from './trial-tasks.ts';
 
@@ -113,7 +113,7 @@ export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
     let session: MeteredSession | undefined;
     let unmetered: string | undefined;
     try {
-      if (fs.existsSync(recorder.log)) session = (await meter(path.dirname(recorder.log), modelServerCount(o.server))).sessions[0];
+      if (fs.existsSync(recorder.log)) session = (await meter(path.dirname(recorder.log), modelServerCount(o.server), modelServerLayout(o.server))).sessions[0];
       if (!session) unmetered = 'the agent sent nothing to the model';
       else if (session.unmetered) unmetered = `${session.unmetered} requests without a report of their tokens`;
     } catch (e) {

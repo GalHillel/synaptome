@@ -11,8 +11,6 @@
   "agent": "opencode-ai@1.19.6",
   "context": 65536,
   "jobs": [
-    { "only": "routine", "arm": "crowded", "crowd": 200, "minutes": 240 },
-    { "only": "fix", "arm": "crowded", "crowd": 200, "minutes": 240 },
-    { "only": "understand", "arm": "crowded", "crowd": 200, "minutes": 240 }
+    { "only": "fix", "arm": "clean", "crowd": 0, "minutes": 60 }
   ]
 }

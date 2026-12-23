@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type ConfigFormat, type EntryAddress, addEntry, parseConfig, readEntry, removeEntry } from '../src/config';
+import { type ConfigFormat, type EntryAddress, addEntry, parseConfig, readEntry, removeEntry, removeItem } from '../src/config';
 import { addBlock, readBlock, removeBlock } from '../src/block';
 
 const VALUE = { command: 'node', args: ['C:\\Program Files\\x\\synaptome.mjs', '--home', '/home/user/a b', 'mcp'], env: { A: '1' } };
@@ -39,6 +39,28 @@ describe('one entry in a person\'s configuration file', () => {
     const fresh = addEntry('', a, VALUE);
     expect(readEntry(fresh, a)).toEqual(VALUE);
     expect(removeEntry(fresh, a).trim()).toBe('');
+  });
+
+  it('keeps the comments a person wrote around the entry', () => {
+    const at = { format: 'jsonc' as const, key: ['mcp'], name: 'synaptome' };
+    const cases = [
+      ['{\n  "mcp": {\n    "a": {}, // keep: my server\n    /* and this */\n    "synaptome": {}\n  }\n}\n', '{\n  "mcp": {\n    "a": {} // keep: my server\n    /* and this */\n  }\n}\n'],
+      ['{"mcp":{"a":{}, // keep\n "synaptome":{}}}', '{"mcp":{"a":{} // keep\n}}'],
+      ['{\n  "mcp": {\n    "synaptome": {} /* one, two */,\n    // about b\n    "b": {}\n  }\n}\n', '{\n  "mcp": {\n    /* one, two */\n    // about b\n    "b": {}\n  }\n}\n'],
+      ['{"mcp":{"a":1, "synaptome":{}, "b":2}}', '{"mcp":{"a":1, "b":2}}'],
+    ];
+    for (const [before, after] of cases) expect(removeEntry(before, at)).toBe(after);
+  });
+
+  it('keeps the comments a person wrote around an item of a list', () => {
+    const at = { format: 'jsonc' as const, key: ['on'] };
+    const ours = { run: 'synaptome' };
+    const cases = [
+      ['{"on": [\n  {"u":1}, // mine\n  {"run":"synaptome"}\n]}', '{"on": [\n  {"u":1} // mine\n]}'],
+      ['{"on": [\n  {"run":"synaptome"}, // about u\n  {"u":1}\n]}', '{"on": [\n  // about u\n  {"u":1}\n]}'],
+      ['{"on": [{"u":1}, {"run":"synaptome"}, {"v":1}]}', '{"on": [{"u":1}, {"v":1}]}'],
+    ];
+    for (const [before, after] of cases) expect(removeItem(before, at, ours)).toBe(after);
   });
 
   it('never replaces an entry of the same name, and never edits a file it cannot read', () => {

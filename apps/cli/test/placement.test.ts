@@ -51,6 +51,16 @@ describe('placing a skill in a project', () => {
     expect(fs.readFileSync(outside, 'utf8')).toBe('');
   });
 
+  it.skipIf(process.platform === 'win32')('never writes its list through a link', () => {
+    const outside = path.join(root, 'outside.json');
+    fs.writeFileSync(outside, '{"mine":true}');
+    fs.mkdirSync(path.join(project, '.claude', 'skills'), { recursive: true });
+    fs.symlinkSync(outside, path.join(project, '.claude', 'skills', '.synaptome-materialized.json'));
+    expect(materializeSelection(sys, project, [add('one')]).skipped[0].reason).toMatch(/link to somewhere else/);
+    expect(fs.readFileSync(outside, 'utf8')).toBe('{"mine":true}');
+    expect(fs.existsSync(placedFile('one'))).toBe(false);
+  });
+
   it('that stops halfway leaves a record, so the next time finishes it', () => {
     const id = add('one');
     const real = ownership.writeAtomic;

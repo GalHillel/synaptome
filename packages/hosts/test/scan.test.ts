@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { sha256 } from '@synaptome/core';
 import { type ConnectContext, type ConnectOptions, connect, disconnect, featureStatus, hostEnv, isOutdated, listConnections, loadHosts, parseManifest, recoverConnections, renewConnections, resolveLocation } from '../src/index';
 
@@ -84,6 +84,55 @@ describe('connections, after an independent scan', () => {
     expect(JSON.stringify(renewed.artifacts.filter((a) => a.part !== 'hook'))).not.toContain('/opt/synaptome.mjs');
     expect(isOutdated(m, renewed, server('/new/synaptome.mjs'), ctx.env)).toBe(false);
     expect(config(hook.file).hooks.UserPromptSubmit[0].hooks[0]).toMatchObject({ timeout: 99 });
+  });
+
+  it('every change holds the lock of each configuration file it writes', () => {
+    const { ctx, put } = machine();
+    const file = put('.mcp.json', { mcpServers: {} });
+    const held: string[] = [];
+    let busy = true;
+    const lock = <T>(target: string, fn: () => T): T => {
+      if (target === file && busy) {
+        busy = false;
+        fs.writeFileSync(file, JSON.stringify({ mcpServers: { other: { command: 'x' } } }));
+      }
+      held.push(target);
+      return fn();
+    };
+    const locked = { ...ctx, lock };
+    const { record } = connect(locked, host('claude-code'), opts());
+    expect(Object.keys(config(file).mcpServers).sort()).toEqual(['other', 'synaptome']);
+    expect(new Set(held).size).toBe(held.length);
+    held.length = 0;
+    renewConnections(locked, [{ id: record.id, manifest: host('claude-code'), env: ctx.env, launch: server('/opt/new.mjs') }]);
+    expect(held).toContain(file);
+    held.length = 0;
+    disconnect(locked, record.id, host('claude-code'));
+    expect(held).toContain(file);
+  });
+
+  it('a renewal that fails keeps every record, also when a file cannot be put back', () => {
+    const { ctx } = machine();
+    const other = machine();
+    const m = host('claude-code');
+    const first = connect(ctx, m, opts()).record;
+    other.put('.mcp.json', JSON.stringify({ mcpServers: { mine: { command: 'mine' } } }));
+    const second = connect({ ...other.ctx, home: ctx.home }, m, opts()).record;
+    const blocked = second.artifacts.find((a) => a.part === 'mcp')!.file;
+    const before = listConnections(ctx.home);
+    const write = fs.writeFileSync;
+    const spy = vi.spyOn(fs, 'writeFileSync').mockImplementation(((file: any, ...rest: any[]) => {
+      if (path.dirname(String(file)) === path.dirname(blocked) && String(file).includes(path.basename(blocked))) throw Object.assign(new Error('EPERM: the file is held'), { code: 'EPERM' });
+      return (write as any)(file, ...rest);
+    }) as any);
+    const renewals = [first, second].map((r, i) => ({ id: r.id, manifest: m, env: [ctx, other.ctx][i].env, launch: server('/new/synaptome.mjs') }));
+    try {
+      expect(() => renewConnections(ctx, renewals)).toThrow('the file is held');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(listConnections(ctx.home).map((r) => r.id).sort()).toEqual(before.map((r) => r.id).sort());
+    expect(text(first.artifacts.find((a) => a.part === 'mcp')!.file)).toContain('/opt/synaptome.mjs');
   });
 
   it('renewing leaves a server that was there before and renews the other parts', () => {

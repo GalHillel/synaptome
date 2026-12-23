@@ -57,13 +57,14 @@ export function sentenceFlow(text: string, kind: { code: boolean; joinCode: bool
   const flow = new Builder();
   const lines = text.split('\n');
   let position = 0;
-  let fenced = false;
+  let fenced: string | null = null;
   let header = !kind.code && /^\uFEFF?---[ \t]*\r?$/.test(lines[0]);
   let before: string | null = null;
   lines.forEach((raw, i) => {
     const line = raw.replace(/\r$/, '');
-    const fence = !kind.code && /^[ \t>]*(?:`{3}|~{3})/.test(line);
-    const code = kind.code || (fenced && !fence);
+    const [, ticks = '', info = ''] = (!kind.code && /^[ \t>]*(`{3,}|~{3,})(.*)$/.exec(line)) || [];
+    const fence = !!ticks && (fenced ? ticks.startsWith(fenced) && !info.trim() : !(ticks[0] === '`' && info.includes('`')));
+    const code = kind.code || (!!fenced && !fence);
     const mark = code ? (COMMENT_MARK.exec(line)?.[0].length ?? 0) : (/^[ \t]*(?:>[ \t]*)+/.exec(line)?.[0].length ?? 0);
     const joins = before !== null && (code
       ? kind.joinCode && !!line.slice(mark).trim() && !!before.trim() && (mark > 0 || !CODE_SIGN.test(before + line))
@@ -72,7 +73,7 @@ export function sentenceFlow(text: string, kind: { code: boolean; joinCode: bool
     const skip = joins ? Math.max(mark, line.length - line.trimStart().length) : 0;
     flow.addCollapsed(line.slice(skip), position + skip);
     if (header && i > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(line)) header = false;
-    if (fence) fenced = !fenced;
+    if (fence) fenced = fenced ? null : ticks;
     before = line;
     position += raw.length + 1;
   });

@@ -5,13 +5,20 @@ export interface Frontmatter {
   unread: string[];
 }
 
+const asJsonString = (text: string) =>
+  text.replace(/\\(?:x([0-9a-f]{2})|U([0-9a-f]{8})|([\s\S]))/gi, (whole, short, long, one) => {
+    const code = parseInt(short ?? long ?? '', 16);
+    if (one) return '"\\/bfnrtu'.includes(one) ? whole : ' ';
+    return code <= 0x10ffff ? JSON.stringify(String.fromCodePoint(code)).slice(1, -1) : ' ';
+  });
+
 function unquote(raw: string): string {
   const text = raw.trim();
   if (text.length < 2 || text[0] !== text[text.length - 1]) return text;
   if (text[0] === "'") return text.slice(1, -1).replace(/''/g, "'");
   if (text[0] !== '"') return text;
   try {
-    return String(JSON.parse(text));
+    return String(JSON.parse(asJsonString(text)));
   } catch {
     return text.slice(1, -1);
   }
@@ -20,6 +27,25 @@ function unquote(raw: string): string {
 const QUOTED = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:\s+#.*)?$/;
 const FLOW_ITEM = /\s*("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,]+)/g;
 const withoutComment = (text: string) => (/^["'[]/.test(text) ? text : text.replace(/(^|\s)#.*$/, '').trim());
+
+function flowText(text: string): string {
+  const quoted = /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/y;
+  let out = '';
+  let itemStarts = true;
+  for (let i = 0; i < text.length; ) {
+    if (text[i] === '#' && (i === 0 || /\s/.test(text[i - 1]))) {
+      const end = text.indexOf('\n', i);
+      i = end < 0 ? text.length : end;
+      continue;
+    }
+    quoted.lastIndex = i;
+    const piece = (itemStarts && quoted.exec(text)?.[0]) || text[i];
+    if (/\S/.test(piece)) itemStarts = /^[,[{]$/.test(piece);
+    out += piece;
+    i += piece.length;
+  }
+  return out.replace(/\s*\n\s*/g, ' ').trim();
+}
 
 function scalar(raw: string): string {
   const text = raw.trim();
@@ -53,12 +79,19 @@ export function parseFrontmatter(md: string): Frontmatter {
     else if (!value && nested.length && nested.every((l) => ITEM.test(l))) data[key] = nested.map((l) => scalar(l.replace(ITEM, '')));
     else if (!value) data[key] = nested.map((l) => l.trim()).join('\n');
     else {
-      const whole = [value, ...nested.map((l) => l.trim())].join(' ');
-      const list = /^\[(.*?)\]\s*(?:#.*)?$/.exec(whole);
+      const lines = [value, ...nested.map((l) => l.trim())];
+      const whole = value[0] === '[' ? flowText(lines.join('\n')) : lines.join(' ');
+      const list = /^\[(.*)\]$/.exec(whole);
       data[key] = list ? [...list[1].matchAll(FLOW_ITEM)].map((item) => unquote(item[1])).filter(Boolean) : scalar(whole);
     }
   }
   return { data, body: md.slice(m[0].length), hasFrontmatter: true, unread };
+}
+
+export function decodeText(bytes: Buffer): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString('utf16le');
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return Buffer.from(bytes.subarray(2, bytes.length - (bytes.length % 2))).swap16().toString('utf16le');
+  return bytes.toString('utf8').replace(/^\ufeff/, '');
 }
 
 const UNSAFE_FOR_TERMINAL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findProgram, isInside, purgeHistory, storageProblem, tempSystem } from '../src/index';
 
 let dir: string;
@@ -26,6 +26,22 @@ describe('finding a program', () => {
     for (const n of ['docker', 'docker.exe']) plant(dir, n), plant(path.join(dir, 'bin'), n);
     process.chdir(dir);
     for (const search of ['', '.', 'bin', ['', '.', 'bin'].join(path.delimiter)]) expect(findProgram('docker', { searchPath: search }), search).toBeNull();
+  });
+
+  it('goes on when the system does not let it look at an entry', () => {
+    const first = path.join(dir, 'closed');
+    const found = plant(path.join(dir, 'open'), 'docker');
+    const real = fs.statSync;
+    const stat = vi.spyOn(fs, 'statSync').mockImplementation(((p: string, o: any) => {
+      if (String(p).startsWith(first)) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return real(p, o);
+    }) as any);
+    try {
+      expect(findProgram('docker', { searchPath: [first, path.dirname(found)].join(path.delimiter), platform: 'linux' })).toBe(found);
+      expect(findProgram('docker', { searchPath: first })).toBeNull();
+    } finally {
+      stat.mockRestore();
+    }
   });
 
   it('returns the full path of the first match, with the endings Windows starts', () => {

@@ -30,6 +30,7 @@ const skillsDir = (project: string) => path.join(project, '.claude', 'skills');
 const ledgerPath = (project: string) => path.join(skillsDir(project), LEDGER);
 const PLACED_NAME = /^syn-[a-z0-9][a-z0-9-]{0,59}$/;
 function readLedger(project: string, home?: string): Ledger {
+  if (isLink(ledgerPath(project))) return { entries: {} };
   try {
     const l = JSON.parse(fs.readFileSync(ledgerPath(project), 'utf8'));
     const entries: Ledger['entries'] = {};
@@ -54,6 +55,7 @@ function skillsFolderIsOurs(project: string, name?: string): boolean {
 }
 
 export function resealPlaced(sys: Sys, project: string, from: string) {
+  if (isLink(ledgerPath(project))) return;
   try {
     const l = JSON.parse(fs.readFileSync(ledgerPath(project), 'utf8'));
     if (isSealed(sys.home, from, 'skills', l)) writeLedgerFile(sys, project, readLedger(project));
@@ -107,7 +109,7 @@ function placeSelection(sys: Sys, project: string, capabilityIds: string[], now:
   const placed: Materialized[] = [];
   const created: string[] = [];
   const skipped: { capabilityId: string; reason: string }[] = [];
-  if (!skillsFolderIsOurs(project)) return { placed, created, skipped: capabilityIds.map((capabilityId) => ({ capabilityId, reason: 'the project\'s skills folder is a link to somewhere else' })) };
+  if (!skillsFolderIsOurs(project) || isLink(ledgerPath(project))) return { placed, created, skipped: capabilityIds.map((capabilityId) => ({ capabilityId, reason: 'the project\'s skills folder, or the list Synaptome keeps in it, is a link to somewhere else' })) };
   const ledger = readLedger(project, sys.home);
   const at = now.toISOString();
   for (const id of capabilityIds) {

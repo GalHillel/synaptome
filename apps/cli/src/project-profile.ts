@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { decodeText } from './text';
+import { decodeText } from '@synaptome/core';
 
 export interface ProjectProfile {
   stack: string[];

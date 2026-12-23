@@ -29,9 +29,16 @@ export function registerMigrate(program: Command) {
           const changes = Object.entries(delta.tables).map(([t, v]) => `${t} ${v.atMigration}→${v.now}`).join(', ') || (delta.recorded ? 'files' : 'not known, because an older version did the migration and did not record the contents');
           return out({ migrated: true, to, marker, delta }, kv([['home', to], ['migrated from', marker.migratedFrom], ['at', localTime(marker.at)], ['changed since', delta.changed ? `yes: ${changes}` : 'no']]));
         }
+        if (opts.dryRun && opts.exportDelta) throw new Error('--dry-run cannot be combined with --export-delta, which only writes a file');
         if (opts.exportDelta) {
           const r = exportPostMigrationDelta(to);
           return out(r, `exported ${r.rows} row(s) and ${r.files} file(s) created or changed since the migration to ${r.file}`);
+        }
+        if (opts.rollback && opts.dryRun) {
+          const marker = readMigrationMarker(to);
+          if (!marker) throw new MigrationError(`${to} was not created by a migration`, 'not-migrated');
+          const { changed } = postMigrationDelta(to);
+          return out({ status: 'dry-run', to, source: marker.migratedFrom, changed }, `dry run: nothing was changed\n${changed ? `${to} has changed since the migration: a rollback stops, or sets it aside with --discard-new-data` : `a rollback would remove ${to}`}`);
         }
         if (opts.rollback) {
           const r = rollbackMigration(to, { discardNewData: opts.discardNewData, confirm: opts.confirm });

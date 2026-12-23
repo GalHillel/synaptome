@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { env, type EvalCase, type EvalCaseResult, type EvaluationRunner, type ModelProvider, type Sys, emit, j, killProcessTree, nowIso, pj, shellArgument, treeKillable } from '@synaptome/core';
+import { decodeText, env, type EvalCase, type EvalCaseResult, type EvaluationRunner, type ModelProvider, type Sys, emit, j, killProcessTree, nowIso, pj, shellArgument, treeKillable } from '@synaptome/core';
 
 const LETTER = '\\p{L}\\p{M}\\p{N}_';
 const IN_ANY_SCRIPT: Record<string, string> = {
@@ -139,7 +139,7 @@ export function importedRunner(dir: string, producedBy: string): EvaluationRunne
             missing.push(`${v.id}/${c.id}.md`);
             continue;
           }
-          const g = gradeOutput(c, fs.readFileSync(file, 'utf8'));
+          const g = gradeOutput(c, decodeText(fs.readFileSync(file)));
           results.push({ caseId: c.id, variant: v.id, passed: g.passed, detail: g.detail });
         }
       }

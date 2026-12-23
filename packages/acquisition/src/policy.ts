@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { type CapabilityRow, type Settings, type Sys, findProgram, getCandidate, listingRepo } from '@synaptome/core';
+import { type CapabilityRow, type Settings, type Sys, findProgram, getCandidate, listingRepo, pj } from '@synaptome/core';
 
 export type PolicyRule = Settings['policy']['rules'][number];
 export interface RuleMatch {
@@ -69,6 +69,11 @@ export function denyList(settings: Settings, facts: PolicyFacts): { denied: stri
     denied: publisher ? `publisher "${publisher}" is denied` : pattern ? `the name "${facts.name}" matches the denied pattern ${pattern}` : null,
     unusable: denyNamePatterns.filter((p) => !safeRegex(p)),
   };
+}
+
+export function criticalInContent(sys: Sys, contentHash: string, rules?: string): number | null {
+  const audit = sys.db.get<{ critical: number; findings: string }>(`SELECT critical, findings FROM audits WHERE content_hash=? ${rules ? 'AND rules=?' : ''} ORDER BY id DESC LIMIT 1`, contentHash, ...(rules ? [rules] : []));
+  return audit ? audit.critical - pj<{ id: string }[]>(audit.findings, []).filter((f) => f.id === 'policy-deny-rule').length : null;
 }
 
 export function deniedByPolicy(sys: Sys, cap: CapabilityRow): string | null {

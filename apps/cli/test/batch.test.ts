@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { type Sys, openSystem, setSetting, upsertCapability, writeSnapshot } from '@synaptome/core';
+import { LEGACY, PRODUCT, type Sys, openSystem, setSetting, upsertCapability, writeSnapshot } from '@synaptome/core';
 import { mcpSession, runDemo } from '../src/demo';
 
 vi.setConfig({ testTimeout: 90_000 });
@@ -212,6 +212,19 @@ it('a host whose repair failed is not reported as repaired', () => {
   const r = syn(['hosts', 'repair'], {}, at);
   expect(r.json).toMatchObject({ ok: false, recovered: [{ error: expect.any(String) }] });
   expect(r.code).toBe(1);
+});
+
+it('a rollback of a migration with --dry-run changes nothing', () => {
+  const from = path.join(root, 'earlier-home');
+  const to = path.join(root, 'later-home');
+  withSys(() => undefined, from);
+  fs.renameSync(path.join(from, PRODUCT.dbFile), path.join(from, LEGACY.dbFile));
+  expect(syn(['migrate', '--from', from, '--to', to]).code).toBe(0);
+  const tried = syn(['migrate', '--to', to, '--rollback', '--dry-run']);
+  expect(tried.json).toMatchObject({ status: 'dry-run', to, changed: false });
+  expect(fs.existsSync(path.join(to, PRODUCT.dbFile))).toBe(true);
+  expect(syn(['migrate', '--to', to, '--rollback']).json).toMatchObject({ status: 'rolled-back' });
+  expect(fs.existsSync(to)).toBe(false);
 });
 
 it('what migrate prints carries no control character from a folder name', () => {

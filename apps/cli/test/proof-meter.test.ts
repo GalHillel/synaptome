@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { deviation, meter, modelServerCount } from '../../../scripts/proof/meter';
+import { deviation, meter, modelServerCount, modelServerLayout } from '../../../scripts/proof/meter';
 import { startMockModel } from '../../../scripts/proof/mock-model';
 import { protocolOf, segments, usageOf } from '../../../scripts/proof/protocols';
 import { startRecorder } from '../../../scripts/proof/recorder';
@@ -42,6 +44,8 @@ describe('request parts by source', () => {
     expect(usageOf('responses', 'data: {"type":"response.completed","response":{"usage":{"input_tokens":9,"output_tokens":1,"input_tokens_details":{"cached_tokens":8}}}}')).toEqual({ input: 9, cacheRead: 8, cacheWrite: 0, output: 1 });
     expect(usageOf('gemini', '{"usageMetadata":{"promptTokenCount":6,"candidatesTokenCount":2,"thoughtsTokenCount":3}}')).toEqual({ input: 6, cacheRead: 0, cacheWrite: 0, output: 5 });
     expect(usageOf('chat', 'data: [DONE]')).toBeNull();
+    expect(usageOf('messages', 'data: {"message":{"usage":{"input_tokens":900,"output_tokens":1}}}\n\ndata: {"delta":{"text":"cut off"}}\n')).toBeNull();
+    expect(usageOf('messages', '{"usage":{"input_tokens":900,"output_tokens":4}}')).toMatchObject({ input: 900, output: 4 });
     expect(protocolOf('/v1/embeddings')).toBeNull();
   });
 });
@@ -87,6 +91,25 @@ describe('recorder and meter', () => {
     fs.writeFileSync(path.join(folder, 'turns.jsonl'), `${JSON.stringify({ ...record, use: { ...record.use, input: record.use.input * 2 } })}\n`);
     expect((await deviation(folder, server)).worst).toBeCloseTo(0.5, 1);
     await expect(modelServerCount(`${server}/elsewhere`)('text')).rejects.toThrow('could not count tokens: 404');
+  });
+
+  it('splits a chat request by the layout of the model, which may write tools shorter than they were sent', async () => {
+    const server = http.createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const prompt = () => [...(body.tools ?? []).map((t: any) => t.function.name), ...body.messages.map((m: any) => `<${m.role}> ${m.content ?? ''}`)].join(' ');
+      res.end(JSON.stringify(req.url === '/tokenize' ? { tokens: body.content.split(/\s+/).filter(Boolean) } : { prompt: prompt() }));
+    });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    open = [{ close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }) }];
+    const body = { ...chat('main rules', { role: 'user', content: 'do the work' }, { role: 'assistant', content: null, tool_calls: [] }, { role: 'tool', content: 'three words here' }), tools: [{ type: 'function', function: { name: 'read', description: 'a long text that the layout of this model leaves out of the prompt' } }] };
+    fs.writeFileSync(path.join(folder, '000001.body'), JSON.stringify(body));
+    fs.writeFileSync(path.join(folder, 'turns.jsonl'), `${JSON.stringify({ n: 1, session: 'a', protocol: 'chat', ms: 1, use: { input: 14, cacheRead: 0, cacheWrite: 0, output: 2 } })}\n`);
+    const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const [session] = (await meter(folder, modelServerCount(address), modelServerLayout(address))).sessions;
+    expect(session.sources).toEqual({ fixed: 5, conversation: 5, toolOutput: 3, format: 1, output: 2 });
+    expect(session.total).toBe(16);
   });
 
   it('goes on after a restart without overwriting a request that was cut off', async () => {

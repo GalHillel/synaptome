@@ -89,6 +89,13 @@ describe('the head of a skill file', () => {
     expect(read('text: |2\n  one\n  two').text).toBe('one\ntwo');
   });
 
+  it('reads escapes and comments the way a YAML reader does', () => {
+    expect(read('"allowed\\x2dtools": Bash')).toEqual({ 'allowed-tools': 'Bash' });
+    expect(read('allowed-tools: "\\x42ash \\\\x42"')).toEqual({ 'allowed-tools': 'Bash \\x42' });
+    expect(read('allowed-tools: [Read, # ] # x\n  Bash]')).toEqual({ 'allowed-tools': ['Read', 'Bash'] });
+    expect(read('allowed-tools: [Read, # one\n  "a # b", don\'t, # ] \'\n  Bash]')).toEqual({ 'allowed-tools': ['Read', 'a # b', "don't", 'Bash'] });
+  });
+
   it('reads quotes and leaves comments out', () => {
     expect(read("a: 'it''s'\nb: \"say \\\"hi\\\" # not a comment\" # comment\nc: pdf-tools # main\nd: C#\ne: 'x' # y")).toEqual({ a: "it's", b: 'say "hi" # not a comment', c: 'pdf-tools', d: 'C#', e: 'x' });
     expect(read("tags: ['a, b', \"c]\", d] # list\ntools: # below\n  - Read # why\n  - 'Bash # x'")).toEqual({ tags: ['a, b', 'c]', 'd'], tools: ['Read', 'Bash # x'] });
