@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 export const PRODUCT = {
   name: 'Synaptome',
   bin: 'synaptome',
@@ -28,6 +30,12 @@ export const LEGACY = {
 } as const;
 
 const warned = new Set<string>();
+
+export function envPath(name: string): string | undefined {
+  const value = env(name);
+  if (value !== undefined && !path.isAbsolute(value)) throw new Error(`${PRODUCT.envPrefix}_${name} must be an absolute path, not "${value}"`);
+  return value;
+}
 
 export function env(name: string): string | undefined {
   const current = process.env[`${PRODUCT.envPrefix}_${name}`];

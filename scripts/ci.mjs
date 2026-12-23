@@ -3,11 +3,13 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { auditProblems } from './dev-audit.mjs';
 import { npmCli } from './npm-cli.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const npm = (...args) => [process.execPath, npmCli(), ...args];
 const node = (...args) => [process.execPath, '--disable-warning=ExperimentalWarning', ...args];
+const AUDIT_TIMEOUT_MS = 120_000;
 const skipAudit = process.argv.includes('--skip-audit');
 
 const steps = [
@@ -39,26 +41,11 @@ function reviewRegister() {
 
 function devAudit() {
   const cmd = npm('audit', '--json');
-  const r = spawnSync(cmd[0], cmd.slice(1), { cwd: root, encoding: 'utf8' });
-  let report;
-  try {
-    report = JSON.parse(r.stdout);
-  } catch {
-    return `npm audit produced no JSON report (exit ${r.status})`;
-  }
+  const r = spawnSync(cmd[0], cmd.slice(1), { cwd: root, encoding: 'utf8', timeout: AUDIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+  if (r.error) return `npm audit did not finish: ${r.error.message}`;
   const { exceptions } = JSON.parse(fs.readFileSync(path.join(root, 'scripts', 'audit-exceptions.json'), 'utf8'));
-  const today = new Date().toISOString().slice(0, 10);
-  const problems = [];
-  for (const [name, v] of Object.entries(report.vulnerabilities ?? {})) {
-    for (const via of v.via ?? []) {
-      if (typeof via === 'string' || !['high', 'critical'].includes(via.severity)) continue;
-      const id = /GHSA-[\w-]+/.exec(via.url ?? '')?.[0] ?? String(via.source);
-      const ex = exceptions.find((e) => e.id === id && e.package === name);
-      if (!ex) problems.push(`${name}: ${id} (${via.severity}) is not a listed exception`);
-      else if (ex.expires < today) problems.push(`${name}: exception ${id} expired on ${ex.expires}; re-check for a fix`);
-      else process.stdout.write(`accepted until ${ex.expires}: ${name} ${id} (${ex.via})\n`);
-    }
-  }
+  const { problems, accepted } = auditProblems(r.stdout, exceptions, new Date().toISOString().slice(0, 10));
+  for (const line of accepted) process.stdout.write(`${line}\n`);
   return problems.length ? problems.join('; ') : true;
 }
 

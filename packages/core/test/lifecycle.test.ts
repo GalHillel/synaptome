@@ -68,7 +68,7 @@ describe('capability lifecycle', () => {
     expect(recentEvents(sys.db, 10, 'capability.approved')).toHaveLength(0);
   });
 
-  it('is the only code that writes a capability status', () => {
+  it('is the only code that writes a capability status, beside the registry that stores a whole record', () => {
     const roots = ['packages', 'apps'].map((d) => path.resolve(__dirname, '..', '..', '..', d));
     const offenders: string[] = [];
     const walk = (dir: string) => {
@@ -76,11 +76,11 @@ describe('capability lifecycle', () => {
         const full = path.join(dir, e.name);
         if (e.isDirectory()) {
           if (!['node_modules', 'test', 'dist'].includes(e.name)) walk(full);
-        } else if (/\.tsx?$/.test(e.name) && !full.endsWith(path.join('core', 'src', 'lifecycle.ts')) && /UPDATE\s+capabilities\s+SET\s+status/i.test(fs.readFileSync(full, 'utf8'))) offenders.push(full);
+        } else if (/\.tsx?$/.test(e.name) && !full.endsWith(path.join('core', 'src', 'lifecycle.ts')) && /UPDATE\s+capabilities\s+SET\s[^`'"]*?\bstatus\s*=/i.test(fs.readFileSync(full, 'utf8'))) offenders.push(path.relative(roots[0], full).replaceAll('\\', '/'));
       }
     };
     roots.forEach(walk);
-    expect(offenders).toEqual([]);
+    expect(offenders).toEqual(['core/src/registry.ts']);
   });
 });
 

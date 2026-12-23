@@ -17,7 +17,7 @@ import { checkHost, connectHost, disconnectHost, listHostConnections, listHosts,
 import { buildConnectorRegistry } from '@synaptome/connectors';
 import { inspectHost } from '@synaptome/host-doctor';
 import { packFolder } from '@synaptome/language';
-import { MIGRATIONS, type ModelProvider, PRODUCT, type RouteDecision, type Sys, collectHostEvents, env, getHostSession, listHostSessions, eventsSince, listNotifications, markNotificationsRead, facets, getCandidate, getSettings, listCandidates, listCapabilities, overview, pj, recentEvents, settingProblems, watchEvents, withOrigin } from '@synaptome/core';
+import { MIGRATIONS, type ModelProvider, PRODUCT, type RouteDecision, type Sys, collectHostEvents, env, envPath, getHostSession, listHostSessions, eventsSince, listNotifications, markNotificationsRead, facets, getCandidate, getSettings, listCandidates, listCapabilities, overview, pj, recentEvents, settingProblems, watchEvents, withOrigin } from '@synaptome/core';
 import { type ScanReport, checkAllSources, checkUpdates, closeInterruptedScans, loosensBudget, sourceBudget, withRequests, evaluationQueue, listSources, scan, scanHistory, setSourceBudget, setSourceEnabled, sourceChecks, sourceGate, sourceSyncState, syncSources, watchStatus } from '@synaptome/discovery';
 import { evalSetSummary, listEvalCases, listEvals } from '@synaptome/evaluation';
 import { ForgeError, forgeAuthor, forgeCheck, forgeDecide, forgeNew, getForge, listForge } from '@synaptome/forge';
@@ -204,7 +204,7 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     return work;
   };
   const inBackground = (runId: string) => void track(runWorkflow(sys, runId, { runners: workflowRunners(), signal: life.stopping.signal })).catch(() => undefined);
-  const claudeRoot = opts.claudeRoot ?? env('CLAUDE_ROOT');
+  const claudeRoot = opts.claudeRoot ?? envPath('CLAUDE_ROOT');
   const connectors = buildConnectorRegistry(sys, { claudeRoot });
   syncSources(sys, connectors);
   const deps: Deps = { connectors, adapters: buildAdapterRegistry({ claudeRoot, projectRoot: sys.settings().hosts.claudeProject || undefined }) };
@@ -258,7 +258,7 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     'system.diagnostics': { kind: 'query', title: 'Run diagnostics', run: (a) => runDiagnostics(sys, { full: a?.full !== false }) },
     'system.events': { kind: 'query', title: 'Recent events', run: (a) => (a?.after != null ? eventsSince(sys.db, whole(a.after, 'after', 0) ?? 0, lim(a.limit, 200, 500)) : recentEvents(sys.db, lim(a?.limit, 100, 500), optStr(a?.type, 'type'))) },
     'system.settings': { kind: 'query', title: 'Settings', run: () => getSettings(sys.db) },
-    'host.report': { kind: 'query', title: 'Host integration report', run: (a) => inspectHost({ claudeHome: claudeRoot, project: a?.project || sys.settings().hosts.claudeProject || null, claudeJson: env('CLAUDE_JSON') }) },
+    'host.report': { kind: 'query', title: 'Host integration report', run: (a) => inspectHost({ claudeHome: claudeRoot, project: a?.project || sys.settings().hosts.claudeProject || null, claudeJson: envPath('CLAUDE_JSON') }) },
     'hosts.list': { kind: 'query', title: 'Agent hosts', run: () => listHosts(sys) },
     'hosts.connections': { kind: 'query', title: 'Host connections', run: () => listHostConnections(sys) },
     'hosts.plan': { kind: 'query', title: 'Preview a host connection', run: (a) => hostCall(() => planHost(sys, hostTarget(a))) },

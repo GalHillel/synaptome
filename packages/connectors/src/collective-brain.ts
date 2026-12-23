@@ -14,7 +14,7 @@ export interface BrainEntry { slug: string; title?: string; category?: string; s
 export function brainDraft(e: BrainEntry): CandidateDraft | null {
   if (!e?.slug || !/^[\w.-]+$/.test(e.slug)) return null;
   const gh = GH.exec(e.sourceLink ?? '');
-  const path = gh?.[3]?.replace(/\/SKILL\.md$/i, '');
+  const path = gh?.[3]?.replace(/(^|\/)SKILL\.md$/i, '');
   const updated = textOf(e.lastUpdated);
   const command = textOf(e.installCommand);
   const own = /collectivebrain\.de/.test(e.sourceLink ?? '') || e.source === 'Collective Brain';

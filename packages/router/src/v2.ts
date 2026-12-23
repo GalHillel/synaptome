@@ -11,7 +11,7 @@ const ACK = /^(thanks|thank you|thx|ok|okay|k|yes|yep|yeah|no|nope|sure|great|ni
 const META = /\b(you just|did you|have you|are you|can you see|could you see|which model|what model|this session|this conversation|so far|what did (you|we)|what are you going to|what you are going to|before you do it|your (context|instructions|memory)|how many tokens)\b/i;
 const LOOKUP = /^(what (does|do|is|are|was|were|time|version|day)|which (version|one|file|branch)|is (the|there|it|this)|are (the|there|we)|did (the|it|we)|does (the|it|this)|do we|how (many|much|long|old)|who (is|was|wrote)|when (is|was|did|does)|where (is|are|did))\b/i;
 const ADMIN_VERB = /^(rename|delete|remove|move|open|show|list|commit|push|pull|run|rerun|re-run|install|bump|undo|revert|paste|copy|spell-?check|close|print|cat|cd|checkout|merge|stash|tag|save|export|upload|download|restart|kill|clear|refresh)\b/i;
-const ADMIN_PHRASE = /^add .{1,40} to the (list|readme|notes?|changelog|issue|title|doc)\b|\bupdate my (note|notes|calendar|todo|reminder)\b/i;
+const ADMIN_PHRASE = /^add .{1,40} to the (list|readme|notes?|changelog|issue|title|doc)\b(?!\s+(?!(and|for|of|in|on|with|from|that|as|at|about|please|file|section)\b)[a-z])|\bupdate my (note|notes|calendar|todo|reminder)\b/i;
 const ADMIN_OVERRIDE = /\b(audit|review|migration|migrations|benchmark|profil\w*|analysis|refactor\w*|pipeline|architecture|threat|vulnerab\w*|accessib\w*)\b/i;
 
 const HOST_INTERNAL = /^\s*(below is|here is|the following is)\s+(a|an|the)\s+(conversation|chat|session|transcript)\b|^\s*(summari[sz]e|write a (title|summary) for)\s+(this|the following)\s+(conversation|chat|session|transcript)\b|^\s*(<system-reminder>\s*)?\[?system notification\b|<task-notification>|^\s*<system-reminder>/i;

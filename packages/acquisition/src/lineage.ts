@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { type CapabilityRow, type Sys, getCandidate, getCapability, nowIso, parseFrontmatter, transitionCapability } from '@synaptome/core';
+import { type CapabilityRow, type Sys, getCandidate, getCapability, nowIso, parseFrontmatter, searchable, transitionCapability } from '@synaptome/core';
 import { writeLedger } from './grants';
 import { codeHolder } from './policy';
 
@@ -14,7 +14,7 @@ export interface Withdrawal {
   what: string;
 }
 
-const key = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+const key = (name: string) => name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 const holderOf = (sys: Sys, candidateId: string | null) => {
   const c = candidateId ? getCandidate(sys, candidateId) : null;
   return c && c.sourceId !== 'local-claude' ? codeHolder(c) : null;
@@ -38,7 +38,7 @@ export function ownerWithdrawals(sys: Sys): Withdrawal[] {
   return out;
 }
 
-const wordsOf = (text: string) => new Set(parseFrontmatter(text).body.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+const wordsOf = (text: string) => new Set(searchable(parseFrontmatter(text).body.normalize('NFKC')).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean));
 const seen = new Map<string, Set<string>>();
 function indexedWords(sys: Sys, id: string, contentHash: string | null): Set<string> {
   const memo = `${sys.home}\n${id}\n${contentHash}`;

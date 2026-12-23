@@ -29,7 +29,7 @@ export const isPrivateAddress = (address: string) => {
 };
 
 export class RefusedAddress extends Error {}
-const REDIRECTS = 3;
+export const REDIRECTS = 3;
 export type Resolve = (host: string) => Promise<string[]>;
 export const resolveHost: Resolve = async (host) => (await dns.lookup(host, { all: true })).map((a) => a.address);
 

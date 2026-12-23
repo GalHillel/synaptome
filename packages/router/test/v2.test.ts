@@ -434,3 +434,9 @@ describe('similarity gate (D-039)', () => {
     }
   });
 });
+
+it.each([
+  ['add pagination to the notes api', 'substantive'], ['add a login form to the title page', 'substantive'], ['add milk to the list', 'administrative'], ['add a line to the changelog for this release', 'administrative'], ['add this to the readme file', 'administrative'],
+])('a request is housekeeping only when the note itself is changed: %s', (text, kind) => {
+  expect(classifyIntent(text).kind).toBe(kind);
+});

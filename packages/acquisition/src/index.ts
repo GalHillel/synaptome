@@ -209,7 +209,7 @@ export async function evaluateCandidate(sys: Sys, deps: Deps, candidateId: strin
   const twin = sys.db.get<any>("SELECT id, capability_id FROM candidates WHERE id != ? AND content_hash = ? AND state = 'registered' LIMIT 1", cand.id, contentHash);
   const near = sys.db.all<any>('SELECT id, name FROM candidates WHERE id != ? AND norm_hash = ? AND content_hash != ? LIMIT 5', cand.id, normHash, contentHash);
   const overlap = [...cand.overlap, ...near.filter((n) => !cand.overlap.some((o) => o.id === n.id)).map((n) => ({ id: n.id, name: n.name, similarity: 0.98, basis: 'identical after whitespace/case normalisation' }))];
-  sys.db.run('UPDATE candidates SET state=?, files=?, content_hash=?, norm_hash=?, quarantine_path=?, ref=COALESCE(?, ref), overlap=?, duplicate_of=COALESCE(?, duplicate_of) WHERE id=?', 'quarantined', j(fileList), contentHash, normHash, qPath, pkg.ref ?? opts.ref ?? null, j(overlap), twin?.id ?? null, cand.id);
+  sys.db.run("UPDATE candidates SET recommended_action='retry', next_try_at=?, state=?, files=?, content_hash=?, norm_hash=?, quarantine_path=?, ref=COALESCE(?, ref), overlap=?, duplicate_of=COALESCE(?, duplicate_of) WHERE id=?", new Date(Date.now() + RETRY_AFTER_MS).toISOString(), 'quarantined', j(fileList), contentHash, normHash, qPath, pkg.ref ?? opts.ref ?? null, j(overlap), twin?.id ?? null, cand.id);
   emit(sys.db, 'candidate.quarantined', cand.id, { name: cand.name, files: pkg.files.length, skipped: pkg.skipped.length });
 
   storeAudit(sys, 'candidate', cand.id, contentHash, audit);
@@ -244,7 +244,7 @@ export async function evaluateCandidate(sys: Sys, deps: Deps, candidateId: strin
   if (prior?.contentHash === contentHash && prior.trust === 'REVIEWED_COMMUNITY' && record.security.trust === 'UNKNOWN') record.security.trust = prior.trust;
   const decided = prior && (['rejected', 'deprecated'].includes(prior.status) || (prior.status === 'approved' && prior.contentHash === contentHash));
   let cap = upsertCapability(sys, record, { status: decided ? prior.status : 'registered', reason: prior ? `new version ${contentHash.slice(0, 12)} evaluated; it needs its own approval` : undefined, by: prior ? 'update' : undefined, origin: 'discovered', candidateId: cand.id, ...snap, version: cand.upstreamVersion ?? cand.ref ?? null, body: entry?.content ?? '' });
-  sys.db.run('UPDATE candidates SET state=?, capability_id=?, update_available=0, attempts=0, next_try_at=NULL WHERE id=?', cap.status === 'rejected' ? 'rejected' : 'registered', capId, cand.id);
+  sys.db.run('UPDATE candidates SET recommended_action=?, state=?, capability_id=?, update_available=0, attempts=0, next_try_at=NULL WHERE id=?', cand.recommendedAction === 'retry' ? null : cand.recommendedAction ?? null, cap.status === 'rejected' ? 'rejected' : 'registered', capId, cand.id);
   storeDependencies(sys, capId, pkg.files, audit.frontmatter);
 
   const functional = runFunctionalTests(sys, deps, cap, pkg.files);
@@ -909,7 +909,7 @@ export interface InstallCheck {
   host: string;
   scope: string;
   target: string;
-  state: 'ok' | 'missing' | 'modified' | 'not-ours';
+  state: 'ok' | 'missing' | 'modified' | 'not-ours' | 'unreadable';
   detail: string;
 }
 
@@ -922,11 +922,15 @@ export function checkInstallations(sys: Sys, deps: Deps): InstallCheck[] {
     } catch {
       return { ...base, state: 'not-ours' as const, detail: `no adapter for host "${i.host}"` };
     }
-    const actual = adapter.ops.fingerprint(i.targetPath);
-    if (!actual) return { ...base, state: 'missing' as const, detail: 'the installed files are gone from the host' };
-    if (!ownsTarget(adapter, i.targetPath, i.capabilityId)) return { ...base, state: 'not-ours' as const, detail: 'the target no longer carries Synaptome\'s record; left alone' };
-    if (wasEdited(adapter, i.targetPath, i)) return { ...base, state: 'modified' as const, detail: 'changed after install; left alone (your edits are never overwritten)' };
-    return { ...base, state: 'ok' as const, detail: 'matches the installed fingerprint' };
+    try {
+      const actual = adapter.ops.fingerprint(i.targetPath);
+      if (!actual) return { ...base, state: 'missing' as const, detail: 'the installed files are gone from the host' };
+      if (!ownsTarget(adapter, i.targetPath, i.capabilityId)) return { ...base, state: 'not-ours' as const, detail: 'the target no longer carries Synaptome\'s record; left alone' };
+      if (wasEdited(adapter, i.targetPath, i)) return { ...base, state: 'modified' as const, detail: 'changed after install; left alone (your edits are never overwritten)' };
+      return { ...base, state: 'ok' as const, detail: 'matches the installed fingerprint' };
+    } catch (e: any) {
+      return { ...base, state: 'unreadable' as const, detail: `cannot be checked: ${e.message}` };
+    }
   });
 }
 

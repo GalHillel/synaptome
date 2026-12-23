@@ -4,7 +4,7 @@ import { type Sys, emit, j, likeText, nowIso, pj, sha256, slug } from './db';
 import { PRODUCT } from './identity';
 import { renameWithRetry, storageProblem } from './paths';
 import { LifecycleError, canTransition, recordTransition } from './lifecycle';
-import { splitWords } from './text';
+import { searchable, splitWords } from './text';
 import { CapabilityRecord, type CapabilityProvider, type CapabilityStatus, type FetchedFile } from './schema';
 
 export const STOPWORDS = new Set(
@@ -217,10 +217,10 @@ export function upsertCapability(sys: Sys, input: unknown, extras: UpsertExtras 
       sys.db.run('DELETE FROM capabilities_fts WHERE rowid=?', rowid);
       sys.db.run(
         'INSERT INTO capabilities_fts (rowid, id, name, description, tags, body) VALUES (?,?,?,?,?,?)',
-        rowid, rec.id, rec.name.replace(/[-_]/g, ' '), rec.description, ftsTags(rec), (extras.body ?? '').slice(0, 60000),
+        rowid, rec.id, ...[rec.name.replace(/[-_]/g, ' '), rec.description, ftsTags(rec), (extras.body ?? '').slice(0, 60000)].map(searchable),
       );
     } else {
-      sys.db.run('UPDATE capabilities_fts SET name=?, description=?, tags=? WHERE rowid=?', rec.name.replace(/[-_]/g, ' '), rec.description, ftsTags(rec), rowid);
+      sys.db.run('UPDATE capabilities_fts SET name=?, description=?, tags=? WHERE rowid=?', ...[rec.name.replace(/[-_]/g, ' '), rec.description, ftsTags(rec)].map(searchable), rowid);
     }
     const statusNow = extras.status ?? existing?.status ?? 'registered';
     if (!existing) recordTransition(sys, rec.id, null, statusNow, extras.reason ?? 'registered', extras.by ?? 'registry');
@@ -417,7 +417,7 @@ export function overview(sys: Sys) {
     inventory: (() => {
       const e = sys.db.get<{ ts: string; payload: string | null }>("SELECT ts, payload FROM events WHERE type = 'inventory.indexed' ORDER BY id DESC LIMIT 1");
       if (!e) return null;
-      const p = e.payload ? JSON.parse(e.payload) : {};
+      const p = pj<{ indexed?: number; flagged?: number } | null>(e.payload, null) ?? {};
       return { lastIndexedAt: e.ts, indexed: Number(p.indexed ?? 0), flagged: Number(p.flagged ?? 0) };
     })(),
   };

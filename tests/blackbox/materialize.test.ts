@@ -34,13 +34,18 @@ describe('task-scoped project skills', () => {
     expect(fs.existsSync(skillFile(project, 'syn-nodejs-backend-patterns'))).toBe(false);
   });
 
-  it('places the routed capabilities as project skills, names them in the context, and strips tool-granting frontmatter', () => {
+  it('places the routed capabilities as project skills, names them from the next prompt on, and strips tool-granting frontmatter', () => {
     const { home, project, claudeRoot } = setup(['--materialize']);
     const r = prompt(home, project, REST, claudeRoot);
     expect(r.code).toBe(0);
-    const ctx: string = JSON.parse(r.out).hookSpecificOutput.additionalContext;
-    expect(ctx).toMatch(/project skill "syn-nodejs-backend-patterns" \(Skill tool\)/);
-    expect(ctx).not.toContain('NODE-BODY-MARKER');
+    const first: string = JSON.parse(r.out).hookSpecificOutput.additionalContext;
+    expect(first).toContain('get_capability("local.nodejs-backend-patterns"');
+    expect(first).not.toContain('project skill "');
+    expect(first).not.toContain('NODE-BODY-MARKER');
+    const next: string = JSON.parse(prompt(home, project, REST, claudeRoot).out).hookSpecificOutput.additionalContext;
+    expect(next).toMatch(/project skill "syn-nodejs-backend-patterns" \(Skill tool\)/);
+    expect(next).toMatch(/project skill "syn-javascript-testing-patterns" \(Skill tool\)/);
+    expect(next).not.toContain('NODE-BODY-MARKER');
 
     const node = read(skillFile(project, 'syn-nodejs-backend-patterns'));
     expect(node).toMatch(/^---\nname: syn-nodejs-backend-patterns\ndescription: ".+"\n---\n/);

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spdxCompatible } from '../packages/security/src/licence';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const ALLOWED_LICENCES = ['MIT', 'ISC', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'BlueOak-1.0.0', 'CC0-1.0', 'Unlicense', 'OFL-1.1'];
@@ -31,7 +32,8 @@ export function licenceInventory(info: { bundledPackages: Record<string, number>
 export function writeThirdPartyLicenses(dist: string, outFile: string) {
   const info = JSON.parse(fs.readFileSync(path.join(dist, 'build-info.json'), 'utf8'));
   const list = licenceInventory(info);
-  const notAllowed = list.filter((e) => !e.license.split(/\s+OR\s+|[()]/).some((l) => ALLOWED_LICENCES.includes(l.trim())));
+  const notAllowed = list.filter((e) => !spdxCompatible(e.license, ALLOWED_LICENCES)).map((e) => `${e.name} (${e.license})`);
+  if (notAllowed.length) throw new Error(`Bundled package licence not allowed or unknown: ${notAllowed.join(', ')}`);
   const counts: Record<string, number> = {};
   for (const e of list) counts[e.license] = (counts[e.license] ?? 0) + 1;
   const doc = [
@@ -49,8 +51,7 @@ export function writeThirdPartyLicenses(dist: string, outFile: string) {
     ...list.filter((e) => e.text).flatMap((e) => [`## ${e.name} ${e.version} (${e.license})`, '', '```', e.text!, '```', '']),
   ].join('\n');
   fs.writeFileSync(outFile, doc);
-  const summary = { packages: list.length, counts, withoutText: list.filter((e) => !e.text).map((e) => e.name), notAllowed: notAllowed.map((e) => `${e.name} (${e.license})`) };
-  if (notAllowed.length) throw new Error(`Bundled package licence not allowed or unknown: ${summary.notAllowed.join(', ')}`);
+  const summary = { packages: list.length, counts, withoutText: list.filter((e) => !e.text).map((e) => e.name) };
   return summary;
 }
 

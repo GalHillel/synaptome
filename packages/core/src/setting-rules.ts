@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { PERMISSIONS } from './schema';
 
 type Check = (value: any) => string | null;
@@ -17,6 +18,16 @@ const mapOf = (check: Check): Check => (v) => {
 const text: Check = (v) => (typeof v === 'string' && v.trim() ? null : 'must be a text');
 const price: Check = (v) => (v && typeof v === 'object' ? (amount(0)(v.input) ?? amount(0)(v.output)) : 'must be an object with input and output');
 const url: Check = (v) => (typeof v === 'string' && /^https?:\/\//i.test(v) && URL.canParse(v) ? null : 'must be an http or https address');
+
+const EFFECTS = ['deny', 'require-approval', 'allow-auto'];
+const rule: Check = (v) => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return 'must hold rules with id, when and effect';
+  if (typeof v.id !== 'string' || !v.id.trim()) return 'must give every rule an id';
+  if (!EFFECTS.includes(v.effect)) return `must give every rule an effect: ${EFFECTS.join(', ')}`;
+  const conditions = v.when && typeof v.when === 'object' && !Array.isArray(v.when) ? Object.values(v.when).flat() : [];
+  return conditions.length && conditions.every((x) => typeof x === 'string' && x.trim()) ? null : 'must give every rule a "when" with at least one field and text values';
+};
+const folder: Check = (v) => (v === '' || (typeof v === 'string' && path.isAbsolute(v)) ? null : 'must be empty or an absolute path');
 
 const cadence = oneOf('hourly', 'daily', 'weekly', 'off');
 
@@ -43,6 +54,7 @@ const RULES: Record<string, Check> = {
   'policy.allowedLicenses': texts,
   'policy.denyPublishers': texts,
   'policy.denyNamePatterns': texts,
+  'policy.rules': listOf(rule),
   'policy.defaultEffect': oneOf('allow-auto', 'require-approval'),
   'policy.officialPublishers': texts,
   'discovery.disabledSources': texts,
@@ -63,6 +75,7 @@ const RULES: Record<string, Check> = {
   'autonomy.failuresToTrip': count(1),
   'hosts.realInstallBudget': count(0),
   'hosts.targets': texts,
+  'hosts.claudeProject': folder,
   'routing.minConfidence': amount(0, 1),
   'routing.maxCapabilities': count(1, 50),
   'routing.contextBudgetTokens': count(0),

@@ -7,7 +7,7 @@ import { buildConnectorRegistry, connectorDocsReport, knownSourceTargets, loopBT
 import { ConnectorRegistry, type PeriodicJob, SOURCE_CANDIDATE_STATUS, WatchBusyError, getSourceCandidate, listSourceCandidates, promoteCandidate, rejectCandidate, retireSource, runLoopB, type WatchStatus, identityGroup, lifecycleLabels, runWatch, setWatchPaused, watchStatus, type ScanReport, type SchedulerRun, checkAllSources, loosensBudget, sourceBudget, listSources, runDueJobs, runScheduler, scan, scanHistory, scheduleStatus, setSourceBudget, setSourceEnabled, sourceChecks, sourceGate, syncSources } from '@synaptome/discovery';
 import { CANDIDATE_STATES, KINDS, type Sys, listNotifications, markNotificationsRead } from '@synaptome/core';
 import { registeredTasks, schedulePlan } from '@synaptome/service';
-import { CliError, EXIT, action, kv, oneOf, print, table, whole } from '../ctx';
+import { CliError, DAY_SECONDS, EXIT, action, kv, oneOf, print, table, whole } from '../ctx';
 import { readJsonFile } from '../json-file';
 import { windowsPowerShell } from '@synaptome/core/powershell';
 
@@ -190,7 +190,7 @@ export function registerDiscovery(program: Command) {
           else report(r);
           return;
         }
-        const minutes = whole(opts.interval, '--interval');
+        const minutes = whole(opts.interval, '--interval', { max: DAY_SECONDS / 60 });
         const stop = new AbortController();
         process.once('SIGINT', () => stop.abort());
         process.stderr.write(`scheduler running in the foreground, checking every ${minutes} minute(s); press Ctrl+C to stop\n`);
@@ -249,24 +249,27 @@ export function registerDiscovery(program: Command) {
     .action(
       action(async (ctx, opts: { source?: string[]; mode: string; query?: string; repo?: string; limit?: string }, cmd: Command) => {
         const modeGiven = cmd.getOptionValueSource('mode') === 'cli';
-        const mode = (opts.repo ? 'need' : opts.query && !modeGiven ? 'need' : opts.mode) as 'broad' | 'incremental' | 'need' | 'full';
+        const mode = (!modeGiven && (opts.repo || opts.query) ? 'need' : opts.mode) as 'broad' | 'incremental' | 'need' | 'full';
         if (!['broad', 'incremental', 'need', 'full'].includes(mode)) throw new CliError(`Invalid --mode "${opts.mode}"`, EXIT.usage, 'use broad, incremental, need or full');
         if (mode === 'full' && (opts.query || opts.repo)) throw new CliError('--mode full walks whole sources; it takes no --query or --repo', EXIT.usage);
+        if (opts.repo && mode !== 'need') throw new CliError(`--repo reads one repository; it takes no --mode ${mode}`, EXIT.usage);
         if (mode === 'need' && !opts.query && !opts.repo) throw new CliError('--mode need requires --query or --repo', EXIT.usage);
         if (opts.repo && !/^[\w.-]+\/[\w.-]+$/.test(opts.repo)) throw new CliError(`Invalid --repo "${opts.repo}"`, EXIT.usage, 'expected owner/name');
         const reg = buildConnectorRegistry(ctx.sys);
         syncSources(ctx.sys, reg);
         const ids = opts.repo ? ['github'] : opts.source ?? listSources(ctx.sys, reg).filter((s) => s.enabled && s.access === 'allowed' && s.id !== 'local-claude' && (mode !== 'full' || s.supportsFullSync)).map((s) => s.id);
-        const reports: ScanReport[] = [];
-        for (const id of ids) {
-          let c;
+        const limit = whole(opts.limit, '--limit');
+        const sources = ids.map((id) => {
           try {
-            c = reg.get(id);
+            return { id, c: reg.get(id) };
           } catch (e: any) {
             throw new CliError(e.message, EXIT.notFound);
           }
+        });
+        const reports: ScanReport[] = [];
+        for (const { id, c } of sources) {
           if (!ctx.json) process.stderr.write(`scanning ${id} (${mode})...\n`);
-          reports.push(await scan(ctx.sys, c, { mode, query: opts.repo ? `repo:${opts.repo}` : opts.query, limit: whole(opts.limit, '--limit'), origin: 'cli' }));
+          reports.push(await scan(ctx.sys, c, { mode, query: opts.repo ? `repo:${opts.repo}` : opts.query, limit, origin: 'cli' }));
         }
         ctx.out({ ok: reports.every((r) => r.status !== 'failed'), reports }, () =>
           reports
@@ -382,7 +385,7 @@ export function registerDiscovery(program: Command) {
         };
         process.on('SIGINT', onSignal);
         process.on('SIGTERM', onSignal);
-        const tick = whole(opts.tick, '--tick', { min: 5 });
+        const tick = whole(opts.tick, '--tick', { min: 5, max: DAY_SECONDS });
         const limit = whole(opts.limit, '--limit');
         const say = (line: string) => !ctx.json && print(`${localTime(new Date().toISOString()).slice(11)}  ${line}`);
         try {
@@ -469,6 +472,7 @@ export function registerDiscovery(program: Command) {
     .option('--yes', 'confirm --install / --remove')
     .action(
       action(async (ctx, opts: { install?: boolean; remove?: boolean; yes?: boolean }) => {
+        if (opts.install && opts.remove) throw new CliError('Choose one of --install and --remove', EXIT.usage);
         const plan = schedulePlan(ctx.sys.home);
         if ((opts.install || opts.remove) && !opts.yes) throw new CliError('Changing scheduled tasks needs --yes', EXIT.blocked, 'review the plan with: synaptome schedule');
         if (opts.install || opts.remove) {

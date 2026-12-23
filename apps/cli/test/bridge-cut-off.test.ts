@@ -1,0 +1,148 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as ownership from '@synaptome/ownership';
+import { isSealed, sealRecord, tempSystem } from '@synaptome/core';
+import { bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate } from '../src/commands/bridge';
+
+vi.mock('@synaptome/ownership', async (load) => ({ ...(await load<typeof ownership>()) }));
+
+let sys: ReturnType<typeof tempSystem>;
+let base: string;
+let project: string;
+const settings = () => path.join(project, '.claude', 'settings.local.json');
+const mcpFile = () => path.join(project, '.mcp.json');
+const marker = () => path.join(project, '.synaptome-bridge.json');
+const text = (file: string) => fs.readFileSync(file, 'utf8');
+const put = (file: string, content: string) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+};
+const programAt = (name: string) => vi.stubEnv('SYNAPTOME_LAUNCHER', path.join(base, name, 'synaptome.mjs'));
+const copies = () => {
+  const dir = path.join(sys.home, 'backups', 'projects');
+  return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+};
+
+beforeEach(() => {
+  sys = tempSystem();
+  base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-cut-')));
+  project = path.join(base, 'project');
+  fs.mkdirSync(project);
+  vi.stubEnv('SYNAPTOME_CLAUDE_ROOT', path.join(base, 'claude'));
+  programAt('one');
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  sys.dispose();
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+describe('an update of a connected project', () => {
+  it.each(['.mcp.json', 'SKILL.md', 'settings.local.json'])('that ends without a word after writing %s is taken back before the next change', (last) => {
+    const [mcp, own] = ['{"mcpServers":{}, "note": 1}', '{"language":   "en"}'];
+    put(mcpFile(), mcp);
+    put(settings(), own);
+    bridgeInit(sys, project, { hook: true });
+    programAt('two');
+    const write = ownership.Transaction.prototype.write;
+    const rollback = vi.spyOn(ownership.Transaction.prototype, 'rollback').mockReturnValue([]);
+    const rm = fs.rmSync.bind(fs);
+    const kept = vi.spyOn(fs, 'rmSync').mockImplementation((f, o) => (String(f).includes(path.join('backups', 'projects')) ? undefined : rm(f, o)));
+    const writes = vi.spyOn(ownership.Transaction.prototype, 'write').mockImplementation(function (this: ownership.Transaction, file, content) {
+      write.call(this, file, content);
+      if (file.endsWith(last)) throw new Error('stopped');
+    });
+    expect(() => bridgeUpdate(sys, project)).toThrow('stopped');
+    for (const spy of [writes, rollback, kept]) spy.mockRestore();
+    expect(bridgeRemove(sys, project).kept).toEqual([]);
+    expect([text(mcpFile()), text(settings())]).toEqual([mcp, own]);
+    expect(fs.readdirSync(project).sort()).toEqual(['.claude', '.mcp.json']);
+  });
+
+  it('that creates the settings file again removes it again', () => {
+    put(settings(), '{}');
+    bridgeInit(sys, project, { hook: true });
+    fs.rmSync(settings());
+    bridgeUpdate(sys, project);
+    bridgeRemove(sys, project);
+    expect(fs.existsSync(settings())).toBe(false);
+  });
+
+  it('keeps a copy of the settings the first time it changes them', () => {
+    const own = '{"language":   "en"}';
+    put(settings(), own);
+    bridgeInit(sys, project, { hook: false, observe: false });
+    bridgeUpdate(sys, project, { observe: true });
+    expect(text(settings())).toContain('hook observe');
+    bridgeRemove(sys, project);
+    expect(text(settings())).toBe(own);
+    bridgeInit(sys, project, { hook: false, observe: false });
+    bridgeUpdate(sys, project, { observe: true });
+    bridgeUpdate(sys, project, { observe: false });
+    expect(text(settings())).toBe(own);
+  });
+});
+
+it('a hook the person changed is named, left in place, and not joined by a second one', () => {
+  bridgeInit(sys, project, { hook: true });
+  put(settings(), text(settings()).replace('hook user-prompt', 'hook user-prompt --verbose'));
+  expect(bridgeStatus(project, sys.home).parts.find((p) => p.name === 'prompt hook')!.state).toBe('changed');
+  expect(bridgeUpdate(sys, project).kept).toContainEqual(expect.stringContaining('UserPromptSubmit'));
+  expect(JSON.parse(text(settings())).hooks.UserPromptSubmit).toHaveLength(1);
+  expect(bridgeRemove(sys, project).kept).toContainEqual(expect.stringContaining('UserPromptSubmit'));
+  expect(text(settings())).toContain('--verbose');
+});
+
+it.each(['null', '[]', '3', '{"format":2,"mcp":{"path":"a"},"skill":{"path":"b"},"dirs":"x"}'])('the record %s is reported as damaged', (content) => {
+  put(marker(), content);
+  for (const run of [() => bridgeStatus(project, sys.home), () => bridgeRemove(sys, project), () => bridgeUpdate(sys, project)]) expect(run).toThrow(/is damaged/);
+});
+
+describe('the servers a project already had', () => {
+  const mine = '{"mcpServers":{"mine":{"command":"x","env":{"TOKEN":"do-not-copy"}}}, "note": 1}';
+  it('are never written into the record inside the project, and come back byte for byte', () => {
+    put(mcpFile(), mine);
+    bridgeInit(sys, project, { hook: true });
+    expect(text(marker())).not.toContain('do-not-copy');
+    programAt('two');
+    bridgeUpdate(sys, project);
+    expect(text(marker())).not.toContain('do-not-copy');
+    bridgeRemove(sys, project);
+    expect(text(mcpFile())).toBe(mine);
+    expect(copies()).toEqual([]);
+  });
+
+  it('move out of a record that version 1.0.0 wrote', () => {
+    put(mcpFile(), mine);
+    bridgeInit(sys, project, { hook: true });
+    const record = JSON.parse(text(marker()));
+    delete record.mcp.kept;
+    delete record.seal;
+    record.mcp.original = mine;
+    record.mcp.written = ownership.sha256(text(mcpFile()));
+    const sealed = sealRecord(sys.home, project, 'bridge', record);
+    expect(isSealed(sys.home, project, 'bridge', sealed)).toBe(true);
+    put(marker(), JSON.stringify(sealed));
+    programAt('two');
+    bridgeUpdate(sys, project);
+    expect(text(marker())).not.toContain('do-not-copy');
+    bridgeRemove(sys, project);
+    expect(text(mcpFile())).toBe(mine);
+  });
+});
+
+it('a change of the project waits for another change of the same files', () => {
+  const held: string[] = [];
+  const run = sys.db.run.bind(sys.db);
+  vi.spyOn(sys.db, 'run').mockImplementation((sql: string, ...args: any[]) => {
+    if (sql.startsWith('INSERT INTO host_locks')) held.push(String(args[1]));
+    return run(sql, ...args);
+  });
+  bridgeInit(sys, project, { hook: true });
+  bridgeUpdate(sys, project);
+  bridgeRemove(sys, project);
+  expect(held.filter((t) => t === mcpFile())).toHaveLength(3);
+});

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Sys } from './db';
 import { emit } from './db';
-import { SESSION_EVENTS, spoolDir } from './host-events';
+import { SESSION_EVENTS, collectHostEvents, spoolDir } from './host-events';
 
 export type HistoryKind = 'routing' | 'sessions' | 'workflows';
 
@@ -96,6 +96,20 @@ export interface PurgeResult {
 
 const NO_TASKS = ['- (none recorded; the gap was entered manually)', '- (removed with the routing history)'];
 
+function keptTasks(sys: Sys, lines: string[]): string[] {
+  const kept: string[] = [];
+  for (let at = 0; at < lines.length; at++) {
+    for (let end = lines.length; end > at; end--) {
+      const entry = lines.slice(at, end).join('\n');
+      if (!NO_TASKS.includes(entry.trim()) && !sys.db.get('SELECT 1 FROM route_decisions WHERE task = ?', entry.slice(2))) continue;
+      kept.push(entry);
+      at = end - 1;
+      break;
+    }
+  }
+  return kept;
+}
+
 function withoutPurgedTasks(sys: Sys): number {
   let changed = 0;
   for (const name of fs.existsSync(sys.paths.forge) ? fs.readdirSync(sys.paths.forge) : []) {
@@ -103,7 +117,7 @@ function withoutPurgedTasks(sys: Sys): number {
     if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) continue;
     const text = fs.readFileSync(file, 'utf8');
     const next = text.replace(/(## Tasks that hit this gap\n)([\s\S]*?)(?=\n\n## Existing alternatives|$)/, (_all, heading: string, body: string) => {
-      const kept = body.split(/\n(?=- )/).filter((entry) => NO_TASKS.includes(entry.trim()) || sys.db.get('SELECT 1 FROM route_decisions WHERE task = ?', entry.slice(2)));
+      const kept = keptTasks(sys, body.split(/\n(?=- )/));
       return heading + (kept.length ? kept.join('\n') : NO_TASKS[1]);
     });
     if (next === text) continue;
@@ -124,6 +138,7 @@ export function purgeHistory(sys: Sys, o: { kinds: HistoryKind[]; before?: strin
   };
   let unfinishedRuns = 0;
   let overwritten = false;
+  if (before && o.kinds.includes('sessions')) collectHostEvents(sys);
   sys.db.raw.exec('PRAGMA secure_delete = ON');
   try {
     sys.db.tx(() => {
@@ -147,6 +162,8 @@ export function purgeHistory(sys: Sys, o: { kinds: HistoryKind[]; before?: strin
           for (const id of runs) n += Number(sys.db.run(`DELETE FROM ${t} WHERE run_id = ?`, id).changes);
           removed[t] = n;
         }
+        removed.notifications = 0;
+        for (const id of runs) removed.notifications += Number(sys.db.run("DELETE FROM notifications WHERE kind = 'workflow.approval' AND subject = ?", id).changes);
         let n = 0;
         for (const id of runs) n += Number(sys.db.run('DELETE FROM workflow_runs WHERE id = ?', id).changes);
         removed.workflow_runs = n;

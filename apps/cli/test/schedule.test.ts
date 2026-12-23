@@ -54,6 +54,16 @@ it('a pass with a failed job exits 1, a clean pass exits 0', async () => {
   expect(await run('scheduler', 'run', '--once')).toMatchObject({ code: 0, json: { ok: true } });
 });
 
+it('a service whose web files cannot be loaded does not leave the watch claimed', async () => {
+  vi.doMock('@synaptome/command-center/build', () => {
+    throw new Error('no web files');
+  });
+  const { code } = await run('service', 'run').catch(() => ({ code: 1 }));
+  vi.doUnmock('@synaptome/command-center/build');
+  expect(code).not.toBe(0);
+  expect((await run('service', 'status')).json.state).toBe('never-run');
+});
+
 it('what a source answered reaches the terminal without control characters', async () => {
   ran.jobs = [{ job: 'scan a', status: 'failed', detail: 'no\x1b[2J answer' }];
   printed = '';

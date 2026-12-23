@@ -1502,3 +1502,46 @@ gone stayed at the head of the queue and failed there on every run. The built pr
 8. A script that runs an agent has no default model. The caller names one whose provider keeps nothing.
 
 **Rejected:** rewriting the older entries of this log. Only names of other projects were taken out of them.
+
+## D-092 — A second scan with another method (2026-12-23)
+
+**Found:** the scan was tested with planted defects and found 23 of 30, one less than required. What it missed was almost
+always a protection that was absent. The files are scanned again by agents that did not see the first scan, with a second
+pass that asks what is missing. The rules for text missed common spellings of the same act.
+
+**Decided:**
+
+1. A rule names an act, not one spelling. Every rule for running, sending or deleting has tests with other orders of the
+   arguments, short options and other shells, and tests of harmless lines that look alike.
+2. Reading a secret and sending it are one act when they are in one sentence, however it is wrapped.
+3. Every licence file of a package is read. Files that do not agree leave the licence unknown, and a person decides.
+4. A place that the environment names must be an absolute path. A relative one would mean another folder in every project.
+5. A skill placed during a session is offered through the tool. From the next prompt on it is named as a project skill.
+6. Entries of a map setting, such as the models of the providers, are laid over the defaults. An entry is changed by giving
+   it another value. This stays as it is: a map that replaced the defaults would silently drop the entries a person did not
+   write.
+
+**Rejected:** leaving a file alone because the record of placed skills in a copied project is not proven. The approved text
+replaces it, so foreign text is not taken for an approved skill.
+
+## D-093 — An interrupted change is taken back, and evidence counts only where it was seen (2026-12-23)
+
+**Found:** the second scan found 21 of 30 planted defects, fewer than the 24 that are required. It also
+found real ones that were not planted. Most concern a change that stops halfway, or a proof that is used for more than it shows.
+
+**Decided:**
+
+1. An update of a project writes its steps to a file in the home before it changes anything. The next command on that
+   project puts the files back that still hold what the update wrote. Files that a person changed since are left alone.
+2. The original `.mcp.json` of a project is kept in the home, not in the record inside the project. It may hold keys, and a
+   project is shared. Records of version 1.0.0 move their copy to the home when they are updated.
+3. Renewing a connection keeps its record until the new one exists, so a renewal that died can be done again.
+4. A host is written to for real only in the scope and for the kind of capability that was seen loading there.
+5. A manifest from a person may not set variables that make a program load other code, and may not claim folders whose files
+   other programs run.
+6. A package with an argument Synaptome cannot fill in, or one that changes the start command, is refused. Arguments with a
+   fixed value are passed on.
+7. A release gate fails when its report is not complete. The smoke run always writes its results, also when it breaks off.
+
+**Rejected:** lowering the number of planted defects that must be found. A third scan uses another method: a script lists
+every place that writes, deletes, runs, queries or compares, and each one gets an answer.

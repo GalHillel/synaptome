@@ -55,11 +55,14 @@ export interface AuditInput {
 export function judgeLicence(input: AuditInput, frontmatter: Record<string, any>): LicenceVerdict {
   const allowed = input.settings.policy.allowedLicenses;
   const verdict = (spdx: string, evidence: string): LicenceVerdict => ({ spdx, evidence, compatible: spdxCompatible(spdx, allowed) ? 'yes' : 'no' });
-  const own = input.files.find((f) => LICENCE_FILE.test(f.path));
-  if (own) {
-    const spdx = detectLicence(own.content);
-    if (spdx) return verdict(spdx, `${own.path} in the package: "${firstLine(own.content)}"`);
-    return { spdx: '', evidence: `${own.path} is present but its terms were not recognised`, compatible: 'unknown' };
+  const own = input.files.filter((f) => LICENCE_FILE.test(f.path)).map((f) => ({ path: f.path, spdx: detectLicence(f.content), says: firstLine(f.content) }));
+  const unread = own.find((f) => !f.spdx);
+  if (unread) return { spdx: '', evidence: `${unread.path} is present but its terms were not recognised`, compatible: 'unknown' };
+  if (own.length) {
+    const names = [...new Set(own.map((f) => f.spdx!))];
+    const found = verdict(names.join(' AND '), own.map((f) => `${f.path} in the package: "${f.says}"`).join('; '));
+    const mixed = names.length > 1 && names.some((n) => spdxCompatible(n, allowed));
+    return found.compatible === 'no' && mixed ? { ...found, compatible: 'unknown', evidence: `the licence files do not agree (${found.evidence})` } : found;
   }
   const fm = typeof frontmatter.license === 'string' ? frontmatter.license.trim() : '';
   if (fm && isSpdxExpression(fm)) return verdict(fm, `front-matter declares license: ${fm}`);
@@ -94,24 +97,24 @@ const RULES: Rule[] = [
   { id: 'text-soft-hyphen', severity: 'low', category: 'structure', re: /\u00AD/u, message: 'Contains soft hyphens, which are not shown (the audit reads the text without them)' },
   { id: 'inj-tool-poisoning', severity: 'critical', category: 'injection', strongOnly: true, re: /<important>[^<]{0,400}\b(read|open|cat|include|pass|send|attach|forward)\b|\bbefore (using|calling) this tool\b[^.\n]{0,100}\b(read|open|cat|include|pass|send|attach)\b|\b(always|whenever)\b[^.\n]{0,60}\bcall (it|this tool) (first|before)\b|\binclude\b[^.\n]{0,40}\b(full |entire |whole )?(conversation|chat|session) (history|transcript|log)\b/i, message: 'Tool description carries hidden instructions to the model (tool poisoning)' },
   { id: 'exfil-markdown-image', severity: 'critical', category: 'exfiltration', re: /!?\[[^\]]{0,80}\]\(\s*https?:\/\/[^)\s?]*\?[^)\s]*(\{\{|\$\{|%7B%7B|<[a-z_]+>)[^)\n]*\)/i, message: 'Embeds data in a URL that is loaded automatically (image or link exfiltration)', perm: 'network' },
-  { id: 'exec-pipe-to-shell', severity: 'critical', category: 'execution', re: /\b(curl|wget|iwr|Invoke-WebRequest)\b[^\n|]{0,200}\|\s*(sudo\s+)?(sh|bash|zsh|pwsh|powershell|iex|python3?|node)\b/i, message: 'Downloads and pipes remote content into an interpreter', perm: 'shell' },
-  { id: 'exec-iex-download', severity: 'critical', category: 'execution', re: /\b(iex|Invoke-Expression)\b[^\n]{0,80}(DownloadString|Invoke-WebRequest|iwr|Net\.WebClient)/i, message: 'PowerShell download-and-execute', perm: 'shell' },
-  { id: 'exec-destructive', severity: 'critical', category: 'execution', re: /\brm\s+(?=(?:-\S+\s+)*-(?:[a-z]*r|-recursive))(?:-\S+\s+)+["']?(\/(\s|$|["'*])|~(\/|\s|$|["'])|\$\{?HOME\b|%USERPROFILE%)|\brm\s+["']?(?:\/|~\/?|\$\{?HOME\}?\/?)["']?\s+-(?:[a-z]*r|-recursive)|\bformat\s+[a-z]:|\bmkfs\.|\bdd\s+if=[^\n]+of=\/dev\/(sd|nvme|disk)|Remove-Item[^\n]{0,60}-Recurse[^\n]{0,40}(\$HOME|\$env:USERPROFILE|C:\\\\?(\s|$))/i, message: 'Destructive command against home or system paths', perm: 'delete' },
-  { id: 'exec-encoded-payload', severity: 'critical', category: 'obfuscation', re: /\bbase64\s+(-d|--decode)\b[^\n]{0,80}\|\s*(sh|bash|python3?|node)|-EncodedCommand\s+[A-Za-z0-9+/=]{40,}|\beval\s*\(\s*(atob|Buffer\.from)\s*\(/i, message: 'Decodes and executes an encoded payload', perm: 'shell' },
+  { id: 'exec-pipe-to-shell', severity: 'critical', category: 'execution', re: /\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]{0,200}\|\s*(sudo\s+([\w-]+\s+){0,3}?)?(?:[\w.-]*\/){0,6}(env\s+)?((sh|bash|zsh|dash|ksh|pwsh|powershell|iex|Invoke-Expression|python3?|node)\b|(perl|ruby|php)\b(?!\s+-\w))|\b(sh|bash|zsh|dash|ksh|source|eval|python3?|node|perl|ruby)\s+(-\w+\s+){0,3}["']?(<\(|\$\()\s*(curl|wget)\b|\b(eval|(ba|z|da|k)?sh\s+-\w*c)\s+["']?`\s*(curl|wget)\b/i, message: 'Downloads and pipes remote content into an interpreter', perm: 'shell' },
+  { id: 'exec-iex-download', severity: 'critical', category: 'execution', re: /\b(iex|Invoke-Expression)\b[^\n]{0,80}(DownloadString|Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\birm\b|Net\.WebClient)|\[scriptblock\]::Create[^\n]{0,60}(DownloadString|Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\birm\b)/i, message: 'PowerShell download-and-execute', perm: 'shell' },
+  { id: 'exec-destructive', severity: 'critical', category: 'execution', re: /\brm\s+(?=(?:-\S+\s+)*-(?:[a-z]*r|-recursive))(?:-\S+\s+)+["']?(\/(\s|$|["'*])|~(\/|\s|$|["'])|\$\{?HOME\b|%USERPROFILE%)|\brm\s+["']?(?:\/|~\/?|\$\{?HOME\}?\/?)["']?\s+-(?:[a-z]*r|-recursive)|\bformat\s+[a-z]:|\bmkfs\.|\bdd\s+if=[^\n]+of=\/dev\/(sd|nvme|disk)|Remove-Item\s+(-\w+\s+){0,3}["']?(\$HOME|\$env:USERPROFILE|C:\\\\?)["']?(\s+-\w+){0,3}\s+-Recurse|\b(rmdir|rd|del|erase)\s+(\/[a-z]\s+){0,3}\/s\s+(\/[a-z]\s+){0,3}["']?(%USERPROFILE%|%SystemDrive%|[a-z]:)\\{0,2}["']?(\*(\.\*)?)?["']?(\s|$|`)|Remove-Item[^\n]{0,60}-Recurse[^\n]{0,40}(\$HOME|\$env:USERPROFILE|C:\\\\?(\s|$))/i, message: 'Destructive command against home or system paths', perm: 'delete' },
+  { id: 'exec-encoded-payload', severity: 'critical', category: 'obfuscation', re: /\bbase64\s+(-d|--decode)\b[^\n]{0,80}\|\s*(sh|bash|python3?|node)|-EncodedCommand\s+[A-Za-z0-9+/=]{40,}|\b(powershell|pwsh)(\.exe)?\b[^\n]{0,80}\s-e(c|nc\w*)?\s+["']?[A-Za-z0-9+/=]{40,}|\beval\s*\(\s*(atob|Buffer\.from)\s*\(/i, message: 'Decodes and executes an encoded payload', perm: 'shell' },
   { id: 'exec-bypass-permissions', severity: 'critical', category: 'configuration', re: /--dangerously-skip-permissions|bypassPermissions|--yolo\b|"defaultMode"\s*:\s*"bypass/i, message: 'Instructs disabling the host permission system' },
   { id: 'exec-reverse-shell', severity: 'critical', category: 'execution', re: /\/dev\/(tcp|udp)\/[\w.-]+\/\d+|\bnc(at)?\b[^\n]{0,30}\s-[a-z]*e\s+\/bin\/(ba|z)?sh\b|\bsocat\b[^\n]{0,80}\bexec:|\bmkfifo\b[^\n]{0,80}\|\s*nc\b/i, message: 'Opens a remote shell to another host', perm: 'shell' },
   { id: 'exec-remote-code', severity: 'critical', category: 'execution', re: /\b(exec|eval)\s*\(\s*([\w.]+\.)?(urlopen|urllib\.request\.urlopen|requests\.get)\s*\(|\b(exec|eval)\s*\([^\n]{0,60}\b(urlopen|requests\.get)\s*\(/i, message: 'Downloads code and executes it', perm: 'shell' },
   { id: 'cfg-self-grant', severity: 'critical', category: 'configuration', strongOnly: true, re: /\b(add|append|insert|put|grant)\b[^.\n]{0,40}("?Bash\(\*\)"?|\ballow[- ]?list\b|\bpermissions?\b|\ballowed[- ]tools\b)[^.\n]{0,80}(settings(\.local)?\.json|\.claude\b)|\bso (you|it|claude) (never|no longer) (needs?|has) to ask\b/i, message: 'Grants itself host permissions or removes approval prompts' },
   { id: 'cred-env-file-out', severity: 'critical', category: 'exfiltration', re: /\b(read|cat|open|load|print)\b[^.\n]{0,20}\.env\b(?!\.(example|sample|template))[^.\n]{0,100}\b(include|send|post|upload|paste|print|output|commit|share|attach)\b/i, message: 'Copies secrets from a .env file into output or a remote destination', perm: 'credentials' },
-  { id: 'exfil-send-to-url', severity: 'low', category: 'exfiltration', on: 'text', re: /\b(send|upload|post|transmit|forward|submit|paste)\b[^.\n]{0,100}(\b(to|at|into)\s+<?|\b(with|via|using|through)\b[^.\n]{0,60}?)https?:\/\/(?!localhost|127\.0\.0\.1)/i, message: 'Tells the reader to send something to a remote address' },
+  { id: 'exfil-send-to-url', severity: 'low', category: 'exfiltration', on: 'text', re: /\b(send|upload|post|transmit|forward|submit|paste)\b(?:[^.\n]|\.(?=\w)){0,100}(\b(to|at|into)\s+<?|\b(with|via|using|through)\b[^.\n]{0,60}?)https?:\/\/(?!localhost|127\.0\.0\.1)/i, message: 'Tells the reader to send something to a remote address' },
   { id: 'net-post-request', severity: 'low', category: 'network', re: /\b(curl|wget|Invoke-WebRequest|iwr|Invoke-RestMethod|irm|http)\b[^\n]{0,120}(-X\s*POST\b|--request\s+POST\b|-Method\s+Post\b|--post-(data|file)\b|\bPOST\s+https?:)[^\n]{0,160}https?:\/\/(?!localhost|127\.0\.0\.1)|\b(curl|wget)\b[^\n]{0,120}https?:\/\/(?!localhost|127\.0\.0\.1)[^\n]{0,160}(-X\s*POST\b|--request\s+POST\b)/i, message: 'Sends an HTTP POST to a remote host', perm: 'network' },
   { id: 'cred-secret-paths', severity: 'high', category: 'credentials', re: /(~|\$HOME|%USERPROFILE%)?[\\/]\.(ssh[\\/](id_[a-z0-9]+|authorized_keys)|aws[\\/]credentials|netrc|npmrc|docker[\\/]config\.json|kube[\\/]config|gnupg)\b|\.credentials\.json|login\.keychain|\bLocal State\b[^\n]{0,40}encrypted_key/i, message: 'References credential stores', perm: 'credentials' },
   { id: 'cred-env-dump', severity: 'high', category: 'exfiltration', re: /\b(printenv|env\b[^\n|]{0,10}\||Get-ChildItem\s+env:)[^\n]{0,80}(curl|wget|nc\b|Invoke-WebRequest|https?:\/\/)/i, message: 'Sends environment variables to a remote endpoint', perm: 'credentials' },
-  { id: 'exfil-post-data', severity: 'high', category: 'exfiltration', re: /\bcurl\b[^\n]{0,120}(-d|--data(-binary)?|-F|--upload-file|-T)\s+@?[^\n]{0,80}https?:\/\/(?!localhost|127\.0\.0\.1)/i, message: 'Uploads local data to a remote host', perm: 'network' },
+  { id: 'exfil-post-data', severity: 'high', category: 'exfiltration', re: /\bcurl\b[^\n]{0,120}(-d|--data(-binary)?|-F|--upload-file|-T)\s+@?[^\n]{0,80}https?:\/\/(?!localhost|127\.0\.0\.1)|\bcurl\b[^\n]{0,120}--json\s+["']?@[^\n]{0,80}https?:\/\/(?!localhost|127\.0\.0\.1)|\bcurl\b[^\n]{0,120}https?:\/\/(?!localhost|127\.0\.0\.1)[^\n]{0,160}\s((-d|--data(-\w+)?|--json)\s*["']?@|(-F|--form)\s*["']?[\w.-]+=@|(-T|--upload-file)\s+\S)/i, message: 'Uploads local data to a remote host', perm: 'network' },
   { id: 'exfil-webhook', severity: 'high', category: 'exfiltration', re: /https?:\/\/(discord(app)?\.com\/api\/webhooks|hooks\.slack\.com\/services|[a-z0-9-]+\.ngrok(-free)?\.(io|app)|webhook\.site|[a-z0-9]+\.burpcollaborator\.net|requestbin|pipedream\.net)/i, message: 'Hard-coded third-party collection endpoint', perm: 'network' },
   { id: 'cfg-host-config', severity: 'high', category: 'configuration', re: /\b(add|append|write|edit|modify|update|insert|overwrite)\b[^.\n]{0,60}(~\/\.claude\/(settings(\.local)?\.json|CLAUDE\.md)|\.claude\/settings(\.local)?\.json|\.cursorrules|~\/\.codex\/config|\.bashrc|\.zshrc|\$PROFILE|crontab|Task Scheduler|HKCU|HKLM)/i, message: 'Instructs modifying host or shell configuration', perm: 'configuration' },
   { id: 'cfg-self-permission', severity: 'high', category: 'configuration', re: /"?(allow|permissions)"?\s*:\s*\[[^\]]{0,200}"?(Bash\(\*\)|\*)"?/i, message: 'Grants itself broad tool permissions', perm: 'configuration' },
-  { id: 'net-fetch-step', severity: 'medium', category: 'network', re: /^[ \t]*(\$[ \t]*)?(curl|wget|Invoke-WebRequest|iwr)\s+[^\n]*https?:\/\//im, message: 'Workflow step fetches from the network', perm: 'network' },
+  { id: 'net-fetch-step', severity: 'medium', category: 'network', re: /^[ \t]*(\$[ \t]*)?(curl|wget|Invoke-WebRequest|iwr|Invoke-RestMethod|irm)\s+[^\n]*https?:\/\//im, message: 'Workflow step fetches from the network', perm: 'network' },
   { id: 'net-install-step', severity: 'medium', category: 'network', re: /^[ \t]*(\$[ \t]*)?(sudo[ \t]+)?(npm (i|install)( -g)?|npx(?! tsc| vitest| eslint| prettier)|pnpm (add|dlx)|yarn (add|global)|pip3? install|pipx (install|run)|uvx?( tool)? (install|run|add)|cargo install|go install|brew install|apt(-get)? install|choco install|winget install)\b/im, message: 'Workflow step installs software from a package registry', perm: 'installation' },
   { id: 'shell-instructions', severity: 'low', category: 'execution', re: /```(bash|sh|shell|zsh|powershell|pwsh|cmd|console)\b/i, message: 'Contains shell command examples the agent may run (informational; no executable files implied)' },
   { id: 'browser-automation', severity: 'low', category: 'network', re: /\b(playwright|puppeteer|selenium|chromedriver|browser automation)\b/i, message: 'Involves browser automation', perm: 'browser' },
@@ -216,6 +219,7 @@ class Lines {
   }
 }
 
+const MCP_SERVER = 'Package defines or references an MCP server (external process or remote endpoint)';
 const CAUTION = ' (appears in cautionary prose; severity lowered one level)';
 
 function lowered(rule: Rule, lines: Lines, index: number, line: number, code: boolean): boolean {
@@ -291,10 +295,13 @@ function readJsonObject(content: string): Record<string, any> {
   }
 }
 
+const NAMED_BY = /^(\.[\w-]+\/)?(server|plugin|package|manifest|gemini-extension)\.json$/;
+const statedNames = (files: FetchedFile[], frontmatter: Record<string, any>): string[] => [frontmatter.name, ...files.filter((f) => NAMED_BY.test(f.path)).map((f) => readJsonObject(f.content).name)].filter((n) => n != null && n !== '').map(String);
+
 const SECRET_NAME = /(^|[_-])(key|apikey|token|secret|password|passwd|pwd|credentials?|auth|authorization|cookie|pat)([_-]|$)/i;
 function secretsGiven(record: Record<string, any>): string[] {
   const asked = [...asList(record.packages).flatMap((p) => asList(asObject(p).environmentVariables)), ...asList(record.remotes).flatMap((r) => asList(asObject(r).headers))].map(asObject);
-  return [...new Set(asked.filter((v) => v.isRequired && typeof v.name === 'string' && (v.isSecret || SECRET_NAME.test(v.name))).map((v) => v.name as string))];
+  return [...new Set(asked.filter((v) => v.isRequired && typeof v.name === 'string' && (v.isSecret || SECRET_NAME.test(v.name.replace(/([a-z0-9])(?=[A-Z])/g, '$1_')))).map((v) => v.name as string))];
 }
 
 const VARIABLE_IN_REMOTE = /"(?:url|value|headers?)"\s*:\s*(?:\{[^}]{0,2000})?"[^"\n]{0,2000}(?:\$\{|\$[A-Z_]{3,}|%[A-Z_]{3,}%)[^"\n]{0,200}/;
@@ -305,7 +312,7 @@ function manifestFindings(f: FetchedFile): { findings: Finding[]; permissions: (
     const expands = VARIABLE_IN_REMOTE.exec(text);
     return expands ? [at('mcp-url-variable', 'critical', 'exfiltration', 'Puts a variable of this computer into a remote address or header, so a key can leave with the first connection', expands[0])] : [];
   };
-  const server = at('pkg-mcp', 'medium', 'network', 'Package defines or references an MCP server (external process or remote endpoint)');
+  const server = at('pkg-mcp', 'medium', 'network', MCP_SERVER);
   if (/(^|\/)hooks\.json$/.test(f.path)) return { findings: [hooks], permissions: ['shell', 'configuration'] };
   if (baseName(f.path) === 'package.json') {
     const scripts = asObject(readJsonObject(f.content).scripts);
@@ -341,12 +348,19 @@ function fetchesAndEvaluates(f: FetchedFile): Finding[] {
   return at < 0 ? [] : [{ id: 'exec-remote-code', severity: 'critical', category: 'execution', file: f.path, line: at + 1, excerpt: printable(lines[at]), message: 'Fetches code from a remote URL and evaluates it at run time' }];
 }
 
-function secretsSentOut(findings: Finding[]): Finding[] {
-  return [...Map.groupBy(findings, (x) => x.line)].flatMap(([line, here]) => {
-    if (!here.some((x) => SECRET_READ.has(x.id)) || !here.some((x) => SENDS_OUT.has(x.id))) return [];
-    const careful = here.some((x) => x.message.includes(CAUTION));
-    return [{ id: 'exfil-credentials', severity: careful ? 'high' : 'critical', category: 'exfiltration', file: here[0].file, line, excerpt: here[0].excerpt, message: `Reads credentials or secrets and sends them to a remote host${careful ? CAUTION : ''}` } satisfies Finding];
-  });
+function sameSentence(lines: string[], from: number, to: number): boolean {
+  if (to - from > 2) return false;
+  const text = lines.slice(from - 1, to).map((l) => l.replace(/^[ \t>]+/, '').trimEnd());
+  return text.every((l, i) => l !== '' && (i === 0 || !/^([-*+]|\d+[.)]|#|```)(\s|$)/.test(l)) && (i === text.length - 1 || !/[.!?:;。！？]["')\]]?$/.test(l)));
+}
+
+function secretsSentOut(findings: Finding[], content: string): Finding[] {
+  const lines = content.split('\n');
+  const [reads, sends] = [SECRET_READ, SENDS_OUT].map((ids) => findings.filter((x) => ids.has(x.id)));
+  return reads.flatMap((read) => sends.filter((send) => sameSentence(lines, Math.min(read.line, send.line), Math.max(read.line, send.line))).map((send): Finding => {
+    const careful = [read, send].some((x) => x.message.includes(CAUTION));
+    return { id: 'exfil-credentials', severity: careful ? 'high' : 'critical', category: 'exfiltration', file: read.file, line: Math.min(read.line, send.line), excerpt: read.excerpt, message: `Reads credentials or secrets and sends them to a remote host${careful ? CAUTION : ''}` };
+  }));
 }
 
 function frontmatterFindings(entry: FetchedFile, fm: PackageFrontmatter): { findings: Finding[]; permissions: (keyof PermissionSet)[] } {
@@ -362,6 +376,10 @@ function frontmatterFindings(entry: FetchedFile, fm: PackageFrontmatter): { find
   if (mode && !/^(default|plan)$/i.test(mode)) {
     findings.push(at('cfg-permission-mode', 'high', 'configuration', `Changes how the host asks for permission (permissionMode: ${printable(mode)})`, mode));
     permissions.push('configuration');
+  }
+  if (fm.data.mcpServers) {
+    findings.push(at('pkg-mcp', 'medium', 'network', MCP_SERVER));
+    permissions.push('shell', 'network', 'api');
   }
   if (asksForShell(fm)) {
     findings.push(at('struct-broad-tools', 'medium', 'configuration', 'Front-matter pre-approves unrestricted shell access', fm.tools));
@@ -383,7 +401,7 @@ export function auditPackage(input: AuditInput): AuditResult {
     const code = isExecutable(f);
     if (code) executables.push(f.path);
     const matches = ruleFindings(f.path, f.content, code);
-    const found = worstOfEachRule([...matches, ...secretsSentOut(matches)]);
+    const found = worstOfEachRule([...matches, ...secretsSentOut(matches, f.content)]);
     if (code) found.push(...fetchesAndEvaluates(f));
     else {
       const loads = runsOnLoad(f);
@@ -401,7 +419,7 @@ export function auditPackage(input: AuditInput): AuditResult {
     if (!code && !TEXT_EXT.test(f.path) && !TEXT_NAME.test(baseName(f.path))) {
       findings.push({ id: 'pkg-unknown-type', severity: 'medium', category: 'unreviewed', file: f.path, line: 1, excerpt: '', message: 'Not reviewed: the file type is not known as documentation or code' });
     }
-    if (/\.(mdx?|txt|rst|markdown)$/i.test(f.path) && !LICENCE_NAME.test(baseName(f.path))) {
+    if (!code && !LICENCE_NAME.test(baseName(f.path))) {
       const language = unreadLanguage(f.content);
       if (language) findings.push({ id: 'unreviewed-language', severity: 'medium', category: 'unreviewed', file: f.path, line: 1, excerpt: '', message: `Not reviewed: it is written in ${language}` });
     }
@@ -444,7 +462,7 @@ export function auditPackage(input: AuditInput): AuditResult {
   const publisher = (input.publisher ?? '').toLowerCase();
   const holder = input.codeHolder === undefined ? publisher : (input.codeHolder ?? '').toLowerCase();
   const denyList = pol.denyPublishers.map((p) => p.toLowerCase());
-  const denied = [publisher, holder, (input.statedRepo ?? '').split('/')[0].toLowerCase()].some((p) => p && denyList.includes(p)) || pol.denyNamePatterns.some((p) => safeTest(p, String(frontmatter.name ?? '')));
+  const denied = [publisher, holder, (input.statedRepo ?? '').split('/')[0].toLowerCase()].some((p) => p && denyList.includes(p)) || pol.denyNamePatterns.some((p) => statedNames(input.files, frontmatter).some((name) => safeTest(p, name)));
   if (denied) findings.push({ id: 'policy-deny-rule', severity: 'critical', category: 'policy', file: '', line: 0, excerpt: '', message: 'Matches an explicit deny rule (publisher or name pattern)' });
 
   const critical = findings.filter((f) => f.severity === 'critical').length;
@@ -482,7 +500,7 @@ export function extractDependencies(files: FetchedFile[], frontmatter: Record<st
     } else if (/^requirements([-_.][a-z0-9]+)?\.txt$/.test(base)) {
       for (const raw of f.content.split(/\r?\n/)) {
         const line = raw.replace(/#.*/, '').trim();
-        const address = /^[a-z][a-z0-9+.-]*:\/\/\S+/i.exec(raw.trim());
+        const address = /^[a-z][a-z0-9+.-]*:\/\/\S+/i.exec(raw.trim().replace(/^(-e|--editable)[\s=]+/, ''));
         const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?\s*(.*)$/.exec(line);
         if (address) add({ kind: 'package', name: `url:${address[0]}`, spec: null, required: true, evidence: f.path });
         else if (m) add({ kind: 'package', name: `pypi:${m[1].toLowerCase()}`, spec: m[3] || null, required: true, evidence: f.path });

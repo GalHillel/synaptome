@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Command } from 'commander';
-import { localTime, LEGACY, PRODUCT, type Sys, assertMayChangeSetting, cliOrigin, collectHostEvents, deriveSignals, emit, env, getCapability, getHostSession, learnedPriors, listHostSessions, openSystem, recordVerdict, resolveHome, setSetting, tempSystem } from '@synaptome/core';
+import { localTime, LEGACY, PRODUCT, type Sys, assertMayChangeSetting, cliOrigin, collectHostEvents, deriveSignals, emit, env, getCapability, getHostSession, matchHostSessions, learnedPriors, listHostSessions, openSystem, recordVerdict, resolveHome, setSetting, tempSystem } from '@synaptome/core';
 import { scan } from '@synaptome/discovery';
 import { serveStdio } from '@synaptome/mcp-server';
 import { ActivationError, BENCH_TASKS, activate, compareCapabilities, evidenceStrategy, overlappingPairs, supersede, explain, formatBenchmark, getDecision, nearMatches, listActivations, listDecisions, listGaps, planOnlyExecutor, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark } from '@synaptome/router';
@@ -12,6 +12,9 @@ import { skillsForProject } from '../materialize';
 import { OBSERVED_EVENTS, bridgeAdopt, bridgeInit, bridgeRefresh, bridgeRemove, bridgeStatus, bridgeUpdate } from './bridge';
 export { bridgeAdopt, bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate, bridgedProjects, launcherPath } from './bridge';
 
+export const loadedInRun = <A extends { capability_id: string; decision_id: number | null }>(decisions: { id: number; offered: string[] }[], activations: A[]): A[] =>
+  activations.filter((a) => decisions.some((d) => d.id === a.decision_id && d.offered.includes(a.capability_id)));
+
 export function registerRouting(program: Command) {
   program
     .command('sessions [sessionId]')
@@ -20,7 +23,9 @@ export function registerRouting(program: Command) {
       action((ctx, sessionId?: string) => {
         const c = collectHostEvents(ctx.sys);
         if (sessionId) {
-          const s = getHostSession(ctx.sys, sessionId);
+          const ids = matchHostSessions(ctx.sys, sessionId);
+          if (ids.length > 1) throw new CliError(`More than one session starts with "${sessionId}"`, EXIT.usage, ids.join('\n'));
+          const s = ids.length ? getHostSession(ctx.sys, ids[0]) : null;
           if (!s) throw new CliError(`No observed session "${sessionId}"`, EXIT.notFound, 'list them with: synaptome sessions');
           ctx.out(s, () =>
             [
@@ -376,7 +381,7 @@ export function registerRouting(program: Command) {
         }
         const decisions = ctx.sys.db.all<any>("SELECT id, analysis FROM route_decisions WHERE id > ? AND origin = 'hook' ORDER BY id", beforeDecision).map((d) => ({ id: d.id as number, offered: (JSON.parse(d.analysis ?? '{}').metrics?.offered ?? []) as string[] }));
         const offered = decisions.flatMap((d) => d.offered);
-        const served = ctx.sys.db.all<any>('SELECT a.id, a.capability_id, a.decision_id FROM activations a WHERE a.id > ? ORDER BY a.id', before);
+        const served = loadedInRun(decisions, ctx.sys.db.all<any>('SELECT a.id, a.capability_id, a.decision_id FROM activations a WHERE a.id > ? ORDER BY a.id', before));
         const status = !reply || reply.is_error ? 'blocked' : offered.length && served.length ? 'verified' : offered.length ? 'routed-not-loaded' : decisions.length ? 'routed-nothing-offered' : 'not-triggered';
         const detail = !reply
           ? (r.error?.message ?? (r.stderr || 'claude produced no JSON result').slice(0, 300))
@@ -385,7 +390,7 @@ export function registerRouting(program: Command) {
             : status === 'verified'
               ? `the hook offered ${offered.join(', ')} (decision #${decisions.map((d) => d.id).join(', #')}) and the model loaded ${served.map((s) => s.capability_id).join(', ')}`
               : status === 'routed-not-loaded'
-                ? `the hook ran unprompted and offered ${offered.join(', ')} (decision #${decisions.map((d) => d.id).join(', #')}), but the model did not load it`
+                ? `the hook ran unprompted and offered ${offered.join(', ')} (decision #${decisions.map((d) => d.id).join(', #')}), but no load of it was recorded for this decision`
                 : status === 'routed-nothing-offered'
                   ? 'the hook ran unprompted, but no capability qualified for the prompt'
                   : 'the session answered, but the hook did not run';

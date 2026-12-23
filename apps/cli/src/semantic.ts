@@ -1,15 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { type RouteDecision, type Sys, env } from '@synaptome/core';
+import { type RouteDecision, type Sys, env, envPath } from '@synaptome/core';
 import { similarityGate } from '@synaptome/router';
 import { wordsIn } from './hook-text';
 
 export const SEMANTIC_MODEL = 'Xenova/all-MiniLM-L6-v2';
 export const semanticPaths = (home: string) => ({
   addon: path.join(home, 'addons', 'semantic'),
-  runtime: env('SEMANTIC_RUNTIME') ?? path.join(home, 'addons', 'semantic', 'node_modules', '@xenova', 'transformers'),
-  models: env('SEMANTIC_MODELS') ?? path.join(home, 'models'),
+  runtime: envPath('SEMANTIC_RUNTIME') ?? path.join(home, 'addons', 'semantic', 'node_modules', '@xenova', 'transformers'),
+  models: envPath('SEMANTIC_MODELS') ?? path.join(home, 'models'),
 });
 
 export const testEmbedder = () => env('SEMANTIC_TEST_EMBEDDER') === '1';

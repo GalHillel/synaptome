@@ -113,6 +113,7 @@ export function evaluateAutonomy(sys: Sys, deps: Deps, capabilityId: string, opt
     const live = contentHash === cap.contentHash ? null : ownerWithdrawal(sys, cap, { contentHash, text, name: String(fm.name ?? '') });
     if (live) return out('DENY', [`${live.why}; only the owner approves it again`], evidence, 'host-install');
     if (audit.critical > 0 || audit.tier === 'C') return out('DENY', [`${audit.critical} critical finding(s), Tier ${audit.tier}`], evidence, 'host-install');
+    if (tree.rootIsLink) return out('DENY', [`its folder is a link to ${tree.realPath}, which the owner's scope does not name`], evidence, 'host-install');
     if (tree.links.length) return out('DENY', [`${tree.links.length} symbolic link(s) inside it: their targets cannot be reviewed`], evidence, 'host-install');
     if (audit.licence.compatible === 'no') return out('DENY', [`licence ${audit.licence.spdx} is not on the allow list (never accepted automatically)`], evidence, 'host-install');
     const unread = pkg.skipped.map((s) => s.path);
@@ -273,6 +274,10 @@ export function autonomyVerifyInstalls(sys: Sys, deps: Deps, opts: { origin: str
   const out: { installationId: string; state: string; rolledBack: boolean; needsPerson?: string }[] = [];
   for (const c of checkInstallations(sys, deps)) {
     if (!ids.has(c.id)) continue;
+    if (c.state === 'unreadable') {
+      out.push({ installationId: c.id, state: c.state, rolledBack: false, needsPerson: c.detail });
+      continue;
+    }
     if (c.state === 'ok') {
       out.push({ installationId: c.id, state: 'ok', rolledBack: false });
       continue;

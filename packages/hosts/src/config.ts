@@ -232,7 +232,7 @@ export function editBetween(before: string, after: string): TextEdit & { at: num
   let head = 0;
   while (head < before.length && before[head] === after[head]) head++;
   let tail = 0;
-  while (tail < before.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  while (tail < Math.min(before.length, after.length) - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
   return { at: head, removed: before.slice(head, before.length - tail), inserted: after.slice(head, after.length - tail), atEnd: !tail };
 }
 export function undoEdit(text: string, e: TextEdit): string | null {

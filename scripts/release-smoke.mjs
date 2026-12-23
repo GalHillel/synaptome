@@ -40,6 +40,8 @@ const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${String(detail).slice(0, 200)})` : ''}`);
 };
 
+const NPM_TIMEOUT_MS = 300_000;
+
 function folderNames(dir) {
   if (!fs.existsSync(dir)) return null;
   const out = {};
@@ -53,7 +55,9 @@ function globalState() {
   const f = (p) => (fs.existsSync(p) ? sha256(fs.readFileSync(p)) : null);
   const npmEnv = { ...env };
   delete npmEnv.npm_config_registry;
-  const npmRoot = spawnSync(process.execPath, [NPM, 'root', '-g'], { encoding: 'utf8', env: npmEnv }).stdout.trim();
+  const asked = spawnSync(process.execPath, [NPM, 'root', '-g'], { encoding: 'utf8', env: npmEnv, timeout: NPM_TIMEOUT_MS });
+  const npmRoot = (asked.stdout ?? '').trim();
+  if (asked.status !== 0 || !path.isAbsolute(npmRoot)) throw new Error(`the global npm folder is not known: ${asked.error?.message ?? asked.stderr.slice(-200)}`);
   return {
     'claude settings.json': f(path.join(os.homedir(), '.claude', 'settings.json')),
     'claude settings.local.json': f(path.join(os.homedir(), '.claude', 'settings.local.json')),
@@ -102,10 +106,15 @@ function writeClaudeRoot() {
 
 const prefix = path.join(scratch, 'prefix');
 fs.mkdirSync(prefix, { recursive: true });
-const inst = spawnSync(process.execPath, [NPM, 'install', '--prefix', prefix, tarball, '--no-audit', '--no-fund', '--offline'], { cwd: prefix, env, encoding: 'utf8' });
-if (inst.status !== 0) throw new Error(`npm install: ${inst.stderr.slice(-400)}`);
+const inst = spawnSync(process.execPath, [NPM, 'install', '--prefix', prefix, tarball, '--no-audit', '--no-fund', '--offline'], { cwd: prefix, env, encoding: 'utf8', timeout: NPM_TIMEOUT_MS });
+if (inst.status !== 0) throw new Error(`npm install: ${inst.error?.message ?? inst.stderr.slice(-400)}`);
 const launcher = path.join(prefix, 'node_modules', 'synaptome', 'synaptome.mjs');
 const version = JSON.parse(fs.readFileSync(path.join(prefix, 'node_modules', 'synaptome', 'package.json'), 'utf8')).version;
+let finished = false;
+process.on('exit', () => {
+  if (!finished) check('the smoke run reaches its end', false, 'it stopped after the checks above');
+  fs.writeFileSync(path.join(scratch, 'smoke-results.json'), JSON.stringify({ tarball: path.basename(tarball), sha256: sha256(fs.readFileSync(tarball)), version, fixture: { version: fixture.version, skills: provided }, precondition: { ok: true }, results }, null, 2));
+});
 const syn = (args, input) => {
   const r = spawnSync(process.execPath, [launcher, '--home', home, ...args], { env, encoding: 'utf8', cwd: scratch, input, timeout: 180_000, maxBuffer: 64 << 20 });
   let json = null;
@@ -283,6 +292,8 @@ if (syMcp && decision) {
     mc2.notify('notifications/initialized', {});
     const ro = await mc2.request('tools/call', { name: 'record_outcome', arguments: { decision_id: decision, decisionId: decision, outcome: 'success' } });
     check('MCP record_outcome is accepted', !ro.error && !ro.result?.isError, textOf(ro).slice(0, 120));
+  } catch (e) {
+    check('second MCP session', false, e.message);
   } finally {
     mc2.close();
   }
@@ -302,7 +313,7 @@ check('project restored byte for byte', rest.length === 0, rest.join('; '));
 const after = globalState();
 for (const k of Object.keys(before)) check(`unchanged: ${k}`, before[k] === after[k], before[k] === after[k] ? '' : 'CHANGED');
 
+finished = true;
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
-fs.writeFileSync(path.join(scratch, 'smoke-results.json'), JSON.stringify({ tarball: path.basename(tarball), sha256: sha256(fs.readFileSync(tarball)), version, fixture: { version: fixture.version, skills: provided }, precondition: { ok: true }, results }, null, 2));
 process.exitCode = failed.length ? 1 : 0;

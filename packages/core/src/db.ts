@@ -4,8 +4,9 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LEGACY, PRODUCT, env } from './identity';
+import { LEGACY, PRODUCT, envPath } from './identity';
 import { SETTING_MAPS, settingProblem } from './setting-rules';
+import { searchable } from './text';
 
 export const nowIso = () => new Date().toISOString();
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
@@ -41,8 +42,8 @@ export interface Paths {
 
 export function resolveHome(explicit?: string): string {
   if (explicit) return path.resolve(explicit);
-  const fromEnv = env('HOME');
-  if (fromEnv) return path.resolve(fromEnv);
+  const fromEnv = envPath('HOME');
+  if (fromEnv) return path.normalize(fromEnv);
   return defaultHome(PRODUCT.dataDir);
 }
 
@@ -80,7 +81,12 @@ export class Db {
   raw: DatabaseSync;
   constructor(public file: string, busyMs = 5000) {
     this.raw = new DatabaseSync(file);
-    this.raw.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(busyMs))}; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;`);
+    try {
+      this.raw.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(busyMs))}; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;`);
+    } catch (e) {
+      this.raw.close();
+      throw e;
+    }
   }
   run(sql: string, ...params: unknown[]) {
     return this.raw.prepare(sql).run(...params.map(norm));
@@ -130,6 +136,7 @@ interface Migration {
   version: number;
   name: string;
   sql: string;
+  after?: (db: Db) => void;
 }
 
 const FTS_TAGS_FROM_RECORD = `trim(
@@ -737,10 +744,17 @@ UPDATE standing_grants SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), r
   WHERE revoked_at IS NULL AND projects NOT IN ('', '[]');
 
 UPDATE capabilities SET trust = 'UNKNOWN', record = json_set(record, '$.security.trust', 'UNKNOWN')
-  WHERE trust = 'OFFICIAL_VERIFIED' AND candidate_id IN (SELECT id FROM candidates WHERE repo IS NOT NULL AND source_id != 'mcp-registry' AND (source_id IN ('npm', 'docker-mcp-catalog', 'mcp-registry') OR (json_valid(raw) AND json_extract(raw, '$.doc') IS NOT NULL)));
+  WHERE trust = 'OFFICIAL_VERIFIED' AND candidate_id IN (SELECT id FROM candidates WHERE repo IS NOT NULL AND NOT (source_id = 'mcp-registry' AND publisher_verified = 1 AND lower(publisher_key) = 'github:' || lower(substr(repo, 1, instr(repo, '/') - 1))) AND (source_id IN ('npm', 'docker-mcp-catalog', 'mcp-registry') OR (json_valid(raw) AND json_extract(raw, '$.doc') IS NOT NULL)));
 UPDATE candidates SET signals = json_set(COALESCE(signals, '{}'), '$.statedRepo', repo), repo = NULL, publisher_key = NULL, publisher_verified = 0, publisher_basis = NULL
   WHERE repo IS NOT NULL AND (source_id IN ('npm', 'docker-mcp-catalog', 'mcp-registry') OR (json_valid(raw) AND json_extract(raw, '$.doc') IS NOT NULL));
 `,
+    after: (db) => {
+      for (const r of db.all<Record<'rowid' | 'name' | 'description' | 'tags' | 'body', any>>('SELECT rowid, name, description, tags, body FROM capabilities_fts')) {
+        const old = [r.name, r.description, r.tags, r.body].map(String);
+        const now = old.map(searchable);
+        if (now.some((text, i) => text !== old[i])) db.run('UPDATE capabilities_fts SET name=?, description=?, tags=?, body=? WHERE rowid=?', ...now, r.rowid);
+      }
+    },
   },
 ];
 
@@ -763,6 +777,7 @@ export function migrate(db: Db, backupsDir?: string): { applied: number[]; curre
     db.tx(() => {
       if (db.get('SELECT 1 FROM schema_migrations WHERE version = ?', m.version)) return;
       db.raw.exec(m.sql);
+      m.after?.(db);
       db.run('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)', m.version, m.name, nowIso());
       ran.push(m.version);
     });
@@ -785,7 +800,7 @@ const CLAIMED = new Set(['OBSERVED', 'INFERRED', 'UNKNOWN']);
 function toEventRow(r: any): EventRow {
   const payload = pj<any>(r.payload, null);
   const claimed = payload && typeof payload.provenance === 'string' && CLAIMED.has(payload.provenance) ? (payload.provenance as Provenance) : null;
-  return { ...r, payload, provenance: claimed ?? (String(r.type).startsWith('host.') ? 'OBSERVED' : 'RECORDED') };
+  return { ...r, payload, provenance: claimed ?? (/^host\.(session|capability)-/.test(String(r.type)) ? 'OBSERVED' : 'RECORDED') };
 }
 
 const nudges = new Set<() => void>();
@@ -1092,10 +1107,10 @@ export function openSystem(explicitHome?: string): Sys {
   const db = new Db(paths.db);
   try {
     migrate(db, paths.backups);
+    rebaseHome(db, home);
   } catch (e) {
     db.close();
     throw e;
   }
-  rebaseHome(db, home);
   return { home, paths, db, settings: () => getSettings(db), close: () => db.close() };
 }

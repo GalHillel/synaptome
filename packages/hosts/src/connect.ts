@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { changedByShell, comparablePath } from '@synaptome/core';
-import { OwnershipError, Transaction, jsonText, readText, removeEmptyDirs, renameRetry, sha256, stableJson, valueSha, withUnrestored } from '@synaptome/ownership';
+import { changedByShell, comparablePath, processAlive } from '@synaptome/core';
+import { OwnershipError, Transaction, jsonText, readText, removeEmptyDirs, renameRetry, sha256, stableJson, valueSha, withUnrestored, writeAtomic } from '@synaptome/ownership';
 import { addBlock, readBlock, removeBlock } from './block';
 import { type ConfigFormat, type TextEdit, addEntry, addItem, editBetween, existingLevels, hasItem, listItems, parseConfig, readEntry, removeEntry, removeItem, undoEdit, undoEntry, undoItem } from './config';
 import { bridgeSkill, instructionBlock } from './content';
@@ -43,9 +43,30 @@ function writeRecord(home: string, r: ConnectionRecord) {
   }
   renameRetry(tmp, file);
 }
+const RENEWING = '.renewing';
+const renewingFile = (home: string, id: string) => path.join(recordsDir(home), `${id}${RENEWING}`);
+function renewalCutOff(home: string, id: string): ConnectionRecord | null {
+  try {
+    const { pid, record } = JSON.parse(fs.readFileSync(renewingFile(home, id), 'utf8'));
+    return processAlive(pid) ? null : record;
+  } catch {
+    return null;
+  }
+}
+function dropRecord(home: string, id: string) {
+  const cutOff = renewalCutOff(home, id);
+  fs.rmSync(recordFile(home, id), { force: true });
+  if (cutOff) fs.rmSync(renewingFile(home, id), { force: true });
+}
 function readRecords(home: string): { id: string; file: string; record: ConnectionRecord | null }[] {
   if (!fs.existsSync(recordsDir(home))) return [];
-  return fs.readdirSync(recordsDir(home)).filter((f) => f.endsWith('.json')).sort().map((f) => {
+  const names = fs.readdirSync(recordsDir(home));
+  const lost = names.filter((f) => f.endsWith(RENEWING) && !names.includes(`${f.slice(0, -RENEWING.length)}.json`)).flatMap((f) => {
+    const id = f.slice(0, -RENEWING.length);
+    const record = renewalCutOff(home, id);
+    return record ? [{ id, file: path.join(recordsDir(home), f), record }] : [];
+  });
+  return names.filter((f) => f.endsWith('.json')).sort().map((f) => {
     const file = path.join(recordsDir(home), f);
     let record: ConnectionRecord | null = null;
     try {
@@ -55,7 +76,7 @@ function readRecords(home: string): { id: string; file: string; record: Connecti
       record = null;
     }
     return { id: f.slice(0, -5), file, record };
-  });
+  }).concat(lost);
 }
 export const listConnections = (home: string): ConnectionRecord[] => readRecords(home).flatMap((r) => r.record ?? []);
 export const damagedConnections = (home: string): { id: string; file: string }[] => readRecords(home).filter((r) => !r.record).map(({ id, file }) => ({ id, file }));
@@ -143,7 +164,7 @@ function textEdit(before: string, after: string): TextEdit {
   const { at: _, ...edit } = editBetween(before, after);
   return edit;
 }
-const LOCK = 'host-connections';
+export const connectionsLock = (home: string) => path.join(home, 'connections');
 
 const sameServer = (a: any, b: any) => !!a?.command && a.command === b?.command && stableJson(a.args ?? []) === stableJson(b?.args ?? []) && stableJson(a.env ?? {}) === stableJson(b?.env ?? {});
 
@@ -192,6 +213,7 @@ function build(ctx: ConnectContext, m: HostManifest, o: ConnectOptions): Built {
   const records = readRecords(ctx.home);
   const others = records.flatMap((r) => (r.record && r.id !== id && r.record.status === 'connected' ? r.record : []));
   const lost = records.some((r) => r.id === id && !r.record);
+  const behind = records.find((r) => r.id === id)?.record?.artifacts.filter((a) => !a.foreign) ?? [];
   const { parts, notes } = wantedParts(m, o, ctx.env);
   if (!parts.length) throw new HostError('unsupported', `${m.title} has no ${scope}-level place Synaptome can connect to`, m.mcp || m.skills ? `try --scope ${scope === 'project' ? 'user' : 'project'}` : undefined);
   const has = (k: PartKind) => parts.some((p) => p.part === k);
@@ -209,11 +231,12 @@ function build(ctx: ConnectContext, m: HostManifest, o: ConnectOptions): Built {
     const text = pending ? pending.after : read(p.file);
     const found = current(p, text);
     const twin = others.flatMap((r) => r.artifacts).find((a) => artifactKey(a) === artifactKey(p));
+    const mine = behind.find((a) => artifactKey(a) === artifactKey(p));
     if (found !== undefined) {
       const same = shaOf(found) === shaOf(p.value) || (p.part === 'mcp' && sameServer(found, p.value));
       const prose = p.part === 'skill' || p.part === 'instructions';
       if (twin ? (same || prose) && shaOf(found) === twin.sha : same) {
-        artifacts.push({ ...p, value: twin?.value ?? found, sha: shaOf(found), created: false, ...(twin ? (twin.foreign ? { foreign: true } : { keep: twin.keep }) : lost ? {} : { foreign: true }) });
+        artifacts.push({ ...p, value: twin?.value ?? found, sha: shaOf(found), created: false, ...(twin ? (twin.foreign ? { foreign: true } : { keep: twin.keep }) : mine ? { created: mine.created, keep: mine.keep, edit: mine.edit } : lost ? {} : { foreign: true }) });
         if (!same) notes.push(`${p.file} holds the text of an earlier version, written for another host; disconnect and connect that host to renew it`);
         if (!changes.some((c) => c.file === p.file)) changes.push({ parts: [p.part], file: p.file, action: 'shared', added: [], unchangedLines: text!.split('\n').length });
         continue;
@@ -238,7 +261,7 @@ export const planConnection = (ctx: ConnectContext, m: HostManifest, o: ConnectO
 
 export function connect(ctx: ConnectContext, m: HostManifest, o: ConnectOptions & { expect?: string; failAt?: number }): { plan: ConnectionPlan; record: ConnectionRecord } {
   const lock = ctx.lock ?? ((_t, fn) => fn());
-  return lock(LOCK, () => {
+  return lock(connectionsLock(ctx.home), () => {
     const id = connectionId(m.id, o.scope, o.scope === 'project' ? (ctx.env.project ?? null) : null);
     const existing = listConnections(ctx.home).find((r) => r.id === id);
     if (existing?.status === 'connected') throw new HostError('already-connected', `${m.title} is already connected here`, 'disconnect it first, or check it with "hosts status"');
@@ -263,7 +286,7 @@ export function connect(ctx: ConnectContext, m: HostManifest, o: ConnectOptions 
     } catch (e) {
       const unrestored = txn.rollback();
       if (!unrestored.length && behind) writeRecord(ctx.home, behind);
-      else if (!unrestored.length) fs.rmSync(recordFile(ctx.home, id), { force: true });
+      else if (!unrestored.length) dropRecord(ctx.home, id);
       throw withUnrestored(e, unrestored);
     }
     record.dirs = txn.createdDirs().filter((d) => d !== plan.project);
@@ -283,7 +306,7 @@ function projectGone(r: ConnectionRecord): boolean {
 function recover(ctx: ConnectContext, r: ConnectionRecord): { file: string; result: 'restored' | 'untouched' | 'part-removed' | 'kept' }[] {
   const out: ReturnType<typeof recover> = [];
   if (projectGone(r)) {
-    fs.rmSync(recordFile(ctx.home, r.id), { force: true });
+    dropRecord(ctx.home, r.id);
     return out;
   }
   for (const j of r.journal ?? []) {
@@ -315,14 +338,14 @@ function recover(ctx: ConnectContext, r: ConnectionRecord): { file: string; resu
   removeEmptyDirs([...dirs]);
   const left = r.artifacts.filter((a) => !a.foreign && changedByPerson(a));
   if (left.length) writeRecord(ctx.home, { ...r, status: 'left', artifacts: left, journal: undefined });
-  else fs.rmSync(recordFile(ctx.home, r.id), { force: true });
+  else dropRecord(ctx.home, r.id);
   return out;
 }
 export function recoverConnections(ctx: ConnectContext, except?: string) {
   const lock = ctx.lock ?? ((_t, fn) => fn());
   return listConnections(ctx.home).filter((r) => r.status === 'applying' && r.id !== except).map((r) => {
     try {
-      return { id: r.id, host: r.host, files: lock(LOCK, () => (listConnections(ctx.home).find((x) => x.id === r.id)?.status === 'applying' ? recover(ctx, r) : [])), error: null };
+      return { id: r.id, host: r.host, files: lock(connectionsLock(ctx.home), () => (listConnections(ctx.home).find((x) => x.id === r.id)?.status === 'applying' ? recover(ctx, r) : [])), error: null };
     } catch (e: any) {
       return { id: r.id, host: r.host, files: [], error: String(e.message) };
     }
@@ -347,7 +370,7 @@ export function isOutdated(m: HostManifest, r: ConnectionRecord, launch: Launch,
 export interface Renewal { id: string; manifest: HostManifest; env: HostEnv; launch: Launch }
 export function renewConnections(ctx: ConnectContext, renewals: Renewal[]): void {
   const lock = ctx.lock ?? ((_t, fn) => fn());
-  lock(LOCK, () => {
+  lock(connectionsLock(ctx.home), () => {
     const records = listConnections(ctx.home);
     const todo = renewals.map((x) => ({ ...x, record: records.find((r) => r.id === x.id) })).flatMap((x) => (x.record?.status === 'connected' ? [{ ...x, record: x.record }] : []));
     const edited = todo.flatMap((x) => x.record.artifacts.filter((a) => !a.foreign && !a.leftover && changedByPerson(a)));
@@ -358,6 +381,10 @@ export function renewConnections(ctx: ConnectContext, renewals: Renewal[]): void
     const touched = todo.flatMap((x) => [...x.record.artifacts, ...wantedParts(x.manifest, { ...choicesOf(x.record), ...x.launch }, x.env).parts].map((a) => a.file));
     for (const file of [...touched, ...recordFiles()]) before.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
     try {
+      for (const x of todo) {
+        writeRecord(ctx.home, x.record);
+        writeAtomic(renewingFile(ctx.home, x.id), jsonText({ pid: process.pid, record: x.record }), 0o600);
+      }
       for (const x of todo) disconnect(within(x), x.id);
       for (const x of todo) {
         const choices = choicesOf(x.record);
@@ -376,6 +403,8 @@ export function renewConnections(ctx: ConnectContext, renewals: Renewal[]): void
         }
       }
       throw e;
+    } finally {
+      for (const x of todo) fs.rmSync(renewingFile(ctx.home, x.id), { force: true });
     }
   });
 }
@@ -406,16 +435,19 @@ export function disconnect(ctx: ConnectContext, id: string, m?: HostManifest): {
   const lock = ctx.lock ?? ((_t, fn) => fn());
   const first = listConnections(ctx.home).find((r) => r.id === id);
   if (!first) throw missing(ctx.home, id);
-  return lock(LOCK, () => {
+  return lock(connectionsLock(ctx.home), () => {
     recoverConnections({ ...ctx, lock: undefined }, id);
     const all = listConnections(ctx.home);
     const r = all.find((x) => x.id === id);
     if (!r) throw missing(ctx.home, id);
     if (projectGone(r)) {
-      fs.rmSync(recordFile(ctx.home, id), { force: true });
+      dropRecord(ctx.home, id);
       return { id, removed: [], kept: [], stillUsed: [], before: [], gone: r.project };
     }
-    if (r.status === 'applying') return { id, removed: recover(ctx, r).filter((f) => f.result !== 'untouched').map((f) => f.file), kept: [], stillUsed: [], before: [], gone: null };
+    if (r.status === 'applying') {
+      const files = recover(ctx, r);
+      return { id, removed: files.filter((f) => ['restored', 'part-removed'].includes(f.result)).map((f) => f.file), kept: files.filter((f) => f.result === 'kept').map((f) => `${f.file} (changed since it was added)`), stillUsed: [], before: [], gone: null };
+    }
     const removed: string[] = [];
     const kept: string[] = [];
     const stillUsed: string[] = [];
@@ -478,8 +510,14 @@ export function disconnect(ctx: ConnectContext, id: string, m?: HostManifest): {
         assertInside(r.project, file);
         if (!was.has(file)) was.set(file, text);
         const at = { format: 'json' as const, key: ap.key };
-        if (!hasItem(text, at, SERVER_NAME, file)) continue;
-        const next = removeItem(text, at, SERVER_NAME, file);
+        let next: string;
+        try {
+          if (!hasItem(text, at, SERVER_NAME, file)) continue;
+          next = removeItem(text, at, SERVER_NAME, file);
+        } catch (e: any) {
+          kept.push(`${file} (the host's approval of "${SERVER_NAME}", if it has one: ${e.message})`);
+          continue;
+        }
         const mine = r.artifacts.some((a) => a.file === file && a.created) && !Object.keys(parseConfig(next, 'json', file)).length;
         texts.set(file, mine ? null : next);
         if (mine) remove.add(file);
@@ -493,7 +531,7 @@ export function disconnect(ctx: ConnectContext, id: string, m?: HostManifest): {
     }
     removeEmptyDirs([...r.dirs, ...r.artifacts.filter((a) => a.part === 'skill' && removed.includes(a.file)).map((a) => path.dirname(a.file))]);
     if (left.length) writeRecord(ctx.home, { ...r, status: 'left', artifacts: left });
-    else fs.rmSync(recordFile(ctx.home, id), { force: true });
+    else dropRecord(ctx.home, id);
     return { id, removed: [...new Set(removed)], kept: [...new Set(kept)], stillUsed: [...new Set(stillUsed)], before: [...new Set(before)], gone: null };
   });
 }

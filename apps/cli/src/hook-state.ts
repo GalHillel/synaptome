@@ -9,11 +9,11 @@ const KEEP_BYTES = 128 * 1024;
 const REMEMBER_MS = 2 * 864e5;
 const day = (at: number) => at > Date.now() - 864e5;
 
-export function outsideFolder(): string | null {
+export function outsideFolder(create = true): string | null {
   const uid = process.getuid?.();
   const dir = path.join(os.tmpdir(), `${PRODUCT.bin}-hook${uid == null ? '' : `-${uid}`}`);
   try {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (create) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const st = fs.lstatSync(dir);
     return st.isDirectory() && (uid == null || st.uid === uid) ? dir : null;
   } catch {
@@ -44,8 +44,8 @@ export function writeHookLog(homeArg: string | undefined, level: 'problem' | 'no
 }
 
 export function recentHookLog(homeArg: string | undefined): { at: number; level: string; message: string; file: string }[] {
-  const outside = path.join(os.tmpdir(), `${PRODUCT.bin}-hook${process.getuid ? `-${process.getuid()}` : ''}`, 'hook.log');
-  return [path.join(resolveHome(homeArg), 'logs', 'hook.log'), outside]
+  const outside = outsideFolder(false);
+  return [path.join(resolveHome(homeArg), 'logs', 'hook.log'), ...(outside ? [path.join(outside, 'hook.log')] : [])]
     .flatMap((file) => {
       try {
         return fs.readFileSync(file, 'utf8').split('\n').map((l) => ({ line: /^(\S+) (problem|note) (.*)$/.exec(l), file }));

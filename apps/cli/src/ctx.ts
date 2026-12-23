@@ -12,6 +12,8 @@ export class CliError extends Error {
   }
 }
 
+export const DAY_SECONDS = 86_400;
+
 export function whole(value: string, option: string, o?: { min?: number; max?: number }): number;
 export function whole(value: string | undefined, option: string, o?: { min?: number; max?: number }): number | undefined;
 export function whole(value: string | undefined, option: string, o: { min?: number; max?: number } = {}): number | undefined {

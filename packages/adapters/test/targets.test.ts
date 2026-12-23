@@ -202,4 +202,39 @@ describe('adapters, after an independent scan', () => {
     expect(at('skills').targetFor(cap('skill', 'a'), 'real', dir)).toContain('a');
     expect(() => at('skills').targetFor(cap('mcp-server', 'a'), 'real', dir)).toThrow(/EXPERIMENTAL/);
   });
+
+  it('keeps a configuration it created when the person has written a comment into it', () => {
+    const target = host('codex').mcp!.project ?? host('codex').mcp!.user!;
+    const ops = mcpOpsFor({ format: target.format, key: target.key, shape: shapeFor(target) });
+    const toml = path.join(dir, 'config.toml');
+    add('a', ops, toml);
+    fs.appendFileSync(toml, '\n# my notes: ask the team first\n');
+    ops.remove(`${toml}#a`, true);
+    expect(fs.readFileSync(toml, 'utf8')).toContain('# my notes');
+    expect(fs.readFileSync(toml, 'utf8')).not.toContain('a.example.com');
+  });
+
+  it('passes a fixed argument of a package on, and refuses what it cannot fill in or what would change the start command', () => {
+    const of = (over: Record<string, unknown>) => () => (mcpEntryFor(pkg('docs', '1.0.0', over)).entry as any).args;
+    expect(of({ packageArguments: [{ type: 'positional', value: 'serve' }, { type: 'named', name: '--port' }] })()).toEqual(['-y', 'docs@1.0.0', 'serve']);
+    expect(of({ runtimeArguments: [{ type: 'positional', value: '-y' }] })()).toEqual(['-y', 'docs@1.0.0']);
+    for (const bad of [
+      { runtimeArguments: [{ type: 'named', name: '--token', isRequired: true }] },
+      { runtimeArguments: [{ type: 'named', name: '--package', value: 'other' }] },
+      { packageArguments: [{ type: 'named', name: '--dir', value: '/data' }] },
+      { packageArguments: [{ type: 'positional', value: '{dir}' }] },
+      { packageArguments: [{ type: 'positional', value: 'a & b' }] },
+    ]) expect(of(bad), JSON.stringify(bad)).toThrow(/arguments/);
+  });
+
+  it('writes for real only in the scope and for the kind that was seen loading', () => {
+    const seen = (id: string, ...checks: [string, string, string][]) => [{ host: id, hostVersion: '1', date: '2026-12-20', method: 'host', checks: checks.map(([feature, result, detail]) => ({ feature, stage: 'loaded', result, detail })) }] as any;
+    const at = (id: string, records: any) => manifestAdapter(host(id), records, { projectRoot: dir, env: hostEnv(dir, { SYNAPTOME_HOST_HOME: dir }) });
+    const user = seen('cursor', ['mcp', 'pass', 'user scope: seen'], ['mcp', 'fail', 'project scope: not seen']);
+    expect(() => at('cursor', user).targetFor(cap('mcp-server', 'a'), 'real', dir)).toThrow(/EXPERIMENTAL/);
+    expect(at('cursor', seen('cursor', ['mcp', 'pass', 'project scope: seen'])).targetFor(cap('mcp-server', 'a'), 'real', dir)).toContain('#a');
+    const skills = seen('opencode', ['skills', 'pass', 'seen']);
+    expect(at('opencode', skills).targetFor(cap('skill', 'a'), 'real', dir)).toContain('a');
+    expect(() => at('opencode', skills).targetFor(cap('agent', 'a'), 'real', dir)).toThrow(/EXPERIMENTAL/);
+  });
 });

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CODE_FILE, type CapabilityRow, type Sys, capabilitySkillName, getCapability, hashFiles, isLicenceOrNotice, isSealed, sealRecord, parseFrontmatter, snapshotProvider } from '@synaptome/core';
+import { CODE_FILE, type CapabilityRow, isRepositoryLicence, type Sys, capabilitySkillName, getCapability, hashFiles, LICENCE_FILE, isLicenceOrNotice, isSealed, sealRecord, parseFrontmatter, snapshotProvider } from '@synaptome/core';
 import { ownerWithdrawal, placementRefusal, readCapabilityEntry, verifyStoredApproval } from '@synaptome/acquisition';
 import { readHostPackage } from '@synaptome/connectors';
 import { removeEmptyDirs, sameText, sha256, writeAtomic } from '@synaptome/ownership';
@@ -14,16 +14,18 @@ type Source = 'profile' | 'prompt';
 interface Ledger { entries: Record<string, { capabilityId: string; sha: string; at: string; lastOfferedAt: string; source?: Source; extra?: Record<string, string>; unproven?: boolean }> }
 
 function licenceFiles(sys: Sys, capabilityId: string, base: string, files: string[]): { name: string; content: string }[] {
-  const names = files.filter((f) => !f.includes('/') && isLicenceOrNotice(f) && !CODE_FILE.test(f));
+  const own = files.filter((f) => !f.includes('/') && isLicenceOrNotice(f) && !CODE_FILE.test(f));
+  const names = own.some((f) => LICENCE_FILE.test(f)) ? own : [...own, ...files.filter(isRepositoryLicence).slice(0, 1)];
   if (!names.length) return [];
   const cap = getCapability(sys, capabilityId);
   if (cap?.snapshotPath) {
     const pkg = snapshotProvider(sys).read(capabilityId);
-    return names.map((n) => ({ name: n, content: pkg?.files.find((f) => f.path === n)?.content ?? '' })).filter((f) => f.content);
+    return names.map((n) => ({ name: path.posix.basename(n), content: pkg?.files.find((f) => f.path === n)?.content ?? '' })).filter((f) => f.content);
   }
-  return names.filter((n) => fs.existsSync(path.join(base, n))).map((n) => ({ name: n, content: fs.readFileSync(path.join(base, n), 'utf8') }));
+  return names.filter((n) => fs.existsSync(path.join(base, n))).map((n) => ({ name: path.posix.basename(n), content: fs.readFileSync(path.join(base, n), 'utf8') }));
 }
 
+const isLink = (file: string) => !!fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink();
 const skillsDir = (project: string) => path.join(project, '.claude', 'skills');
 const ledgerPath = (project: string) => path.join(skillsDir(project), LEDGER);
 const PLACED_NAME = /^syn-[a-z0-9][a-z0-9-]{0,59}$/;
@@ -90,7 +92,7 @@ function render(name: string, description: string, origin: string, snapshot: str
 
 export interface Materialized { capabilityId: string; skill: string }
 
-interface Selection { placed: Materialized[]; skipped: { capabilityId: string; reason: string }[] }
+interface Selection { placed: Materialized[]; created: string[]; skipped: { capabilityId: string; reason: string }[] }
 
 function nameInLedger(ledger: Ledger, cap: CapabilityRow): string {
   const own = Object.entries(ledger.entries).find(([, e]) => e.capabilityId === cap.id)?.[0];
@@ -103,8 +105,9 @@ export const materializeSelection = (sys: Sys, project: string, capabilityIds: s
 
 function placeSelection(sys: Sys, project: string, capabilityIds: string[], now: Date, source: Source): Selection {
   const placed: Materialized[] = [];
+  const created: string[] = [];
   const skipped: { capabilityId: string; reason: string }[] = [];
-  if (!skillsFolderIsOurs(project)) return { placed, skipped: capabilityIds.map((capabilityId) => ({ capabilityId, reason: 'the project\'s skills folder is a link to somewhere else' })) };
+  if (!skillsFolderIsOurs(project)) return { placed, created, skipped: capabilityIds.map((capabilityId) => ({ capabilityId, reason: 'the project\'s skills folder is a link to somewhere else' })) };
   const ledger = readLedger(project, sys.home);
   const at = now.toISOString();
   for (const id of capabilityIds) {
@@ -136,6 +139,10 @@ function placeSelection(sys: Sys, project: string, capabilityIds: string[], now:
       skipped.push({ capabilityId: id, reason: `${name} is a link to somewhere else` });
       continue;
     }
+    if (isLink(file)) {
+      skipped.push({ capabilityId: id, reason: `${name}/SKILL.md is a link to somewhere else` });
+      continue;
+    }
     if (fs.existsSync(file) && (!owned || !sameText(fs.readFileSync(file), owned.sha))) {
       skipped.push({ capabilityId: id, reason: `${name} exists and is not an unchanged Synaptome copy` });
       continue;
@@ -144,20 +151,25 @@ function placeSelection(sys: Sys, project: string, capabilityIds: string[], now:
     const origin = /^https?:\/\//.test(url) ? url : cap.id;
     const lfiles = licenceFiles(sys, id, entry.base, entry.files);
     const text = render(name, cap.description, origin, cap.snapshotPath ? cap.contentHash : null, parseFrontmatter(entry.content).body, { spdx: cap.record.license?.spdx ?? '', files: lfiles.map((f) => f.name) });
-    if (!owned || owned.sha !== sha256(text) || !fs.existsSync(file)) {
-      fs.mkdirSync(dir, { recursive: true });
-      writeAtomic(file, text);
-    }
+    const isNew = !fs.existsSync(file);
+    const writes: [string, string][] = isNew || owned.sha !== sha256(text) ? [[file, text]] : [];
     const extra: Record<string, string> = {};
     for (const lf of lfiles) {
       const target = path.join(dir, lf.name);
       const was = owned?.extra?.[lf.name];
-      if (fs.existsSync(target) && (!was || !sameText(fs.readFileSync(target), was))) continue;
-      if (!was || was !== sha256(lf.content) || !fs.existsSync(target)) writeAtomic(target, lf.content);
+      if (isLink(target) || (fs.existsSync(target) && (!was || !sameText(fs.readFileSync(target), was)))) continue;
+      if (was !== sha256(lf.content) || !fs.existsSync(target)) writes.push([target, lf.content]);
       extra[lf.name] = sha256(lf.content);
     }
     ledger.entries[name] = { capabilityId: id, sha: sha256(text), at: owned?.at ?? at, lastOfferedAt: at, source: owned?.source ?? source, ...(Object.keys(extra).length ? { extra } : {}) };
+    if (writes.length) {
+      for (const [target] of writes) fs.rmSync(target, { force: true });
+      fs.mkdirSync(dir, { recursive: true });
+      writeLedgerFile(sys, project, ledger);
+      for (const [target, content] of writes) writeAtomic(target, content);
+    }
     placed.push({ capabilityId: id, skill: name });
+    if (isNew) created.push(id);
   }
   const names = Object.keys(ledger.entries).sort((a, b) => ledger.entries[b].lastOfferedAt.localeCompare(ledger.entries[a].lastOfferedAt));
   for (const name of names.slice(MAX)) removePlaced(project, ledger, name);
@@ -165,7 +177,7 @@ function placeSelection(sys: Sys, project: string, capabilityIds: string[], now:
     fs.mkdirSync(skillsDir(project), { recursive: true });
     writeLedgerFile(sys, project, ledger);
   }
-  return { placed, skipped };
+  return { placed, created, skipped };
 }
 
 function removePlaced(project: string, ledger: Ledger, name: string): 'removed' | 'kept-edited' | 'missing' {

@@ -17,14 +17,15 @@ export function statusLine(homeArg: string | undefined, sid: string | null, now 
   let offered = 0;
   let loaded = 0;
   let tokens = 0;
-  let lastLoaded: string | null = null;
+  const names: string[] = [];
   if (sid) {
     const sys = openForHook(home, { busyMs: 100 });
     if (sys) {
       try {
         const r = sys.db.get<any>('SELECT prompts, offered, loaded, tokens_offered FROM host_sessions WHERE id=?', sid);
         if (r) [prompts, offered, loaded, tokens] = [r.prompts, r.offered, r.loaded, r.tokens_offered];
-        lastLoaded = sys.db.get<{ subject: string }>("SELECT subject FROM host_events WHERE session_id=? AND event='tool' AND subject IS NOT NULL ORDER BY id DESC LIMIT 1", sid)?.subject ?? null;
+        const last = sys.db.get<{ subject: string }>("SELECT subject FROM host_events h WHERE session_id=? AND event='tool' AND subject IS NOT NULL AND NOT EXISTS (SELECT 1 FROM host_events f WHERE f.session_id = h.session_id AND f.event = 'tool-failed' AND f.subject = h.subject AND f.id > h.id) ORDER BY id DESC LIMIT 1", sid);
+        if (last) names.push(last.subject);
       } catch {
       } finally {
         sys.close();
@@ -38,12 +39,17 @@ export function statusLine(homeArg: string | undefined, sid: string | null, now 
       }
       if (rec.ev === 'tool' && rec.subject && /^(Skill|mcp__synaptome__get_capability)$/.test(rec.tool ?? '')) {
         loaded++;
-        lastLoaded = rec.subject;
+        names.push(rec.subject);
       }
-      if (rec.ev === 'tool-failed' && rec.subject && /^(Skill|mcp__synaptome__get_capability)$/.test(rec.tool ?? '')) loaded = Math.max(loaded - 1, 0);
+      if (rec.ev === 'tool-failed' && rec.subject && /^(Skill|mcp__synaptome__get_capability)$/.test(rec.tool ?? '')) {
+        loaded = Math.max(loaded - 1, 0);
+        const at = names.lastIndexOf(rec.subject);
+        if (at >= 0) names.splice(at, 1);
+      }
     }
   }
   if (!offered && !loaded) return prompts ? `Synaptome ○ connected · ${prompts} prompt${prompts === 1 ? '' : 's'}, nothing needed` : 'Synaptome ○ connected · nothing offered yet';
+  const lastLoaded = names.at(-1);
   const name = lastLoaded ? ` (${lastLoaded.split('.').pop()!.slice(0, 32)})` : '';
   return `Synaptome ● ${offered} offered · ${loaded} loaded${name} · +${tokens} tok`;
 }

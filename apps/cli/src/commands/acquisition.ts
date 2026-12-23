@@ -5,16 +5,16 @@ import { type HostReview, adoptHostCapability, reviewHostCapability, revokeHostA
 import { AcquisitionError, INSTALLATION_STATUS, assertMayRollBack, autonomyInstall, type Deps, PERMISSIONS_6, PRESETS, PolicyError, applySuspensions, computeStages, createGrant, listGrants, listLedger, revokeGrant, undoDecision, probeIsolation, promotionPolicy, validateRules, applyUpdate, approve, capabilityDossier, downgrade, evaluateCandidate, evaluateQueue, getInstallation, ingestInventory, inspectUpdate, install, listInstallations, mayInstall, readCapabilityEntry, reject, rollback, uninstall } from '@synaptome/acquisition';
 import { buildAdapterRegistry, unsupportedHosts } from '@synaptome/adapters';
 import { buildConnectorRegistry } from '@synaptome/connectors';
-import { CAPABILITY_STATUS, KINDS, TIERS, TRUST, localTime, type Sys, assertOwner, cliOrigin, isOwnerChannel, emit, env, facets, getCapability, listCandidates, listCapabilities, setSetting } from '@synaptome/core';
+import { CAPABILITY_STATUS, KINDS, TIERS, TRUST, localTime, type Sys, assertOwner, cliOrigin, isOwnerChannel, emit, envPath, facets, getCapability, listCandidates, listCapabilities, setSetting } from '@synaptome/core';
 import { checkUpdates, syncSources } from '@synaptome/discovery';
 import { CliError, type Ctx, EXIT, action, kv, oneOf, print, table, whole } from '../ctx';
 import { readJsonFile } from '../json-file';
 
 export function depsFor(sys: Sys, opts: { project?: string } = {}): Deps {
-  const connectors = buildConnectorRegistry(sys, { claudeRoot: env('CLAUDE_ROOT') });
+  const connectors = buildConnectorRegistry(sys, { claudeRoot: envPath('CLAUDE_ROOT') });
   syncSources(sys, connectors);
   const project = opts.project || sys.settings().hosts.claudeProject || undefined;
-  return { connectors, adapters: buildAdapterRegistry({ claudeRoot: env('CLAUDE_ROOT'), projectRoot: project ? path.resolve(project) : undefined }) };
+  return { connectors, adapters: buildAdapterRegistry({ claudeRoot: envPath('CLAUDE_ROOT'), projectRoot: project ? path.resolve(project) : undefined }) };
 }
 
 const CODE: Record<string, number> = { 'not-found': EXIT.notFound, blocked: EXIT.blocked, 'not-approved': EXIT.blocked, conflict: EXIT.blocked, budget: EXIT.blocked, 'not-staged': EXIT.blocked, 'needs-confirmation': EXIT.blocked, unsupported: EXIT.unavailable, invalid: EXIT.usage, failed: EXIT.error, modified: EXIT.blocked, busy: EXIT.unavailable };

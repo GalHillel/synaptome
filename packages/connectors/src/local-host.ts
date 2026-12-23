@@ -26,14 +26,26 @@ export function findLocalClaudeSkills(claudeRoot = defaultClaudeRoot()): LocalSk
     }
   };
   collect(skillsDir, 'personal');
-  try {
-    const installed = JSON.parse(fs.readFileSync(path.join(claudeRoot, 'plugins', 'installed_plugins.json'), 'utf8'));
-    for (const [name, entries] of Object.entries<any>(installed.plugins ?? {})) {
-      for (const ent of Array.isArray(entries) ? entries : []) if (ent?.installPath) collect(path.join(ent.installPath, 'skills'), `plugin:${name}`);
-    }
-  } catch {
-  }
+  for (const p of installedPlugins(claudeRoot).plugins) collect(path.join(p.dir, 'skills'), `plugin:${p.name}`);
   return out;
+}
+
+export function installedPlugins(claudeRoot = defaultClaudeRoot()): { plugins: { name: string; dir: string }[]; problems: string[] } {
+  const file = path.join(claudeRoot, 'plugins', 'installed_plugins.json');
+  const plugins: { name: string; dir: string }[] = [];
+  const problems: string[] = [];
+  if (!fs.existsSync(file)) return { plugins, problems };
+  try {
+    for (const [name, entries] of Object.entries<any>(JSON.parse(fs.readFileSync(file, 'utf8'))?.plugins ?? {})) {
+      for (const e of Array.isArray(entries) ? entries : [entries]) {
+        if (typeof e?.installPath === 'string' && e.installPath) plugins.push({ name, dir: e.installPath });
+        else problems.push(`the entry of plugin "${name}" names no folder`);
+      }
+    }
+  } catch (e: any) {
+    problems.push(`${file} cannot be read: ${e.message}`);
+  }
+  return { plugins, problems };
 }
 
 export function readDirPackage(dir: string): { files: FetchedFile[]; skipped: { path: string; reason: string }[] } {
@@ -97,7 +109,8 @@ export function readHostPackage(skillDir: string): { files: FetchedFile[]; skipp
   const plugin = pluginOf(skillDir);
   if (plugin) {
     const lic = fs.readdirSync(plugin.root, { withFileTypes: true }).find((e) => e.isFile() && LICENCE_FILE.test(e.name));
-    if (lic && fs.statSync(path.join(plugin.root, lic.name)).size <= MAX_BYTES) {
+    if (lic && fs.statSync(path.join(plugin.root, lic.name)).size > MAX_BYTES) pkg.skipped.push({ path: `.upstream/${lic.name}`, reason: `larger than ${MAX_BYTES} bytes` });
+    else if (lic) {
       const content = fs.readFileSync(path.join(plugin.root, lic.name), 'utf8');
       const at = `.upstream/${lic.name}`;
       pkg.files = [...pkg.files.filter((f) => f.path.toLowerCase() !== at.toLowerCase()), { path: at, content, size: Buffer.byteLength(content) }];
@@ -116,7 +129,7 @@ export function createLocalClaudeConnector(opts: { claudeRoot?: string } = {}): 
     official: false,
     async health() {
       const ok = fs.existsSync(root);
-      return { ok, authenticated: true, detail: ok ? `${findLocalClaudeSkills(root).length} skills found under ${root}` : `${root} does not exist` };
+      return { ok, authenticated: true, detail: ok ? [`${findLocalClaudeSkills(root).length} skills found under ${root}`, ...installedPlugins(root).problems].join('; ') : `${root} does not exist` };
     },
     async search(req) {
       const q = req.query ? tokenize(req.query) : [];

@@ -38,13 +38,13 @@ function strongestPass(seen: Seen[]): Seen | null {
   return null;
 }
 
-export function featureStatus(m: HostManifest, feature: Feature, records: HostEvidence[]): FeatureStatus {
+export function featureStatus(m: HostManifest, feature: Feature, records: HostEvidence[], only?: HostScope): FeatureStatus {
   const base = { feature, version: null, date: null, scope: null };
   if (m.lifecycle === 'discontinued') return { ...base, level: 'unsupported', detail: m.note ?? 'the host is discontinued' };
   if (!m[feature]) return { ...base, level: 'unsupported', detail: m.unsupported?.[feature] ?? 'the host documents no such mechanism, or it was not confirmed' };
-  const seen = records.filter((r) => r.host === m.id).flatMap((r) => r.checks.filter((c) => c.feature === feature).map((c) => ({ ...c, r })));
+  const seen = records.filter((r) => r.host === m.id).flatMap((r) => r.checks.filter((c) => c.feature === feature).map((c) => ({ ...c, r }))).filter((c) => !only || (scopeOf(c) ?? only) === only);
   const from = (level: Level, c: Seen, scope: HostScope | null = null, detail = c.detail): FeatureStatus => ({ feature, level, detail, version: c.r.hostVersion, date: c.r.date, scope });
-  const passes = (['project', 'user'] as const).flatMap((scope) => {
+  const passes = (only ? [only] : (['project', 'user'] as const)).flatMap((scope) => {
     const c = strongestPass(seen.filter((x) => (scopeOf(x) ?? scope) === scope));
     return c ? [{ scope, c }] : [];
   }).sort((a, b) => ORDER.indexOf(a.c.stage) - ORDER.indexOf(b.c.stage));
@@ -58,7 +58,7 @@ export function featureStatus(m: HostManifest, feature: Feature, records: HostEv
   const newest = [...seen].sort((a, b) => b.r.date.localeCompare(a.r.date));
   const failed = newest.find((c) => c.result === 'fail');
   const blocked = newest.find((c) => c.result === 'blocked');
-  if (blocked && !seen.some((c) => c.result === 'pass') && !(failed && failed.r.date > blocked.r.date)) return from('blocked', blocked);
+  if (blocked && !(failed && failed.r.date > blocked.r.date)) return from('blocked', blocked);
   if (failed) return from('experimental', failed, null, `last check failed: ${failed.detail}`);
   return { ...base, level: feature === 'mcp' ? 'protocol compatible' : 'experimental', detail: `written from the host's documentation (${m.checked}); not yet checked against the host` };
 }

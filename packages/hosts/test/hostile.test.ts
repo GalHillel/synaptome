@@ -99,9 +99,9 @@ it('two processes that change shared files at once both tell the truth', { timeo
   const a = connect(ctx, host('codex'), { ...opts(), parts: { instructions: true } }).record;
   const b = connect(ctx, host('opencode'), opts()).record;
   const script = path.join(root, 'off.ts');
-  fs.writeFileSync(script, `import fs from 'node:fs'; import { disconnect, hostEnv } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)};
+  fs.writeFileSync(script, `import fs from 'node:fs'; import path from 'node:path'; import { disconnect, hostEnv } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)};
 const seen = new Set<string>();
-const lock = (t: string, fn: any) => { seen.add(t); const f = ${JSON.stringify(path.join(root, 'lock'))} + t; for (;;) { try { fs.writeFileSync(f, '', { flag: 'wx' }); break; } catch {} } try { return fn(); } finally { fs.rmSync(f); } };
+const lock = (t: string, fn: any) => { seen.add(t); const f = ${JSON.stringify(path.join(root, 'lock-'))} + path.basename(t); for (;;) { try { fs.writeFileSync(f, '', { flag: 'wx' }); break; } catch {} } try { return fn(); } finally { fs.rmSync(f); } };
 disconnect({ home: ${JSON.stringify(ctx.home)}, env: hostEnv(${JSON.stringify(project)}, { SYNAPTOME_HOST_HOME: ${JSON.stringify(ctx.env.home)} }), lock }, process.argv[2]);`);
   const run = (id: string) => new Promise<number | null>((r) => spawn(process.execPath, ['--import', 'tsx', script, id], { cwd: __dirname, stdio: 'inherit' }).on('close', r));
   expect(await Promise.all([run(a.id), run(b.id)])).toEqual([0, 0]);

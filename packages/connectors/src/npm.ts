@@ -4,6 +4,8 @@ import { countedFetch } from './network';
 
 const BASE = 'https://registry.npmjs.org';
 
+const PAGE = 50;
+
 export function createNpmConnector(opts: { fetchImpl?: FetchLike; base?: string } = {}): DiscoveryConnector {
   const f = countedFetch(opts.fetchImpl);
   const base = opts.base ?? BASE;
@@ -35,9 +37,20 @@ export function createNpmConnector(opts: { fetchImpl?: FetchLike; base?: string 
       const cursor = { from: 0, ...(req.cursor ?? {}) } as { from: number };
       const text = req.query ? `${req.query} keywords:mcp` : 'keywords:mcp-server';
       const from = req.mode === 'broad' && !req.query ? cursor.from : 0;
-      const size = Math.min(50, Math.max(1, req.limit));
-      const r = await get<{ total: number; objects: any[] }>(`/-/v1/search?${new URLSearchParams({ text, size: String(size), from: String(from), ...(req.mode === 'incremental' ? { quality: '0', popularity: '0', maintenance: '1' } : {}) })}`);
-      const drafts: CandidateDraft[] = r.objects.map((o) => {
+      const objects: any[] = [];
+      let requests = 0;
+      let total = 0;
+      let ended = false;
+      while (!ended && objects.length < Math.max(1, req.limit) && requests < Math.ceil(req.limit / PAGE) + 1) {
+        const size = Math.min(PAGE, Math.max(1, req.limit) - objects.length);
+        const at = from + objects.length;
+        const r = await get<{ total: number; objects: any[] }>(`/-/v1/search?${new URLSearchParams({ text, size: String(size), from: String(at), ...(req.mode === 'incremental' ? { quality: '0', popularity: '0', maintenance: '1' } : {}) })}`);
+        requests++;
+        total = r.total;
+        objects.push(...r.objects);
+        ended = !r.objects.length || at + r.objects.length >= r.total;
+      }
+      const drafts: CandidateDraft[] = objects.map((o) => {
         const p = o.package ?? {};
         const statedRepo = githubRepoOf(p.links?.repository);
         return {
@@ -56,14 +69,15 @@ export function createNpmConnector(opts: { fetchImpl?: FetchLike; base?: string 
           raw: { name: p.name, version: p.version },
         };
       });
-      if (req.mode === 'broad' && !req.query) cursor.from = from + r.objects.length >= r.total ? 0 : from + r.objects.length;
-      return { drafts, cursor: req.mode === 'broad' && !req.query ? cursor : req.cursor, notes: [`npm search "${text}": ${r.total} packages match, ${drafts.length} returned`], requests: 1 };
+      if (req.mode === 'broad' && !req.query) cursor.from = ended ? 0 : from + objects.length;
+      return { drafts, cursor: req.mode === 'broad' && !req.query ? cursor : req.cursor, notes: [`npm search "${text}": ${total} packages match, ${drafts.length} returned`], requests };
     },
 
     async fetchPackage(c) {
       const name = c.raw?.name ?? c.externalId;
       const doc = await get<any>(`/${encodeURIComponent(name).replace('%40', '@')}`);
-      const version = c.raw?.version ?? doc['dist-tags']?.latest;
+      const latest = doc['dist-tags']?.latest;
+      const version = c.raw?.version ?? latest;
       const v = doc.versions?.[version];
       if (!v) throw new Error(`npm no longer has version ${version} of ${name}`);
       const manifest = JSON.stringify({ name: v.name, version: v.version, description: v.description, license: v.license, bin: v.bin, main: v.main, scripts: v.scripts, dependencies: v.dependencies, repository: v.repository, engines: v.engines }, null, 2);
@@ -72,7 +86,7 @@ export function createNpmConnector(opts: { fetchImpl?: FetchLike; base?: string 
       return {
         files,
         skipped: [{ path: '(package tarball)', reason: 'metadata only: the package code was not downloaded or reviewed' }],
-        provenance: { url: `${base}/${name}`, method: `npm registry document, version ${version}`, verified: true },
+        provenance: { url: `${base}/${name}`, method: `npm registry document, version ${version}${doc.readme && latest !== version ? `; README of version ${latest ?? 'unknown'}, the only one the registry keeps` : ''}`, verified: true },
       };
     },
 

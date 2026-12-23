@@ -45,7 +45,7 @@ export function refreshAudits(sys: Sys): { capabilityId: string; reason: string 
         if (check.suspended) suspended.push({ capabilityId: id, reason: check.reason! });
         continue;
       }
-      if (!reauditIfStale(sys, id)) continue;
+      if (!reauditIfStale(sys, id)) throw new Error('its stored copy or its first audit is gone, so the newer rules could not check it');
       const audit = latestAudit(sys, cap)!;
       const risk = riskClass(sys, id);
       const reason = audit.critical > 0 ? `an audit with newer rules found ${audit.critical} critical problem(s)` : isAutomatic(sys, id) && risk.cls !== 'instruction-only' ? `an audit with newer rules found more than instructions in it (${risk.reasons.slice(0, 2).join('; ')})` : '';

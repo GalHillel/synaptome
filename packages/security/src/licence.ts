@@ -1,6 +1,7 @@
 const LICENCE_SIGNATURES: [string, RegExp[]][] = [
   ['Apache-2.0', [/^\s*Apache License\s+Version 2\.0\b|TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION|Licensed under the Apache License, Version 2\.0/im]],
   ['MIT', [/Permission is hereby granted, free of charge, to any person obtaining a copy/i]],
+  ['BSD-4-Clause', [/Redistribution and use in source and binary forms/i, /All advertising materials mentioning/i]],
   ['BSD-3-Clause', [/Redistribution and use in source and binary forms/i, /Neither the name/i]],
   ['BSD-2-Clause', [/Redistribution and use in source and binary forms/i]],
   ['ISC', [/Permission to use, copy, modify, and\/or distribute this software/i]],

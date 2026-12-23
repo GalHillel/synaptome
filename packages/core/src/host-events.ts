@@ -90,7 +90,9 @@ export function collectHostEvents(sys: Sys): { files: number; records: number } 
       }
     });
     const stored = sys.db.tx(() => {
-      sys.db.run('DELETE FROM collected_spools WHERE at < ?', new Date(Date.now() - 864e5).toISOString());
+      for (const old of sys.db.all<{ name: string }>('SELECT name FROM collected_spools WHERE at < ?', new Date(Date.now() - 864e5).toISOString())) {
+        if (!fs.existsSync(path.join(dir, old.name))) sys.db.run('DELETE FROM collected_spools WHERE name = ?', old.name);
+      }
       if (!sys.db.run('INSERT OR IGNORE INTO collected_spools (name, at) VALUES (?,?)', name, nowIso()).changes) return false;
       for (const r of recs) storeRecord(sys, r);
       return true;
@@ -146,6 +148,11 @@ const mapSession = (r: any): HostSession => ({
 
 export function listHostSessions(sys: Sys, limit = 30): HostSession[] {
   return sys.db.all<any>('SELECT * FROM host_sessions ORDER BY last_seen_at DESC LIMIT ?', limit).map(mapSession);
+}
+
+export function matchHostSessions(sys: Sys, start: string): string[] {
+  const ids = sys.db.all<{ id: string }>('SELECT id FROM host_sessions WHERE substr(id, 1, length(?)) = ? ORDER BY last_seen_at DESC LIMIT 20', start, start).map((r) => r.id);
+  return ids.includes(start) ? [start] : ids;
 }
 
 export function getHostSession(sys: Sys, id: string) {

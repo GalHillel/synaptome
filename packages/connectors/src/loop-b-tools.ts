@@ -4,7 +4,7 @@ import { type ConnectorRegistry, type LoopBTools, type SourceConfig, promotedSou
 import { type RobotsPolicy, createDslConnector, parseConnectorDoc, parseRobots } from './dsl';
 import type { FetchLike, GitHubClient } from './github-api';
 import { createMarketplaceConnector } from './marketplace';
-import { RefusedAddress, type Resolve, publicFetch } from './network';
+import { REDIRECTS, RefusedAddress, type Resolve, publicFetch } from './network';
 
 type Answer = Awaited<ReturnType<LoopBTools['httpGet']>>;
 type GitHubConnector = DiscoveryConnector & { client: GitHubClient };
@@ -19,9 +19,11 @@ export function loopBTools(sys: Sys, rt: { github: GitHubConnector; fetchImpl?: 
     if (wait > 0) await sleep(wait);
     lastAt.set(origin, Date.now());
   };
-  const get = async (url: string): Promise<Answer> => {
+  const get = async (url: string, redirect?: 'manual'): Promise<Answer & { location?: string }> => {
     try {
-      const res = await f(url, { headers: { 'User-Agent': PRODUCT.userAgent, Accept: 'text/html, application/json, application/xml;q=0.9, */*;q=0.5' } });
+      const res = await f(url, { headers: { 'User-Agent': PRODUCT.userAgent, Accept: 'text/html, application/json, application/xml;q=0.9, */*;q=0.5' }, redirect });
+      const next = redirect && res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
+      if (next) return { status: res.status, body: '', contentType: '', location: new URL(next, url).href };
       return { status: res.status, body: (await res.text()).slice(0, 2_000_000), contentType: res.headers.get('content-type') ?? '' };
     } catch (e) {
       if (e instanceof RefusedAddress) return { refused: e.message };
@@ -46,18 +48,23 @@ export function loopBTools(sys: Sys, rt: { github: GitHubConnector; fetchImpl?: 
   return {
     githubGet: (p, accept) => rt.github.client.get(p, accept ? { accept } : {}),
     async httpGet(url) {
-      const u = new URL(url);
-      let policy = robots.get(u.origin);
-      if (!policy) {
+      for (let hop = 0; ; hop++) {
+        const u = new URL(url);
+        let policy = robots.get(u.origin);
+        if (!policy) {
+          await polite(u.origin);
+          const r = await get(`${u.origin}/robots.txt`);
+          if ('refused' in r || (r.status !== 200 && !(r.status >= 400 && r.status < 500 && r.status !== 429))) return r;
+          policy = r.status === 200 ? parseRobots(r.body) : { source: 'robots.txt missing', allowed: () => true };
+          robots.set(u.origin, policy);
+        }
+        if (!policy.allowed(u.pathname + u.search)) return { refused: `robots.txt disallows ${u.pathname}` };
         await polite(u.origin);
-        const r = await get(`${u.origin}/robots.txt`);
-        if ('refused' in r || (r.status !== 200 && !(r.status >= 400 && r.status < 500 && r.status !== 429))) return r;
-        policy = r.status === 200 ? parseRobots(r.body) : { source: 'robots.txt missing', allowed: () => true };
-        robots.set(u.origin, policy);
+        const { location, ...answer } = await get(url, 'manual');
+        if (!location) return answer as Answer;
+        if (hop >= REDIRECTS) return { status: 599, body: `more than ${REDIRECTS} redirects`, contentType: '' };
+        url = location;
       }
-      if (!policy.allowed(u.pathname + u.search)) return { refused: `robots.txt disallows ${u.pathname}` };
-      await polite(u.origin);
-      return get(url);
     },
     connectorFor,
   };

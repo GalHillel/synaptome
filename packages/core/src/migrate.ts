@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Db, migrate } from './db';
 import { LEGACY, PRODUCT } from './identity';
+import { processAlive } from './proc';
 import { comparablePath, isInside, realPathOf, renameWithRetry, samePlace } from './paths';
 
 export const MIGRATION_MARKER = '.migration.json';
@@ -211,7 +212,12 @@ function verifySnapshots(home: string): number {
 function cleanStaleStaging(to: string) {
   const parent = path.dirname(to);
   if (!fs.existsSync(parent)) return;
-  for (const e of fs.readdirSync(parent)) if (e.startsWith(`${path.basename(to)}${STAGING_TAG}`)) fs.rmSync(path.join(parent, e), { recursive: true, force: true });
+  const prefix = `${path.basename(to)}${STAGING_TAG}`;
+  for (const e of fs.readdirSync(parent)) {
+    if (!e.startsWith(prefix)) continue;
+    const owner = Number(/^\d+/.exec(e.slice(prefix.length))?.[0]);
+    if (owner === process.pid || !processAlive(owner)) fs.rmSync(path.join(parent, e), { recursive: true, force: true });
+  }
 }
 
 export function readMigrationMarker(home: string): MigrationMarker | null {

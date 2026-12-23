@@ -49,7 +49,8 @@ describe('MCP server', () => {
   });
 
   it('states approval status in route_task, get_capability and the server instructions', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-host-skill-'));
+    const dir = path.join(sys.home, 'host-skill');
+    fs.mkdirSync(dir);
     const content = '---\nname: docker-containerization\ndescription: x\n---\n# Docker\nUse multi-stage builds.';
     fs.writeFileSync(path.join(dir, 'SKILL.md'), content);
     upsertCapability(sys, { id: 'h.docker-containerization', name: 'docker-containerization', description: 'Containerize applications with Docker: multi-stage builds, image size and compose.', kind: 'skill', domain: 'devops', tags: ['docker', 'container', 'dockerfile'], entryFile: 'SKILL.md', installLocations: [dir] }, { status: 'registered', origin: 'host-inventory', body: content });

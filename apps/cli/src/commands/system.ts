@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { Command } from 'commander';
 import { changeSetting } from '@synaptome/acquisition';
-import { localTime, AuthorityError, PRODUCT, cliOrigin, collectHostEvents, env, getPath, getSettings, overview, recentEvents } from '@synaptome/core';
+import { localTime, AuthorityError, PRODUCT, cliOrigin, collectHostEvents, envPath, getPath, getSettings, overview, recentEvents } from '@synaptome/core';
 import { inspectHost } from '@synaptome/host-doctor';
 import { runDiagnostics } from '@synaptome/service';
 import { recentHookLog } from '../hook-state';
@@ -56,7 +56,7 @@ export function registerSystem(program: Command) {
         return homeDoctor(_opts, cmd);
       }
       const json = !!cmd.optsWithGlobals().json;
-      const r = inspectHost({ claudeHome: env('CLAUDE_ROOT'), project: path.resolve(projectDir ?? process.cwd()), claudeJson: env('CLAUDE_JSON') });
+      const r = inspectHost({ claudeHome: envPath('CLAUDE_ROOT'), project: path.resolve(projectDir ?? process.cwd()), claudeJson: envPath('CLAUDE_JSON') });
       const log = recentHookLog(cmd.optsWithGlobals().home);
       const add = (level: string, finding: Omit<(typeof r.findings)[number], 'message' | 'where'>, what: string) => {
         const rows = log.filter((l) => l.level === level);

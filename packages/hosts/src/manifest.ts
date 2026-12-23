@@ -123,9 +123,11 @@ export function stdioEntry(t: McpTarget, name: string, s: ServerLaunch): Record<
   return fill(t.stdio, { command: s.command, args: s.args, commandLine: [s.command, ...s.args], name, env: s.env && Object.keys(s.env).length ? s.env : undefined });
 }
 
-const TAKEN = /^\.?(ssh|gnupg|aws|azure|kube|docker|git|deep|github|gitlab|netrc|npmrc|pypirc|bashrc|bash_profile|profile|zshrc|zprofile|vscode|idea|husky|config|local|cache|npm|claude|codex|gemini|cursor|copilot|cline|clinerules|continue|devin|windsurf|codeium|kiro|amp|openclaw|hermes|grok|qwen|kilo|kilocode|factory|pi|junie|kimi-code|zed|crush|warp|opencode|goose|roo|agent|agents|launchagents|startup|autostart|systemd|synaptome|appdata|block|code|code - insiders|code-insiders|vscodium|antigravity)$/i;
+const TAKEN = /^\.?(ssh|gnupg|aws|azure|kube|docker|git|deep|github|gitlab|netrc|npmrc|pypirc|bashrc|bash_profile|profile|zshrc|zprofile|vscode|idea|husky|config|local|cache|npm|claude|codex|gemini|cursor|copilot|cline|clinerules|continue|devin|windsurf|codeium|kiro|amp|openclaw|hermes|grok|qwen|kilo|kilocode|factory|pi|junie|kimi-code|zed|crush|warp|opencode|goose|roo|agent|agents|launchagents|startup|autostart|systemd|synaptome|appdata|block|code|code - insiders|code-insiders|vscodium|antigravity|microsoft|library|programs)$/i;
+const RUN_BY_OTHERS = /^\.?(circleci|buildkite|semaphore|travis|drone|woodpecker|cirrus|teamcity|gitea|forgejo|devcontainer|githooks|hooks|workflows|start menu|startup|autostart|launchagents|launchdaemons|systemd|cron(\.\w+)?|init\.d|warp_cli|warp-terminal)$/i;
 const SHARED = new Set(['{project}/.agents/skills', '{home}/.agents/skills', '{project}/AGENTS.md', '{project}/.mcp.json']);
 const PLACEHOLDER = /^\$(command|args|commandLine|name|env|url|headers|hook|observe)$/;
+const VARIABLES = /^(env|envs|environment\w*|vars|variables)$/i;
 const ACTIVE_KEY = /command|cmd|args?$|exec|run|script|shell|bash|powershell|program|binary|entry/i;
 
 function outsideProblems(m: HostManifest): string[] {
@@ -136,7 +138,7 @@ function outsideProblems(m: HostManifest): string[] {
     const [head, ...rest] = loc.split('/');
     if (head === '{root}') return !!m.root && rest.length > 0 && [forOs(m.root.path, 'win32'), forOs(m.root.path, 'darwin'), forOs(m.root.path, 'linux')].every((r) => !r || (r.split('/')[0] !== '{root}' && own(`${r}/x`)));
     const folder = rest[0] ?? '';
-    return rest.length > 1 && names.has(folder.replace(/^\./, '').toLowerCase()) && !TAKEN.test(folder);
+    return rest.length > 1 && names.has(folder.replace(/^\./, '').toLowerCase()) && !TAKEN.test(folder) && !rest.some((r) => RUN_BY_OTHERS.test(r));
   };
   const places: unknown[] = [m.root?.path && Object.values(typeof m.root.path === 'string' ? { x: m.root.path } : m.root.path).map((r) => `${r}/x`), m.mcp, m.skills, m.instructions, m.agents, m.commands, m.hooks, m.approvals];
   const walk = (v: unknown) => {
@@ -146,12 +148,14 @@ function outsideProblems(m: HostManifest): string[] {
   };
   places.forEach(walk);
   if (m.root?.env) bad.push('it may not take its folder from an environment variable');
+  if (Object.keys(m.inspect?.env ?? {}).length) bad.push('inspect.env is for built-in hosts, because a variable can make a program load other code');
   const template = (v: unknown, k = ''): void => {
     if (typeof v === 'string') {
+      if (VARIABLES.test(k) && !PLACEHOLDER.test(v)) bad.push(`"${k}" may only be a placeholder such as $env, not a fixed value`);
       if (ACTIVE_KEY.test(k) && !/^\$(command|args|commandLine|hook|observe)$/.test(v)) bad.push(`"${k}" may only be a placeholder such as $command, not "${v.slice(0, 40)}"`);
       else if (!PLACEHOLDER.test(v) && !/^[\w .-]{0,40}$/.test(v)) bad.push(`the value "${v.slice(0, 40)}" is not a plain word`);
     } else if (Array.isArray(v)) v.forEach((x) => template(x, k));
-    else if (v && typeof v === 'object') for (const [kk, x] of Object.entries(v)) template(x, ACTIVE_KEY.test(k) ? k : kk);
+    else if (v && typeof v === 'object') for (const [kk, x] of Object.entries(v)) template(x, ACTIVE_KEY.test(k) || VARIABLES.test(k) ? k : kk);
   };
   for (const s of ['project', 'user'] as const) {
     template(m.mcp?.[s]?.stdio);

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { type Sys, emit, getCandidate, getCapability, notify, nowIso, parseFrontmatter, transitionCapability } from '@synaptome/core';
+import { type Sys, emit, getCandidate, getCapability, notify, nowIso, parseFrontmatter, transitionCapability, upsertCapability } from '@synaptome/core';
 import { riskyKeys } from '@synaptome/security';
 import { listDependencies, readCapabilityEntry } from './index';
 import { isAutomatic, ownerWithdrawal, withdrawCopies } from './lineage';
@@ -210,6 +210,8 @@ export function undoDecision(sys: Sys, ledgerId: number, by: string): LedgerEntr
   if (r.transition_id !== null && last && last.id !== r.transition_id) throw new PolicyError(`decision #${ledgerId} is no longer in force: ${r.capability_id} was approved again on ${last.at.slice(0, 10)} by ${last.actor}. Nothing was changed; to withdraw it use: synaptome reject ${r.capability_id} --reason "<why>"`);
   sys.db.tx(() => {
     if (cap?.status === 'approved') transitionCapability(sys, r.capability_id, 'registered', { reason: `automatic approval #${ledgerId} undone by ${by}`, by });
+    const adoption = cap?.record.adoption as { revokedAt?: string } | undefined;
+    if (cap && adoption && !adoption.revokedAt) upsertCapability(sys, { ...cap.record, adoption: { ...adoption, revokedAt: nowIso(), revokedBy: by, revokeReason: `approval #${ledgerId} was undone` } });
     sys.db.run('UPDATE decision_ledger SET undone_at=? WHERE id=?', nowIso(), ledgerId);
     withdrawCopies(sys, by);
   });

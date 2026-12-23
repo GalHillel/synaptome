@@ -36,11 +36,15 @@ export async function routeForHook(home: string | undefined, text: string, launc
     const project = process.env.CLAUDE_PROJECT_DIR || session?.project;
     const options = projectOptions(sys.home, project);
     const placed = new Map<string, string>();
+    const ready = new Map<string, string>();
     if (d.selected.length && options.materialize) {
       try {
         const { materializeSelection } = await import('./materialize');
         const r = materializeSelection(sys, project!, d.selected.map((s) => s.capabilityId));
-        for (const p of r.placed) placed.set(p.capabilityId, p.skill);
+        for (const p of r.placed) {
+          placed.set(p.capabilityId, p.skill);
+          if (!r.created.includes(p.capabilityId)) ready.set(p.capabilityId, p.skill);
+        }
         if (r.skipped.length) notes.push({ level: 'note', message: `not placed as project skills: ${r.skipped.map((s) => `${s.capabilityId} (${s.reason})`).join('; ')}` });
       } catch (e) {
         problem(`placing project skills failed: ${(e as Error).message}`);
@@ -49,8 +53,8 @@ export async function routeForHook(home: string | undefined, text: string, launc
     const fwd = (p: string) => p.replace(/\\/g, '/');
     const cli = launcher ? `node "${fwd(launcher)}" --home "${fwd(sys.home)}"` : PRODUCT.bin;
     const sent = renderHostContext(sys, d, {
-      loadNote: placed.size ? 'Those marked as project skills are available now: load them with the Skill tool by that name.' : `To load one: MCP tool get_capability, or run: ${cli} activate <id> --decision ${d.id}`,
-      loadHint: placed.size ? (id) => (placed.has(id) ? `project skill "${placed.get(id)}" (Skill tool)` : `get_capability("${id}", decision ${d.id})`) : undefined,
+      loadNote: ready.size ? 'Those marked as project skills are available now: load them with the Skill tool by that name.' : `To load one: MCP tool get_capability, or run: ${cli} activate <id> --decision ${d.id}`,
+      loadHint: ready.size ? (id) => (ready.has(id) ? `project skill "${ready.get(id)}" (Skill tool)` : `get_capability("${id}", decision ${d.id})`) : undefined,
     });
     let inline: { capabilityId: string; tokens: number; confidence: number; block: string } | null = null;
     if (sent.text && options.inline) {
@@ -62,8 +66,10 @@ export async function routeForHook(home: string | undefined, text: string, launc
         problem(`inlining failed: ${(e as Error).message}`);
       }
     }
-    const near = sent.text ? [] : nearMatches(sys, text, { max: 3, minShared: 3, exclude: droppedByMeaning(d) });
-    const context = near.length ? `Synaptome selected no skill. Closest by name and description, not verified for this task: ${near.map((n) => n.capabilityId).join(', ')}. To read one: MCP tool get_capability, or run: ${cli} activate <id>` : inline ? `${sent.text}
+    let near = sent.text || d.selected.length ? [] : nearMatches(sys, text, { max: 3, minShared: 3, exclude: droppedByMeaning(d) });
+    const closest = `Synaptome selected no skill. Closest by name and description, not verified for this task: ${near.map((n) => n.capabilityId).join(', ')}. To read one: MCP tool get_capability, or run: ${cli} activate <id>`;
+    if (estimateTokens(closest) > sys.settings().routing.hook.maxTokens) near = [];
+    const context = near.length ? closest : inline ? `${sent.text}
 
 ${inline.block}` : sent.text;
     const tokens = estimateTokens(context);

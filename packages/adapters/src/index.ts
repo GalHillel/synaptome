@@ -294,7 +294,10 @@ export function mcpEntryFor(files: FetchedFile[]): { entry: Record<string, unkno
   if (!PACKAGE_NAME[kind].test(pkg.identifier ?? '')) throw new Error(`${JSON.stringify(pkg.identifier)} is not a valid ${kind === 'npm' ? 'npm' : 'PyPI'} package name`);
   if (pkg.registryBaseUrl && !PUBLIC_REGISTRY[kind].test(pkg.registryBaseUrl)) throw new Error(`package ${pkg.identifier} comes from another registry (${pkg.registryBaseUrl}), which the start command would not use`);
   if (!EXACT_VERSION[kind].test(pkg.version ?? '')) throw new Error(`package ${pkg.identifier} has no pinned version (${pkg.version || 'none'}): only a full exact version always means the same code`);
-  if ((pkg.packageArguments ?? []).some((a: any) => a.isRequired)) throw new Error(`package ${pkg.identifier} needs arguments Synaptome cannot fill in safely`);
+  const asked = (list: any) => (Array.isArray(list) ? list : []).filter((a: any) => a?.isRequired || a?.value != null);
+  const fixed = asked(pkg.packageArguments).map((a: any) => (a.type === 'positional' && typeof a.value === 'string' && /^[\w@.,:=+/-]+$/.test(a.value) ? a.value : null));
+  const ownFlags = asked(pkg.runtimeArguments).every((a: any) => a.type === 'positional' && ['-y', '--yes'].includes(a.value));
+  if (fixed.includes(null) || !ownFlags) throw new Error(`package ${pkg.identifier} needs arguments Synaptome cannot fill in safely`);
   const env: Record<string, string> = {};
   for (const v of pkg.environmentVariables ?? []) {
     if (!v.isRequired) continue;
@@ -302,7 +305,7 @@ export function mcpEntryFor(files: FetchedFile[]): { entry: Record<string, unkno
     env[v.name] = `\${${v.name}}`;
     needs.push(v.name);
   }
-  const launch = kind === 'npm' ? { command: 'npx', args: ['-y', `${pkg.identifier}@${pkg.version}`] } : { command: 'uvx', args: [`${pkg.identifier}==${pkg.version}`] };
+  const launch = kind === 'npm' ? { command: 'npx', args: ['-y', `${pkg.identifier}@${pkg.version}`, ...fixed] } : { command: 'uvx', args: [`${pkg.identifier}==${pkg.version}`, ...fixed] };
   return { entry: { type: 'stdio', ...launch, ...(needs.length ? { env } : {}) }, needs };
 }
 
@@ -326,6 +329,7 @@ export function mcpOpsFor(place: McpPlace): TargetOps & { write(cap: CapabilityR
   const address = (name: string): EntryAddress => ({ format: place.format, key: place.key, name });
   const entryIn = (text: string | null, name: string, file: string) => (text == null ? undefined : readEntry(text, address(name), file));
   const withoutEntry = (text: string, name: string, file: string, rec?: LedgerEntry) => (rec?.edit && undoEntry(text, rec.edit, address(name), file)) ?? removeEntry(text, address(name), file, rec?.keep);
+  const nothingIn = (text: string | null, file: string) => text == null || (!Object.keys(parseConfig(text, place.format, file)).length && !(place.format === 'json' ? /(?!)/ : place.format === 'jsonc' ? /\/\/|\/\*/ : /#/).test(text));
   function forget(ledger: Ledger, name: string) {
     const rec = recordOf(ledger, name);
     delete ledger.entries[name];
@@ -344,8 +348,7 @@ export function mcpOpsFor(place: McpPlace): TargetOps & { write(cap: CapabilityR
     const text = readText(file);
     if (text != null) {
       const next = withoutEntry(text, name, file, rec);
-      const empty = !Object.keys(parseConfig(next, place.format, file)).length;
-      if (empty && (rec?.created || rec?.before === null)) fs.rmSync(file, { force: true });
+      if (nothingIn(next, file) && (rec?.created || rec?.before === null)) fs.rmSync(file, { force: true });
       else if (next !== text) writeAtomic(file, next);
     }
     if (rec) {
@@ -393,7 +396,7 @@ export function mcpOpsFor(place: McpPlace): TargetOps & { write(cap: CapabilityR
       let next = text == null ? null : withoutEntry(text, name, file, recordOf(ledger, name));
       if (saved.entry !== null) next = addEntry(next ?? '', address(name), saved.entry, file);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      if (saved.hadFile === false && !Object.keys(next == null ? {} : parseConfig(next, place.format, file)).length) fs.rmSync(file, { force: true });
+      if (saved.hadFile === false && nothingIn(next, file)) fs.rmSync(file, { force: true });
       else if (next != null && next !== text) writeAtomic(file, next);
       if (saved.record) ledger.entries[name] = saved.record;
       else forget(ledger, name);
@@ -519,7 +522,7 @@ export function claudeCodeAdapter(opts: { claudeRoot?: string; projectRoot?: str
 export function manifestAdapter(m: HostManifest, records: HostEvidence[], opts: { projectRoot?: string; env?: HostEnv; allowUnproven?: boolean } = {}): HostAdapter {
   const env = opts.env ?? hostEnv(opts.projectRoot);
   const level = (f: 'skills' | 'mcp') => featureStatus(m, f, records);
-  const proven = (f: 'skills' | 'mcp') => ['end-to-end verified', 'native verified'].includes(level(f).level);
+  const proven = (f: 'skills' | 'mcp' | 'agents', scope?: 'user' | 'project') => ['end-to-end verified', 'native verified'].includes(featureStatus(m, f, records, scope).level);
   const agents = m.agents?.user?.format === 'markdown' || m.agents?.project?.format === 'markdown';
   const mcpTarget = m.mcp?.project ?? m.mcp?.user;
   const place: McpPlace | null = mcpTarget ? { format: mcpTarget.format, key: mcpTarget.key, shape: shapeFor(mcpTarget) } : null;
@@ -543,7 +546,9 @@ export function manifestAdapter(m: HostManifest, records: HostEvidence[], opts: 
     targetFor(cap, scope, sandboxRoot) {
       const n = skillDirName(cap);
       const staged = scope === 'sandbox';
-      if (!staged && !proven(cap.kind === 'mcp-server' ? 'mcp' : 'skills') && !opts.allowUnproven) throw new Error(`${m.title} adapter is EXPERIMENTAL: real installs stay disabled until a real ${m.title} has been seen loading from its folder (${PRODUCT.bin} hosts show ${m.id})`);
+      const feature = cap.kind === 'mcp-server' ? 'mcp' : cap.kind === 'skill' ? 'skills' : 'agents';
+      const written = feature === 'mcp' ? (m.mcp?.project ? 'project' : 'user') : m[feature]?.user ? 'user' : 'project';
+      if (!staged && !proven(feature, written) && !opts.allowUnproven) throw new Error(`${m.title} adapter is EXPERIMENTAL: real installs stay disabled until a real ${m.title} has been seen loading from its folder (${PRODUCT.bin} hosts show ${m.id})`);
       const base = path.join(sandboxRoot, m.id);
       if (cap.kind === 'skill' && m.skills) return path.join(staged ? path.join(base, 'skills') : need(resolveLocation(m, (m.skills.user ?? m.skills.project)!.dir, env), 'skills folder'), n);
       if ((cap.kind === 'agent' || cap.kind === 'subagent') && agents) return path.join(staged ? path.join(base, 'agents') : need(resolveLocation(m, (m.agents!.user ?? m.agents!.project)!.dir, env), 'agents folder'), `${n}.md`);

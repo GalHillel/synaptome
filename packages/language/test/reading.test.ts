@@ -41,6 +41,22 @@ describe('reading a request', () => {
     expect(readRequest('בדיקות יחידה למחלקה').text).toBe('unit tests class');
   });
 
+  it('gives each Hebrew word its usual meaning, and finds single words outside the phrases', () => {
+    expect(readRequest('פתחי את הקובץ').text).toBe('open file');
+    expect(readRequest('פתחו את הקובץ').text).toBe('open file');
+    expect(readRequest('בדוק שהקובץ תקין').text).toBe('check file valid');
+    for (const text of ['התקן את החבילה', 'תתקין את החבילה', 'להתקין את החבילה', 'שתתקיני את החבילה']) expect(readRequest(text).text, text).toMatch(/^install /);
+    expect(readRequest('תכין מאזן').text).toContain('balance sheet');
+    expect(readRequest('קדימה').text).toBe('go ahead');
+  });
+
+  it('has no entry of the word list that another one hides or that no lookup reaches', () => {
+    const { he } = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../data/lexicon.json'), 'utf8'));
+    const verbs = Object.values<string>(he.verbs).flatMap((v) => v.split(' '));
+    expect(verbs.filter((v, i) => verbs.indexOf(v) !== i)).toEqual([]);
+    expect(Object.values<string>(he.phrases).flatMap((v) => v.split('|')).filter((p) => !p.includes(' '))).toEqual([]);
+  });
+
   it('keeps names and technical words of a mixed request in place', () => {
     const { text } = readRequest('תוסיף אינדקס לטבלת orders ב־PostgreSQL 16');
     expect(text).toMatch(/^add indexes table orders .*PostgreSQL 16$/);

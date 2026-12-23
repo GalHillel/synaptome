@@ -8,13 +8,20 @@ const MAX_CODE_LINES = 8;
 
 interface Section { heading: string; level: number; lines: string[]; index: number }
 
+function fenceAfter(open: string | null, line: string): string | null {
+  const [, mark, rest] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+  if (!mark) return open;
+  if (!open) return mark[0] === '`' && rest.includes('`') ? null : mark;
+  return mark[0] === open[0] && mark.length >= open.length && !rest.trim() ? null : open;
+}
+
 function sections(body: string): Section[] {
   const out: Section[] = [];
   let cur: Section = { heading: '', level: 0, lines: [], index: 0 };
-  let inFence = false;
+  let fence: string | null = null;
   for (const line of body.split(/\r?\n/)) {
-    if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
-    const h = !inFence && /^(#{1,4})\s+(.*)$/.exec(line);
+    fence = fenceAfter(fence, line);
+    const h = !fence && /^(#{1,4})\s+(.*)$/.exec(line);
     if (h) {
       if (cur.heading || cur.lines.some((l) => l.trim())) out.push(cur);
       cur = { heading: h[2].trim(), level: h[1].length, lines: [], index: out.length + 1 };
@@ -26,17 +33,18 @@ function sections(body: string): Section[] {
 
 function compact(lines: string[]): string {
   const out: string[] = [];
-  let inFence = false;
+  let fence: string | null = null;
   let codeLines = 0;
   for (const line of lines) {
-    if (/^\s*(```|~~~)/.test(line)) {
-      if (inFence && codeLines > MAX_CODE_LINES) out.push('// … (example shortened)');
-      inFence = !inFence;
+    const next = fenceAfter(fence, line);
+    if (next !== fence) {
+      if (fence && codeLines > MAX_CODE_LINES) out.push('// … (example shortened)');
+      fence = next;
       codeLines = 0;
       out.push(line);
       continue;
     }
-    if (inFence) {
+    if (fence) {
       codeLines++;
       if (codeLines <= MAX_CODE_LINES) out.push(line);
       continue;
@@ -53,12 +61,13 @@ export function extractCore(markdown: string, maxTokens = 1500): { text: string;
   const known = all.some((s) => CORE.test(s.heading));
   const scored = all.map((s) => {
     const text = compact(s.lines);
-    let fence = false;
+    let fence: string | null = null;
     let prose = 0;
     let code = 0;
     let items = 0;
     for (const l of s.lines) {
-      if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+      const next = fenceAfter(fence, l);
+      if (next !== fence) fence = next;
       else if (fence) code++;
       else if (/\S/.test(l)) {
         prose++;

@@ -76,6 +76,9 @@ describe('long prompts', () => {
     sys.db.get = ((sql: string, ...p: any[]) => (/MATCH/.test(sql) && words.push(String(p[0])), get(sql, ...p))) as typeof sys.db.get;
     evidenceStrategy(sys).route(`Extract the totals from these invoice PDF files into a table\n${paste}`);
     expect(words.length).toBeLessThan(6000);
+    sys.db.get = get;
+    const request = 'Extract the totals from these invoice PDF files into a table';
+    for (const text of [`${request}\n${paste}`, `${paste}\n${request}`]) expect(evidenceStrategy(sys).route(text).selected.map((x) => x.capabilityId), text.slice(0, 20)).toEqual(['t.invoice']);
   });
 });
 

@@ -178,6 +178,14 @@ describe('home migration', () => {
     expect(tree(from)).toEqual(before);
   });
 
+  it('leaves the unfinished copy of a migration that is still running, and removes the one of a process that ended', async () => {
+    const { root, from, to } = legacyHome();
+    const [running, ended] = [process.ppid, 2 ** 30].map((pid) => path.join(root, `new-home.migrating-${pid}-1`));
+    for (const dir of [running, ended]) fs.mkdirSync(dir);
+    expect((await migrateHome({ from, to })).status).toBe('migrated');
+    expect([running, ended].map((dir) => fs.existsSync(dir))).toEqual([true, false]);
+  });
+
   it('rejects a corrupted source database and creates nothing', async () => {
     const { root, from, to } = legacyHome();
     const dbPath = path.join(from, LEGACY.dbFile);

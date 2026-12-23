@@ -7,7 +7,7 @@ import { buildConnectorRegistry } from '@synaptome/connectors';
 import { claimWatch, releaseWatch, runWatch, setWatchPaused, watchStatus } from '@synaptome/discovery';
 import { knownSource, watchPeriodicJobs } from './discovery';
 import { cachedVersionPanel, selfUpdateJob } from '../versions';
-import { CliError, EXIT, action, print, whole } from '../ctx';
+import { CliError, DAY_SECONDS, EXIT, action, print, whole } from '../ctx';
 
 const gateFor: GateFor = async (sys, task) => (await import('../semantic')).gateFor(sys, task);
 
@@ -56,16 +56,16 @@ export function registerUi(program: Command) {
     .option('--tick <seconds>', 'seconds between passes (default: setting discovery.watchTickSeconds)')
     .action(
       action(async (ctx, opts: { port: string; web: boolean; tick?: string }) => {
-        const tick = whole(opts.tick, '--tick', { min: 5 });
+        const tick = whole(opts.tick, '--tick', { min: 5, max: DAY_SECONDS });
         const tickMs = tick && tick * 1000;
         const port = whole(opts.port, '--port', { min: 0, max: 65535 });
+        const web = opts.web ? await import('@synaptome/command-center/build') : null;
         const reg = buildConnectorRegistry(ctx.sys);
         const claim = claimWatch(ctx.sys);
         if (!claim.ok) throw new CliError(claim.reason, EXIT.blocked, 'one service or watcher per home: synaptome service status');
         let server: Awaited<ReturnType<typeof startServer>> | null = null;
-        if (opts.web) {
-          const { buildWebAssets } = await import('@synaptome/command-center/build');
-          server = await startServer(ctx.sys, { port, assets: buildWebAssets, versions: cachedVersionPanel(ctx.sys), gateFor }).catch((e) => {
+        if (web) {
+          server = await startServer(ctx.sys, { port, assets: web.buildWebAssets, versions: cachedVersionPanel(ctx.sys), gateFor }).catch((e) => {
             releaseWatch(ctx.sys, claim.owner, `could not start: ${e.message}`);
             throw e?.code === 'EADDRINUSE' ? portInUse(opts.port) : e;
           });

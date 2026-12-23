@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LEGACY, PRODUCT, env } from './identity';
+import { LEGACY, PRODUCT, envPath } from './identity';
 
 export function defaultClaudeRoot(): string {
   const configured = process.env.CLAUDE_CONFIG_DIR ?? '';
-  return env('CLAUDE_ROOT') ?? (path.isAbsolute(configured) ? configured : path.join(os.homedir(), '.claude'));
+  return envPath('CLAUDE_ROOT') ?? (path.isAbsolute(configured) ? configured : path.join(os.homedir(), '.claude'));
 }
 
 export function findProgram(name: string, o: { searchPath?: string; platform?: string } = {}): string | null {
@@ -53,7 +53,7 @@ export function isInside(child: string, root: string): boolean {
 }
 
 const RESERVED = new Set([PRODUCT.markerFile, PRODUCT.manifestFile, LEGACY.markerFile, LEGACY.manifestFile, '.quarantine.json']);
-const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i;
+const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(\.|$)/i;
 
 export function storageProblem(paths: string[]): string | null {
   const seen = new Map<string, string>();

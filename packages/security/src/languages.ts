@@ -299,7 +299,7 @@ const COMMON_WORDS = new Set(
 
 export function unreadLanguage(text: string): string | null {
   const prose = text.replace(/^(`{3,}|~{3,})[\s\S]*?^\1/gm, ' ').replace(/`[^`\n]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ');
-  const foreign = [...prose].filter((c) => !COVERED_SCRIPT.test(c) && /\p{L}/u.test(c)).length;
+  const foreign = [...text.replace(/https?:\/\/\S+/g, ' ')].filter((c) => !COVERED_SCRIPT.test(c) && /\p{L}/u.test(c)).length;
   if (foreign >= 20) return 'a script the rules do not cover';
   for (const [name, letters] of OTHER_LETTERS) if ((prose.match(letters)?.length ?? 0) >= 5) return name;
   let unknown = 0;

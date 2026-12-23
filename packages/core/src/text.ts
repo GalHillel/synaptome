@@ -113,6 +113,8 @@ export function splitWords(text: string): string[] {
   return text.split(/\s+/).flatMap((word) => (UNSPACED.test(word) ? [...segmenter.segment(word)].filter((s) => s.isWordLike).map((s) => s.segment) : word ? [word] : []));
 }
 
+export const searchable = (text: string): string => (UNSPACED.test(text) ? splitWords(text).join(' ') : text);
+
 export function toList(v: unknown): string[] {
   if (Array.isArray(v)) return v.map(String).map((s) => s.trim()).filter(Boolean);
   if (typeof v === 'string') return v.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);

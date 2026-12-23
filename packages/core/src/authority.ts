@@ -16,6 +16,8 @@ export function isTightening(key: string, value: unknown, current: unknown): boo
   if (key === 'autonomy.mode') return typeof value === 'string' && AUTONOMY_MODES.indexOf(value) >= 0 && AUTONOMY_MODES.indexOf(value) <= AUTONOMY_MODES.indexOf(String(current)) && approvedOnlyMode(value) === approvedOnlyMode(current);
   if (key === 'autonomy.approvedOnly') return value === true;
   if (key === 'policy.legacyAutoApprove') return value === false;
+  if (key === 'providers.privacy') return value === 'local-only';
+  if (key === 'discovery.disabledSources') return Array.isArray(value) && Array.isArray(current) && current.every((id) => value.includes(id));
   if (key === 'routing.semanticGate.enabled') return value === true;
   if (key === 'routing.semanticGate.minSimilarity') return typeof value === 'number' && typeof current === 'number' && value >= current;
   if (key === 'routing.semanticGate.minWords') return typeof value === 'number' && typeof current === 'number' && value <= current;
