@@ -12,7 +12,7 @@ export const view: ViewDef = {
   },
   async inspect(api, item) {
     const g = item.raw;
-    const ledger = (await api.call('policy.ledger', { limit: 200 })).filter((e: any) => e.rule === g.id).slice(0, 10);
+    const ledger = await api.call('policy.ledger', { rule: g.id, limit: 10 });
     return [
       [strong(g.id)], P(`preset ${g.preset}`, 'mid'), BLANK,
       KV('permissions', g.permissions.join(', ') || 'nothing automatic'), KV('publishers', g.publishers.join(', ')), KV('risk classes', g.riskClasses.join(', ') || 'none'),

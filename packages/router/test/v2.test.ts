@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { recordVerdict, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
 import { BENCH_TASKS, activate, approvalOf, classifyIntent, evidenceStrategy, near, packVector, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark, similarityGate, summarize } from '../src/index';
+import { qualifierConflict } from '../src/v2';
 
 let sys: ReturnType<typeof tempSystem>;
 beforeAll(() => {
@@ -41,6 +42,14 @@ describe('intent gate', () => {
     ['run the tests again', 'administrative'],
     ['rename the kubernetes folder to k8s', 'administrative'],
     ['add react to the list of technologies in the README', 'administrative'],
+    ['Update my notes app to support offline sync and a dark theme', 'substantive'],
+    ['Update my calendar component to use the new date library', 'substantive'],
+    ['update my todo list', 'administrative'],
+    ['update my notes with what we decided', 'administrative'],
+    ['Clean up. Resume the upload feature when the network returns, with tests', 'substantive'],
+    ['Resume the upload when the network returns', 'substantive'],
+    ['Resume the migration', 'trivial'],
+    ['ok, resume the work when you are ready', 'trivial'],
     ['what did you just change?', 'meta'],
     ['which version of postgres do we use?', 'lookup'],
     ['what does WCAG stand for?', 'lookup'],
@@ -439,4 +448,14 @@ it.each([
   ['add pagination to the notes api', 'substantive'], ['add a login form to the title page', 'substantive'], ['add milk to the list', 'administrative'], ['add a line to the changelog for this release', 'administrative'], ['add this to the readme file', 'administrative'],
 ])('a request is housekeeping only when the note itself is changed: %s', (text, kind) => {
   expect(classifyIntent(text).kind).toBe(kind);
+});
+
+it('a word used in its ordinary sense does not stand for the technology of that name', () => {
+  expect(qualifierConflict({ name: 'go-expert' }, 'Go through the notes')).toEqual(['go']);
+  expect(qualifierConflict({ name: 'go-expert' }, 'Write a Go service')).toBeNull();
+});
+
+it('a description without spaces is cut at the limit', () => {
+  expect(summarize('\u6d4b'.repeat(300), 220)).toHaveLength(221);
+  expect(summarize(`${'word '.repeat(60)}`, 220).length).toBeLessThanOrEqual(221);
 });

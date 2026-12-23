@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type Sys, capabilitySkillName, deriveSignals, openSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
-import { materializeSelection, placedSkills, removeAllPlaced } from '../src/materialize';
+import { eligibleForMaterialization, licenceFiles, materializeSelection, placedSkills, removeAllPlaced } from '../src/materialize';
 
 let home: string;
 let project: string;
@@ -48,6 +48,17 @@ describe('licence files travel with placed skills (M12)', () => {
     expect(r.placed).toEqual([]);
     expect(r.skipped[0].reason).toBe('licence CC-BY-NC-4.0 is not confirmed to allow copies in projects; served through get_capability instead');
     expect(fs.existsSync(path.join(project, '.claude', 'skills', 'syn-unclear-terms'))).toBe(false);
+  });
+
+  it('copies the licence of the plugin that a skill on the computer came with', () => {
+    const plugin = path.join(home, 'plugin');
+    const skill = path.join(plugin, 'skills', 'plugged');
+    fs.mkdirSync(path.join(plugin, '.claude-plugin'), { recursive: true });
+    fs.mkdirSync(skill, { recursive: true });
+    fs.writeFileSync(path.join(plugin, '.claude-plugin', 'plugin.json'), '{"name":"plug","license":"MIT"}');
+    fs.writeFileSync(path.join(plugin, 'LICENSE'), 'MIT License, by the plugin');
+    fs.writeFileSync(path.join(skill, 'SKILL.md'), '---\nname: plugged\ndescription: plugged guidance\n---\n# plugged\n');
+    expect(licenceFiles(sys, 'none', skill, ['SKILL.md'])).toEqual([{ name: 'LICENSE', content: 'MIT License, by the plugin' }]);
   });
 
   it('states a licence the source gave when the package has no licence file', () => {
@@ -211,4 +222,39 @@ describe('extractCore (arm D)', () => {
     expect(r.text.indexOf('Best Practices')).toBeLessThan(r.text.indexOf('Common Pitfalls'));
     expect(extractCore(md, 20).tokens).toBeLessThanOrEqual(20);
   });
+});
+
+it('a licence file that a newer version no longer has leaves the project, unless the person changed it', () => {
+  const dir = path.join(project, '.claude', 'skills', 'syn-terms');
+  const versions = (edit: string) => {
+    const id = add('terms', 'approved', [{ path: 'LICENSE.txt', content: 'MIT License, first' }]);
+    materializeSelection(sys, project, [id]);
+    fs.appendFileSync(path.join(dir, 'LICENSE.txt'), edit);
+    add('terms', 'approved', [{ path: 'LICENSE', content: 'MIT License, second' }]);
+    materializeSelection(sys, project, [id]);
+    return fs.readdirSync(dir).sort();
+  };
+  expect(versions('')).toEqual(['LICENSE', 'SKILL.md']);
+  removeAllPlaced(project);
+  expect(versions('\nmine')).toEqual(['LICENSE', 'LICENSE.txt', 'SKILL.md']);
+});
+
+it('a rejected skill is not placed, although it is still installed on the host', () => {
+  const id = add('notes', 'approved');
+  sys.db.run("INSERT INTO installations (id, capability_id, host, scope, target_path, content_hash, status, created_at, updated_at) VALUES ('i-1', ?, 'claude-code', 'external', 'x', 'h', 'installed', '2026-01-01', '2026-01-01')", id);
+  expect(eligibleForMaterialization(sys, id).ok).toBe(true);
+  sys.db.run("UPDATE capabilities SET status='rejected' WHERE id=?", id);
+  expect(eligibleForMaterialization(sys, id)).toMatchObject({ ok: false, reason: expect.stringContaining('rejected') });
+});
+
+it('skills are placed only while no other program is writing', () => {
+  const id = add('notes', 'approved');
+  const other = openSystem(home);
+  sys.db.raw.exec('PRAGMA busy_timeout=50');
+  other.db.raw.exec('BEGIN IMMEDIATE');
+  expect(() => materializeSelection(sys, project, [id])).toThrow(/locked/);
+  expect(placedSkills(project)).toEqual([]);
+  other.db.raw.exec('ROLLBACK');
+  other.close();
+  expect(materializeSelection(sys, project, [id]).placed).toHaveLength(1);
 });

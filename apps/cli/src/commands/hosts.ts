@@ -119,7 +119,7 @@ export function registerHosts(program: Command) {
     .action(
       action((ctx, id: string | undefined, o: TargetOpts & { all?: boolean }) => {
         if (!id && !o.all) throw new CliError('name a host, or use --all', EXIT.usage);
-        const ids = o.all ? listHostConnections(ctx.sys).filter((c) => !id || c.host === id).map((c) => c.id) : [connectionOf(targetOf(id!, o))];
+        const ids = o.all ? listHostConnections(ctx.sys).filter((c) => !id || c.host === id).map((c) => c.id) : [connectionOf(ctx.sys, targetOf(id!, o))];
         const r: ReturnType<typeof disconnectHost>[] = [];
         const failed: { id: string; error: string }[] = [];
         for (const x of ids) {

@@ -86,6 +86,29 @@ describe('an update of a connected project', () => {
   });
 });
 
+it('settings that only held hooks of Synaptome leave with the last of them', () => {
+  bridgeInit(sys, project, { hook: false, observe: true });
+  expect(text(settings())).toContain('hook observe');
+  bridgeUpdate(sys, project, { observe: false });
+  expect(fs.existsSync(settings())).toBe(false);
+  bridgeRemove(sys, project);
+  expect(fs.readdirSync(project)).toEqual([]);
+});
+
+it('a removal that stops at the task skills can be repeated', () => {
+  bridgeInit(sys, project, { hook: true });
+  const rm = fs.rmSync.bind(fs);
+  const stopped = vi.spyOn(fs, 'rmSync').mockImplementation((f, o) => {
+    if (path.basename(String(f)) === '.synaptome-materialized.json') throw new Error('stopped');
+    return rm(f, o);
+  });
+  expect(() => bridgeRemove(sys, project)).toThrow('stopped');
+  stopped.mockRestore();
+  expect(bridgeStatus(project, sys.home).connected).toBe(true);
+  expect(bridgeRemove(sys, project).kept).toEqual([]);
+  expect(fs.readdirSync(project)).toEqual([]);
+});
+
 it('a hook the person changed is named, left in place, and not joined by a second one', () => {
   bridgeInit(sys, project, { hook: true });
   put(settings(), text(settings()).replace('hook user-prompt', 'hook user-prompt --verbose'));
@@ -145,4 +168,21 @@ it('a change of the project waits for another change of the same files', () => {
   bridgeUpdate(sys, project);
   bridgeRemove(sys, project);
   expect(held.filter((t) => t === mcpFile())).toHaveLength(3);
+});
+
+it('names the record of an update that cannot be read, and writes that record through to the disk', () => {
+  bridgeInit(sys, project, { hook: true });
+  programAt('two');
+  const written = vi.spyOn(ownership, 'writeAtomic');
+  bridgeUpdate(sys, project);
+  const record = written.mock.calls.find(([file]) => String(file).endsWith('.update.json'))!;
+  expect(record[3]).toBe(true);
+  put(String(record[0]), '[{"file":');
+  expect(() => bridgeUpdate(sys, project)).toThrow(/\.update\.json cannot be read/);
+  expect(fs.existsSync(String(record[0]))).toBe(true);
+});
+
+it('the place of the program has to be a whole path', () => {
+  vi.stubEnv('SYNAPTOME_LAUNCHER', 'bin/synaptome.mjs');
+  expect(() => bridgeInit(sys, project, { hook: true })).toThrow(/SYNAPTOME_LAUNCHER must be an absolute path/);
 });

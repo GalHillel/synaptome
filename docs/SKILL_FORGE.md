@@ -40,6 +40,7 @@ someone other than the run that wrote the skill.
 - `synaptome forge eval` uses a provider you chose with `synaptome providers select`.
 - `synaptome forge export-evals <id> <folder>` writes the prompts, and `forge eval <id> --from <folder>` grades answers that
   were produced elsewhere. Such results are marked as imported.
+  The folder is tied to the text of the skill and its cases at that moment: answers for another version are refused.
 
 ## Limits
 

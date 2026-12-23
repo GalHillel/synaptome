@@ -17,10 +17,13 @@ export function backoffDelayMs(failures: number): number {
   return Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (failures - 1));
 }
 
+const KEPT_CHECKS = 500;
+const KEPT_MS = 30 * 86_400_000;
 export function recordSourceOutcome(sys: Sys, sourceId: string, o: { ok: boolean; detail?: string; latencyMs?: number; requests?: number; now?: Date; affectsBackoff?: boolean }) {
   const now = o.now ?? new Date();
   const at = now.toISOString();
   sys.db.run('INSERT INTO source_checks (source_id, at, ok, detail, latency_ms, requests) VALUES (?,?,?,?,?,?)', sourceId, at, o.ok, o.detail ?? null, o.latencyMs ?? null, o.requests ?? 0);
+  sys.db.run('DELETE FROM source_checks WHERE source_id = ? AND at < ? AND id <= (SELECT id FROM source_checks WHERE source_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)', sourceId, new Date(now.getTime() - KEPT_MS).toISOString(), sourceId, KEPT_CHECKS);
   if (o.affectsBackoff === false) return;
   if (o.ok) {
     const prev = sys.db.get<{ failures: number }>('SELECT failures FROM sources WHERE id = ?', sourceId)?.failures ?? 0;

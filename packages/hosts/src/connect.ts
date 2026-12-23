@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { changedByShell, comparablePath, processAlive } from '@synaptome/core';
+import { changedByShell, comparablePath, isInside, processAlive, samePlace } from '@synaptome/core';
 import { OwnershipError, Transaction, jsonText, readText, removeEmptyDirs, renameRetry, sha256, stableJson, valueSha, withUnrestored, writeAtomic } from '@synaptome/ownership';
 import { addBlock, readBlock, removeBlock } from './block';
 import { type ConfigFormat, type TextEdit, addEntry, addItem, editBetween, existingLevels, hasItem, listItems, parseConfig, readEntry, removeEntry, removeItem, undoEdit, undoEntry, undoItem } from './config';
@@ -28,7 +28,7 @@ export class HostError extends Error {
 }
 
 const recordsDir = (home: string) => path.join(home, 'connections');
-export const connectionId = (host: string, scope: HostScope, project: string | null) => `${host}--${scope}${project ? `--${sha256(process.platform === 'win32' ? path.resolve(project).toLowerCase() : path.resolve(project)).slice(0, 12)}` : ''}`;
+export const connectionId = (host: string, scope: HostScope, project: string | null) => `${host}--${scope}${project ? `--${sha256(comparablePath(path.resolve(project))).slice(0, 12)}` : ''}`;
 const recordFile = (home: string, id: string) => path.join(recordsDir(home), `${id}.json`);
 function writeRecord(home: string, r: ConnectionRecord) {
   fs.mkdirSync(recordsDir(home), { recursive: true, mode: 0o700 });
@@ -80,6 +80,8 @@ function readRecords(home: string): { id: string; file: string; record: Connecti
 }
 export const listConnections = (home: string): ConnectionRecord[] => readRecords(home).flatMap((r) => r.record ?? []);
 export const damagedConnections = (home: string): { id: string; file: string }[] => readRecords(home).filter((r) => !r.record).map(({ id, file }) => ({ id, file }));
+export const connectionAt = (home: string, host: string, scope: HostScope, project: string | null) =>
+  listConnections(home).find((r) => r.host === host && r.scope === scope && (project ? !!r.project && samePlace(r.project, project) : !r.project))?.id ?? connectionId(host, scope, project);
 const missing = (home: string, id: string) =>
   damagedConnections(home).some((d) => d.id === id)
     ? new HostError('invalid', `the record of the connection "${id}" is damaged, so what it wrote is not known`, 'connect the host again: entries that are still as Synaptome writes them are taken over, and can then be disconnected')
@@ -176,7 +178,9 @@ function whileLocked<T>(ctx: LockContext, files: () => string[], fn: () => T): T
 const filesOf = (records: ConnectionRecord[]) => records.flatMap((r) => r.artifacts.map((a) => a.file));
 const unfinished = (home: string) => listConnections(home).filter((r) => r.status === 'applying');
 
-const sameServer = (a: any, b: any) => !!a?.command && a.command === b?.command && stableJson(a.args ?? []) === stableJson(b?.args ?? []) && stableJson(a.env ?? {}) === stableJson(b?.env ?? {});
+const startOf = (server: any): unknown[] => [server?.command ?? server?.cmd ?? [], server?.args ?? []].flat();
+const envOf = (server: any) => server?.env ?? server?.environment ?? server?.envs ?? {};
+const sameServer = (a: any, b: any) => a?.enabled !== false && startOf(a).length > 0 && stableJson(startOf(a)) === stableJson(startOf(b)) && stableJson(envOf(a)) === stableJson(envOf(b));
 
 type Wanted = Pick<Artifact, 'part' | 'file' | 'address' | 'value'>;
 function wantedParts(m: HostManifest, o: ConnectOptions, env: HostEnv): { parts: Wanted[]; notes: string[] } {
@@ -219,7 +223,7 @@ function build(ctx: ConnectContext, m: HostManifest, o: ConnectOptions): Built {
   if (unsafe) throw new HostError('invalid', `${unsafe} has a character that a shell replaces, so the commands written for ${m.title} would not start`, 'move it to a path without $, `, ", % and \\');
   if (scope === 'project' && !project) throw new HostError('invalid', 'a project connection needs a project folder');
   if (project && !fs.statSync(project, { throwIfNoEntry: false })?.isDirectory()) throw new HostError('invalid', `${project} is not a folder`);
-  const id = connectionId(m.id, scope, project);
+  const id = connectionAt(ctx.home, m.id, scope, project);
   const records = readRecords(ctx.home);
   const others = records.flatMap((r) => (r.record && r.id !== id && r.record.status === 'connected' ? r.record : []));
   const lost = records.some((r) => r.id === id && !r.record);
@@ -270,7 +274,7 @@ function build(ctx: ConnectContext, m: HostManifest, o: ConnectOptions): Built {
 export const planConnection = (ctx: ConnectContext, m: HostManifest, o: ConnectOptions): ConnectionPlan => build(ctx, m, o).plan;
 
 export function connect(ctx: ConnectContext, m: HostManifest, o: ConnectOptions & { expect?: string; failAt?: number }): { plan: ConnectionPlan; record: ConnectionRecord } {
-  const id = connectionId(m.id, o.scope, o.scope === 'project' ? (ctx.env.project ?? null) : null);
+  const id = connectionAt(ctx.home, m.id, o.scope, o.scope === 'project' ? (ctx.env.project ?? null) : null);
   const files = () => [...wantedParts(m, o, ctx.env).parts.map((p) => p.file), ...filesOf([...unfinished(ctx.home), ...listConnections(ctx.home).filter((r) => r.id === id)])];
   return whileLocked(ctx, files, () => {
     const existing = listConnections(ctx.home).find((r) => r.id === id);
@@ -307,9 +311,18 @@ export function connect(ctx: ConnectContext, m: HostManifest, o: ConnectOptions 
   });
 }
 
+const VOLUMES = ['/Volumes', '/mnt', '/media', '/run/media'];
+export function volumeAway(project: string, places = VOLUMES): boolean {
+  let at = path.resolve(project);
+  while (!fs.existsSync(at) && path.dirname(at) !== at) at = path.dirname(at);
+  if (!fs.existsSync(at) || places.includes(at)) return true;
+  const place = path.dirname(at);
+  return places.includes(place) && (path.basename(place) === 'media' || !fs.readdirSync(at).length);
+}
+
 function projectGone(r: ConnectionRecord): boolean {
   if (!r.project || fs.existsSync(r.project)) return false;
-  if (!fs.existsSync(path.parse(r.project).root)) throw new HostError('invalid', `${r.project} is on a drive that is not here now`, 'attach the drive and run this again');
+  if (volumeAway(r.project)) throw new HostError('invalid', `${r.project} is on a drive that is not here now`, 'attach the drive and run this again');
   return true;
 }
 
@@ -488,7 +501,6 @@ export function disconnect(ctx: ConnectContext, id: string, m?: HostManifest): {
           b.created ||= a.created;
           b.edit ??= a.edit;
           b.keep = a.keep;
-          heir.dirs = [...new Set([...heir.dirs, ...r.dirs.filter((d) => a.file.startsWith(d))])];
           heirs.push(heir);
           stillUsed.push(a.file);
           continue;
@@ -513,11 +525,16 @@ export function disconnect(ctx: ConnectContext, id: string, m?: HostManifest): {
               b.keep = a.keep;
               delete b.edit;
             }
-            x.dirs = [...new Set([...x.dirs, ...r.dirs.filter((d) => a.file.startsWith(d))])];
             heirs.push(x);
           }
         }
         removed.push(a.address.kind === 'skill' ? a.file : `${a.file} (${a.part})`);
+      }
+      for (const x of all) {
+        const shared = x.id === id || x.status === 'left' ? [] : r.dirs.filter((d) => !x.dirs.includes(d) && x.artifacts.some((b) => isInside(b.file, d)));
+        if (!shared.length) continue;
+        x.dirs = [...x.dirs, ...shared];
+        heirs.push(x);
       }
       const ours = r.artifacts.find((a) => a.part === 'mcp');
       const leaving = ours && !ours.foreign && !stillUsed.includes(ours.file) && !kept.some((k) => k.startsWith(`${ours.file} (mcp`));

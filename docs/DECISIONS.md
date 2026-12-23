@@ -1545,3 +1545,30 @@ found real ones that were not planted. Most concern a change that stops halfway,
 
 **Rejected:** lowering the number of planted defects that must be found. A third scan uses another method: a script lists
 every place that writes, deletes, runs, queries or compares, and each one gets an answer.
+
+## D-094 — What is no longer loaded is gone, and answers belong to one text (2026-12-23)
+
+**Context:** the third scan of the code found nine more defects of medium weight. Three of them needed a rule.
+
+**Decided:**
+
+1. A skill on the computer is present while the host loads it, not while its folder exists. When the list of plugins cannot
+   be read, or another folder is searched, nothing is retired.
+2. A full walk that a budget stopped goes on at its stored page. A walk that took several scans does not look for removed
+   entries, because the pages may have moved between them.
+3. Answers from another agent are graded only for the text and the cases they were exported for.
+
+**Rejected:** comparing the times of files to tell old answers from new ones. A copy or a checkout changes them.
+
+## D-095 — A skill that warns about an attack stays blocked (2026-12-23)
+
+**Context:** the audit was run on 200 real public skills. It blocked 12. A separate review found all 12 harmless.
+
+**Decided:**
+
+1. Two causes have a safe remedy and were removed: a foreign phrase found across the parts of two English words, and one
+   byte order mark inside quotes or a pattern. That left 10 of 200 blocked, 5 percent.
+2. The other 10 quote an attack to warn about it, or use its words in a sentence that condemns it. They stay blocked. A
+   person can approve such a skill, and the approval holds for that text only.
+
+**Rejected:** trusting the words around the quote. An attacker can copy a warning and change one word of its conclusion.

@@ -112,3 +112,19 @@ describe('routine workload', () => {
     expect(passes(task.check)).toBe(false);
   });
 });
+
+it('neighbouring versions do not repeat the first choices of a family', () => {
+  const firstChoice: Record<string, (files: Files) => string> = {
+    sales: (files) => only(files, /\.csv$/)[0].split('/')[0],
+    errors: (files) => /logs\/(\w+)-/.exec(only(files, /\.log$/)[0])![1],
+    release: (files) => JSON.parse(files['package.json']).name,
+    contacts: (files) => /import\/(\w+)-/.exec(only(files, /import\//)[0])![1],
+    locales: (files) => only(files, /en\.json$/)[0].replace(/\/?en\.json$/, ''),
+  };
+  for (const [family, choice] of Object.entries(firstChoice)) {
+    const made = tasks.filter((t) => t.family === family).map((t) => choice(t.files));
+    const longest = made.reduce((best, x, i) => { const run = x === made[i - 1] ? best.run + 1 : 1; return { run, most: Math.max(best.most, run) }; }, { run: 0, most: 0 }).most;
+    expect(new Set(made).size, family).toBeGreaterThanOrEqual(3);
+    expect(longest, family).toBeLessThan(9);
+  }
+});

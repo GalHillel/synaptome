@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { localTime, MIGRATIONS, PRODUCT, type Sys, listHostSessions, notify, samePlace } from '@synaptome/core';
+import { serviceState } from '@synaptome/discovery';
 import { listHostConnections } from '@synaptome/service';
 import { bridgedProjects, launcherPath } from './commands/bridge';
 import { locateInstallation, readRecords } from './commands/upgrade';
@@ -66,6 +67,7 @@ export async function versionPanel(sys: Sys, o: { fetchImpl?: FetchLike; launche
     npm.error = (e as Error).message;
   }
   const w = sys.db.get<any>("SELECT * FROM watch_state WHERE id='discover'");
+  const service = serviceState(w);
   const started = sys.db.get<{ payload: string }>("SELECT payload FROM events WHERE type='watch.started' ORDER BY id DESC LIMIT 1");
   let serviceVersion: string | null = null;
   try {
@@ -82,26 +84,27 @@ export async function versionPanel(sys: Sys, o: { fetchImpl?: FetchLike; launche
   }
   const last = [...records].reverse().find((r) => r.status === 'completed' || r.status === 'rolled-back') ?? null;
   const projects = bridgedProjects(sys).map((p) => ({ dir: p.dir, launcher: p.launcher, launcherVersion: p.launcher ? launcherVersion(p.launcher) : null, stale: launcherStaleness(p, launcher) }));
-  const applied = [...records].reverse().find((r) => r.status === 'completed') ?? null;
+  const upgradeAfter = (at: string) => records.filter((r) => r.status === 'completed' && Date.parse(at) < Date.parse(r.at)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
   const firstEvent = (id: string) => sys.db.get<{ ts: string | null }>('SELECT MIN(ts) ts FROM host_events WHERE session_id = ?', id)?.ts ?? null;
   const sessions = listHostSessions(sys, 20)
     .filter((s) => s.state !== 'ended')
     .map((s) => {
       const existedAt = s.startedAt ?? firstEvent(s.id);
+      const applied = existedAt ? upgradeAfter(existedAt) : null;
       return {
         id: s.id,
         project: s.project,
         startedAt: s.startedAt,
         lastSeenAt: s.lastSeenAt,
         state: s.state,
-        note: applied && existedAt && Date.parse(existedAt) < Date.parse(applied.at) ? `${s.startedAt ? 'started' : 'seen'} before the upgrade ${applied.from} -> ${applied.to ?? '?'} (${localTime(applied.at).slice(0, 16)}): runs ${applied.from} until restarted` : null,
+        note: applied ? `${s.startedAt ? 'started' : 'seen'} before the upgrade ${applied.from} -> ${applied.to ?? '?'} (${localTime(applied.at).slice(0, 16)}): runs ${applied.from} until restarted` : null,
       };
     });
   return {
     running: { version: PRODUCT.version, where: inst ? 'installed package' : 'development checkout', path: inst?.pkgDir ?? path.dirname(launcher) },
     schema: { database, code, note: database === code ? 'up to date' : database > code ? 'the database was written by a newer version' : 'migrations pending (applied when this copy opens the home)' },
     npm,
-    service: { state: !w?.started_at ? 'never run' : w.owner ? 'running' : 'stopped', version: serviceVersion, since: w?.owner ? w.started_at : w?.stopped_at ?? null },
+    service: { state: service.state.replace('-', ' '), version: serviceVersion, since: service.since },
     projects,
     hosts: listHostConnections(sys).filter((c) => c.status === 'connected').map((c) => ({ id: c.id, host: c.host, project: c.project, stale: c.outdated })),
     sessions,
@@ -168,7 +171,9 @@ export function selfUpdateJob(sys: Sys, fetchImpl?: FetchLike) {
     id: 'self-update',
     cadence: 'daily',
     run: async () => {
-      const r = updateCheck(sys, await versionPanel(sys, { fetchImpl }));
+      const panel = await versionPanel(sys, { fetchImpl });
+      if (panel.npm.error) throw new Error(`could not read the npm registry: ${panel.npm.error}`);
+      const r = updateCheck(sys, panel);
       return `${r.current} vs ${r.available ?? 'none'}: ${r.note}`;
     },
   };
@@ -179,11 +184,10 @@ export async function downloadVerified(url: string, integrity: string, dir: stri
   const res = await f(url, { headers: { 'User-Agent': PRODUCT.userAgent }, signal: AbortSignal.timeout(120_000) });
   if (!res.ok) throw new Error(`downloading ${url} answered ${res.status}`);
   const bytes = Buffer.from(await res.arrayBuffer());
-  const wanted = integrity.split(/\s+/).filter(Boolean);
-  const match = wanted.some((sri) => {
-    const [alg, b64] = [sri.slice(0, sri.indexOf('-')), sri.slice(sri.indexOf('-') + 1)];
-    return ['sha512', 'sha384', 'sha256', 'sha1'].includes(alg) && crypto.createHash(alg).update(bytes).digest('base64') === b64;
-  });
+  const wanted = integrity.split(/\s+/).filter(Boolean).map((sri) => ({ alg: sri.slice(0, sri.indexOf('-')), hash: sri.slice(sri.indexOf('-') + 1) }));
+  const strongest = ['sha512', 'sha384', 'sha256', 'sha1'].find((alg) => wanted.some((w) => w.alg === alg));
+  const actual = strongest && crypto.createHash(strongest).update(bytes).digest('base64');
+  const match = wanted.some((w) => w.alg === strongest && w.hash === actual);
   if (!match) throw new Error(`the package downloaded from ${url} (${bytes.length} bytes) does not match its published integrity ${integrity}; nothing was installed`);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, path.basename(new URL(url).pathname));

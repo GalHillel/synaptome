@@ -13,19 +13,37 @@ const IN_ANY_SCRIPT: Record<string, string> = {
   B: `(?:(?<=[${LETTER}])(?=[${LETTER}])|(?<![${LETTER}])(?![${LETTER}]))`,
 };
 
+const NO_LETTER = '\\p{S}\\p{Z}\\p{C}\\p{Pd}\\p{Ps}\\p{Pe}\\p{Pi}\\p{Pf}\\p{Po}\\u203f\\u2040\\u2054\\ufe33\\ufe34\\ufe4d-\\ufe4f\\uff3f';
+const IN_SET: Record<string, string> = { w: LETTER, W: NO_LETTER };
+const KEPT_ESCAPE = /[dDsSbBnrtvfkpPuxc0-9^$\\.*+?()[\]{}|/]/;
+
 function forAnyScript(pattern: string): string {
   let out = '';
   let inSet = false;
+  let afterClass = false;
   for (let i = 0; i < pattern.length; i++) {
-    const c = pattern[i];
-    if (c === '\\') {
-      const next = pattern[++i] ?? '';
-      out += inSet ? (next === 'w' ? LETTER : c + next) : (IN_ANY_SCRIPT[next] ?? c + next);
+    const rest = pattern.slice(i);
+    const [escape] = /^\\(?:[pP]\{[^}]*\}|u\{[0-9a-f]+\}|k<[^>]*>|[^])/i.exec(rest) ?? [];
+    const [count] = (!inSet && /^\{\d+(?:,\d*)?\}/.exec(rest)) || [];
+    if (escape) {
+      const c = escape[1];
+      const own = (inSet ? IN_SET : IN_ANY_SCRIPT)[c];
+      out += own ?? (escape.length > 2 || KEPT_ESCAPE.test(c) || (inSet && c === '-') ? escape : c);
+      afterClass = inSet && /[wWdDsSpP]/.test(c);
+      i += escape.length - 1;
       continue;
     }
+    if (count) {
+      out += count;
+      i += count.length - 1;
+      continue;
+    }
+    const c = pattern[i];
+    const literal = inSet ? c === '-' && (afterClass || /^-\\[wWdDsSpP]/.test(rest)) : /[{}\]]/.test(c);
+    out += literal ? `\\${c}` : c;
     if (c === '[') inSet = true;
     if (c === ']') inSet = false;
-    out += c;
+    afterClass = false;
   }
   return out;
 }
@@ -126,10 +144,23 @@ export function modelRunner(provider: ModelProvider): EvaluationRunner {
   };
 }
 
-export function importedRunner(dir: string, producedBy: string): EvaluationRunner {
+const BOUND = 'prompts.sha256';
+const boundTo = (dir: string) => (fs.existsSync(path.join(dir, BOUND)) ? fs.readFileSync(path.join(dir, BOUND), 'utf8').trim() : null);
+
+export function bindTranscripts(dir: string, input: string): boolean {
+  const answered = ['baseline', 'with-skill'].some((v) => fs.existsSync(path.join(dir, v)) && fs.readdirSync(path.join(dir, v)).length);
+  if (answered && boundTo(dir) !== input) return false;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, BOUND), `${input}\n`);
+  return true;
+}
+
+export function importedRunner(dir: string, producedBy: string, input?: string): EvaluationRunner {
   return {
     id: `imported:${producedBy}`,
     async run({ cases, variants }) {
+      const bound = boundTo(dir);
+      if (input && bound !== input) return { status: 'blocked', blocker: bound ? `the answers in ${dir} were written for another version of the skill or its cases; export them again to an empty folder` : `${dir} was not written by forge export-evals, so its answers cannot be tied to a version of the skill`, results: [] };
       const results: EvalCaseResult[] = [];
       const missing: string[] = [];
       for (const v of variants) {
@@ -230,7 +261,7 @@ export function claudeCliProvider(opts: { model?: string; exec?: typeof runProce
     async availability() {
       if (cached) return cached;
       const r = await exec(bin, baseArgs(), 'Reply with exactly: OK', 60000);
-      if (r.code === -1 || /not recognized|not found|ENOENT/i.test(r.stderr)) return (cached = { available: false, authenticated: false, detail: 'claude CLI not found on PATH' });
+      if (r.code === -1 || (!parse(r.stdout).raw && /not recognized|not found|ENOENT/i.test(r.stderr))) return (cached = { available: false, authenticated: false, detail: 'claude CLI not found on PATH' });
       if (r.timedOut) return { available: false, authenticated: false, detail: 'claude did not answer within 60 seconds' };
       const p = parse(r.stdout);
       if (!p.raw) return (cached = { available: false, authenticated: false, detail: `claude did not start, or did not answer as expected (exit ${r.code})${p.text.trim() || r.stderr.trim() ? `: ${(p.text.trim() || r.stderr.trim()).slice(0, 160)}` : ''}` });

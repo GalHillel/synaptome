@@ -52,6 +52,8 @@ describe('discover watch: one instance per home (M4.5)', () => {
     expect(c.ok).toBe(true);
     expect(watchHeartbeat(sys, (a as any).owner)).toBe(false);
     expect(sys.db.get<any>("SELECT stop_reason FROM watch_state WHERE id='discover'").stop_reason).toMatch(/took over from process/);
+    releaseWatch(sys, 'a watcher that slept', 'it stops');
+    expect(sys.db.get<any>("SELECT owner FROM watch_state WHERE id='discover'").owner).toBe((c as any).owner);
     releaseWatch(sys, (c as any).owner, 'test');
     expect(claimWatch(sys, { now: t0, pid: 2 ** 22 + 12345 }).ok).toBe(true);
     expect(claimWatch(sys, { now: new Date(t0.getTime() + 1000) }).ok).toBe(true);

@@ -107,5 +107,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const check = await deviation(path.resolve(folder), server);
   console.table(result.sessions.map(({ sources, ...s }) => ({ ...s, ...sources })));
   process.stdout.write(`largest difference between the reported input and the model's own tokenizer: ${(check.worst * 100).toFixed(2)}% in ${check.checked} requests\n`);
-  if (check.worst > 0.02) process.exitCode = 1;
+  if (!check.checked) process.stderr.write('no request could be compared with the tokenizer of the model\n');
+  if (!check.checked || check.worst > 0.02) process.exitCode = 1;
 }

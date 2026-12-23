@@ -90,6 +90,17 @@ describe('what a prompt is told', () => {
     expect(await context()).toContain('project skill "syn-webhook-tests" (Skill tool)');
   });
 
+  it('a host other than Claude Code is never sent to a project skill', async () => {
+    add('webhook-tests');
+    fs.writeFileSync(path.join(project, PRODUCT.bridgeFile), JSON.stringify(sealRecord(sys.home, project, 'bridge', { materialize: true })));
+    const told = async () => (await routeForHook(sys.home, 'Write integration tests for the payment webhook handler', undefined, performance.now(), { id: 's', project }, { id: 'codex', event: 'UserPromptSubmit', plain: true })).output ?? '';
+    await told();
+    const second = await told();
+    expect(second).toMatch(/get_capability/);
+    expect(second).not.toMatch(/Skill tool/);
+    expect(fs.existsSync(path.join(project, '.claude'))).toBe(false);
+  });
+
   it('closest names are not offered when a skill was chosen but did not fit', async () => {
     add('webhook-tests');
     setSetting(sys.db, 'routing.hook.maxTokens', 0);

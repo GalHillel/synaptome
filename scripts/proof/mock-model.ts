@@ -117,14 +117,17 @@ export async function startMockModel({ port = 0, host = '127.0.0.1', folder, ans
     }
     const chunks: Buffer[] = [];
     let size = 0;
-    for await (const chunk of req) {
-      size += chunk.length;
-      if (size > LARGEST_REQUEST) return send(413, 'application/json', '{"error":{"message":"the request is too large"}}');
-      chunks.push(chunk);
+    try {
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > LARGEST_REQUEST) return send(413, 'application/json', '{"error":{"message":"the request is too large"}}');
+        chunks.push(chunk);
+      }
+    } catch {
+      return res.destroy();
     }
     const raw = Buffer.concat(chunks);
     if (url === '/apply-template') return send(200, 'application/json', JSON.stringify({ prompt: raw.toString('utf8') }));
-    if (url === '/tokenize') return send(200, 'application/json', JSON.stringify({ tokens: new Array(tokensOf(JSON.parse(raw.toString('utf8')).content)).fill(0) }));
     const protocol = protocolOf(url);
     const shape = protocol && PROTOCOLS[protocol];
     let body = null;
@@ -133,6 +136,7 @@ export async function startMockModel({ port = 0, host = '127.0.0.1', folder, ans
     } catch {
       body = null;
     }
+    if (url === '/tokenize') return typeof body?.content === 'string' ? send(200, 'application/json', JSON.stringify({ tokens: new Array(tokensOf(body.content)).fill(0) })) : send(400, 'application/json', '{"error":{"message":"there is no text to count"}}');
     const n = requests.length + 1;
     const headers = Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, SECRET_HEADERS.test(k) ? '(removed)' : v]));
     const record: MockRequest = { n, at: new Date().toISOString(), protocol, url, headers, bytes: raw.length, sha256: crypto.createHash('sha256').update(raw).digest('hex'), body };

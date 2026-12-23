@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { type ConnectContext, type ConnectOptions, type HostEvidence, type HostScope, connect, connectionState, disconnect, editBetween, featureStatus, hostEnv, listConnections, loadHosts, parseManifest, renewConnections } from '../src/index';
+import { type ConnectContext, type ConnectOptions, type HostEvidence, type HostScope, connect, connectionAt, connectionState, disconnect, editBetween, featureStatus, hostEnv, listConnections, loadHosts, parseManifest, renewConnections, volumeAway } from '../src/index';
 
 const roots: string[] = [];
 afterAll(() => roots.forEach((r) => fs.rmSync(r, { recursive: true, force: true })));
@@ -126,4 +126,70 @@ describe('a host described by a person', () => {
 it.each([['aa', 'a'], ['a', 'aa'], ['abab', 'ab'], ['x', ''], ['', 'x'], ['ab', 'ab']])('the difference between %j and %j leads from one to the other', (before, after) => {
   const e = editBetween(before, after);
   expect(before.slice(0, e.at) + e.inserted + before.slice(e.at + e.removed.length)).toBe(after);
+});
+
+const onPlatform = <T,>(platform: string, fn: () => T): T => {
+  const own = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  Object.defineProperty(process, 'platform', { ...own, value: platform });
+  try {
+    return fn();
+  } finally {
+    Object.defineProperty(process, 'platform', own);
+  }
+};
+
+it('a folder for another home has to be a whole path', () => {
+  expect(() => hostEnv(undefined, { SYNAPTOME_HOST_HOME: 'elsewhere' })).toThrow(/SYNAPTOME_HOST_HOME must be an absolute path/);
+});
+
+it('knows a project by its place, in whatever letters its path is written', () => {
+  const { ctx, project } = machine();
+  const [small, large] = [project.toLowerCase(), project.toUpperCase()];
+  onPlatform('darwin', () => expect(connectionAt(ctx.home, 'codex', 'project', large)).toBe(connectionAt(ctx.home, 'codex', 'project', small)));
+  onPlatform('linux', () => expect(connectionAt(ctx.home, 'codex', 'project', large)).not.toBe(connectionAt(ctx.home, 'codex', 'project', small)));
+});
+
+it('finds the connection of a project also when an earlier version named it otherwise', () => {
+  const { ctx, project } = machine();
+  const { record } = connect(ctx, host('opencode'), opts());
+  const folder = path.join(ctx.home, 'connections');
+  fs.rmSync(path.join(folder, `${record.id}.json`));
+  fs.writeFileSync(path.join(folder, 'opencode--project--earlier.json'), JSON.stringify({ ...record, id: 'opencode--project--earlier' }));
+  expect(connectionAt(ctx.home, 'opencode', 'project', project)).toBe('opencode--project--earlier');
+  expect(() => connect(ctx, host('opencode'), opts())).toThrow(/already connected/);
+});
+
+it('a folder that two connections use goes with the last of them', () => {
+  const { ctx, project } = machine();
+  const first = connect(ctx, host('copilot-cli'), opts()).record;
+  const second = connect(ctx, host('vscode-copilot'), opts()).record;
+  disconnect(ctx, first.id);
+  disconnect(ctx, second.id);
+  expect(fs.readdirSync(project)).toEqual([]);
+});
+
+it('knows its own server where a host keeps the command as a list or under another name', () => {
+  const { ctx, project } = machine();
+  const { command, args } = launch().server;
+  fs.writeFileSync(path.join(project, 'opencode.json'), JSON.stringify({ mcp: { synaptome: { type: 'local', command: [command, ...args] } } }));
+  expect(connect(ctx, host('opencode'), opts()).record.artifacts.find((a) => a.part === 'mcp')).toMatchObject({ foreign: true });
+  const other = machine();
+  fs.writeFileSync(path.join(other.project, 'opencode.json'), JSON.stringify({ mcp: { synaptome: { type: 'local', command: [command, '/elsewhere.mjs', 'mcp'] } } }));
+  expect(() => connect(other.ctx, host('opencode'), opts())).toThrow(/already has a "synaptome" server/);
+  const written = connect(machine().ctx, host('goose'), opts('user')).record.artifacts.find((a) => a.part === 'mcp')!.file;
+  const mine = connect(ctx, host('goose'), opts('user')).record;
+  const file = mine.artifacts.find((a) => a.part === 'mcp')!.file;
+  disconnect(ctx, mine.id);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text(written).replace('timeout: 300', 'timeout: 60'));
+  expect(connect(ctx, host('goose'), opts('user')).record.artifacts.find((a) => a.part === 'mcp')).toMatchObject({ foreign: true });
+});
+
+it('tells a drive that is not attached from a folder that was deleted', () => {
+  const { root } = machine();
+  const drives = path.join(root, 'drives');
+  for (const d of ['empty', 'full/kept']) fs.mkdirSync(path.join(drives, d), { recursive: true });
+  const away = (...parts: string[]) => volumeAway(path.join(drives, ...parts), [drives]);
+  expect([away('usb', 'app'), away('empty', 'app'), away('full', 'app'), away('full', 'kept', 'app')]).toEqual([true, true, false, false]);
+  expect(volumeAway(path.join(root, 'gone', 'app'), [drives])).toBe(false);
 });

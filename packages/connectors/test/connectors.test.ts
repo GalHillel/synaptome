@@ -288,6 +288,7 @@ describe('repository-list sources', () => {
       '- back to https://github.com/punkpeye/awesome-mcp-servers',
       '- trailing https://github.com/Acme/Notes.',
     ].join('\n');
+    expect(repositoryLinks('see https://github.com/a/foo.git. Then https://github.com/a/bar.', 'x/y')).toEqual(['a/foo', 'a/bar']);
     expect(repositoryLinks(md, 'punkpeye/awesome-mcp-servers')).toEqual(['acme/weather-mcp', 'acme/files', 'acme/notes']);
   });
 

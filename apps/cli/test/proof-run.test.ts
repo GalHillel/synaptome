@@ -42,6 +42,17 @@ describe('proof run', () => {
     expect(mock.requests.filter((x) => x.protocol)[0].body.messages[0].content).toMatch(/account\/.config\/opencode\/skills\/helper-0000\/SKILL.md$/);
   });
 
+  it('gives the agent the skills of a folder in place of the made-up ones', async () => {
+    const skills = path.join(folder, 'chosen');
+    fs.mkdirSync(path.join(skills, 'tidy', 'more'), { recursive: true });
+    fs.writeFileSync(path.join(skills, 'tidy', 'SKILL.md'), 'tidy');
+    fs.writeFileSync(path.join(skills, 'tidy', 'more', 'a.md'), 'a');
+    await runTasks(options(agent('process.exit(0)'), { crowd: 1, skills, arm: 'crowded' }));
+    const placed = path.join(folder, 'write-crowded', 'account', '.config', 'opencode', 'skills');
+    expect(fs.readdirSync(placed)).toEqual(['tidy']);
+    expect(fs.readFileSync(path.join(placed, 'tidy', 'more', 'a.md'), 'utf8')).toBe('a');
+  });
+
   it('records a wrong result, a failed agent and an agent that is missing as not solved', async () => {
     expect((await runTasks(options(agent("require('fs').writeFileSync('out.txt','9')"))))[0]).toMatchObject({ solved: false, ended: 'finished', turns: 0, unmetered: 'the agent sent nothing to the model' });
     expect((await runTasks(options(agent('process.exit(3)'), { arm: 'failed' })))[0]).toMatchObject({ solved: false, ended: 'exit 3' });

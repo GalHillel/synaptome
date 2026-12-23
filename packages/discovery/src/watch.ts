@@ -52,11 +52,13 @@ export function setWatchPaused(sys: Sys, paused: boolean, sourceId?: string) {
     sys.db.run('UPDATE watch_state SET paused=? WHERE id=?', paused ? 1 : 0, ROW);
     return;
   }
-  const row = sys.db.get<{ paused_sources: string }>('SELECT paused_sources FROM watch_state WHERE id=?', ROW)!;
-  const set = new Set<string>(JSON.parse(row.paused_sources || '[]'));
-  if (paused) set.add(sourceId);
-  else set.delete(sourceId);
-  sys.db.run('UPDATE watch_state SET paused_sources=? WHERE id=?', JSON.stringify([...set].sort()), ROW);
+  sys.db.tx(() => {
+    const row = sys.db.get<{ paused_sources: string }>('SELECT paused_sources FROM watch_state WHERE id=?', ROW)!;
+    const set = new Set<string>(JSON.parse(row.paused_sources || '[]'));
+    if (paused) set.add(sourceId);
+    else set.delete(sourceId);
+    sys.db.run('UPDATE watch_state SET paused_sources=? WHERE id=?', JSON.stringify([...set].sort()), ROW);
+  });
 }
 
 export interface WatchJob { sourceId: string; mode: 'incremental' | 'full'; reason: string; due: boolean; nextDue: string | null }
@@ -293,14 +295,20 @@ export interface WatchStatus {
   jobs: WatchJob[];
 }
 
-export function watchStatus(sys: Sys, reg: ConnectorRegistry, now = new Date()): WatchStatus {
-  const row = sys.db.get<any>('SELECT * FROM watch_state WHERE id=?', ROW);
+export function serviceState(row: any, now = new Date()) {
   const age = row?.heartbeat_at ? Math.round((now.getTime() - Date.parse(row.heartbeat_at)) / 1000) : null;
   const gone = !!row?.owner && row.host === os.hostname() && row.pid && !processAlive(row.pid);
   const state: WatchStatus['state'] = !row?.started_at ? 'never-run' : row.owner ? (age != null && age * 1000 < WATCH_STALE_MS && !gone ? 'running' : 'not-responding') : 'stopped';
+  const since: string | null = state === 'running' ? row.started_at : state === 'not-responding' ? row.heartbeat_at : row?.stopped_at ?? null;
+  return { state, since, age, gone };
+}
+
+export function watchStatus(sys: Sys, reg: ConnectorRegistry, now = new Date()): WatchStatus {
+  const row = sys.db.get<any>('SELECT * FROM watch_state WHERE id=?', ROW);
+  const { state, since, age, gone } = serviceState(row, now);
   return {
     state,
-    since: state === 'running' ? row.started_at : state === 'not-responding' ? row.heartbeat_at : row?.stopped_at ?? null,
+    since,
     pid: row?.pid ?? null,
     host: row?.host ?? null,
     heartbeatAgeSeconds: age,

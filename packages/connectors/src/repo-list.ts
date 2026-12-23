@@ -70,7 +70,7 @@ export function repositoryLinks(markdown: string, self?: string): string[] {
   const skipOwners = new Set(['topics', 'sponsors', 'orgs', 'features', 'marketplace', 'settings', 'apps', 'collections', 'about', 'pricing', 'login', 'search', 'notifications', 'user-attachments']);
   for (const m of markdown.matchAll(re)) {
     const owner = m[1];
-    const name = m[2].replace(/\.git$/, '').replace(/[.]+$/, '');
+    const name = m[2].replace(/[.]+$/, '').replace(/\.git$/, '');
     if (!name || skipOwners.has(owner.toLowerCase())) continue;
     const full = `${owner}/${name}`.toLowerCase();
     if (self && full === self.toLowerCase()) continue;

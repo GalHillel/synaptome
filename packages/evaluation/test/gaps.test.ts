@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
-import { type ModelProvider, tempSystem } from '@synaptome/core';
-import { addEvalCases, claudeCliProvider, listEvalCases, modelRunner } from '../src/index';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { type ModelProvider, recentEvents, tempSystem } from '@synaptome/core';
+import { addEvalCases, claudeCliProvider, gradeOutput, listEvalCases, modelRunner, removeEvalCase } from '../src/index';
 
 let sys: ReturnType<typeof tempSystem>;
 beforeEach(() => void (sys = tempSystem()));
@@ -51,4 +51,30 @@ it('a split that does not exist is refused, so a held-out case is never lost und
   const cases = [{ kind: 'behaviour' as const, prompt: 'a', must: ['x'] }];
   expect(() => addEvalCases(sys, 'splits', cases, { split: 'held-out' as any, author: 'run-1', generatedBy: 'run-1' })).toThrow(/held-out.*train or heldout/);
   expect(listEvalCases(sys, 'splits')).toEqual([]);
+});
+
+it('a pattern means the same in every script, however it is escaped', () => {
+  const fits = (pattern: string, text: string) => gradeOutput({ id: 'a', prompt: '', must: [pattern] }, text).passed;
+  for (const [pattern, text] of [['^[^\\W\\d]+$', 'שלום'], ['\\bשלום\\-עולם\\b', 'אמרתי שלום-עולם היום'], ['^[\\w-.]+$', 'שלום-עולם.txt'], ['^[.-\\w]+$', 'שלום-עולם'], ['^\\w+ {$', 'פונקציה {'], ['^\\w+\\"$', 'שלום"'], ['^\\w{2,4}$', 'שלום'], ['^[\\W]+$', '-‿. ']]) expect(fits(pattern, text), pattern).toBe(true);
+  for (const [pattern, text] of [['^[^\\W\\d]+$', 'שלום 1'], ['^[\\W]+$', 'ש'], ['^\\w{2,3}$', 'שלום'], ['^[\\w-.]+$', 'א+ב']]) expect(fits(pattern, text), pattern).toBe(false);
+});
+
+it('a warning beside a good answer does not hide the program', async () => {
+  const provider = (stdout: string) => claudeCliProvider({ exec: (async () => ({ code: 0, stdout, stderr: 'config file not found, using defaults', timedOut: false })) as any }).availability();
+  expect(await provider(JSON.stringify({ result: 'OK', is_error: false }))).toMatchObject({ available: true, authenticated: true });
+  expect(await provider('')).toMatchObject({ available: false });
+});
+
+it('one prompt that two processes add at the same time is stored once, and a removed case leaves a trace', () => {
+  const add = () => addEvalCases(sys, 's', [{ kind: 'positive', prompt: 'write the notes' }], { split: 'heldout', author: 'me' });
+  const tx = sys.db.tx.bind(sys.db);
+  vi.spyOn(sys.db, 'tx').mockImplementationOnce((fn) => {
+    add();
+    return tx(fn);
+  });
+  expect(add()).toMatchObject({ added: 0, rejected: [{ prompt: 'write the notes' }] });
+  const [only, ...more] = listEvalCases(sys, 's');
+  expect(more).toEqual([]);
+  expect([removeEvalCase(sys, 's', only.id), removeEvalCase(sys, 's', only.id)]).toEqual([true, false]);
+  expect(recentEvents(sys.db, 10).filter((e) => e.type === 'eval.case-removed')).toMatchObject([{ subject: 's', payload: { case: only.id, split: 'heldout' } }]);
 });

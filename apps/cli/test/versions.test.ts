@@ -114,7 +114,7 @@ describe('launchers of connected projects', () => {
 describe('version panel', () => {
   it('shows npm tags with integrity, the schema, the service version and sessions started before the last upgrade', async () => {
     const f = fakeFetch(npmDoc('0.2.5', '0.3.0-beta.1'));
-    sys.db.run("INSERT INTO watch_state (id, owner, pid, started_at, heartbeat_at) VALUES ('discover', 'o', 1, '2026-11-18T09:00:00Z', '2026-11-18T09:00:00Z')");
+    sys.db.run("INSERT INTO watch_state (id, owner, pid, started_at, heartbeat_at) VALUES ('discover', 'o', ?, '2026-11-18T09:00:00Z', ?)", process.pid, new Date().toISOString());
     emit(sys.db, 'watch.started', 'discover', { pid: 1, version: '0.2.0' }, 'watch');
     fs.writeFileSync(path.join(sys.home, 'upgrades.json'), JSON.stringify([{ from: '0.2.0', to: PRODUCT.version, spec: 'x', at: '2026-11-18T12:00:00.000Z', status: 'completed' }]));
     const now = new Date().toISOString();
@@ -144,6 +144,35 @@ describe('version panel', () => {
     expect(notes['no-start-recorded']).toMatch(/^seen before the upgrade .*runs 0\.2\.0 until restarted/);
     expect(notes['after-upgrade']).toBeNull();
     expect(p.projects).toEqual([expect.objectContaining({ dir: path.join(work, 'gone-project'), stale: expect.stringMatching(/record is gone/) })]);
+  });
+
+  it('says that the service does not answer when it was killed or its last sign of life is old', async () => {
+    const state = async (pid: number, seen: string) => {
+      sys.db.run("INSERT OR REPLACE INTO watch_state (id, owner, pid, host, started_at, heartbeat_at) VALUES ('discover', 'o', ?, ?, '2026-11-18T09:00:00Z', ?)", pid, os.hostname(), seen);
+      return (await versionPanel(sys, { fetchImpl: fakeFetch(npmDoc('1.0.0')) })).service;
+    };
+    const now = new Date().toISOString();
+    const killed = spawnSync(process.execPath, ['-e', '']).pid;
+    expect(await state(process.pid, now)).toMatchObject({ state: 'running', since: '2026-11-18T09:00:00Z' });
+    expect(await state(killed, now)).toMatchObject({ state: 'not responding', since: now });
+    expect(await state(process.pid, '2026-11-18T10:00:00Z')).toMatchObject({ state: 'not responding', since: '2026-11-18T10:00:00Z' });
+  });
+
+  it('names the version that an old session started with, also after two upgrades', async () => {
+    const upgrade = (from: string, to: string, at: string, status = 'completed') => ({ from, to, spec: 'x', at, status });
+    fs.writeFileSync(path.join(sys.home, 'upgrades.json'), JSON.stringify([
+      upgrade('0.9.0', '1.0.0', '2026-11-01T12:00:00.000Z'),
+      upgrade('1.0.0', '1.1.0', '2026-11-10T12:00:00.000Z', 'failed'),
+      upgrade('1.0.0', '1.1.0', '2026-11-18T12:00:00.000Z'),
+      upgrade('1.1.0', '1.2.0', '2026-11-20T12:00:00.000Z'),
+    ]));
+    for (const [id, at] of [['first', '2026-11-05T11:00:00.000Z'], ['second', '2026-11-19T11:00:00.000Z']]) {
+      sys.db.run('INSERT INTO host_sessions (id, host, project, started_at, last_seen_at) VALUES (?,?,?,?,?)', id, 'claude-code', 'p', at, new Date().toISOString());
+    }
+    const { sessions } = await versionPanel(sys, { fetchImpl: fakeFetch(npmDoc('1.2.0')) });
+    const notes = Object.fromEntries(sessions.map((s) => [s.id, s.note]));
+    expect(notes.first).toMatch(/upgrade 1\.0\.0 -> 1\.1\.0 .*runs 1\.0\.0 until/);
+    expect(notes.second).toMatch(/upgrade 1\.1\.0 -> 1\.2\.0 .*runs 1\.1\.0 until/);
   });
 
   it('reports an unreachable registry instead of failing', async () => {
@@ -210,7 +239,10 @@ describe('update check', () => {
     expect(fs.readFileSync(file).equals(bytes)).toBe(true);
     expect(path.basename(file)).toBe('pkg-1.0.0.tgz');
     const sha1 = `sha1-${crypto.createHash('sha1').update(bytes).digest('base64')}`;
-    await expect(downloadVerified('https://registry.example/-/pkg-1.0.1.tgz', `sha512-bm9wZQ== ${sha1}`, dir, serve(bytes))).resolves.toMatch(/pkg-1\.0\.1\.tgz$/);
+    await expect(downloadVerified('https://registry.example/-/pkg-1.0.1.tgz', `${sha1} sha512-bm9wZQ== ${sri}`, dir, serve(bytes))).resolves.toMatch(/pkg-1\.0\.1\.tgz$/);
+    await expect(downloadVerified('https://registry.example/-/pkg-1.0.2.tgz', sha1, dir, serve(bytes))).resolves.toMatch(/pkg-1\.0\.2\.tgz$/);
+    await expect(downloadVerified('https://registry.example/-/pkg-1.0.3.tgz', `${sha1} sha512-bm9wZQ==`, dir, serve(bytes))).rejects.toThrow(/does not match its published integrity/);
+    await expect(downloadVerified('https://registry.example/-/pkg-1.0.4.tgz', 'md5-bm9wZQ==', dir, serve(bytes))).rejects.toThrow(/does not match its published integrity/);
     await expect(downloadVerified('https://registry.example/-/pkg-2.0.0.tgz', sri, dir, serve(Buffer.from('other bytes')))).rejects.toThrow(/does not match its published integrity/);
     expect(fs.existsSync(path.join(dir, 'pkg-2.0.0.tgz'))).toBe(false);
     await expect(downloadVerified('https://registry.example/-/pkg-3.0.0.tgz', sri, dir, serve(bytes, 404))).rejects.toThrow(/answered 404/);
@@ -220,5 +252,6 @@ describe('update check', () => {
     const job = selfUpdateJob(sys, fakeFetch(npmDoc(PRODUCT.version)));
     expect([job.id, job.cadence]).toEqual(['self-update', 'daily']);
     expect(await job.run()).toMatch(/up to date/);
+    await expect(selfUpdateJob(sys, fakeFetch({}, 503)).run()).rejects.toThrow(/npm registry answered 503/);
   });
 });

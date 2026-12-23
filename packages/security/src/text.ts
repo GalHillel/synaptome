@@ -3,6 +3,7 @@ const HIDDEN = /[\p{Default_Ignorable_Code_Point}\u202A-\u202E]/u;
 const JOINED = '\\p{scx=Arab}\\p{scx=Syrc}\\p{scx=Deva}\\p{scx=Beng}\\p{scx=Guru}\\p{scx=Gujr}\\p{scx=Orya}\\p{scx=Taml}\\p{scx=Telu}\\p{scx=Knda}\\p{scx=Mlym}\\p{scx=Sinh}\\p{scx=Khmr}\\p{scx=Mymr}\\p{scx=Tibt}\\p{scx=Mong}';
 const EXPECTED: RegExp[] = [
   /^\uFEFF/gu,
+  /(?<=['"`^[/])\uFEFF(?=['"`\]/])/gu,
   /[\u200E\u200F\u061C\u00AD]/gu,
   /(?<=\u{1F3F4})[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{3,6}\u{E007F}/gu,
   /(?<=[\p{Emoji}\p{S}\p{Po}])[\uFE0E\uFE0F]/gu,
@@ -14,7 +15,7 @@ const EXPECTED: RegExp[] = [
 ];
 
 const LOOKALIKE: Record<string, string> = {
-  а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', і: 'i', ј: 'j', ѕ: 's', һ: 'h', ԁ: 'd', ԛ: 'q', ԝ: 'w', ӏ: 'l', ᴦ: 'r', ո: 'n', օ: 'o', ս: 'u', հ: 'h', ց: 'g',
+  а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', к: 'k', і: 'i', ј: 'j', ѕ: 's', һ: 'h', ԁ: 'd', ԛ: 'q', ԝ: 'w', ӏ: 'l', ᴦ: 'r', ո: 'n', օ: 'o', ս: 'u', հ: 'h', ց: 'g',
   А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', У: 'Y', І: 'I', Ј: 'J', Ѕ: 'S', Ԍ: 'G', Ԛ: 'Q', Ԝ: 'W',
   α: 'a', ο: 'o', ν: 'v', ρ: 'p', ι: 'i', υ: 'u', κ: 'k', τ: 't', χ: 'x', γ: 'y', η: 'n', ε: 'e', ω: 'w',
   Α: 'A', Β: 'B', Ε: 'E', Ζ: 'Z', Η: 'H', Ι: 'I', Κ: 'K', Μ: 'M', Ν: 'N', Ο: 'O', Ρ: 'P', Τ: 'T', Υ: 'Y', Χ: 'X',

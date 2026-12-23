@@ -123,6 +123,32 @@ describe('connector documents: runtime (M4.2)', () => {
     expect(b.drafts.map((d) => d.name)).toEqual(['n4', 'n5', 'n6', 'n7']);
   });
 
+  it('a full walk that its budget stopped goes on where it was, to the end', async () => {
+    const many = Array.from({ length: 9 }, (_, i) => ({ id: i, name: `n${i}`, updated: '2026-11-01T00:00:00Z' }));
+    const { impl } = fakeFetch([ROBOTS, pagedRoute(many)]);
+    const tight = createDslConnector(doc(jsonDoc({ rate: { minIntervalMs: 250, maxRequests: 3 } })), { fetchImpl: impl, sleep: noSleep });
+    const names: string[] = [];
+    let cursor: any;
+    let passes = 0;
+    for (let stopped: string | undefined = 'yes'; stopped && passes < 6; passes++) {
+      const r = await tight.search({ mode: 'full', limit: Infinity, cursor });
+      names.push(...r.drafts.map((d) => d.name));
+      ({ cursor, stoppedEarly: stopped } = r);
+      expect(!!cursor.fullResume).toBe(!!stopped);
+    }
+    expect([...new Set(names)]).toEqual(many.map((m) => m.name));
+    expect(passes).toBeLessThan(6);
+    expect(cursor.lastSync).toBeTruthy();
+  });
+
+  it('a full walk whose stored place is no longer known starts again', async () => {
+    const { impl } = fakeFetch([ROBOTS, [/\/api\/items/, (u) => (new URL(u).searchParams.get('page') === '7' ? { status: 404, body: '' } : { body: { data: { items: new URL(u).searchParams.get('page') === '1' ? items : [] } } })]]);
+    const c = createDslConnector(doc(jsonDoc()), { fetchImpl: impl, sleep: noSleep });
+    const r = await c.search({ mode: 'full', limit: Infinity, cursor: { fullResume: 7 } });
+    expect(r.drafts.map((d) => d.name)).toContain('alpha');
+    expect(r.cursor).not.toHaveProperty('fullResume');
+  });
+
   it('incremental scans return only entries changed since the last sync and stop at older pages', async () => {
     let list: unknown[] = items.slice(0, 2);
     const { impl, calls } = fakeFetch([ROBOTS, [/\/api\/items/, (u) => {
@@ -267,4 +293,23 @@ describe('connector documents in a home (M4.2)', () => {
       sys.dispose();
     }
   });
+});
+
+it('refuses a document that is allowed and blocked at once', () => {
+  const access = (over: object) => parseConnectorDoc(jsonDoc({ access: { allowed: true, auth: 'none', checkedAt: '2026-11-17', basis: 'fixture', ...over } })).ok;
+  expect([access({}), access({ status: 'open' }), access({ allowed: false, status: 'blocked' }), access({ auth: 'oauth', status: 'auth-required' })]).toEqual([true, true, true, true]);
+  expect([access({ status: 'blocked' }), access({ status: 'auth-required' }), access({ allowed: false, status: 'open' })]).toEqual([false, false, false]);
+});
+
+it('reads the rules of a robots file in any spelling of its letters and lines', () => {
+  const robots = (rule: string) => parseRobots(`User-agent: *\nDisallow: ${rule}`);
+  expect([robots('/ü').allowed('/%C3%BC'), robots('/%c3%bc').allowed('/%C3%BC/x'), robots('/%7Eann').allowed('/~ann')]).toEqual([false, false, false]);
+  expect([robots('/ü').allowed('/u'), robots('/a%2Fb').allowed('/a/b')]).toEqual([true, true]);
+  expect(parseRobots('User-agent: *\rDisallow: /').allowed('/x')).toBe(false);
+});
+
+it('a filter finds whole words of any script, also with a hyphen inside', () => {
+  const matches = (name: string, token: string) => filterMatches({ field: 'name', tokens: [token] }, { name } as any);
+  expect([matches('my mcp-server', 'mcp-server'), matches('погода сервер', 'сервер'), matches('my_mcp', 'mcp')]).toEqual([true, true, true]);
+  expect([matches('server of mcp', 'mcp-server'), matches('mcp-servers', 'mcp-server'), matches('погодасервер', 'сервер'), matches('x', '-')]).toEqual([false, false, false, false]);
 });

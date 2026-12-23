@@ -165,6 +165,7 @@ export interface DiscoveryConnector {
   title: string;
   description: string;
   official: boolean;
+  root?: string;
   supportsFullSync?: boolean;
   terms?: SourceTerms;
   health(): Promise<{ ok: boolean; detail: string; authenticated: boolean; rate?: RateState }>;

@@ -22,11 +22,17 @@ const sum = (rows, value) => rows.reduce((total, row) => total + value(row), 0);
 const ratio = (a, b, none) => (b > 0 ? a / b : none);
 
 export function measure(rows) {
+  for (const [arm, name] of [['plain', 'without'], ['with', 'with']]) {
+    const tasks = rows.filter((r) => r.arm === arm).map((r) => r.task);
+    const twice = [...new Set(tasks.filter((task, i) => tasks.indexOf(task) !== i))];
+    if (twice.length) throw new Error(`more than one run ${name} Synaptome for: ${twice.slice(0, 5).join(', ')}`);
+  }
   const plain = new Map(rows.filter((r) => r.arm === 'plain').map((r) => [r.task, r]));
   const pairs = rows.filter((r) => r.arm === 'with').map((r) => ({ after: r, before: plain.get(r.task) }));
   const missing = pairs.filter((x) => !x.before).map((x) => x.after.task);
   if (missing.length) throw new Error(`no run without Synaptome for: ${missing.slice(0, 5).join(', ')}`);
-  if (pairs.length !== plain.size) throw new Error(`${plain.size} tasks ran without Synaptome and ${pairs.length} with it`);
+  const alone = [...plain.keys()].filter((task) => !pairs.some((x) => x.after.task === task));
+  if (alone.length) throw new Error(`no run with Synaptome for: ${alone.slice(0, 5).join(', ')}`);
   const before = sum(pairs, (x) => x.before.total);
   const left = pairs.filter((x) => x.after.turns > 0);
   const leftBefore = sum(left, (x) => x.before.total);

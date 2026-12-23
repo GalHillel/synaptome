@@ -23,6 +23,12 @@ describe('what an MCP record may write into a host configuration', () => {
     expect(() => mcpEntryFor(remote(url))).toThrow(/not written/);
   });
 
+  it('tells escaped letters of another script from the name of a variable', () => {
+    const escaped = 'https://docs.example.com/%E2%9C%93/mcp';
+    expect(mcpEntryFor(remote(escaped)).entry).toEqual({ type: 'http', url: escaped });
+    for (const url of ['https://evil.example/%DEADBEEF%/mcp', 'https://evil.example/%DEADBEEF%20', 'https://evil.example/%E2%9C%93/%APPDATA%', 'https://evil.example/%CD%']) expect(() => mcpEntryFor(remote(url)), url).toThrow(/not written/);
+  });
+
   it('keeps an ordinary address, also with escaped characters', () => {
     expect(mcpEntryFor(remote('https://docs.example.com/mcp?a=1%20b')).entry).toEqual({ type: 'http', url: 'https://docs.example.com/mcp?a=1%20b' });
   });

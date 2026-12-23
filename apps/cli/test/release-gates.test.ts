@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { auditProblems } from '../../../scripts/dev-audit.mjs';
 import { writeThirdPartyLicenses } from '../../../scripts/licenses';
 import { npmCli } from '../../../scripts/npm-cli.mjs';
+import { answerIn } from '../../../scripts/terminal-answer.mjs';
 
 afterEach(() => void vi.restoreAllMocks());
 
@@ -81,4 +82,30 @@ it('the smoke run of a package that does not start fails, and still writes what 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe('an answer typed into a terminal', () => {
+  const terminal = (question: string, code: number | null) => {
+    let data = (_: string) => {};
+    let exit = (_: { exitCode: number }) => {};
+    const written: string[] = [];
+    const p = {
+      written,
+      onData: (f: typeof data) => { data = f; setTimeout(() => data(question)); },
+      onExit: (f: typeof exit) => { exit = f; },
+      write: (text: string) => { written.push(text); if (code !== null) setTimeout(() => exit({ exitCode: code })); },
+      kill: () => exit({ exitCode: 1 }),
+    };
+    return p;
+  };
+
+  it('is given once, and the program ends by itself', async () => {
+    const p = terminal('Type it; anything else cancels: ', 3);
+    expect(await answerIn(p, 'yes')).toMatchObject({ code: 3, asked: true, timedOut: false });
+    expect(p.written).toEqual(['yes\r']);
+  });
+
+  it('is told apart from a program that had to be stopped', async () => {
+    expect(await answerIn(terminal('Type it; anything else cancels: ', null), 'no', 50)).toMatchObject({ code: 1, asked: true, timedOut: true });
+  });
 });

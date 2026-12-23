@@ -9,7 +9,9 @@ import { ConnectorRegistry, scan, syncSources } from '@synaptome/discovery';
 import {
   type Deps, adoptHostCapability, applyAutonomy, applySuspensions, approve, autonomyInstall, autonomyVerifyInstalls, checkInstallations, codeHolder, emergencyStop, evaluateAutonomy, evaluateCandidate, evaluateQueue, getInstallation, ingestInventory, install,
   refreshAudits, reject, reviewHostCapability, setAutonomyProfile, undoDecision,
+  hostLockKey,
 } from '../src/index';
+import { placementRefusal } from '../src/autonomy';
 import { ownerWithdrawal } from '../src/lineage';
 
 const MIT = 'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software';
@@ -302,4 +304,46 @@ describe('after the third scan', () => {
       expect((getCapability(sys, id)!.record as any).licenceAccepted?.reason).toBe('the author agreed');
     }
   });
+});
+
+it('a folder that is no text is refused, and not turned into one', () => {
+  for (const roots of [[''], [null]]) expect(() => setAutonomyProfile(sys, { installRoots: roots as string[] }, { origin: 'owner-cli' })).toThrow(/absolute/);
+  expect(sys.settings().autonomy.installRoots).toEqual([]);
+});
+
+it('takes a sentence about when not to use a skill for an exclusion only', async () => {
+  const lines = {
+    out: ['Do not use for database migrations.', 'Don\u2019t use when editing spreadsheets.'],
+    both: 'Use when the user writes release notes, not for commit messages.',
+  };
+  deps.connectors.get('fx').fetchPackage = async (c) => ({
+    files: [file('SKILL.md', `---\nname: notes\ndescription: ${lines.both} ${lines.out.join(' ')}\n---\n# Guide\n\n${plain}`), file('LICENSE', MIT)], ref: c.ref ?? undefined, skipped: [], provenance: { url: 'https://example.test/notes', method: 'fixture pinned ref', verified: true },
+  });
+  await discover();
+  const { record } = getCapability(sys, await register('notes'))!;
+  expect(record.activation).toEqual([lines.both]);
+  expect(record.exclusion).toEqual([lines.both, ...lines.out]);
+});
+
+it('a rule that asked for a person no longer holds a skill back once it is gone', async () => {
+  await discover();
+  const id = await register('notes');
+  setSetting(sys.db, 'policy.rules', [{ id: 'look', when: { kind: 'skill' }, effect: 'require-approval' }]);
+  setAutonomyProfile(sys, { mode: 'observe' }, { origin: 'owner-cli' });
+  applyAutonomy(sys, deps, id, { origin: 'cli' });
+  setAutonomyProfile(sys, { mode: 'off' }, { origin: 'owner-cli' });
+  const refusal = () => placementRefusal(sys, getCapability(sys, id)!);
+  expect(refusal()).toMatch(/requires a person.*look/);
+  setSetting(sys.db, 'policy.rules', []);
+  expect(refusal()).toBeNull();
+});
+
+it('waits for the same lock when a folder is reached through a link', () => {
+  const real = path.join(outside, 'real');
+  const link = path.join(outside, 'link');
+  fs.mkdirSync(real);
+  fs.symlinkSync(real, link, 'junction');
+  expect(hostLockKey(path.join(link, 'x'))).toBe(hostLockKey(path.join(real, 'x')));
+  expect(hostLockKey(path.join(link, 'new', 'x'))).toBe(hostLockKey(path.join(real, 'new', 'x')));
+  expect(hostLockKey(path.join(link, 'x'))).not.toBe(hostLockKey(path.join(real, 'y')));
 });

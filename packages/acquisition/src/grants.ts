@@ -195,8 +195,9 @@ export function writeLedger(sys: Sys, e: Omit<LedgerEntry, 'id' | 'at' | 'undone
   emit(sys.db, 'policy.decision', e.capabilityId, { ledgerId: id, action: e.action, rule: e.rule }, e.actor);
   return id;
 }
-export function listLedger(sys: Sys, o: { capabilityId?: string; limit?: number } = {}): LedgerEntry[] {
-  return sys.db.all<any>(`SELECT * FROM decision_ledger ${o.capabilityId ? 'WHERE capability_id=?' : ''} ORDER BY id DESC LIMIT ?`, ...(o.capabilityId ? [o.capabilityId] : []), o.limit ?? 50).map((r) => ({
+export function listLedger(sys: Sys, o: { capabilityId?: string; rule?: string; limit?: number } = {}): LedgerEntry[] {
+  const wanted = Object.entries({ capability_id: o.capabilityId, rule: o.rule }).filter(([, value]) => value);
+  return sys.db.all<any>(`SELECT * FROM decision_ledger ${wanted.length ? `WHERE ${wanted.map(([column]) => `${column}=?`).join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`, ...wanted.map(([, value]) => value), o.limit ?? 50).map((r) => ({
     id: r.id, at: r.at, capabilityId: r.capability_id, version: r.version, action: r.action, permission: r.permission, rule: r.rule, why: r.why, evidence: pj(r.evidence, []), changes: r.changes, undo: r.undo, actor: r.actor, undoneAt: r.undone_at,
   }));
 }

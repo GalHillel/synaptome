@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { type Sys, openSystem } from '@synaptome/core';
+import { type Sys, emit, openSystem } from '@synaptome/core';
 import { scanHistory } from '@synaptome/discovery';
 import { loadedInRun } from '../src/commands/routing';
 
@@ -46,6 +46,24 @@ it('refuses a scan mode that a single repository cannot have', () => {
 it('checks every source before it scans the first one', () => {
   expect(syn('scan', '-s', 'local-claude', 'no-such-source').all).toContain('no-such-source');
   expect(withSys((sys) => scanHistory(sys, 5))).toEqual([]);
+});
+
+it('takes only yes or no for the inventory of the host', () => {
+  for (const word of ['enable', 'on', 'nope', '']) expect(syn('autonomy', 'set', '--local-inventory', word), word).toMatchObject({ code: 2, all: expect.stringContaining('--local-inventory') });
+  expect(syn('autonomy', 'set', '--local-inventory', 'No').code).toBe(3);
+});
+
+it('suggests a rollback that works for a folder with a space in its name', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-moved-'));
+  const [from, to] = [path.join(base, 'old'), path.join(base, 'My Home')];
+  openSystem(from)!.close();
+  expect(syn('migrate', '--from', from, '--to', to).code).toBe(0);
+  const sys = openSystem(to)!;
+  emit(sys.db, 'work.after.migration', 'x', {});
+  sys.close();
+  const { hint } = JSON.parse(syn('migrate', '--to', to, '--rollback').all).error;
+  fs.rmSync(base, { recursive: true, force: true });
+  expect(hint).toContain('--confirm "My Home"');
 });
 
 it('does not take --install and --remove together', () => {

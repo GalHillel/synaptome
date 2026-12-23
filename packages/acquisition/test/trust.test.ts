@@ -327,6 +327,39 @@ describe('the inventory of skills already on the computer', () => {
     expect(getCapability(sys, 'local.a')!.installedHosts).toEqual(['claude-code:external']);
   });
 
+  it('a copy that came back and went away again takes nothing from the folder that replaced it', async () => {
+    addLocal('first', { 'SKILL.md': skillMd('notes'), LICENSE: MIT });
+    await index();
+    fs.renameSync(localDir('first'), localDir('second'));
+    await index();
+    expect(getCapability(sys, 'local.notes')!.status).toBe('registered');
+    addLocal('first', { 'SKILL.md': skillMd('notes'), LICENSE: MIT });
+    await index();
+    fs.rmSync(localDir('first'), { recursive: true });
+    await index();
+    const cap = getCapability(sys, 'local.notes')!;
+    expect(cap.status).toBe('registered');
+    expect(cap.record.installLocations).toEqual([localDir('second')]);
+  });
+
+  it('a skill the host no longer loads is gone although its folder is there, and an unreadable list of plugins retires nothing', async () => {
+    const plugins = path.join(claudeRoot, 'plugins', 'installed_plugins.json');
+    const dir = path.join(claudeRoot, 'plugins', 'cache', 'plug');
+    fs.mkdirSync(path.join(dir, 'skills', 'plugged'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'skills', 'plugged', 'SKILL.md'), skillMd('plugged'));
+    fs.writeFileSync(plugins, JSON.stringify({ plugins: { 'plug@shop': [{ installPath: dir }] } }));
+    addLocal('mine', { 'SKILL.md': skillMd('mine'), LICENSE: MIT });
+    await index();
+    const status = () => [getCapability(sys, 'plug.plugged')!.status, getCapability(sys, 'local.mine')!.status];
+    expect(status()).toEqual(['registered', 'registered']);
+    fs.writeFileSync(plugins, '{ broken');
+    expect((await index()).gone).toBe(0);
+    fs.writeFileSync(plugins, '{"plugins":{}}');
+    fs.rmSync(path.join(localDir('mine'), 'SKILL.md'));
+    expect((await index()).gone).toBe(2);
+    expect(status()).toEqual(['deprecated', 'deprecated']);
+  });
+
   it('a licence accepted for one text is not accepted for another', async () => {
     addLocal('mine', { 'SKILL.md': skillMd('mine') });
     await index();

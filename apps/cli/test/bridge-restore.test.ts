@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sha256 as hashText, openSystem, tempSystem } from '@synaptome/core';
+import { Transaction } from '@synaptome/ownership';
 import { bridgeAdopt, bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate, bridgedProjects } from '../src/commands/bridge';
 
 let sys: ReturnType<typeof tempSystem>;
@@ -207,6 +208,29 @@ describe('the bridge, after an independent scan', () => {
     put(path.join(project, '.claude', 'skills', 'syn-one', 'SKILL.md'), text);
     put(path.join(project, '.claude', 'skills', '.synaptome-materialized.json'), JSON.stringify({ format: 1, entries: { 'syn-one': { capabilityId: 'a.one', sha: hashText(text), lastOfferedAt: '2026-01-01T00:00:00.000Z' } } }));
     expect(bridgeStatus(project, sys.home).parts.find((p) => p.name.startsWith('task skills'))?.state).toBe('changed');
+  });
+
+  it('keeps the plan of a failed update until every file is back, and the next command finishes the job', () => {
+    bridgeInit(sys, project, { hook: true });
+    const read = () => [mcpFile(), settings(), marker()].map((f) => fs.readFileSync(f, 'utf8'));
+    const before = read();
+    vi.stubEnv('SYNAPTOME_LAUNCHER', path.join(base, 'other', 'synaptome.mjs'));
+    const write = Transaction.prototype.write;
+    let writes = 0;
+    const failing = vi.spyOn(Transaction.prototype, 'write').mockImplementation(function (this: Transaction, ...args) {
+      if (++writes === 2) throw new Error('the disk is full');
+      return write.apply(this, args);
+    });
+    const stuck = vi.spyOn(Transaction.prototype, 'rollback').mockReturnValue(['a file (in use)']);
+    expect(() => bridgeUpdate(sys, project)).toThrow(/disk is full/);
+    failing.mockRestore();
+    stuck.mockRestore();
+    expect(read()).not.toEqual(before);
+    vi.stubEnv('SYNAPTOME_LAUNCHER', path.join(base, 'synaptome.mjs'));
+    bridgeUpdate(sys, project);
+    const steps = (text: string[]) => text.slice(0, 2);
+    expect(steps(read())).toEqual(steps(before));
+    expect(bridgeStatus(project, sys.home).parts.filter((p) => p.state === 'changed')).toEqual([]);
   });
 
   it('gives back every byte when the connection was cut off before its last step', () => {

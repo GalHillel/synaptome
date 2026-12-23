@@ -58,6 +58,17 @@ describe('a capability approved inside a workflow', () => {
   });
 });
 
+it('a step that needs two permissions is not approved when the policy covers one of them', async () => {
+  setSetting(sys.db, 'workflow.approvalRequiredFor', ['installation', 'credentials']);
+  const def = { id: 'test.two', title: 'Two', permissions: ['installation', 'credentials'], steps: [{ id: 'act', kind: 'api-call', permissions: ['installation', 'credentials'], with: { command: 'updates.check' } }] } as any;
+  const id = startRun(sys, def, {});
+  expect((await runWorkflow(sys, id, { runners: acquireRunners().runners })).status).toBe('waiting');
+  setSetting(sys.db, 'workflow.policyApproves', ['installation']);
+  expect(() => decideWorkflowStep(sys, id, 'act', { origin: 'web', approve: true })).toThrow(/owner/);
+  setSetting(sys.db, 'workflow.policyApproves', ['installation', 'credentials']);
+  expect(() => decideWorkflowStep(sys, id, 'act', { origin: 'web', approve: true })).not.toThrow();
+});
+
 it('every action of the API says which permissions a workflow needs for it', () => {
   const actions = Object.entries(createApi(sys, { claudeRoot }).commands).filter(([, c]) => c.kind === 'action').map(([n]) => n);
   expect(actions.filter((n) => !ACTION_PERMISSIONS[n])).toEqual([]);

@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { type AppContext, Button, type ConfirmOptions, Ctx, DataTable, KV, type LiveEvent, Loaded, Mark, PageHeader, Quality, type Selection, Tier, call, openEventStream, useApp, useDebounced, useQuery, when } from './lib';
+import { type AppContext, Button, type ConfirmOptions, Ctx, DataTable, KV, type LiveEvent, Loaded, Mark, PageHeader, Quality, type Selection, Tier, call, openEventStream, useApp, useDebounced, useQuery, when, pct } from './lib';
 import { Graph } from './graph';
 import { Home } from './home';
 import { Hosts } from './hosts';
@@ -22,7 +22,6 @@ const PLACES: { id: string; title: string; icon: string; views: [string, string]
   { id: 'settings', title: 'Settings', icon: 'settings', views: [['settings', 'Settings'], ['integrations', 'Model providers']] },
 ];
 const VIEWS = PLACES.flatMap((p) => p.views.map(([id, title]) => ({ id, title: p.views.length > 1 && title !== p.title ? `${p.title}: ${title}` : p.title, place: p.id })));
-const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 function Tabs({ tabs, value, onChange }: { tabs: string[]; value: string; onChange(t: string): void }) {
   return (

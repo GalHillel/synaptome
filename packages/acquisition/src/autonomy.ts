@@ -42,7 +42,7 @@ export function setAutonomyProfile(sys: Sys, patch: Partial<ReturnType<Sys['sett
   for (const [k, v] of Object.entries(patch)) assertMayChangeSetting(`autonomy.${k}`, v, cur[k], opts.origin);
   if (patch.mode !== undefined && !AUTONOMY_MODES.includes(patch.mode)) throw new Error(`autonomy mode must be one of ${AUTONOMY_MODES.join(', ')}`);
   logAutonomy(sys, { action: 'profile', decision: 'RECORDED', actor: opts.origin, origin: opts.origin, reasons: [`profile changed: ${Object.keys(patch).join(', ')}`], evidence: { patch } }, () => {
-    for (const [k, v] of Object.entries(patch)) setSetting(sys.db, `autonomy.${k}`, (k === 'installRoots' || k === 'inventoryRoots') && Array.isArray(v) ? v.map((p) => realPathOf(String(p))) : v);
+    for (const [k, v] of Object.entries(patch)) setSetting(sys.db, `autonomy.${k}`, (k === 'installRoots' || k === 'inventoryRoots') && Array.isArray(v) ? v.map((p) => (typeof p === 'string' && p.trim() ? realPathOf(p) : p)) : v);
   });
   return autonomyState(sys);
 }
@@ -65,6 +65,12 @@ export function resumeAutonomy(sys: Sys, opts: { origin: string }) {
 
 const RISKY_PERMS = ['shell', 'network', 'credentials', 'browser', 'installation', 'configuration', 'publishing', 'api', 'write', 'delete'];
 
+const ASKED_BY_RULE = 'policy rule requires a person: ';
+function askedByRule(sys: Sys, cap: CapabilityRow): string | null {
+  const match = decideByRules(sys.settings(), policyFacts(sys, cap));
+  return match.effect === 'require-approval' ? `${ASKED_BY_RULE}${match.explanation}` : null;
+}
+
 export function placementRefusal(sys: Sys, cap: CapabilityRow): string | null {
   if (cap.status === 'approved') return null;
   if (ACTING.has(sys.settings().autonomy.mode)) return 'autonomous mode places only approved capabilities';
@@ -72,7 +78,9 @@ export function placementRefusal(sys: Sys, cap: CapabilityRow): string | null {
   if (withdrawn) return withdrawn.why;
   const denied = deniedByPolicy(sys, cap);
   if (denied) return denied;
-  const last = sys.db.get<{ decision: string; reasons: string; hash: string | null }>("SELECT decision, reasons, json_extract(evidence,'$.contentHash') hash FROM autonomy_log WHERE capability_id=? AND action='authorize' ORDER BY id DESC LIMIT 1", cap.id);
+  const rule = askedByRule(sys, cap);
+  if (rule) return `quarantined by policy (${rule})`;
+  const last = sys.db.get<{ decision: string; reasons: string; hash: string | null }>("SELECT decision, reasons, json_extract(evidence,'$.contentHash') hash FROM autonomy_log WHERE capability_id=? AND action='authorize' AND instr(reasons, ?) = 0 ORDER BY id DESC LIMIT 1", cap.id, ASKED_BY_RULE);
   if (last && (last.decision === 'QUARANTINE' ? !last.hash || last.hash === cap.contentHash : last.decision === 'DENY' && last.hash === cap.contentHash)) return `${last.decision === 'DENY' ? 'denied' : 'quarantined'} by policy (${pj<string[]>(last.reasons, []).join('; ')})`;
   return null;
 }
@@ -90,8 +98,8 @@ export function evaluateAutonomy(sys: Sys, deps: Deps, capabilityId: string, opt
   if (withdrawn) return out('DENY', [`${withdrawn.why}; only the owner approves it again`]);
   const denied = deniedByPolicy(sys, cap);
   if (denied) return out('DENY', [denied]);
-  const rule = decideByRules(sys.settings(), policyFacts(sys, cap));
-  if (rule.effect === 'require-approval') return out('QUARANTINE', [`policy rule requires a person: ${rule.explanation}`]);
+  const rule = askedByRule(sys, cap);
+  if (rule) return out('QUARANTINE', [rule]);
 
   if (cap.origin === 'host-inventory') {
     if (!a.localInventory) return out('DENY', ["host installs are outside the owner's autonomy scope (autonomy.localInventory is off)"], {}, 'host-install');

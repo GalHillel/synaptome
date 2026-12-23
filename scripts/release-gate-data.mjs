@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { cleanEnv, npmCli } from './npm-cli.mjs';
+import { answerIn } from './terminal-answer.mjs';
 
 const [scratchArg, candidateArg, previousArg, realDb] = process.argv.slice(2);
 if (!scratchArg || !candidateArg || !previousArg) throw new Error('usage: node scripts/release-gate-data.mjs <scratch> <candidate.tgz> <previous.tgz> [<real synaptome.db>]');
@@ -110,24 +111,14 @@ fs.mkdirSync(ptyDir, { recursive: true });
 const pi = spawnSync(process.execPath, [NPM, 'install', '--prefix', ptyDir, 'node-pty@1', '--no-audit', '--no-fund'], { cwd: ptyDir, env, encoding: 'utf8' });
 if (pi.status !== 0) throw new Error(`npm install node-pty: ${pi.stderr.slice(-300)}`);
 const pty = createRequire(path.join(ptyDir, 'package.json'))('node-pty');
-async function approveInTerminal(answer) {
+const approveInTerminal = (answer) => {
   const args = [path.join(scratch, 'prefix', 'node_modules', 'synaptome', 'synaptome.mjs'), '--home', home, 'approve', id, '--fingerprint', review.json.fingerprint];
-  const p = pty.spawn(process.execPath, args, { cols: 200, rows: 50, cwd: scratch, env });
-  let out = '';
-  let asked = false;
-  return new Promise((resolve) => {
-    const t = setTimeout(() => p.kill(), 60_000);
-    p.onData((d) => {
-      out += d;
-      if (!asked && /anything else cancels/.test(out)) (asked = true), p.write(`${answer}\r`);
-    });
-    p.onExit(({ exitCode }) => (clearTimeout(t), resolve({ code: exitCode, out, asked })));
-  });
-}
+  return answerIn(pty.spawn(process.execPath, args, { cols: 200, rows: 50, cwd: scratch, env }), answer);
+};
 const wrong = await approveInTerminal('not-the-one');
-check(`${V}: a wrong confirmation in the terminal approves nothing`, wrong.asked && wrong.code !== 0 && capOf(dbFile, id)?.status !== 'approved');
+check(`${V}: a wrong confirmation in the terminal approves nothing`, wrong.asked && !wrong.timedOut && wrong.code !== 0 && capOf(dbFile, id)?.status !== 'approved');
 const typed = await approveInTerminal(review.json.fingerprint.slice(0, 12));
-check(`${V}: the owner approves in a terminal`, typed.asked && typed.code === 0 && capOf(dbFile, id)?.status === 'approved', typed.out.slice(-120).replace(/\s+/g, ' '));
+check(`${V}: the owner approves in a terminal`, typed.asked && !typed.timedOut && typed.code === 0 && capOf(dbFile, id)?.status === 'approved', typed.out.slice(-120).replace(/\s+/g, ' '));
 check(`${V}: re-check after approval`, /ok\s+local\.release-notes/.test(run(home, 'review').out));
 
 const back = run(home, '--json', 'upgrade', '--rollback');

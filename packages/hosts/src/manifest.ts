@@ -75,6 +75,7 @@ type PerOs = z.infer<typeof perOs>;
 
 export interface HostEnv { home: string; config: string; appdata: string; platform: NodeJS.Platform; vars: NodeJS.ProcessEnv; project?: string }
 export function hostEnv(project?: string, vars: NodeJS.ProcessEnv = process.env, platform = process.platform): HostEnv {
+  if (vars.SYNAPTOME_HOST_HOME && !path.isAbsolute(vars.SYNAPTOME_HOST_HOME)) throw new Error(`SYNAPTOME_HOST_HOME must be an absolute path, not "${vars.SYNAPTOME_HOST_HOME}"`);
   const staged = vars.SYNAPTOME_HOST_HOME ? path.resolve(vars.SYNAPTOME_HOST_HOME) : null;
   const home = staged ?? os.homedir();
   const folder = (value: string | undefined, usual: string) => (!staged && value && path.isAbsolute(value) ? value : path.join(home, usual));

@@ -55,12 +55,13 @@ function scalar(raw: string): string {
 const TOP_KEY = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[\w.-]+)[ \t]*:\s*(.*)$/;
 const ITEM = /^\s*-(?:\s+|$)/;
 
+const BLANK = /^\s*(#|$)/;
 export function parseFrontmatter(md: string): Frontmatter {
-  const m = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(md);
+  const m = /^\uFEFF?---[ \t]*\r?\n(?:|([\s\S]*?)\r?\n)---[ \t]*(?:\r?\n|$)/.exec(md);
   if (!m) return { data: {}, body: md, hasFrontmatter: false, unread: [] };
   const data: Record<string, any> = {};
   const unread: string[] = [];
-  const lines = m[1].split(/\r?\n/);
+  const lines = (m[1] ?? '').split(/\r?\n/);
   for (let i = 0; i < lines.length; ) {
     const line = lines[i++];
     if (!line.trim() || /^\s*#/.test(line)) continue;
@@ -73,11 +74,12 @@ export function parseFrontmatter(md: string): Frontmatter {
     const value = withoutComment(found[2].trim());
     const block = /^[>|][+\-0-9]*(?:\s+#.*)?$/.test(value);
     const nested: string[] = [];
-    while (i < lines.length && (/^\s+\S/.test(lines[i]) || (block && !lines[i].trim()) || (!value && ITEM.test(lines[i])))) nested.push(lines[i++]);
-    if (key in data) unread.push(line);
+    while (i < lines.length && (/^\s+\S/.test(lines[i]) || (block && !lines[i].trim()) || (!value && (ITEM.test(lines[i]) || BLANK.test(lines[i]))))) nested.push(lines[i++]);
+    const told = nested.filter((l) => !BLANK.test(l));
+    if (Object.hasOwn(data, key)) unread.push(line);
     if (block) data[key] = nested.map((l) => l.trim()).join(value[0] === '>' ? ' ' : '\n').trim();
-    else if (!value && nested.length && nested.every((l) => ITEM.test(l))) data[key] = nested.map((l) => scalar(l.replace(ITEM, '')));
-    else if (!value) data[key] = nested.map((l) => l.trim()).join('\n');
+    else if (!value && told.length && told.every((l) => ITEM.test(l))) data[key] = told.map((l) => scalar(l.replace(ITEM, '')));
+    else if (!value) data[key] = told.map((l) => l.trim()).join('\n');
     else {
       const lines = [value, ...nested.map((l) => l.trim())];
       const whole = value[0] === '[' ? flowText(lines.join('\n')) : lines.join(' ');

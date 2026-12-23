@@ -61,6 +61,8 @@ describe('operations service maintenance (M8)', () => {
     expect(adaptiveCadence(sys, 's', 'daily')).toMatchObject({ cadence: 'weekly', why: 'none of the last 4 scans found changes' });
     for (let i = 0; i < 6; i++) run(3);
     expect(adaptiveCadence(sys, 's', 'daily')).toMatchObject({ cadence: 'hourly' });
+    for (let i = 0; i < 6; i++) sys.db.run("INSERT INTO scan_runs (source_id, mode, origin, started_at, status, added, updated) VALUES ('s','incremental','watch','2026-11-18T00:00:00Z','failed',0,0)");
+    expect(adaptiveCadence(sys, 's', 'daily')).toMatchObject({ cadence: 'hourly' });
   });
 
   it('runs retention, backup and freshness as maintenance jobs; installing an OS task is only ever printed', async () => {

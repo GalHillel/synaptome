@@ -6,9 +6,9 @@ import type { Deps } from '@synaptome/acquisition';
 import { buildAdapterRegistry } from '@synaptome/adapters';
 import { type EvaluationRunner, type ModelProvider, getCapability, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
 import { ConnectorRegistry } from '@synaptome/discovery';
-import { claudeCliProvider, gradeOutput, importedRunner, listEvals, modelRunner, summarize } from '@synaptome/evaluation';
+import { bindTranscripts, claudeCliProvider, gradeOutput, importedRunner, listEvals, modelRunner, summarize } from '@synaptome/evaluation';
 import { listGaps, routeTask } from '@synaptome/router';
-import { forgeAuthor, forgeCases, forgeCheck, forgeDecide, forgeEvaluate, forgeNew, forgeRollback, forgeVariants, getForge, lintSkill, listForge } from '../src/index';
+import { forgeEvalInput, forgeAuthor, forgeCases, forgeCheck, forgeDecide, forgeEvaluate, forgeNew, forgeRollback, forgeVariants, getForge, lintSkill, listForge } from '../src/index';
 
 let sys: ReturnType<typeof tempSystem>;
 let deps: Deps;
@@ -229,6 +229,27 @@ describe('evaluation runners', () => {
     expect(run.id).toBe('imported:test-agent');
     for (const k of CASES) fs.writeFileSync(path.join(dir, 'with-skill', `${k.id}.md`), Buffer.from('\ufeffKTX2, draw calls, material, keyboard, fallback', 'utf16le'));
     expect(summarize((await run.run(input)).results, 3).lift).toBe(1);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('answers written for an earlier text of a skill are not counted for the present one', async () => {
+    const c = forgeNew(sys, { gap: 'webgl three.js interactive', name: 'webgl-product-configurator' });
+    author(c.id);
+    const before = forgeEvalInput(getForge(sys, c.id), sys);
+    expect(forgeEvalInput(getForge(sys, c.id), sys)).toBe(before);
+    fs.appendFileSync(path.join(c.path, 'SKILL.md'), '\nOne more rule.\n');
+    const now = forgeEvalInput(getForge(sys, c.id), sys);
+    expect(now).not.toBe(before);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-transcripts-'));
+    const run = (input: string) => importedRunner(dir, 'someone', input).run({ cases: [], variants: [] });
+    expect(await run(before)).toMatchObject({ status: 'blocked', blocker: expect.stringMatching(/export-evals/) });
+    expect(bindTranscripts(dir, before)).toBe(true);
+    expect((await run(before)).status).toBe('completed');
+    expect(await run(now)).toMatchObject({ status: 'blocked', blocker: expect.stringMatching(/another version/) });
+    fs.mkdirSync(path.join(dir, 'baseline'));
+    expect(bindTranscripts(dir, now)).toBe(true);
+    fs.writeFileSync(path.join(dir, 'baseline', 'a.md'), 'an answer');
+    expect([bindTranscripts(dir, now), bindTranscripts(dir, before)]).toEqual([true, false]);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

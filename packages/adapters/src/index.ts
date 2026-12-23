@@ -256,8 +256,17 @@ const PACKAGE_NAME: Record<string, RegExp> = {
 const PUBLIC_REGISTRY: Record<string, RegExp> = { npm: /^https:\/\/registry\.npmjs\.org\/?$/, pypi: /^https:\/\/pypi\.org(\/simple)?\/?$/ };
 const PLACEHOLDER = /[{}]|\$[a-z_(]|%[a-z_][a-z0-9_]*%/i;
 
+const withoutEscapes = (url: string) => {
+  try {
+    decodeURIComponent(url);
+    return url.replace(/%[0-9a-f]{2}/gi, '');
+  } catch {
+    return url;
+  }
+};
+
 function assertPlainAddress(url: string) {
-  if (PLACEHOLDER.test(url)) throw new Error('the server address contains a placeholder that a host would fill in with a value from this computer; it is not written');
+  if (PLACEHOLDER.test(withoutEscapes(url))) throw new Error('the server address contains a placeholder that a host would fill in with a value from this computer; it is not written');
   let parsed: URL;
   try {
     parsed = new URL(url);

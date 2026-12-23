@@ -27,6 +27,7 @@ const rule: Check = (v) => {
   const conditions = v.when && typeof v.when === 'object' && !Array.isArray(v.when) ? Object.values(v.when).flat() : [];
   return conditions.length && conditions.every((x) => typeof x === 'string' && x.trim()) ? null : 'must give every rule a "when" with at least one field and text values';
 };
+const wholePath: Check = (v) => (typeof v === 'string' && path.isAbsolute(v) ? null : 'must be an absolute path');
 const folder: Check = (v) => (v === '' || (typeof v === 'string' && path.isAbsolute(v)) ? null : 'must be empty or an absolute path');
 
 const cadence = oneOf('hourly', 'daily', 'weekly', 'off');
@@ -67,9 +68,9 @@ const RULES: Record<string, Check> = {
   'discovery.excludedCategories': texts,
   'discovery.minQualityToRecommend': amount(0, 100),
   'autonomy.mode': oneOf('off', 'observe', 'autonomous', 'extended'),
-  'autonomy.inventoryRoots': texts,
+  'autonomy.inventoryRoots': listOf(wholePath),
   'autonomy.publishers': texts,
-  'autonomy.installRoots': texts,
+  'autonomy.installRoots': listOf(wholePath),
   'autonomy.perTaskBudget': count(0),
   'autonomy.dailyBudget': count(0),
   'autonomy.failuresToTrip': count(1),

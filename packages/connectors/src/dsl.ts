@@ -75,7 +75,8 @@ export const ConnectorDocSchema = z
         auth: z.enum(['none', 'api-key', 'oauth', 'partner']),
         status: z.enum(['open', 'blocked', 'auth-required']).optional(),
       })
-      .strict(),
+      .strict()
+      .refine((a) => !a.status || (a.status === 'open') === (a.allowed && a.auth === 'none'), 'status does not agree with allowed and auth'),
     rate: z.object({ minIntervalMs: z.number().int().min(250).max(60_000).default(1000), maxRequests: z.number().int().min(1).max(2000).default(50) }).strict().default({ minIntervalMs: 1000, maxRequests: 50 }),
     strategy: strategy.optional(),
     map: z
@@ -114,6 +115,15 @@ export function parseConnectorDoc(input: unknown): { ok: true; doc: ConnectorDoc
 
 export interface RobotsPolicy { allowed(pathAndQuery: string): boolean; source: string }
 
+const asOctets = (place: string) =>
+  place
+    .toWellFormed()
+    .replace(/%([0-9a-f]{2})/gi, (escaped, hex) => {
+      const c = String.fromCharCode(parseInt(hex, 16));
+      return /[\w.~-]/.test(c) ? c : escaped.toUpperCase();
+    })
+    .replace(/[^\x00-\x7f]+/g, encodeURIComponent);
+
 function globMatch(pattern: string, text: string): boolean {
   const anchored = pattern.endsWith('$');
   const p = anchored ? pattern.slice(0, -1) : pattern;
@@ -135,7 +145,7 @@ export function parseRobots(text: string, agent = PRODUCT.userAgent): RobotsPoli
   const groups: Group[] = [];
   let cur: Group | null = null;
   let lastWasAgent = false;
-  for (const raw of text.split(/\r?\n/)) {
+  for (const raw of text.split(/\r\n|\r|\n/)) {
     const line = raw.replace(/#.*$/, '').trim();
     const m = /^([A-Za-z-]+)\s*:\s*(.*)$/.exec(line);
     if (!m) continue;
@@ -148,14 +158,15 @@ export function parseRobots(text: string, agent = PRODUCT.userAgent): RobotsPoli
       continue;
     }
     lastWasAgent = false;
-    if (cur && (key === 'allow' || key === 'disallow') && val.length <= 500) cur.rules.push({ allow: key === 'allow', path: val });
+    if (cur && (key === 'allow' || key === 'disallow') && val.length <= 500) cur.rules.push({ allow: key === 'allow', path: asOctets(val) });
   }
   const token = agent.toLowerCase().split(/[\s/]/)[0];
   const mine = groups.filter((g) => g.agents.some((a) => a && a !== '*' && token.startsWith(a)));
   const rules = (mine.length ? mine : groups.filter((g) => g.agents.includes('*'))).flatMap((g) => g.rules);
   return {
     source: 'robots.txt',
-    allowed(p: string) {
+    allowed(place: string) {
+      const p = asOctets(place);
       let best: { allow: boolean; len: number } | null = null;
       for (const r of rules) {
         if (r.path === '') continue;
@@ -189,7 +200,7 @@ function valueOf(v: Value | undefined, item: unknown): unknown {
   if ('template' in v) return fillTemplate(v.template, item);
   return getField(item, v.field);
 }
-const tokensOf = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+const tokensOf = (s: string) => s.toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
 export function filterMatches(f: Filter | undefined, d: CandidateDraft): boolean {
   if (!f) return true;
   if ('any' in f) return f.any.some((x) => filterMatches(x, d));
@@ -201,8 +212,8 @@ export function filterMatches(f: Filter | undefined, d: CandidateDraft): boolean
   if (f.equals?.some((w) => values.includes(w.toLowerCase()))) return true;
   if (f.phrases?.some((w) => low.includes(w.toLowerCase()))) return true;
   if (f.tokens) {
-    const t = new Set(tokensOf(raw));
-    if (f.tokens.some((w) => t.has(w.toLowerCase()))) return true;
+    const said = ` ${tokensOf(raw).join(' ')} `;
+    if (f.tokens.map(tokensOf).some((w) => w.length > 0 && said.includes(` ${w.join(' ')} `))) return true;
   }
   return false;
 }
@@ -389,8 +400,10 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
     try {
       if (st.type === 'json') {
         const most = req.mode === 'full' || req.mode === 'incremental' ? req.budget ?? Number.POSITIVE_INFINITY : req.limit;
-        let page = st.pagination.type === 'page' ? (req.mode === 'broad' ? cursor.page ?? st.pagination.start : st.pagination.start) : 0;
-        let next: string | undefined = st.pagination.type === 'cursor' && req.mode === 'broad' ? cursor.next : undefined;
+        const start = st.pagination.type === 'page' ? st.pagination.start : 0;
+        const from = req.mode === 'full' ? cursor.fullResume : req.mode === 'broad' ? cursor.page ?? cursor.next : undefined;
+        let page = st.pagination.type === 'page' ? Number(from ?? start) : 0;
+        let next: string | undefined = st.pagination.type === 'cursor' ? from : undefined;
         for (let first = true; ; first = false) {
           const params = new URLSearchParams();
           for (const [k, v] of Object.entries(st.query ?? {})) params.set(k, v.replace('{query}', req.query ?? ''));
@@ -404,7 +417,17 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
             if (st.pagination.sizeParam && st.pagination.size) params.set(st.pagination.sizeParam, String(st.pagination.size));
           }
           const url = `${doc.host}${st.path}${params.size ? `${st.path.includes('?') ? '&' : '?'}${params}` : ''}`;
-          const r = await get(url, first ? cond(url) : undefined);
+          let r: Awaited<ReturnType<typeof get>>;
+          try {
+            r = await get(url, first ? cond(url) : undefined);
+          } catch (e) {
+            if (!first || req.mode !== 'full' || from === undefined || !/ responded 4\d\d$/.test((e as Error).message)) throw e;
+            delete cursor.fullResume;
+            delete cursor.fullStartedAt;
+            [page, next] = [start, undefined];
+            notes.push('the stored place in the list is no longer known; the walk started again');
+            continue;
+          }
           if (r.status === 'unchanged') return { items: [], complete: true, unchanged: true, notes: [`${st.path}: unchanged since the last scan`] };
           if (first) keep(url, r);
           const body = JSON.parse(r.body);
@@ -421,6 +444,7 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
             if (!next) return whole({ items, complete: true, unchanged: false, notes });
           }
           if (req.mode === 'broad') Object.assign(cursor, st.pagination.type === 'page' ? { page } : { next });
+          if (req.mode === 'full') cursor.fullResume = st.pagination.type === 'page' ? page : next;
           if (items.length >= most) {
             return { items, complete: false, unchanged: false, notes };
           }
@@ -510,6 +534,7 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
       const cursor: any = JSON.parse(JSON.stringify(prev));
       const startedAt = new Date(clock()).toISOString();
       const w = await walk(req, cursor);
+      const resumed = req.mode === 'full' && !!cursor.fullStartedAt;
       const notes = [...w.notes];
       if (w.unchanged) return { drafts: [], cursor, notes, requests };
       const q = (req.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
@@ -541,7 +566,7 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
       }
       if (req.mode === 'need') drafts.splice(req.limit);
       const paged = st.type === 'json' && st.pagination.type !== 'none';
-      const listed = w.complete && req.mode !== 'need' && !q.length && (req.mode === 'full' || st.type === 'sitemap' || st.type === 'github-file' || (st.type === 'json' && st.pagination.type === 'none'));
+      const listed = w.complete && !resumed && req.mode !== 'need' && !q.length && (req.mode === 'full' || st.type === 'sitemap' || st.type === 'github-file' || (st.type === 'json' && st.pagination.type === 'none'));
       const before = listed ? snapshots.read(prev.snapshot) : undefined;
       const over = !paged && req.budget != null && drafts.length > req.budget;
       if (over) {
@@ -559,7 +584,12 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
         cursor.snapshot = snapshots.write([...seen], prev.snapshot) ?? cursor.snapshot;
       }
       if (older) notes.push(`${older} entr${older === 1 ? 'y' : 'ies'} not changed since the last sync`);
-      if ((req.mode === 'incremental' || req.mode === 'full') && w.complete && !over) cursor.lastSync = startedAt;
+      if ((req.mode === 'incremental' || req.mode === 'full') && w.complete && !over) cursor.lastSync = resumed ? cursor.fullStartedAt : startedAt;
+      if (req.mode === 'full' && paged) {
+        if (resumed && w.complete) notes.push('read in several scans, so entries that left the list were not looked for');
+        if (w.complete) for (const k of ['fullResume', 'fullStartedAt']) delete cursor[k];
+        else cursor.fullStartedAt ??= startedAt;
+      }
       if (req.mode === 'broad' && w.complete) {
         delete cursor.page;
         delete cursor.next;

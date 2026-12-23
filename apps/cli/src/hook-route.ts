@@ -37,7 +37,7 @@ export async function routeForHook(home: string | undefined, text: string, launc
     const options = projectOptions(sys.home, project);
     const placed = new Map<string, string>();
     const ready = new Map<string, string>();
-    if (d.selected.length && options.materialize) {
+    if (d.selected.length && options.materialize && host.id === 'claude-code') {
       try {
         const { materializeSelection } = await import('./materialize');
         const r = materializeSelection(sys, project!, d.selected.map((s) => s.capabilityId));

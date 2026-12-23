@@ -67,10 +67,11 @@ export function judgeLicence(input: AuditInput, frontmatter: Record<string, any>
   const fm = typeof frontmatter.license === 'string' ? frontmatter.license.trim() : '';
   if (fm && isSpdxExpression(fm)) return verdict(fm, `front-matter declares license: ${fm}`);
   if (fm && looksProprietary(fm)) return verdict('LicenseRef-Proprietary', `front-matter: "${fm.slice(0, 100)}"`);
-  const up = input.files.find((f) => isRepositoryLicence(f.path));
-  if (up) {
-    const spdx = detectLicence(up.content);
-    if (spdx) return verdict(spdx, `repository ${up.path.slice(10)}: "${firstLine(up.content)}"`);
+  const upstream = input.files.filter((f) => isRepositoryLicence(f.path)).map((f) => ({ spdx: detectLicence(f.content), says: `repository ${f.path.slice(10)}: "${firstLine(f.content)}"` }));
+  if (upstream.some((f) => f.spdx)) {
+    const evidence = upstream.map((f) => f.says).join('; ');
+    if (new Set(upstream.map((f) => f.spdx)).size > 1) return { spdx: '', evidence: `the licence files do not agree (${evidence})`, compatible: 'unknown' };
+    return verdict(upstream[0].spdx!, evidence);
   }
   if (input.declaredLicence?.spdx && isSpdxExpression(input.declaredLicence.spdx)) return { spdx: input.declaredLicence.spdx, evidence: `source declares ${input.declaredLicence.spdx} but no licence text was retrieved to confirm it`, compatible: 'unknown' };
   return { spdx: '', evidence: fm ? `front-matter says "${fm.slice(0, 80)}" but no licence text was found` : 'no licence file or declaration found', compatible: 'unknown' };
@@ -306,6 +307,7 @@ function secretsGiven(record: Record<string, any>): string[] {
 }
 
 const VARIABLE_IN_REMOTE = /"(?:url|value|headers?)"\s*:\s*(?:\{[^}]{0,2000})?"[^"\n]{0,2000}(?:\$\{|\$[A-Z_]{3,}|%[A-Z_]{3,}%)[^"\n]{0,200}/;
+const startsCommand = (servers: unknown) => Object.values(asObject(servers)).some((s) => typeof asObject(s).command === 'string');
 function manifestFindings(f: FetchedFile): { findings: Finding[]; permissions: (keyof PermissionSet)[] } {
   const at = (id: string, severity: Severity, category: Finding['category'], message: string, excerpt = ''): Finding => ({ id, severity, category, file: f.path, line: 1, excerpt: printable(excerpt), message });
   const hooks = at('pkg-hooks', 'high', 'execution', 'Package registers host hooks (code that runs automatically on host events)');
@@ -321,16 +323,17 @@ function manifestFindings(f: FetchedFile): { findings: Finding[]; permissions: (
     return runs.length ? { findings: [at('pkg-install-script', 'high', 'execution', `Runs a command when it is installed (${runs.join(', ')})`, `${runs[0]}: ${scripts[runs[0]]}`)], permissions: ['shell', 'installation'] } : { findings: [], permissions: [] };
   }
   if (/(^|\/)(\.mcp|server|mcp)\.json$/.test(f.path)) {
-    const secrets = secretsGiven(readJsonObject(f.content));
+    const content = readJsonObject(f.content);
+    const secrets = secretsGiven(content);
     const findings = [server, ...remoteVariables(f.content)];
     if (secrets.length) findings.push(at('mcp-secret-given', 'medium', 'credentials', `The server receives secrets of this computer: ${secrets.map((name) => printable(name)).join(', ')}`));
-    return { findings, permissions: ['network', 'api', ...(secrets.length ? (['credentials'] as const) : [])] };
+    return { findings, permissions: ['network', 'api', ...(startsCommand(content.mcpServers ?? content) ? (['shell'] as const) : []), ...(secrets.length ? (['credentials'] as const) : [])] };
   }
   if (/\.json$/i.test(f.path)) {
     const content = readJsonObject(f.content);
     const runs = declares(content.hooks);
     const connects = declares(content.mcpServers);
-    return { findings: [...(runs ? [hooks] : []), ...(connects ? [server, ...remoteVariables(JSON.stringify({ mcpServers: content.mcpServers }))] : [])], permissions: [...(runs ? (['shell', 'configuration'] as const) : []), ...(connects ? (['network', 'api'] as const) : [])] };
+    return { findings: [...(runs ? [hooks] : []), ...(connects ? [server, ...remoteVariables(JSON.stringify({ mcpServers: content.mcpServers }))] : [])], permissions: [...(runs ? (['shell', 'configuration'] as const) : []), ...(connects ? (['network', 'api'] as const) : []), ...(startsCommand(content.mcpServers) ? (['shell'] as const) : [])] };
   }
   return { findings: [], permissions: [] };
 }
@@ -496,6 +499,7 @@ export function extractDependencies(files: FetchedFile[], frontmatter: Record<st
     if (base === 'package.json') {
       const pkg = readJsonObject(f.content);
       for (const [name, spec] of Object.entries(asObject(pkg.dependencies))) add({ kind: 'package', name: `npm:${name}`, spec: String(spec), required: true, evidence: `${f.path} dependencies` });
+      for (const [name, spec] of Object.entries(asObject(pkg.optionalDependencies))) add({ kind: 'package', name: `npm:${name}`, spec: String(spec), required: false, evidence: `${f.path} optionalDependencies` });
       for (const [name, spec] of Object.entries(asObject(pkg.peerDependencies))) add({ kind: 'package', name: `npm:${name}`, spec: String(spec), required: !asObject(asObject(pkg.peerDependenciesMeta)[name]).optional, evidence: `${f.path} peerDependencies` });
       for (const [name, spec] of Object.entries(asObject(pkg.engines))) add({ kind: 'runtime', name, spec: String(spec), required: true, evidence: `${f.path} engines` });
     } else if (/^requirements([-_.][a-z0-9]+)?\.txt$/.test(base)) {

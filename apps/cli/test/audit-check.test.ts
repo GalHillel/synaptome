@@ -39,6 +39,18 @@ describe('audit register', () => {
     expect(files[0].functions.map((f: { function: string }) => f.function)).toEqual(['Store', 'Store.get', 'add']);
   });
 
+  it('sees a change in the body of a Python function whose first line is broken up', () => {
+    const python = (body: string) => functionsOf('a.py', `def f(\n    a,  # not a (\n    b=")",\n) -> int:\n    ${body}\n\n\ndef g(a):\n    return a\n`);
+    expect(python('return a')[0].sha256).not.toBe(python('return b')[0].sha256);
+    expect(python('return a')[1].sha256).toBe(python('return b')[1].sha256);
+  });
+
+  it('names a file of notes that is not there', () => {
+    const r = spawnSync(process.execPath, [path.join(import.meta.dirname, '../../../scripts/audit-record.mjs'), 'add', 'no-such-notes.jsonl'], { encoding: 'utf8' });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('no-such-notes.jsonl');
+  });
+
   it('accepts a complete register', () => {
     expect(checkRegister(files, review(), [])).toEqual([]);
   });

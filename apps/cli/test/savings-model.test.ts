@@ -38,7 +38,9 @@ describe('savings model', () => {
     const rows = [run('a', 'plain', 2, 300), run('a', 'with', 1, 100), { ...run('b', 'plain', 2, 100), type: 'log' }, { ...run('b', 'with', 2, 100), type: 'log' }];
     expect(report(rows, '75').map((r) => [r.type, r.share, r.measured])).toEqual([['fix', 0.75, 2 / 3], ['log', 0.25, 0]]);
     expect(() => measure([run('a', 'with', 1, 1)])).toThrow('no run without Synaptome for: a');
-    expect(() => measure([run('a', 'plain', 1, 1)])).toThrow('1 tasks ran without');
+    expect(() => measure([run('a', 'plain', 1, 1)])).toThrow('no run with Synaptome for: a');
+    expect(() => measure([run('a', 'plain', 1, 100), run('b', 'plain', 1, 1000), run('a', 'with', 1, 10), run('a', 'with', 1, 10)])).toThrow('more than one run with Synaptome for: a');
+    expect(() => measure([run('a', 'plain', 1, 100), run('a', 'plain', 1, 1000), run('a', 'with', 1, 10)])).toThrow('more than one run without Synaptome for: a');
     expect(() => gaps({ z: 0, t: 1, c: 1 }, '42')).toThrow('no level 42');
   });
 });

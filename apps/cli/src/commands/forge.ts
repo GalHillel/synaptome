@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Command } from 'commander';
-import { type CaseKind, EvalSetError, type Split, addEvalCases, evalSetSummary, importedRunner, listEvalCases, listEvals, modelRunner, removeEvalCase } from '@synaptome/evaluation';
-import { ForgeError, type ForgeCandidate, forgeAuthor, forgeAuthorHeldout, forgeCases, forgeDeprecate, forgeRollback, forgeCheck, forgeDecide, forgeEvaluate, forgeNew, forgeRevise, forgeVariants, getForge, listForge } from '@synaptome/forge';
+import { type CaseKind, EvalSetError, type Split, addEvalCases, bindTranscripts, evalSetSummary, importedRunner, listEvalCases, listEvals, modelRunner, removeEvalCase } from '@synaptome/evaluation';
+import { ForgeError, type ForgeCandidate, forgeAuthor, forgeAuthorHeldout, forgeCases, forgeDeprecate, forgeRollback, forgeCheck, forgeDecide, forgeEvalInput, forgeEvaluate, forgeNew, forgeRevise, forgeVariants, getForge, listForge } from '@synaptome/forge';
 import { type Sys, localTime, PRODUCT, cliOrigin, getCapability } from '@synaptome/core';
 import { chooseProvider } from '@synaptome/providers';
 import { CliError, EXIT, action, kv, oneOf, table, whole } from '../ctx';
@@ -70,6 +70,7 @@ export function registerForge(program: Command) {
         const c = await guard(() => getForge(ctx.sys, id));
         const out = path.resolve(dir);
         const cases = forgeCases(c, ctx.sys);
+        if (!bindTranscripts(out, forgeEvalInput(c, ctx.sys))) throw new CliError(`${out} holds answers for another version of ${c.id}`, EXIT.blocked, 'choose an empty folder');
         for (const v of forgeVariants(c)) {
           fs.mkdirSync(path.join(out, 'prompts', v.id), { recursive: true });
           fs.mkdirSync(path.join(out, v.id), { recursive: true });
@@ -87,7 +88,7 @@ export function registerForge(program: Command) {
     .option('--model <model>', MODEL)
     .action(
       action(async (ctx, id: string, opts: { from?: string; producedBy: string; provider?: string; model?: string }) => {
-        const runner = opts.from ? importedRunner(path.resolve(opts.from), opts.producedBy) : modelRunner(await chooseProvider(ctx.sys, { id: opts.provider, model: opts.model }));
+        const runner = opts.from ? importedRunner(path.resolve(opts.from), opts.producedBy, forgeEvalInput(await guard(() => getForge(ctx.sys, id)), ctx.sys)) : modelRunner(await chooseProvider(ctx.sys, { id: opts.provider, model: opts.model }));
         if (!ctx.json) process.stderr.write(`running baseline evaluation with ${runner.id}...\n`);
         const c = await guard(() => forgeEvaluate(ctx.sys, id, runner));
         ctx.out(c, () => show(c));

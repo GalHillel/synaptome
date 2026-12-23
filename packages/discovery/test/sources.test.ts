@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type DiscoveryConnector, getSettings, listNotifications, markNotificationsRead, recentEvents, tempSystem } from '@synaptome/core';
-import { BACKOFF_BASE_MS, BACKOFF_MAX_MS, ConnectorRegistry, backoffDelayMs, listSources, scan, setSourceBudget, setSourceEnabled, sourceChecks, sourceGate, syncSources } from '../src/index';
+import { BACKOFF_BASE_MS, BACKOFF_MAX_MS, ConnectorRegistry, backoffDelayMs, listSources, recordSourceOutcome, scan, setSourceBudget, setSourceEnabled, setWatchPaused, sourceChecks, sourceGate, syncSources } from '../src/index';
 
 let sys: ReturnType<typeof tempSystem>;
 beforeEach(() => {
@@ -141,4 +141,27 @@ describe('enabling and disabling', () => {
     expect(listSources(sys, reg)[0].enabled).toBe(true);
     expect(() => setSourceEnabled(sys, 'nope', true)).toThrow(/Unknown source/);
   });
+});
+
+it('two people who pause two sources at the same time both succeed', () => {
+  for (const id of ['a', 'b']) syncSources(sys, new ConnectorRegistry().register(controllable(id).c));
+  const tx = sys.db.tx.bind(sys.db);
+  const once = vi.spyOn(sys.db, 'tx').mockImplementationOnce((fn) => {
+    setWatchPaused(sys, true, 'b');
+    return tx(fn);
+  });
+  setWatchPaused(sys, true, 'a');
+  expect(once).toHaveBeenCalled();
+  expect(JSON.parse(sys.db.get<{ paused_sources: string }>('SELECT paused_sources FROM watch_state')!.paused_sources)).toEqual(['a', 'b']);
+});
+
+it('keeps the newest checks of each source and lets the old ones go', () => {
+  syncSources(sys, new ConnectorRegistry().register(controllable('a').c));
+  const at = (day: number) => new Date(Date.UTC(2026, 0, day));
+  for (let i = 0; i < 700; i++) recordSourceOutcome(sys, 'a', { ok: true, now: at(1 + i / 24) });
+  const count = () => sys.db.get<{ n: number }>("SELECT COUNT(*) n FROM source_checks WHERE source_id='a'")!.n;
+  expect(count()).toBe(700);
+  recordSourceOutcome(sys, 'a', { ok: true, now: at(90) });
+  expect(count()).toBe(500);
+  expect(sourceChecks(sys, 'a', 1)[0].at).toBe(at(90).toISOString());
 });

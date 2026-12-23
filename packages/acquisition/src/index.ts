@@ -5,7 +5,7 @@ import { readHostPackage } from '@synaptome/connectors';
 import {
   type CandidateRow, type CapabilityRecord, type CapabilityRow, type FetchedFile, type FetchedPackage, type GateCheck, type HostAdapter, type PermissionPolicy, type Sys,
   AUDIT_RULES, LICENCE_FILE, PERMISSIONS, assertOwner, capabilityHistory, emit, estimateTokens, getCandidate, getCapability, hashFiles, inferDomain, listingRepo, isRepositoryLicence, j, listCapabilities, normalizedHash, notify, nowIso, comparablePath, parseFrontmatter, pj, relate,
-  readTree, sha256, shortHash, slug, snapshotProvider, storageProblem, toList, tokenize, transitionCapability, upsertCapability, writeSnapshot, writeTree,
+  readTree, realPathOf, sha256, shortHash, slug, snapshotProvider, storageProblem, toList, tokenize, transitionCapability, upsertCapability, writeSnapshot, writeTree,
 } from '@synaptome/core';
 import { type ConnectorRegistry, publisherIdentity, recordIdentity, scan, syncSources } from '@synaptome/discovery';
 import { type AuditResult, type Scorecard, auditPackage, extractDependencies, scorePackage } from '@synaptome/security';
@@ -79,8 +79,12 @@ export function storeScore(sys: Sys, subjectId: string, s: Scorecard) {
   sys.db.run('INSERT INTO scores (subject_id, total, dimensions, unknowns, weights, created_at) VALUES (?,?,?,?,?,?)', subjectId, s.total, j(s.dimensions), j(s.unknowns), j(s.weights), nowIso());
 }
 
-function sentences(text: string, re: RegExp): string[] {
-  return text.split(/(?<=[.!?])\s+/).filter((s) => re.test(s)).map((s) => s.trim().slice(0, 240)).slice(0, 5);
+const USE = /\b(use (this |it )?(skill |agent )?(when|for|to)|when (the )?user|whenever|triggers?)\b/i;
+const NO_USE = /\b(do not use|don['\u2019]t use|not for|avoid (using|when)|out of scope)\b/i;
+const asksForUse = (sentence: string) => USE.test(sentence.replace(new RegExp(`${NO_USE.source}[^,;]*`, 'gi'), ''));
+
+function sentences(text: string, fits: (sentence: string) => boolean): string[] {
+  return text.split(/(?<=[.!?])\s+/).filter(fits).map((s) => s.trim().slice(0, 240)).slice(0, 5);
 }
 
 function buildRecord(sys: Sys, id: string, cand: CandidateRow, files: FetchedFile[], pkg: Pick<FetchedPackage, 'provenance' | 'skipped'>, audit: AuditResult, score: Scorecard, deps: Deps): CapabilityRecord {
@@ -100,8 +104,8 @@ function buildRecord(sys: Sys, id: string, cand: CandidateRow, files: FetchedFil
     category: kind,
     tags,
     supportedTasks: [],
-    activation: sentences(description, /\b(use (this |it )?(skill |agent )?(when|for|to)|when (the )?user|whenever|triggers?)\b/i),
-    exclusion: sentences(`${description} ${entry ? parseFrontmatter(entry.content).body.slice(0, 4000) : ''}`, /\b(do not use|don't use|not for|avoid (using|when)|out of scope)\b/i),
+    activation: sentences(description, asksForUse),
+    exclusion: sentences(`${description} ${entry ? parseFrontmatter(entry.content).body.slice(0, 4000) : ''}`, (s) => NO_USE.test(s)),
     inputs: [],
     outputs: [],
     platforms: deps.adapters.list().filter((a) => a.supportedKinds.includes(kind)).map((a) => a.id),
@@ -283,8 +287,10 @@ export async function evaluateCandidate(sys: Sys, deps: Deps, candidateId: strin
       approvedNow = sp.approved;
       approvalNote = sp.approved ? `approved under ${sp.why}` : `a person decides: ${sp.why}`;
       if (!sp.approved && settings.policy.legacyAutoApprove && !settings.autonomy.emergencyStop && !ownerWithdrawal(sys, cap)) {
-        transitionCapability(sys, capId, 'approved', { reason: `promotion gate passed every check (score ${score.total}); policy.legacyAutoApprove is on`, by: 'policy', payload: { score: score.total } });
-        writeLedger(sys, { capabilityId: capId, version: String(cap.contentHash ?? ''), action: 'approve', permission: 'approve-static-skill', rule: 'policy.legacyAutoApprove', why: 'every gate check passed and the 0.2.x automatic approval setting is on', evidence: gateSummary, changes: `${capId}: registered -> approved`, undo: `synaptome reject ${capId} --reason <why>`, actor: 'policy' });
+        sys.db.tx(() => {
+          transitionCapability(sys, capId, 'approved', { reason: `promotion gate passed every check (score ${score.total}); policy.legacyAutoApprove is on`, by: 'policy', payload: { score: score.total } });
+          writeLedger(sys, { capabilityId: capId, version: String(cap.contentHash ?? ''), action: 'approve', permission: 'approve-static-skill', rule: 'policy.legacyAutoApprove', why: 'every gate check passed and the 0.2.x automatic approval setting is on', evidence: gateSummary, changes: `${capId}: registered -> approved`, undo: `synaptome reject ${capId} --reason <why>`, actor: 'policy' });
+        });
         approvedNow = true;
         approvalNote = 'approved by policy.legacyAutoApprove';
       }
@@ -456,18 +462,25 @@ export function promotionPolicy(sys: Sys, deps: Deps): PermissionPolicy {
       else add('platform', 'Compatible target platform', 'pass', `${adapter.title} adapter (${adapter.status}) supports ${cap.kind}`);
       if (adapter && adapter.supportedKinds.includes(cap.kind as any)) {
         let conflict = '';
+        let unread = '';
+        let real: string | null = null;
         try {
-          const real = adapter.targetFor(cap as any, 'real', sys.paths.sandboxHosts);
-          if (adapter.ops.exists(real) && !ownsTarget(adapter, real, cap.id)) conflict = `${real} already exists and is not managed by Synaptome for this capability`;
+          real = adapter.targetFor(cap as any, 'real', sys.paths.sandboxHosts);
+        } catch {
+        }
+        try {
+          if (!real) conflict = '';
+          else if (adapter.ops.exists(real) && !ownsTarget(adapter, real, cap.id)) conflict = `${real} already exists and is not managed by Synaptome for this capability`;
           else if (adapter.preflight) {
             const files = snapshotProvider(sys).read(cap.id)?.files;
             if (files) conflict = adapter.preflight(cap.record, files, real) ?? '';
           }
-        } catch {
+        } catch (e: any) {
+          unread = `could not look for a conflict at ${real}: ${e.message}`;
         }
         const sameName = sys.db.get<any>("SELECT c.id FROM capabilities c JOIN installations i ON i.capability_id=c.id AND i.status='installed' AND i.host=? WHERE c.name=? AND c.id != ? LIMIT 1", host, cap.name, cap.id);
         if (!conflict && sameName) conflict = `capability ${sameName.id} with the same name is already installed for ${host}`;
-        add('conflict', 'No conflicting installed capability', conflict ? 'fail' : 'pass', conflict || 'no installed capability shares its name or target');
+        add('conflict', 'No conflicting installed capability', conflict ? 'fail' : unread ? 'unknown' : 'pass', conflict || unread || 'no installed capability shares its name or target');
       } else add('conflict', 'No conflicting installed capability', 'unknown', 'cannot check without a supporting adapter');
 
       if (!functional) add('functional', 'Functional tests passed', 'unknown', 'no functional test run recorded');
@@ -625,7 +638,8 @@ function lockIsStale(row: { pid: number; acquired_at: string }): boolean {
     return e.code === 'ESRCH';
   }
 }
-export const hostLockKey = (target: string) => shortHash(path.resolve(target.replace(/(\.[a-z]+)#[^/\\#]+$/i, '$1')).toLowerCase(), 16);
+const placeOf = (target: string) => path.join(realPathOf(path.dirname(path.resolve(target))), path.basename(target));
+export const hostLockKey = (target: string) => shortHash(placeOf(target.replace(/(\.[a-z]+)#[^/\\#]+$/i, '$1')).toLowerCase(), 16);
 
 export function withHostLock<T>(sys: Sys, target: string, fn: () => T, waitMs = 20_000): T {
   const key = hostLockKey(target);
@@ -682,7 +696,9 @@ function versionFiles(sys: Sys, capabilityId: string, contentHash: string): Fetc
 
 function refuseDangerous(sys: Sys, capabilityId: string, contentHash: string, files: FetchedFile[] | null) {
   const cap = getCapability(sys, capabilityId);
-  const critical = storedAudit(sys, contentHash)?.critical ?? (cap && files ? auditPackage({ kind: cap.record.kind, files, publisher: cap.record.publisher, settings: sys.settings() }).critical : 0);
+  const stored = storedAudit(sys, contentHash);
+  if (!stored && !files) throw new AcquisitionError('blocked', `Version ${contentHash.slice(0, 12)} of ${capabilityId} cannot be checked under the current audit rules; it is not brought back`);
+  const critical = stored?.critical ?? (cap && files ? auditPackage({ kind: cap.record.kind, files, publisher: cap.record.publisher, settings: sys.settings() }).critical : 0);
   if (critical) throw new AcquisitionError('blocked', `Version ${contentHash.slice(0, 12)} of ${capabilityId} has ${critical} critical problem(s) under the current audit rules; it is not brought back`);
 }
 
@@ -880,8 +896,8 @@ function removeInstall(sys: Sys, deps: Deps, installationId: string, mode: 'roll
         const files = versionFiles(sys, inst.capabilityId, prev.content_hash);
         if (files) source = { kind: 'snapshot', files };
       }
-      if (prev) refuseDangerous(sys, inst.capabilityId, prev.content_hash, source?.kind === 'snapshot' ? source.files : versionFiles(sys, inst.capabilityId, prev.content_hash));
       if (!source) throw new AcquisitionError('failed', `Cannot roll back ${inst.id}: the copy of what it replaced is missing or damaged; nothing was changed`, `remove it instead with: synaptome uninstall ${inst.id}`);
+      if (prev) refuseDangerous(sys, inst.capabilityId, prev.content_hash, source.kind === 'snapshot' ? source.files : (versionFiles(sys, inst.capabilityId, prev.content_hash) ?? readTree(source.dir)));
     }
 
     if (actual) adapter.remove(target);
@@ -1009,6 +1025,7 @@ export async function inspectUpdate(sys: Sys, deps: Deps, candidateId: string): 
   const toRef = (cand.signals.upstreamRef as string) || null;
   if (!cand.updateAvailable || !toRef) throw new AcquisitionError('invalid', `No upstream update recorded for ${candidateId}`, 'run: synaptome update check');
   const pkg = await connectorOf(deps, cand).fetchPackage({ externalId: cand.externalId, repo: cand.repo, ref: toRef, path: cand.path, raw: cand.raw });
+  if (!pkg.files.length) throw new AcquisitionError('failed', `Source returned no readable files for ${cand.name}`);
   const unstorable = storageProblem(pkg.files.map((f) => f.path));
   if (unstorable) throw new AcquisitionError('blocked', `Update refused: ${unstorable}`);
   const stage = path.join(sys.paths.quarantine, cand.id, `update-${hashFiles(pkg.files).slice(0, 16)}`);
@@ -1071,13 +1088,15 @@ export async function ingestInventory(sys: Sys, deps: Deps, opts: { limit?: numb
   const report = await scan(sys, connector, { mode: 'broad', limit: 5000, origin: 'cli' });
   const settings = sys.settings();
   const rows = sys.db.all<any>("SELECT id FROM candidates WHERE source_id='local-claude' ORDER BY name LIMIT ?", opts.limit ?? 5000);
+  const listed = report.status === 'completed' ? new Set(sys.db.all<{ id: string }>('SELECT id FROM candidates WHERE last_scan_id=?', report.scanId).map((r) => r.id)) : null;
   const out = {
     scanned: report.found, indexed: 0, unchanged: 0, gone: 0, failed: 0, tiers: { A: 0, B: 0, C: 0 } as Record<string, number>,
     flagged: [] as { id: string; name: string; reasons: string[] }[], failures: [] as { id: string; name: string; reason: string }[],
   };
   const present = rows.filter(({ id }) => {
     const cand = getCandidate(sys, id)!;
-    if (fs.existsSync(cand.externalId)) return true;
+    const left = !!listed && !listed.has(id) && cand.signals.root === connector.root;
+    if (fs.existsSync(cand.externalId) && !left) return true;
     out.gone += markGone(sys, cand) ? 1 : 0;
     return false;
   });
@@ -1103,7 +1122,7 @@ export async function ingestInventory(sys: Sys, deps: Deps, opts: { limit?: numb
       const score = scorePackage({ kind: 'skill', files: pkg.files, audit, provenanceVerified: false, pushedAt: null, hostCompatible: true, settings });
       const origin = String(cand.signals.origin ?? 'personal');
       const fmName = typeof audit.frontmatter.name === 'string' && audit.frontmatter.name ? audit.frontmatter.name : cand.name;
-      const capId = cand.capabilityId ?? uniqueId(sys, `${origin.startsWith('plugin:') ? slug(origin.slice(7).split('@')[0]) : 'local'}.${slug(fmName)}`, cand.id);
+      const capId = cand.capabilityId && !sharedWith(sys, cand) ? cand.capabilityId : uniqueId(sys, `${origin.startsWith('plugin:') ? slug(origin.slice(7).split('@')[0]) : 'local'}.${slug(fmName)}`, cand.id);
       const rec = buildRecord(sys, capId, cand, pkg.files, pkg, audit, score, deps);
       rec.installLocations = [cand.externalId];
       const prior = getCapability(sys, capId);
@@ -1133,10 +1152,13 @@ export async function ingestInventory(sys: Sys, deps: Deps, opts: { limit?: numb
   return out;
 }
 
+const sharedWith = (sys: Sys, cand: CandidateRow) =>
+  !!sys.db.get("SELECT 1 FROM candidates WHERE capability_id=? AND id<>? AND source_id='local-claude' AND state<>'gone'", cand.capabilityId, cand.id);
+
 function markGone(sys: Sys, cand: CandidateRow): boolean {
   if (cand.state === 'gone') return false;
   sys.db.tx(() => {
-    const cap = cand.capabilityId ? getCapability(sys, cand.capabilityId) : null;
+    const cap = cand.capabilityId && !sharedWith(sys, cand) ? getCapability(sys, cand.capabilityId) : null;
     if (cap && activeAdoption(cap)) verifyHostApproval(sys, cap.id);
     const status = cap ? getCapability(sys, cap.id)!.status : null;
     if (cap && status !== 'deprecated' && status !== 'rejected') {

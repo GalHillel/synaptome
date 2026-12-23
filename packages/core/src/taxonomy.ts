@@ -31,7 +31,7 @@ export const DOMAINS: Domain[] = [
 export const STAGE_ORDER = ['research', 'design', 'build', 'verify', 'ship', 'document'];
 
 function singular(word: string): string {
-  if (word.length < 4 || !word.endsWith('s') || /(ss|as|os)$/.test(word)) return word;
+  if (word.length < 4 || !word.endsWith('s') || /(ss|os|^(canvas|pandas|alias|atlas|bias|texas|christmas))$/.test(word)) return word;
   return word.endsWith('ies') && word.length > 4 ? `${word.slice(0, -3)}y` : word.slice(0, -1);
 }
 const holds = (text: string, phrase: string) => new RegExp(`(?<![\\p{L}\\p{N}])${phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(text);

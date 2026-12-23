@@ -80,6 +80,11 @@ export function functionsOf(file, content) {
   return found;
 }
 
+const openBrackets = (line) => {
+  const code = line.replace(/(['"]).*?\1|#.*$/g, '');
+  return (code.match(/[([{]/g)?.length ?? 0) - (code.match(/[)\]}]/g)?.length ?? 0);
+};
+
 function scriptFunctions(file, content) {
   const pattern = file.endsWith('.py') ? /^([ \t]*)(?:async )?(?:def|class) (\w+)/ : /^([ \t]*)function ([\w-]+)/i;
   const lines = content.split('\n');
@@ -90,6 +95,7 @@ function scriptFunctions(file, content) {
     const count = (seen.get(match[2]) ?? 0) + 1;
     seen.set(match[2], count);
     let end = index + 1;
+    if (file.endsWith('.py')) for (let open = openBrackets(text); open > 0 && end < lines.length; end++) open += openBrackets(lines[end]);
     while (end < lines.length && (lines[end].trim() === '' || lines[end].startsWith('}') || /^[ \t]*/.exec(lines[end])[0].length > match[1].length)) end++;
     return [{ function: count > 1 ? `${match[2]}#${count}` : match[2], kind: 'function', line: index + 1, sha256: sha(lines.slice(index, end).join('\n').trimEnd()) }];
   });

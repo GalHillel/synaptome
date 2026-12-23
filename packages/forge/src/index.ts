@@ -335,6 +335,7 @@ export function forgeCases(c: ForgeCandidate, sys?: Sys): (EvalCase & { split: '
   const cases = readJson<EvalCase[]>(path.join(c.path, 'evals', 'cases.json'), []);
   return cases.filter((x) => x && typeof x.id === 'string' && typeof x.prompt === 'string' && Array.isArray(x.must) && x.must.length > 0).map((x) => ({ ...x, split: 'train' as const }));
 }
+export const forgeEvalInput = (c: ForgeCandidate, sys?: Sys): string => sha256(JSON.stringify([hashFiles(packageFiles(c.path)), forgeCases(c, sys)]));
 export function forgeVariants(c: ForgeCandidate): { id: string; system?: string }[] {
   const skill = fs.readFileSync(path.join(c.path, 'SKILL.md'), 'utf8');
   return [{ id: 'baseline' }, { id: 'with-skill', system: `Apply the following skill to the user's request.\n\n${skill}` }];

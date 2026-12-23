@@ -9,7 +9,7 @@ export interface ProviderFailure {
 const QUOTA = /\b(quota|billing|insufficient[_ ](?:quota|funds|credit)|credit balance|spending limit|payment required)\b/i;
 const USAGE_LIMIT = /\b(usage limit|limit reached|5-hour limit|weekly limit)\b/i;
 const RATE = /\b(rate[_ -]?limit|too many requests|overloaded)\b/i;
-const PER_MOMENT = /\bper[-_ ]?(second|minute)\b/i;
+const PER_MOMENT = /\bper[-_ ]?(sec(ond)?|min(ute)?)\b/i;
 const WAIT = /\b(?:try again|retry|wait)(?: again)?(?: in| after)?:? (?:(\d+)\s*m(?:in(?:ute)?s?)?(?![a-z])\s*)?(?:(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?)\b)?/i;
 const SHORT_WAIT_MS = 10 * 60_000;
 const AUTH = /\b(unauthori[sz]ed|invalid[_ ]api[_ ]key|authentication|not logged in|forbidden|permission denied)\b/i;

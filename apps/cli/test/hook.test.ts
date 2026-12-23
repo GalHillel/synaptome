@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Db, PRODUCT, openSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
 import { noteHook } from '../src/hook';
+import { outsideFolder } from '../src/hook-state';
 import { wordsIn, worthRouting } from '../src/hook-text';
 import { statusLine } from '../src/hook-status';
 
@@ -63,7 +64,7 @@ describe('a prompt hook that cannot run', () => {
     const again = hook(['user-prompt'], prompt('a'));
     db.close();
     expect(once).toMatchObject({ code: 0, out: '' });
-    expect(JSON.parse(again.out).systemMessage).toMatch(/busy/);
+    expect(JSON.parse(again.out).systemMessage).toMatch(/chose no skills for this request.*busy/);
   });
 });
 
@@ -90,7 +91,7 @@ describe('a prompt hook that fails while it chooses', () => {
     db.raw.exec('ROLLBACK');
     db.close();
     expect(once).toMatchObject({ code: 0, out: '' });
-    expect(JSON.parse(again.out).systemMessage).toMatch(/busy/);
+    expect(JSON.parse(again.out).systemMessage).toMatch(/chose no skills for this request.*busy/);
   });
 
   it('names any other error once per session', () => {
@@ -201,4 +202,21 @@ describe('a status line of the person', () => {
     expect(wrapped('echo broken >&2; exit 3')[0]).toMatch(/^Synaptome/);
     expect(fs.readFileSync(path.join(home, 'logs', 'hook.log'), 'utf8')).toMatch(/note your status line .*broken/);
   });
+});
+
+it('the shared folder of the hook is not used when it is a link', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-shared-'));
+  for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, temp);
+  try {
+    const dir = outsideFolder()!;
+    expect(path.dirname(dir)).toBe(temp);
+    fs.rmdirSync(dir);
+    const target = path.join(temp, 'target');
+    fs.mkdirSync(target);
+    fs.symlinkSync(target, dir, 'junction');
+    expect(outsideFolder()).toBeNull();
+  } finally {
+    vi.unstubAllEnvs();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });

@@ -13,16 +13,15 @@ const MAX = 12;
 type Source = 'profile' | 'prompt';
 interface Ledger { entries: Record<string, { capabilityId: string; sha: string; at: string; lastOfferedAt: string; source?: Source; extra?: Record<string, string>; unproven?: boolean }> }
 
-function licenceFiles(sys: Sys, capabilityId: string, base: string, files: string[]): { name: string; content: string }[] {
+const pickLicences = (files: string[]) => {
   const own = files.filter((f) => !f.includes('/') && isLicenceOrNotice(f) && !CODE_FILE.test(f));
-  const names = own.some((f) => LICENCE_FILE.test(f)) ? own : [...own, ...files.filter(isRepositoryLicence).slice(0, 1)];
-  if (!names.length) return [];
-  const cap = getCapability(sys, capabilityId);
-  if (cap?.snapshotPath) {
-    const pkg = snapshotProvider(sys).read(capabilityId);
-    return names.map((n) => ({ name: path.posix.basename(n), content: pkg?.files.find((f) => f.path === n)?.content ?? '' })).filter((f) => f.content);
-  }
-  return names.filter((n) => fs.existsSync(path.join(base, n))).map((n) => ({ name: path.posix.basename(n), content: fs.readFileSync(path.join(base, n), 'utf8') }));
+  return own.some((f) => LICENCE_FILE.test(f)) ? own : [...own, ...files.filter(isRepositoryLicence).slice(0, 1)];
+};
+
+export function licenceFiles(sys: Sys, capabilityId: string, base: string, files: string[]): { name: string; content: string }[] {
+  const stored = !!getCapability(sys, capabilityId)?.snapshotPath;
+  const read = stored ? snapshotProvider(sys).read(capabilityId)?.files ?? [] : readHostPackage(base).files;
+  return pickLicences(stored ? files : read.map((f) => f.path)).map((n) => ({ name: path.posix.basename(n), content: read.find((f) => f.path === n)?.content ?? '' })).filter((f) => f.content);
 }
 
 const isLink = (file: string) => !!fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink();
@@ -163,6 +162,7 @@ function placeSelection(sys: Sys, project: string, capabilityIds: string[], now:
       if (was !== sha256(lf.content) || !fs.existsSync(target)) writes.push([target, lf.content]);
       extra[lf.name] = sha256(lf.content);
     }
+    for (const [n, sha] of Object.entries(owned?.extra ?? {})) if (!(n in extra)) removeExtra(path.join(dir, n), sha);
     ledger.entries[name] = { capabilityId: id, sha: sha256(text), at: owned?.at ?? at, lastOfferedAt: at, source: owned?.source ?? source, ...(Object.keys(extra).length ? { extra } : {}) };
     if (writes.length) {
       for (const [target] of writes) fs.rmSync(target, { force: true });
@@ -182,6 +182,10 @@ function placeSelection(sys: Sys, project: string, capabilityIds: string[], now:
   return { placed, created, skipped };
 }
 
+function removeExtra(file: string, sha: string) {
+  if (!isLink(file) && fs.existsSync(file) && sameText(fs.readFileSync(file), sha)) fs.rmSync(file);
+}
+
 function removePlaced(project: string, ledger: Ledger, name: string): 'removed' | 'kept-edited' | 'missing' {
   const e = ledger.entries[name];
   const dir = path.join(skillsDir(project), name);
@@ -192,26 +196,29 @@ function removePlaced(project: string, ledger: Ledger, name: string): 'removed' 
   const present = fs.existsSync(file);
   if (present && !sameText(fs.readFileSync(file), e.sha)) return 'kept-edited';
   if (present) fs.rmSync(file);
-  for (const [n, sha] of Object.entries(e.extra ?? {})) {
-    const f = path.join(dir, n);
-    if (fs.existsSync(f) && sameText(fs.readFileSync(f), sha)) fs.rmSync(f);
-  }
+  for (const [n, sha] of Object.entries(e.extra ?? {})) removeExtra(path.join(dir, n), sha);
   removeEmptyDirs([dir]);
   return present ? 'removed' : 'missing';
 }
 
-export const removeWithdrawnPlaced = (sys: Sys, project: string): string[] => sys.db.tx(() => removeWithdrawn(sys, project));
+interface Withdrawn { removed: string[]; kept: { capabilityId: string; reason: string }[] }
+export const removeWithdrawnPlaced = (sys: Sys, project: string): Withdrawn => sys.db.tx(() => removeWithdrawn(sys, project));
 
-function removeWithdrawn(sys: Sys, project: string): string[] {
+function removeWithdrawn(sys: Sys, project: string): Withdrawn {
   const ledger = readLedger(project, sys.home);
-  const out = Object.entries(ledger.entries)
-    .filter(([, e]) => {
-      const cap = getCapability(sys, e.capabilityId);
-      return cap && cap.status !== 'approved' && (cap.status !== 'registered' || !!ownerWithdrawal(sys, cap));
-    })
-    .map(([name]) => name)
-    .filter((name) => removePlaced(project, ledger, name) === 'removed');
-  if (out.length) writeLedgerFile(sys, project, ledger);
+  const out: Withdrawn = { removed: [], kept: [] };
+  const withdrawn = Object.entries(ledger.entries).filter(([, e]) => {
+    const cap = getCapability(sys, e.capabilityId);
+    return cap && cap.status !== 'approved' && (cap.status !== 'registered' || !!ownerWithdrawal(sys, cap));
+  });
+  for (const [name, e] of withdrawn) {
+    const result = removePlaced(project, ledger, name);
+    if (result === 'removed') out.removed.push(name);
+    if (result !== 'kept-edited') continue;
+    ledger.entries[name] = e;
+    out.kept.push({ capabilityId: e.capabilityId, reason: `withdrawn, but ${name}/SKILL.md was edited, so it stays in the project` });
+  }
+  if (out.removed.length) writeLedgerFile(sys, project, ledger);
   return out;
 }
 
@@ -258,9 +265,8 @@ export function preplaceForProject(sys: Sys, project: string, opts: { max?: numb
       best.set(s.capabilityId, Math.max(best.get(s.capabilityId) ?? 0, score));
     }
   }
-  removeWithdrawnPlaced(sys, project);
   const placed: Materialized[] = [];
-  const skipped: { capabilityId: string; reason: string }[] = [];
+  const skipped = removeWithdrawnPlaced(sys, project).kept;
   for (const [id] of [...best].sort((a, b) => b[1] - a[1])) {
     if (placed.length >= max) break;
     const r = materializeSelection(sys, project, [id], opts.now ?? new Date(), 'profile');

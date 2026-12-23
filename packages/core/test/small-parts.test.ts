@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { classifyProviderFailure, inferDomain, isSealed, killProcessTree, parseFrontmatter, scoreDomains, sealRecord } from '../src/index';
+import { settingProblem } from '../src/setting-rules';
 
 let home: string;
 beforeEach(() => {
@@ -124,4 +125,30 @@ describe('stopping a process', () => {
     expect(killProcessTree({ pid: undefined } as ChildProcess)).toBe(false);
     expect(killProcessTree({ pid: 2 ** 22 + 4 })).toBe(false);
   });
+});
+
+it('reads lists with comments, an empty head, and names every object has, in the head of a skill', () => {
+  const data = (head: string) => parseFrontmatter(`---\n${head}\n---\nbody`);
+  expect(data("tags:\n  # why\n  - a\n\n# more\n  - b\nname: x").data).toEqual({ tags: ['a', 'b'], name: 'x' });
+  expect(parseFrontmatter('---\n---\nname: evil\n\n---\nrest')).toMatchObject({ data: {}, body: 'name: evil\n\n---\nrest', hasFrontmatter: true });
+  expect(data('constructor: x\ntoString: y').unread).toEqual([]);
+  expect(data('name: x\nname: y').unread).toEqual(['name: y']);
+});
+
+it('a limit per minute passes, also in its short spelling', () => {
+  for (const unit of ['per minute', 'per min', 'per sec']) expect(classifyProviderFailure({ status: 429, text: `Rate limit reached on tokens ${unit} (TPM)` }), unit).toMatchObject({ class: 'rate-limited', retryable: true });
+});
+
+it('knows the plural of a word that ends in a, and leaves other words that end in as alone', () => {
+  const matched = (text: string) => scoreDomains(text).flatMap((d) => d.matched);
+  expect(matched('design the schemas')).toContain('schema');
+  expect(matched('a canva poster')).not.toContain('canvas');
+});
+
+it('folders that limit the autonomous mode are whole paths', () => {
+  for (const key of ['autonomy.inventoryRoots', 'autonomy.installRoots']) {
+    expect(settingProblem(key, ['.']), key).toMatch(/absolute/);
+    expect(settingProblem(key, ['']), key).toMatch(/absolute/);
+    expect(settingProblem(key, [path.resolve('x')]), key).toBeNull();
+  }
 });

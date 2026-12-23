@@ -276,7 +276,7 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     'candidates.get': { kind: 'query', title: 'Candidate detail', run: (a) => { const c = need(getCandidate(sys, str(a?.id, 'id')), `candidate "${a.id}"`); const au = sys.db.get<any>('SELECT * FROM audits WHERE subject_id=? ORDER BY id DESC LIMIT 1', c.id); return { ...c, audit: au ? { id: au.id, tier: au.tier, trust: au.trust, summary: au.summary, findings: pj(au.findings, []), licence: pj(au.license, null), at: au.created_at } : null }; } },
     'candidates.queue': { kind: 'query', title: 'Evaluation queue', run: (a) => evaluationQueue(sys, lim(a?.limit, 30)) },
     'policy.grants': { kind: 'query', title: 'Standing grants', run: () => listGrants(sys, { all: true }).map((g) => ({ ...g, usedToday: sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM decision_ledger WHERE rule=? AND substr(at,1,10)=? AND undone_at IS NULL', g.id, new Date().toISOString().slice(0, 10))!.n, state: g.revokedAt ? 'revoked' : Date.parse(g.expiresAt) < Date.now() ? 'expired' : 'active' })) },
-    'policy.ledger': { kind: 'query', title: 'Decision ledger', run: (a) => listLedger(sys, { limit: lim(a?.limit, 50, 500), capabilityId: optStr(a?.capabilityId, 'capabilityId') }) },
+    'policy.ledger': { kind: 'query', title: 'Decision ledger', run: (a) => listLedger(sys, { limit: lim(a?.limit, 50, 500), capabilityId: optStr(a?.capabilityId, 'capabilityId'), rule: optStr(a?.rule, 'rule') }) },
     'policy.revoke': { kind: 'action', title: 'Revoke a standing grant', run: (a) => (revokeGrant(sys, str(a?.id, 'id'), origin, str(a?.reason, 'reason')), { ok: true }) },
     'policy.undo': { kind: 'action', title: 'Undo an automatic decision', run: (a) => undoDecision(sys, lim(a?.id, 0, Number.MAX_SAFE_INTEGER), origin) },
     'watch.status': { kind: 'query', title: 'Continuous discovery (discover watch)', run: () => watchStatus(sys, connectors) },
@@ -381,7 +381,7 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
     'forge.check': { kind: 'action', title: 'Run forge checks', run: (a) => forgeCheck(sys, deps, str(a?.id, 'id')) },
     'forge.decide': { kind: 'action', title: 'Decide a forge candidate', run: (a) => forgeDecide(sys, deps, str(a?.id, 'id'), { reject: a.reject || undefined, origin }) },
     'forge.new': { kind: 'action', title: 'Create a forge draft for a gap', run: (a) => forgeNew(sys, { gap: str(a?.gap, 'gap'), name: optStr(a?.name, 'name'), author: origin }) },
-    'forge.author': { kind: 'action', title: 'Write a forge draft with a model', run: async (a, from) => forgeAuthor(sys, str(a?.id, 'id'), opts.model ?? (await chooseProvider(sys, { id: a?.provider ? String(a.provider) : undefined })), { signal: from?.signal }) },
+    'forge.author': { kind: 'action', title: 'Write a forge draft with a model', run: async (a, from) => forgeAuthor(sys, str(a?.id, 'id'), opts.model ?? (await chooseProvider(sys, { id: a?.provider ? String(a.provider) : undefined })), { signal: from?.signal ?? life.stopping.signal }) },
 
     'providers.list': { kind: 'query', title: 'Model providers', run: () => providerStatus(sys, buildProviders(sys)) },
     'providers.test': { kind: 'action', title: 'Verify a provider with one live call', run: async (a) => { const e = need(buildProviders(sys).find((x) => x.spec.id === str(a?.id, 'id')), `provider "${a?.id}"`); return checkProvider(sys, e); } },

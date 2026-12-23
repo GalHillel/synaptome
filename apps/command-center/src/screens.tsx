@@ -1,4 +1,4 @@
-import { Button, DataTable, Empty, KV, Loaded, Mark, PageHeader, ago, useApp, useQuery, when } from './lib';
+import { type AppContext, Button, DataTable, Empty, KV, Loaded, Mark, PageHeader, ago, runResult, useApp, useQuery, when } from './lib';
 
 export function GetStarted() {
   const { go, run } = useApp();
@@ -39,14 +39,14 @@ export function GetStarted() {
 
 const scanText = (s: any): string => (s.scanState === 'never-scanned' ? 'never scanned' : s.scanState === 'failed-only' ? `failed (${s.scans} attempt${s.scans === 1 ? '' : 's'})` : s.scanState === 'partial-only' ? `partial only, ${ago(s.lastPartialAt)}` : `complete, ${ago(s.lastCompleteAt)}`);
 
-const watchText = (st: any): string => {
+export const watchText = (st: any): string => {
   const next = (st.jobs ?? []).filter((j: any) => j.nextDue).sort((a: any, b: any) => Date.parse(a.nextDue) - Date.parse(b.nextDue))[0];
   const head =
     st.state === 'running' ? `Continuous discovery is running (since ${ago(st.since)}${st.paused ? ', paused' : ''}${st.currentJob ? `; now: ${st.currentJob}` : ''})`
     : st.state === 'not-responding' ? `Continuous discovery has not responded since ${ago(st.since)}`
     : st.state === 'stopped' ? `Continuous discovery is stopped (since ${ago(st.since)}: ${st.stopReason ?? 'no reason recorded'}). Start it in a terminal: synaptome discover watch`
     : 'Continuous discovery has never run. Start it in a terminal: synaptome discover watch';
-  return next ? `${head}. Next: ${next.mode} scan of ${next.sourceId}, ${next.due ? 'due now' : `due ${ago(next.nextDue)}`}.` : `${head}.`;
+  return next ? `${head}. Next: ${next.mode} scan of ${next.sourceId}, ${next.due ? 'due now' : `due ${when(next.nextDue)}`}.` : `${head}.`;
 };
 
 export function Sources() {
@@ -97,8 +97,17 @@ export function syncItems(sync: any): [string, string][] {
   ];
 }
 
+export async function setScanLimit({ confirm, run, toast }: Pick<AppContext, 'confirm' | 'run' | 'toast'>, source: any) {
+  const b = source.gate.budget ?? {};
+  const ok = await confirm({ title: `Daily scan budget for ${source.title}`, confirmLabel: 'Save', input: { label: 'Scans per day (empty for no limit)', placeholder: String(b.scansPerDay ?? '') } });
+  if (!ok) return;
+  if (!/^\d{0,9}$/.test(ok.input)) return toast('Not saved', `"${ok.input}" is not a whole number. Leave it empty for no limit.`, true);
+  await run('sources.setBudget', { id: source.id, scansPerDay: ok.input === '' ? null : Number(ok.input), requestsPerDay: b.requestsPerDay ?? null, maxPerScan: b.maxPerScan ?? null }, 'Budget saved');
+}
+
 export function SourceInspector({ id }: { id: string }) {
-  const { run, confirm } = useApp();
+  const app = useApp();
+  const { run, confirm } = app;
   const list = useQuery('sources.list');
   const checks = useQuery('sources.checks', { id, limit: 20 });
   const s = (list.data as any[] | undefined)?.find((x) => x.id === id);
@@ -111,7 +120,7 @@ export function SourceInspector({ id }: { id: string }) {
       <KV items={[['Id', <span className="mono">{s.id}</span>], ['Connectivity', <><Mark s={s.health} /> {s.healthDetail}</>], ['Scanned', scanText(s)], ...syncItems(s.sync), ['Last attempt', s.lastAttemptAt ? when(s.lastAttemptAt) : 'never'], ...(s.lastError ? [['Last error', s.lastError] as [string, string]] : []), ['Access', s.access === 'blocked' ? `blocked: ${s.accessBasis ?? 'terms'}` : 'allowed'], ['Enabled', s.enabled ? 'yes' : 'no'], ['Terms', s.gate.terms ? `${s.gate.terms.allowed ? 'allowed' : 'not allowed'}: ${s.gate.terms.basis}` : 'not recorded'], ['Backoff', s.gate.backoffUntil ? `${s.gate.failures} failure(s); until ${when(s.gate.backoffUntil)}` : 'none'], ['Budget', `${b.scansPerDay ?? 'no limit'} scans/day · ${b.requestsPerDay ?? 'no limit'} requests/day · ${b.maxPerScan ?? 'default'} per scan`], ['Last success', s.lastOkAt ? when(s.lastOkAt) : 'never']]} />
       <div className="actions">
         <Button kind="quiet" onClick={async () => { const ok = await confirm({ title: `${s.enabled ? 'Switch off' : 'Switch on'} ${s.title}?`, consequences: [s.enabled ? 'It will not be scanned until switched on again.' : 'It will be scanned on the next run, within its budget.'], confirmLabel: s.enabled ? 'Switch off' : 'Switch on' }); if (ok) await run('sources.setEnabled', { id, enabled: !s.enabled }, `${s.title} ${s.enabled ? 'switched off' : 'switched on'}`); }}>{s.enabled ? 'Switch off…' : 'Switch on…'}</Button>
-        <Button kind="quiet" onClick={async () => { const ok = await confirm({ title: `Daily scan budget for ${s.title}`, confirmLabel: 'Save', input: { label: 'Scans per day (empty for no limit)', placeholder: String(b.scansPerDay ?? '') } }); if (ok) await run('sources.setBudget', { id, scansPerDay: ok.input === '' ? null : Number(ok.input), requestsPerDay: b.requestsPerDay ?? null, maxPerScan: b.maxPerScan ?? null }, 'Budget saved'); }}>Set scan budget…</Button>
+        <Button kind="quiet" onClick={() => setScanLimit(app, s)}>Set scan budget…</Button>
       </div>
       <h3>Recent checks</h3>
       <Loaded q={checks} rows={4}>
@@ -164,6 +173,7 @@ export function versionRows(v: any): { k: string; v: string; warn?: boolean }[] 
     { k: 'Last upgrade', v: v.lastUpgrade ? `${v.lastUpgrade.from} → ${v.lastUpgrade.to ?? '?'} (${v.lastUpgrade.status})` : 'none recorded' },
   ];
   for (const p of v.projects ?? []) if (p.stale) rows.push({ k: `Project ${p.dir}`, v: `${p.stale}; fix: synaptome self-update launchers --fix`, warn: true });
+  for (const h of v.hosts ?? []) if (h.stale) rows.push({ k: `Host ${h.host}${h.project ? ` in ${h.project}` : ''}`, v: `${h.stale}; fix: synaptome repair --fix`, warn: true });
   const old = (v.sessions ?? []).filter((s: any) => s.note);
   if (old.length) rows.push({ k: 'Open sessions', v: `${old.length} still run the version from before the last upgrade; restart them`, warn: true });
   return rows;
@@ -274,7 +284,7 @@ export function EvalLab() {
               { key: 's', title: 'Subject', width: '28%', render: (r) => <span className="mono">{r.subjectId}</span> },
               { key: 'u', title: 'Suite', width: '96px', render: (r) => r.suite },
               { key: 'x', title: 'Status', width: '110px', render: (r) => <Mark s={r.status} /> },
-              { key: 'r', title: 'Result', render: (r) => <span className="muted num">{r.summary?.splits?.heldout ? `held-out ${r.summary.splits.heldout.variants.map((v: any) => `${v.variant} ${v.passed}/${v.total}`).join(' · ')}` : r.summary?.variants ? r.summary.variants.map((v: any) => `${v.variant} ${v.passed}/${v.total}`).join(' · ') : r.summary?.blocker ?? ''}</span> },
+              { key: 'r', title: 'Result', render: (r) => <span className="muted num">{runResult(r)}</span> },
             ]}
           />
         ) : <Empty title="No evaluation runs yet" />)}
@@ -415,7 +425,7 @@ export function Policy() {
                 { key: 'i', title: 'Grant', width: '150px', render: (g) => <span className="mono">{g.id}</span> },
                 { key: 'p', title: 'Preset', width: '110px', render: (g) => g.preset },
                 { key: 'u', title: 'Publishers', render: (g) => g.publishers.join(', ') },
-                { key: 'e', title: 'Expires', width: '120px', render: (g) => <span className="muted">{g.expiresAt.slice(0, 10)}</span> },
+                { key: 'e', title: 'Expires', width: '120px', render: (g) => <span className="muted">{when(g.expiresAt).slice(0, 10)}</span> },
                 { key: 'b', title: 'Today', width: '80px', render: (g) => <span className="num">{g.usedToday}/{g.dailyBudget}</span> },
                 { key: 's', title: 'State', width: '170px', render: (g) => (g.state === 'active' ? <Button onClick={async () => { const ok = await confirm({ title: `Revoke ${g.id}?`, consequences: ['Nothing more is approved under it.', 'Decisions already taken stay; undo them one by one below.'], confirmLabel: 'Revoke', danger: true, input: { label: 'Reason', placeholder: 'required' } }); if (ok && ok.input) await run('policy.revoke', { id: g.id, reason: ok.input }, `${g.id} revoked`); }}>Revoke…</Button> : <span className="muted">{g.state}</span>) },
               ]}

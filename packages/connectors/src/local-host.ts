@@ -30,7 +30,7 @@ export function findLocalClaudeSkills(claudeRoot = defaultClaudeRoot()): LocalSk
   return out;
 }
 
-export function installedPlugins(claudeRoot = defaultClaudeRoot()): { plugins: { name: string; dir: string }[]; problems: string[] } {
+export function installedPlugins(claudeRoot = defaultClaudeRoot()): { plugins: { name: string; dir: string }[]; problems: string[]; unreadable?: string } {
   const file = path.join(claudeRoot, 'plugins', 'installed_plugins.json');
   const plugins: { name: string; dir: string }[] = [];
   const problems: string[] = [];
@@ -43,7 +43,8 @@ export function installedPlugins(claudeRoot = defaultClaudeRoot()): { plugins: {
       }
     }
   } catch (e: any) {
-    problems.push(`${file} cannot be read: ${e.message}`);
+    const unreadable = `${file} cannot be read: ${e.message}`;
+    return { plugins, problems: [...problems, unreadable], unreadable };
   }
   return { plugins, problems };
 }
@@ -127,6 +128,7 @@ export function createLocalClaudeConnector(opts: { claudeRoot?: string } = {}): 
     title: 'Local Claude Code inventory',
     description: `Read-only index of skills already installed under ${root} (personal skills and enabled plugins).`,
     official: false,
+    root,
     async health() {
       const ok = fs.existsSync(root);
       return { ok, authenticated: true, detail: ok ? [`${findLocalClaudeSkills(root).length} skills found under ${root}`, ...installedPlugins(root).problems].join('; ') : `${root} does not exist` };
@@ -159,11 +161,11 @@ export function createLocalClaudeConnector(opts: { claudeRoot?: string } = {}): 
           pushedAt: st.mtime.toISOString(),
           upstreamVersion: `${st.size}-${Math.round(st.mtimeMs)}${lic ? `-L${lic.size}-${Math.round(lic.mtimeMs)}` : ''}`,
           topics: [s.origin.startsWith('plugin:') ? 'plugin-skill' : 'personal-skill'],
-          signals: { origin: s.origin },
+          signals: { origin: s.origin, root },
           raw: { origin: s.origin },
         });
       }
-      return { drafts: req.mode === 'need' ? drafts.slice(0, req.limit) : drafts, notes: [`inventory is read-only; ${drafts.length} skills indexed`] };
+      return { drafts: req.mode === 'need' ? drafts.slice(0, req.limit) : drafts, notes: [`inventory is read-only; ${drafts.length} skills indexed`], stoppedEarly: installedPlugins(root).unreadable };
     },
     async fetchPackage(c) {
       const { files, skipped, plugin } = readHostPackage(c.externalId);

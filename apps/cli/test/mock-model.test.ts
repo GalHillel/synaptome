@@ -59,6 +59,7 @@ describe('mock model server', () => {
     expect((await post('/v1/embeddings', {})).status).toBe(404);
     expect((await post('/v1/messages', 'not json')).status).toBe(400);
     expect(mock.requests.map((r) => r.protocol)).toEqual([null, 'messages']);
+    expect((await fetch(`http://127.0.0.1:${mock.port}/tokenize`, { method: 'POST', body: 'not json', signal: AbortSignal.timeout(3000) })).status).toBe(400);
     expect((await (await fetch(`http://127.0.0.1:${mock.port}/v1/models`)).json()).data[0].id).toBe('mock-model');
   });
 });

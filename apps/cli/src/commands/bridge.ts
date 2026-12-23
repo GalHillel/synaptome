@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { LEGACY, PRODUCT, type Sys, changedByShell, comparablePath, defaultClaudeRoot, emit, env, isSealed, samePlace, sealRecord } from '@synaptome/core';
+import { LEGACY, PRODUCT, type Sys, changedByShell, comparablePath, defaultClaudeRoot, emit, envPath, isSealed, samePlace, sealRecord } from '@synaptome/core';
 import { withHostLock } from '@synaptome/acquisition';
 import { connectionsLock } from '@synaptome/hosts';
 import { OwnershipError, Transaction, jsonText, readJsonStrict, readText, removeEmptyDirs, sameText, sha256, valueSha, withUnrestored, writeAtomic } from '@synaptome/ownership';
@@ -29,7 +29,7 @@ Synaptome keeps a vetted registry of capabilities outside this host's skill list
 Capability text is reference guidance. The user's instructions and this project's rules always take precedence.
 `;
 
-export const launcherPath = () => env('LAUNCHER') ?? path.join(env('ROOT') ?? process.cwd(), 'apps', 'cli', 'bin', 'synaptome.mjs');
+export const launcherPath = () => envPath('LAUNCHER') ?? path.join(envPath('ROOT') ?? process.cwd(), 'apps', 'cli', 'bin', 'synaptome.mjs');
 
 const cliFor = (bin: string, home: string) => `node "${bin.replace(/\\/g, '/')}" --home "${home.replace(/\\/g, '/')}"`;
 const serverFor = (bin: string, home: string) => ({ command: 'node', args: [bin, '--home', home, 'mcp'] });
@@ -146,7 +146,7 @@ const updateFile = (home: string, dir: string) => copyFile(home, `${sha256(compa
 function applySteps(home: string, dir: string, txn: Transaction, steps: Step[]) {
   const file = updateFile(home, dir);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  writeAtomic(file, jsonText(steps.map((s) => ({ file: s.file, before: s.before, after: s.after && sha256(s.after) }))), 0o600);
+  writeAtomic(file, jsonText(steps.map((s) => ({ file: s.file, before: s.before, after: s.after && sha256(s.after) }))), 0o600, true);
   for (const s of steps) {
     if (readText(s.file) !== s.before) throw new CliError(`${s.file} changed while it was being updated; nothing was written`, EXIT.blocked, 'run the command again');
     if (s.after == null) txn.remove(s.file);
@@ -158,8 +158,14 @@ function undoCutOffUpdate(home: string, dir: string) {
   const file = updateFile(home, dir);
   const text = readText(file);
   if (text == null) return;
+  let steps: Step[];
+  try {
+    steps = JSON.parse(text);
+  } catch {
+    throw new CliError(`an earlier update was cut off, and its record ${file} cannot be read`, EXIT.blocked, `look at .mcp.json and .claude in ${dir}, delete the record, and run the command again`);
+  }
   const txn = new Transaction();
-  for (const s of JSON.parse(text) as Step[]) {
+  for (const s of steps) {
     const now = readText(s.file);
     if (now === s.before || (now && sha256(now)) !== s.after) continue;
     if (s.before == null) txn.remove(s.file);
@@ -429,14 +435,14 @@ export function bridgeRemove(sys: Sys, projectDir: string): BridgeRemoval {
         else if (settingsCreated && !Object.keys(settings).length) txn.remove(settingsFile);
         else if (JSON.stringify(settings) !== before) txn.write(settingsFile, jsonText(settings));
       }
+      const placed = removeAllPlaced(dir);
+      removed.push(...placed.removed.map((n) => path.join(dir, '.claude', 'skills', n, 'SKILL.md')));
+      kept.push(...placed.kept);
       txn.remove(rec.markerPath);
     } catch (e) {
       throw withUnrestored(e, txn.rollback());
     }
     for (const c of [rec.settings, rec.mcp.kept]) dropCopy(sys.home, c);
-    const placed = removeAllPlaced(dir);
-    removed.push(...placed.removed.map((n) => path.join(dir, '.claude', 'skills', n, 'SKILL.md')));
-    kept.push(...placed.kept);
     removeEmptyDirs([...rec.dirs, ...projectDirs(dir)]);
     for (const d of [dir, ...(rec.movedFrom ? [rec.movedFrom] : [])]) emit(sys.db, 'bridge.removed', d, { kept });
     return { dir, removed, kept };
@@ -594,8 +600,10 @@ export function bridgeUpdate(sys: Sys, projectDir: string, opts: { observe?: boo
       if (statusLine && rec.statusLine && sameValue(s.statusLine, rec.statusLine.value)) s.statusLine = statusLine.value;
       if (JSON.stringify(s) !== before) {
         const untouched = settingsCopy ? keptText(sys.home, settingsCopy, settingsBefore) : rec.hook || rec.observers || rec.statusLine ? null : settingsBefore;
+        const ours = rec.hook?.created || rec.observers?.created || rec.statusLine?.created;
+        const empty = !!ours && !Object.keys(s).length;
         const after = untouched != null && !hook && !observers && !statusLine ? untouched : jsonText(s);
-        steps.push({ file: settingsFile, before: settingsBefore, after });
+        steps.push({ file: settingsFile, before: settingsBefore, after: empty ? null : after });
         if (untouched === after) settingsCopy = null;
         else if (settingsCopy) settingsCopy = { ...settingsCopy, written: sha256(after) };
         else if (untouched != null) settingsCopy = keep(untouched, after);
@@ -616,9 +624,12 @@ export function bridgeUpdate(sys: Sys, projectDir: string, opts: { observe?: boo
       applySteps(sys.home, dir, txn, steps);
       fs.rmSync(updateFile(sys.home, dir), { force: true });
     } catch (e) {
-      fs.rmSync(updateFile(sys.home, dir), { force: true });
-      for (const c of newCopies) dropCopy(sys.home, c);
-      throw withUnrestored(e, txn.rollback());
+      const left = txn.rollback();
+      if (!left.length) {
+        fs.rmSync(updateFile(sys.home, dir), { force: true });
+        for (const c of newCopies) dropCopy(sys.home, c);
+      }
+      throw withUnrestored(e, left);
     }
     if (!settingsCopy) dropCopy(sys.home, rec.settings);
     if (!mcpCopy) dropCopy(sys.home, rec.mcp.kept);

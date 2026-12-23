@@ -2,7 +2,7 @@ import type { Command } from 'commander';
 import { autonomyInstall, autonomyOverview, autonomyVerifyInstalls, emergencyStop, listAutonomyLog, reanchorAutonomyLog, resumeAutonomy, runAutonomy, setAutonomyProfile, verifyAutonomyLog, verifyHostApprovals } from '@synaptome/acquisition';
 import { localTime, cliOrigin, defaultClaudeRoot } from '@synaptome/core';
 import { autonomyForTask } from '@synaptome/router';
-import { EXIT, action, kv, whole } from '../ctx';
+import { EXIT, action, kv, oneOf, whole } from '../ctx';
 import { depsFor } from './acquisition';
 
 const list = (s?: string) => (s ? s.split(',').map((x) => x.trim()).filter(Boolean) : undefined);
@@ -31,7 +31,11 @@ export function registerAutonomy(program: Command) {
       action((ctx, o: any) => {
         const patch: Record<string, unknown> = {};
         if (o.mode) patch.mode = o.mode;
-        if (o.localInventory) patch.localInventory = /^(y|yes|true|1)$/i.test(o.localInventory);
+        if (o.localInventory !== undefined) {
+          const answer = o.localInventory.trim().toLowerCase();
+          oneOf(answer, '--local-inventory', ['yes', 'no']);
+          patch.localInventory = answer === 'yes';
+        }
         if (o.publishers !== undefined) patch.publishers = list(o.publishers) ?? [];
         if (o.installRoots !== undefined) patch.installRoots = list(o.installRoots) ?? [];
         if (o.dailyBudget) patch.dailyBudget = whole(o.dailyBudget, '--daily-budget', { min: 0 });

@@ -9,7 +9,7 @@ import { startRecorder } from './recorder.ts';
 import type { ProofTask } from './trial-tasks.ts';
 
 export interface TaskResult { task: string; arm: string; solved: boolean; ended: string; seconds: number; turns: number; total: number; sources: Record<string, number> | null; unmetered?: string; problem?: string }
-export interface RunOptions { tasks: ProofTask[]; folder: string; server: string; model: string; context: number; minutes: number; arm: string; crowd: number; round?: number; command?: string[]; container?: Container; synaptome?: Installed }
+export interface RunOptions { tasks: ProofTask[]; folder: string; server: string; model: string; context: number; minutes: number; arm: string; crowd: number; skills?: string; round?: number; command?: string[]; container?: Container; synaptome?: Installed }
 export interface Installed { program: string; seed?: string }
 export interface Container { image: string; network: string; address: string }
 
@@ -61,7 +61,8 @@ export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
       fs.mkdirSync(path.dirname(path.join(project, file)), { recursive: true });
       fs.writeFileSync(path.join(project, file), text);
     }
-    if (o.crowd) crowdedSkills(path.join(config, 'opencode', 'skills'), o.crowd);
+    if (o.skills) fs.cpSync(o.skills, path.join(config, 'opencode', 'skills'), { recursive: true });
+    else if (o.crowd) crowdedSkills(path.join(config, 'opencode', 'skills'), o.crowd);
     const recorder = await startRecorder({ target: o.server, folder: path.join(dir, 'requests'), host: o.container?.address });
     const model = `local/${o.model}`;
     const settings = {
@@ -133,13 +134,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const option = (name: string, other?: string) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? other : process.argv[i + 1]; };
   const folder = option('folder');
   const model = option('model');
-  if (!folder || !model) throw new Error('usage: node scripts/proof/run.ts --folder <folder> --model <name> [--tasks scripts/proof/trial-tasks.ts] [--only id,id] [--server http://127.0.0.1:8080] [--context 65536] [--minutes 40] [--arm plain] [--round 1] [--crowd 0] [--synaptome dist/synaptome.mjs] [--seed <a prepared home of Synaptome>] [--image <image> --network <network> --address <address of this computer in the network>]');
+  if (!folder || !model) throw new Error('usage: node scripts/proof/run.ts --folder <folder> --model <name> [--tasks scripts/proof/trial-tasks.ts] [--only id,id] [--server http://127.0.0.1:8080] [--context 65536] [--minutes 40] [--arm plain] [--round 1] [--crowd 0] [--skills <folder of skills>] [--synaptome dist/synaptome.mjs] [--seed <a prepared home of Synaptome>] [--image <image> --network <network> --address <address of this computer in the network>]');
   const { tasks } = (await import(pathToFileURL(path.resolve(option('tasks', 'scripts/proof/trial-tasks.ts')!)).href)) as { tasks: ProofTask[] };
   const [image, network, address] = ['image', 'network', 'address'].map((name) => option(name));
   const container = image && network && address ? { image, network, address } : undefined;
   const only = option('only')?.split(',');
   const program = option('synaptome');
   const seed = option('seed');
-  const results = await runTasks({ tasks: tasks.filter((t) => !only || only.includes(t.id)), folder: path.resolve(folder), server: option('server', 'http://127.0.0.1:8080')!, model, context: Number(option('context', '65536')), minutes: Number(option('minutes', '40')), arm: option('arm', 'plain')!, crowd: Number(option('crowd', '0')), round: Number(option('round', '1')), container, synaptome: program ? { program: path.resolve(program), seed: seed && path.resolve(seed) } : undefined });
+  const skills = option('skills');
+  const results = await runTasks({ tasks: tasks.filter((t) => !only || only.includes(t.id)), folder: path.resolve(folder), server: option('server', 'http://127.0.0.1:8080')!, model, context: Number(option('context', '65536')), minutes: Number(option('minutes', '40')), arm: option('arm', 'plain')!, crowd: Number(option('crowd', '0')), skills: skills && path.resolve(skills), round: Number(option('round', '1')), container, synaptome: program ? { program: path.resolve(program), seed: seed && path.resolve(seed) } : undefined });
   console.table(results.map(({ sources: _, problem: __, ...r }) => r));
 }

@@ -40,7 +40,11 @@ export async function startRecorder({ target, folder, port = 0, host = '127.0.0.
   const server = http.createServer(async (req, res) => {
     const [, session = 'none', rest = '/'] = /^\/s\/([\w.-]+)(\/.*)$/.exec(req.url!) ?? [undefined, undefined, req.url!];
     const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk);
+    try {
+      for await (const chunk of req) chunks.push(chunk);
+    } catch {
+      return void res.destroy();
+    }
     const body = Buffer.concat(chunks);
     const started = Date.now();
     const turn: Turn = { n: ++n, session, at: new Date(started).toISOString(), url: rest, protocol: protocolOf(rest.split('?')[0]), bytes: body.length, status: 0, ms: 0, firstMs: null, use: null };

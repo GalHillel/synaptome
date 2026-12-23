@@ -207,7 +207,20 @@ export function Quality({ q }: { q: number | null | undefined }) {
     </span>
   );
 }
-export const when = (iso?: string | null) => (iso ? iso.slice(0, 16).replace('T', ' ') : '—');
+export const pct = (n: number) => `${Math.round(n * 100)}%`;
+const two = (n: number) => String(n).padStart(2, '0');
+export function when(iso?: string | null): string {
+  const at = new Date(iso ?? '');
+  return Number.isNaN(at.getTime()) ? '—' : `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+export function runResult(run: { suite: string; summary?: any }): string {
+  const s = run.summary ?? {};
+  const variants = (list: any[]) => list.map((v) => `${v.variant} ${v.passed}/${v.total}`).join(' · ');
+  if (s.splits?.heldout) return `held-out ${variants(s.splits.heldout.variants)}`;
+  if (s.variants) return variants(s.variants);
+  if (run.suite === 'activation') return `positives ${pct(s.positiveRate)}, negatives ${pct(s.negativeRate)}`;
+  return s.detail ?? s.blocker ?? '';
+}
 export function ago(iso?: string | null) {
   if (!iso) return 'never';
   const s = (Date.now() - Date.parse(iso)) / 1000;

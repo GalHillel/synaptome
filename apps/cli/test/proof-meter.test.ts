@@ -1,6 +1,7 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
+import net, { type AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -9,6 +10,13 @@ import { startMockModel } from '../../../scripts/proof/mock-model';
 import { protocolOf, segments, usageOf } from '../../../scripts/proof/protocols';
 import { startRecorder } from '../../../scripts/proof/recorder';
 
+const cutOff = (port: number, url: string) => new Promise<void>((resolve) => {
+  const socket = net.connect(port, '127.0.0.1', () => {
+    socket.write(`POST ${url} HTTP/1.1\r\nhost: x\r\ncontent-length: 1000\r\n\r\n{"model"`, () => setTimeout(() => socket.destroy(), 50));
+  });
+  socket.on('error', () => undefined);
+  socket.on('close', () => setTimeout(resolve, 50));
+});
 const words = async (text: string) => text.split(/\s+/).filter(Boolean).length;
 let folder = '';
 let open: { close(): Promise<void> }[] = [];
@@ -91,6 +99,27 @@ describe('recorder and meter', () => {
     fs.writeFileSync(path.join(folder, 'turns.jsonl'), `${JSON.stringify({ ...record, use: { ...record.use, input: record.use.input * 2 } })}\n`);
     expect((await deviation(folder, server)).worst).toBeCloseTo(0.5, 1);
     await expect(modelServerCount(`${server}/elsewhere`)('text')).rejects.toThrow('could not count tokens: 404');
+  });
+
+  it('fails when no request could be compared', async () => {
+    const { mock, post } = await both();
+    const check = () => new Promise<{ code: number | null; err: string }>((resolve) => {
+      const p = spawn(process.execPath, [path.join(import.meta.dirname, '../../../scripts/proof/meter.ts'), '--folder', folder, '--server', `http://127.0.0.1:${mock.port}`], { stdio: ['ignore', 'ignore', 'pipe'] });
+      let err = '';
+      p.stderr.on('data', (d) => { err += d; });
+      p.on('close', (code) => resolve({ code, err }));
+    });
+    await post('a', { model: 'm', messages: [{ role: 'user', content: 'do the work' }] }, '/v1/messages');
+    expect(await check()).toMatchObject({ code: 1, err: expect.stringContaining('no request could be compared') });
+    await post('a', chat('main rules', { role: 'user', content: 'do the work' }));
+    expect((await check()).code).toBe(0);
+  });
+
+  it('goes on after a caller that leaves in the middle of a request', async () => {
+    const { mock, post, turns } = await both();
+    for (const port of [open[0], mock].map((x: any) => x.port)) await cutOff(port, '/s/a/v1/chat/completions');
+    expect((await post('a', chat('main rules', { role: 'user', content: 'do the work' }))).status).toBe(200);
+    expect(turns()).toHaveLength(1);
   });
 
   it('splits a chat request by the layout of the model, which may write tools shorter than they were sent', async () => {

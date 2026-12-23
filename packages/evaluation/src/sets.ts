@@ -47,10 +47,10 @@ export function addEvalCases(sys: Sys, subjectId: string, cases: CaseInput[], op
   if (opts.split !== 'train' && opts.split !== 'heldout') throw new EvalSetError(`there is no split "${opts.split}": it is train or heldout`);
   if (opts.split === 'heldout' && opts.generatedBy && opts.author === opts.generatedBy) throw new EvalSetError(`held-out cases may not be written by the run that wrote the capability (${opts.generatedBy})`);
   const set = evalSetId(sys, subjectId);
-  const existing = new Set(sys.db.all<{ prompt: string }>('SELECT prompt FROM eval_cases WHERE set_id=?', set).map((r) => r.prompt.trim().toLowerCase()));
   const rejected: { prompt: string; why: string }[] = [];
   let added = 0;
   sys.db.tx(() => {
+    const existing = new Set(sys.db.all<{ prompt: string }>('SELECT prompt FROM eval_cases WHERE set_id=?', set).map((r) => r.prompt.trim().toLowerCase()));
     for (const c of cases) {
       const prompt = String(c?.prompt ?? '').trim();
       const lists = [c?.must ?? [], c?.mustNot ?? []];
@@ -81,7 +81,11 @@ export function listEvalCases(sys: Sys, subjectId: string, f: { split?: Split; k
 }
 
 export function removeEvalCase(sys: Sys, subjectId: string, caseId: string): boolean {
-  return Number(sys.db.run('DELETE FROM eval_cases WHERE set_id=? AND id=?', setIdFor(subjectId), caseId).changes) > 0;
+  return sys.db.tx(() => {
+    const row = sys.db.get<{ split: Split }>('DELETE FROM eval_cases WHERE set_id=? AND id=? RETURNING split', setIdFor(subjectId), caseId);
+    if (row) emit(sys.db, 'eval.case-removed', subjectId, { case: caseId, split: row.split });
+    return !!row;
+  });
 }
 
 export function evalSetSummary(sys: Sys, subjectId: string) {

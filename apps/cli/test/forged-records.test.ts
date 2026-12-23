@@ -63,7 +63,7 @@ it('withdrawing a skill does not vouch for the other entries of a forged ledger,
   fs.writeFileSync(path.join(repo, '.claude', 'skills', '.synaptome-materialized.json'), JSON.stringify({ entries }));
   upsertCapability(sys, { id: 'a.one', name: 'one', description: 'd', kind: 'skill' }, { status: 'rejected' });
   const tx = vi.spyOn(sys.db, 'tx');
-  expect(removeWithdrawnPlaced(sys, repo)).toEqual(['syn-one']);
+  expect(removeWithdrawnPlaced(sys, repo).removed).toEqual(['syn-one']);
   expect(tx).toHaveBeenCalled();
   expect(placedSkills(repo, sys.home).map((p) => p.state)).toEqual(['changed']);
 });
@@ -99,6 +99,19 @@ it('a real bridge still restores the exact original bytes', () => {
   bridgeInit(sys, repo, { hook: true });
   bridgeRemove(sys, repo);
   expect(fs.readFileSync(f, 'utf8')).toBe('{"mcpServers": {"mine":{"command":"x"}}}');
+});
+
+it('a skill in the prompt stays within the allowed tokens together with its frame', () => {
+  const name = 'a skill with a very long name '.repeat(12).trim();
+  const section = (n: number) => `## Workflow ${n}\n\n${Array.from({ length: 6 }, (_, i) => `${i + 1}. Check step ${n}.${i} of the release and write down what changed.`).join('\n')}\n`;
+  const body = Array.from({ length: 40 }, (_, n) => section(n)).join('\n');
+  upsertCapability(sys, { id: 'a.long', name, description: 'd', kind: 'skill', entryFile: 'SKILL.md', security: { tier: 'A' }, license: { spdx: 'MIT', compatible: 'yes' } }, { status: 'approved', ...writeSnapshot(sys, 'a.long', [{ path: 'SKILL.md', content: body, size: body.length }]) });
+  for (const maxTokens of [400, 1500]) {
+    const { inlined, reason } = inlineForDecision(sys, [{ capabilityId: 'a.long', name, confidence: 0.99 }], { maxTokens });
+    expect(reason).toBe('inlined');
+    expect(inlined!.tokens).toBeLessThanOrEqual(maxTokens);
+    expect(inlined!.tokens).toBeGreaterThan(maxTokens * 0.7);
+  }
 });
 
 it('a skill that is quoted in the prompt cannot end its own frame', () => {

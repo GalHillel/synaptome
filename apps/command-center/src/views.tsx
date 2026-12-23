@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Button, type Col, DataTable, Empty, KV, Loaded, Mark, PageHeader, Quality, Tier, ago, useApp, useDebounced, useQuery, when } from './lib';
+import { Button, type Col, DataTable, Empty, KV, Loaded, Mark, PageHeader, Quality, Tier, ago, useApp, useDebounced, useQuery, when, pct, runResult } from './lib';
 
-const pct = (n: number) => `${Math.round(n * 100)}%`;
 const sum = (o: Record<string, number> = {}) => Object.entries(o).map(([k, v]) => `${v} ${k}`).join(' · ') || 'none';
 
 export function Library() {
@@ -517,7 +516,7 @@ export function Forge() {
                 { key: 's', title: 'Subject', width: '26%', render: (x) => <span className="mono">{x.subjectId}</span> },
                 { key: 'u', title: 'Suite', width: '96px', render: (x) => x.suite },
                 { key: 'st', title: 'Status', width: '110px', render: (x) => <Mark s={x.status === 'completed' ? 'completed' : 'held'} label={x.status} /> },
-                { key: 'r', title: 'Runner and result', cls: 'hide-sm', render: (x) => <span className="muted">{x.runner} — {x.suite === 'baseline' && x.summary.variants ? x.summary.variants.map((v: any) => `${v.variant} ${v.passed}/${v.total}`).join(', ') : x.suite === 'activation' ? `positives ${pct(x.summary.positiveRate)}, negatives ${pct(x.summary.negativeRate)}` : x.summary.detail ?? x.summary.blocker ?? ''}</span> },
+                { key: 'r', title: 'Runner and result', cls: 'hide-sm', render: (x) => <span className="muted">{x.runner} — {runResult(x)}</span> },
               ]}
             />
           ) : (

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { ProofTask } from './trial-tasks.ts';
 
 export interface RoutineTask extends ProofTask { type: 'routine'; family: string; version: number; drift: string | null }
@@ -10,7 +11,7 @@ const CHANGED = [6, 11, 15, 19, 24, 28, 33, 38];
 class Random {
   private state: number;
   constructor(seed: string) {
-    this.state = [...seed].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 2147483647, 7) || 1;
+    this.state = (createHash('sha256').update(seed).digest().readUInt32BE() % 2147483646) + 1;
   }
   next(): number {
     this.state = (this.state * 48271) % 2147483647;
@@ -48,6 +49,7 @@ const sales: Family = {
       date: `${now}-${pad(random.int(1, 28))}`, region: random.pick(regions), product: random.pick(PRODUCTS),
       cents: random.next() < 0.12 ? -random.int(500, 9000) : random.int(900, 60000), status: random.next() < 0.2 ? 'void' : 'paid',
     }));
+    if (drift === 'void-orders') rows[0].status = 'void';
     const table = (list: typeof rows, when: string, key: 'region' | 'product') => {
       const groups = new Map<string, { cents: number; orders: number }>();
       for (const r of list) {

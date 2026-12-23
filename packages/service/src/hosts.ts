@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { PRODUCT, type Sys, emit, env, samePlace } from '@synaptome/core';
+import { PRODUCT, type Sys, emit, envPath, samePlace } from '@synaptome/core';
 import { withHostLock } from '@synaptome/acquisition';
-import { type ConnectContext, type ConnectOptions, type ConnectionRecord, FEATURES, type HostManifest, type HostScope, type PartKind, connect, connectionId, connectionState, damagedConnections, detectHost, disconnect, findProgram, featureStatus, hostEnv, hostVersion, isOutdated, listConnections, loadHosts, planConnection, recoverConnections, renewConnections, runHost } from '@synaptome/hosts';
+import { type ConnectContext, type ConnectOptions, type ConnectionRecord, FEATURES, type HostManifest, type HostScope, type PartKind, connect, connectionAt, connectionState, damagedConnections, detectHost, disconnect, findProgram, featureStatus, hostEnv, hostVersion, isOutdated, listConnections, loadHosts, planConnection, recoverConnections, renewConnections, runHost } from '@synaptome/hosts';
 
-export const launcherPath = () => env('LAUNCHER') ?? path.join(env('ROOT') ?? process.cwd(), 'apps', 'cli', 'bin', 'synaptome.mjs');
+export const launcherPath = () => envPath('LAUNCHER') ?? path.join(envPath('ROOT') ?? process.cwd(), 'apps', 'cli', 'bin', 'synaptome.mjs');
 export const cliFor = (bin: string, home: string) => `node "${bin.replace(/\\/g, '/')}" --home "${home.replace(/\\/g, '/')}"`;
 
 export interface HostTarget { host: string; scope?: HostScope; project?: string; parts?: Partial<Record<PartKind, boolean>>; observe?: boolean; portable?: boolean }
@@ -40,7 +40,7 @@ export function disconnectHost(sys: Sys, id: string) {
   emit(sys.db, 'host.disconnected', rec?.host ?? id, { connection: id, kept: r.kept });
   return r;
 }
-export const connectionOf = (t: HostTarget) => connectionId(t.host, t.scope ?? 'project', projectOf(t) ?? null);
+export const connectionOf = (sys: Sys, t: HostTarget) => connectionAt(sys.home, t.host, t.scope ?? 'project', projectOf(t) ?? null);
 export const recoverHosts = (sys: Sys) => recoverConnections(context(sys));
 
 function launchOf(sys: Sys, r: ConnectionRecord) {

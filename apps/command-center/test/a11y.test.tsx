@@ -5,7 +5,7 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { appendSpool, tempSystem } from '@synaptome/core';
-import { addEvalCases } from '@synaptome/evaluation';
+import { addEvalCases, recordEval } from '@synaptome/evaluation';
 import { createApi } from '@synaptome/service';
 import { startRun } from '@synaptome/workflow';
 import { seedBenchmark } from '../../../packages/router/src/benchmark/run';
@@ -26,6 +26,7 @@ vi.mock('../src/lib', async (importOriginal) => {
   };
 });
 
+const { when } = await import('../src/lib');
 const views = await import('../src/views');
 const screens = await import('../src/screens');
 const home = await import('../src/home');
@@ -171,4 +172,48 @@ describe('accessibility (axe-core, WCAG rules except colour contrast)', () => {
       expect(violations, `\n${violations.join('\n')}`).toEqual([]);
     }, 30_000);
   }
+});
+
+describe('what the rows say', () => {
+  const local = (year: number, month: number, day: number, hour: number, minute: number) => new Date(year, month - 1, day, hour, minute);
+
+  it('times are those of this computer, and a coming scan has a date', () => {
+    expect(when(local(2027, 1, 1, 1, 30).toISOString())).toBe('2027-01-01 01:30');
+    expect([when(null), when('x')]).toEqual(['—', '—']);
+    const status = { state: 'stopped', since: null, jobs: [{ mode: 'incremental', sourceId: 'github', nextDue: local(2099, 3, 4, 5, 6).toISOString(), due: false }] };
+    expect(screens.watchText(status)).toContain('incremental scan of github, due 2099-03-04 05:06.');
+  });
+
+  it('a grant shows the local day on which it ends', async () => {
+    h.store.set('policy.grants:{}', [{ id: 'g-1', preset: 'static', publishers: ['acme'], expiresAt: local(2099, 1, 1, 1, 30).toISOString(), usedToday: 0, dailyBudget: 5, state: 'expired' }]);
+    const html = await render(createElement(screens.Policy));
+    h.store.delete('policy.grants:{}');
+    expect(html).toContain('>2099-01-01<');
+  }, 30_000);
+
+  it('every kind of evaluation run has a result', async () => {
+    recordEval(sys, 'bench.release-notes', 'activation', 'router:x', 'completed', [], { positiveRate: 0.75, negativeRate: 0.5 });
+    recordEval(sys, 'bench.release-notes', 'functional', 'deterministic', 'completed', [], { passed: 1, total: 1, detail: 'activation-self:pass' });
+    h.store.clear();
+    for (const screen of [screens.EvalLab, views.Forge]) {
+      const html = await render(createElement(screen));
+      expect(html).toContain('positives 75%, negatives 50%');
+      expect(html).toContain('activation-self:pass');
+    }
+  }, 30_000);
+
+  it('a connection of a host that is out of date has its own warning', () => {
+    const panel = { running: { version: '1', where: 'x' }, schema: { database: 1, code: 1, note: '' }, npm: {}, service: { state: 'stopped' }, lastUpgrade: null, projects: [], sessions: [], hosts: [{ host: 'codex', project: null, stale: 'written by another version' }, { host: 'cursor', project: null, stale: null }] };
+    expect(screens.versionRows(panel).filter((r: any) => r.warn)).toEqual([{ k: 'Host codex', v: 'written by another version; fix: synaptome repair --fix', warn: true }]);
+  });
+
+  it.each([['5o', undefined], [' ', undefined], ['1.5', undefined], ['-1', undefined], ['', null], ['12', 12]])('a scan limit written as "%s" is saved as %s', async (input, saved) => {
+    const run = vi.fn(async () => undefined);
+    const toast = vi.fn();
+    await screens.setScanLimit({ confirm: async () => ({ input }), run, toast } as any, { id: 'github', title: 'GitHub', gate: { budget: { requestsPerDay: 7 } } });
+    if (saved === undefined) {
+      expect(run).not.toHaveBeenCalled();
+      expect(toast).toHaveBeenCalledWith(expect.stringMatching(/not saved/i), expect.any(String), true);
+    } else expect(run).toHaveBeenCalledWith('sources.setBudget', { id: 'github', scansPerDay: saved, requestsPerDay: 7, maxPerScan: null }, 'Budget saved');
+  });
 });

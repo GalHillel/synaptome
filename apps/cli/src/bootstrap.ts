@@ -172,7 +172,8 @@ export function applyBootstrap(sys: Sys, deps: Deps, plan: BootstrapPlan, o: { a
       }
     } else skipped.push({ capabilityId: i.capabilityId, reason: i.basis });
   }
-  const withdrawn = removeWithdrawnPlaced(sys, plan.dir);
+  const { removed: withdrawn, kept } = removeWithdrawnPlaced(sys, plan.dir);
+  skipped.push(...kept);
   const already = new Set(placedSkills(plan.dir, sys.home).filter((p) => p.state === 'ok').map((p) => p.capabilityId));
   const m = materializeSelection(sys, plan.dir, ready.map((i) => i.capabilityId).filter((id) => !already.has(id)), o.now ?? new Date(), 'profile');
   skipped.push(...m.skipped);

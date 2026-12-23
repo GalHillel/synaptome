@@ -65,7 +65,7 @@ it('a skill that was withdrawn leaves the project also when its line endings cha
   expect(materializeSelection(sys, project, ['acme.vitest-testing']).skipped).toEqual([]);
   checkOutAgain(project);
   approve('rejected');
-  expect(removeWithdrawnPlaced(sys, project)).toEqual(['syn-vitest-testing']);
+  expect(removeWithdrawnPlaced(sys, project)).toEqual({ removed: ['syn-vitest-testing'], kept: [] });
   expect(fs.existsSync(path.join(project, '.claude', 'skills', 'syn-vitest-testing'))).toBe(false);
 });
 
@@ -74,7 +74,8 @@ it('a text that really changed is still kept', () => {
   const file = path.join(project, '.claude', 'skills', 'syn-vitest-testing', 'SKILL.md');
   fs.appendFileSync(file, '\r\nmine\r\n');
   approve('rejected');
-  expect(removeWithdrawnPlaced(sys, project)).toEqual([]);
+  const said = { removed: [], kept: [{ capabilityId: 'acme.vitest-testing', reason: expect.stringMatching(/withdrawn.*edited/) }] };
+  expect([removeWithdrawnPlaced(sys, project), removeWithdrawnPlaced(sys, project)]).toEqual([said, said]);
   expect(fs.readFileSync(file, 'utf8')).toContain('mine');
 });
 

@@ -66,7 +66,7 @@ export function registerMigrate(program: Command) {
         const code = e instanceof MigrationError ? (blocked.includes(e.code) ? EXIT.blocked : missing.includes(e.code) ? EXIT.notFound : EXIT.error) : EXIT.error;
         const hint =
           e instanceof MigrationError && e.code === 'post-migration-data'
-            ? `keep it (do nothing), or export what is new: ${PRODUCT.bin} migrate --to "${to}" --export-delta, or set it aside: ${PRODUCT.bin} migrate --to "${to}" --rollback --discard-new-data --confirm ${path.basename(to)}`
+            ? `keep it (do nothing), or export what is new: ${PRODUCT.bin} migrate --to "${to}" --export-delta, or set it aside: ${PRODUCT.bin} migrate --to "${to}" --rollback --discard-new-data --confirm "${path.basename(to)}"`
             : e instanceof MigrationError && e.code === 'in-use'
               ? 'close other Synaptome windows, servers and the agents connected to it, then run the same command again'
               : undefined;

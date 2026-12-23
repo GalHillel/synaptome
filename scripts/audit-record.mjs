@@ -5,6 +5,10 @@ import { inventory, registry } from './audit-scan.mjs';
 import { expected, keyOf, readLines } from './audit-check.mjs';
 
 const [command, argument] = process.argv.slice(2);
+if (command === 'add' && !fs.existsSync(argument ?? '')) {
+  console.error(`there is no file ${argument ?? '(none given)'}`);
+  process.exit(2);
+}
 const files = inventory();
 const wanted = new Map(expected(files).map((item) => [keyOf(item), item]));
 

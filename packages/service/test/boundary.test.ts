@@ -6,6 +6,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appendSpool, currentOrigin, emit, recentEvents, setOrigin, setSetting, tempSystem } from '@synaptome/core';
+import { forgeNew } from '@synaptome/forge';
 import { getRun } from '@synaptome/workflow';
 import { type ServerHandle, acceptedHosts, backupDatabase, checkHost, createApi, runDiagnostics, schedulePlan, serviceInstallPlan, showsSynaptome, startServer } from '../src/index';
 
@@ -170,6 +171,22 @@ describe('stopping', () => {
     expect(getRun(sys, runId)!.status).not.toBe('cancelled');
     expect(sys.db.get<{ owner_pid: number | null }>('SELECT owner_pid FROM workflow_runs WHERE id=?', runId)!.owner_pid).toBeNull();
     await scan;
+  });
+
+  it('ends the model call of a draft that is being written', async () => {
+    let asked: AbortSignal | undefined;
+    const model = { id: 'slow', title: 'Slow', availability: async () => ({ available: true, authenticated: true, detail: 'up' }), complete: ({ signal }: { signal?: AbortSignal }) => new Promise((resolve) => {
+      asked = signal;
+      signal?.addEventListener('abort', () => resolve({ ok: false, text: '', error: 'stopped', ms: 1 }));
+      setTimeout(() => resolve({ ok: false, text: '', error: 'too late', ms: 1 }), 3000).unref();
+    }) };
+    const api = createApi(sys, { claudeRoot, model: model as any });
+    const c = forgeNew(sys, { gap: 'invoice export', name: 'invoice-export' });
+    const writing = api.call('forge.author', { id: c.id }, undefined as any).catch((e) => e);
+    await vi.waitFor(() => expect(asked).toBeDefined(), { timeout: 2000 }).catch(() => undefined);
+    await api.close();
+    expect(asked?.aborted).toBe(true);
+    await writing;
   });
 
   it('refuses a command after it began to stop', async () => {

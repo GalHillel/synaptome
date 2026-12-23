@@ -11,11 +11,11 @@ const ACK = /^(thanks|thank you|thx|ok|okay|k|yes|yep|yeah|no|nope|sure|great|ni
 const META = /\b(you just|did you|have you|are you|can you see|could you see|which model|what model|this session|this conversation|so far|what did (you|we)|what are you going to|what you are going to|before you do it|your (context|instructions|memory)|how many tokens)\b/i;
 const LOOKUP = /^(what (does|do|is|are|was|were|time|version|day)|which (version|one|file|branch)|is (the|there|it|this)|are (the|there|we)|did (the|it|we)|does (the|it|this)|do we|how (many|much|long|old)|who (is|was|wrote)|when (is|was|did|does)|where (is|are|did))\b/i;
 const ADMIN_VERB = /^(rename|delete|remove|move|open|show|list|commit|push|pull|run|rerun|re-run|install|bump|undo|revert|paste|copy|spell-?check|close|print|cat|cd|checkout|merge|stash|tag|save|export|upload|download|restart|kill|clear|refresh)\b/i;
-const ADMIN_PHRASE = /^add .{1,40} to the (list|readme|notes?|changelog|issue|title|doc)\b(?!\s+(?!(and|for|of|in|on|with|from|that|as|at|about|please|file|section)\b)[a-z])|\bupdate my (note|notes|calendar|todo|reminder)\b/i;
+const ADMIN_PHRASE = /^add .{1,40} to the (list|readme|notes?|changelog|issue|title|doc)\b(?!\s+(?!(and|for|of|in|on|with|from|that|as|at|about|please|file|section)\b)[a-z])|\bupdate my (notes?|calendar|to-?dos?|reminders?)\b(?!\s+(?!(and|for|of|in|on|with|from|that|as|at|about|to|so|by|please|now|again|file|list|entry|entries)\b)[a-z])/i;
 const ADMIN_OVERRIDE = /\b(audit|review|migration|migrations|benchmark|profil\w*|analysis|refactor\w*|pipeline|architecture|threat|vulnerab\w*|accessib\w*)\b/i;
 
 const HOST_INTERNAL = /^\s*(below is|here is|the following is)\s+(a|an|the)\s+(conversation|chat|session|transcript)\b|^\s*(summari[sz]e|write a (title|summary) for)\s+(this|the following)\s+(conversation|chat|session|transcript)\b|^\s*(<system-reminder>\s*)?\[?system notification\b|<task-notification>|^\s*<system-reminder>/i;
-const CONTINUE = /(^|[.!?]\s+)(please\s+|ok,?\s+|okay,?\s+|now\s+|so\s+)?(continue|resume(?=\s*([.,!]|$|the|this|that|my|your|our|it|from|where|with|work|working)\b|\s*$)|carry on|keep going|go on|pick up)(?=\W|$)/i;
+const CONTINUE = /(^|[.!?]\s+)(please\s+|ok,?\s+|okay,?\s+|now\s+|so\s+)?(continue|resume(?=\s*([.,!]|$|the|this|that|my|your|our|it|from|where|with|work|working)\b|\s*$)(?!\s+(the|an?)\s+(?!(work|task|session)\b)[^.!?]*\b(when|whenever|automatically)\b)|carry on|keep going|go on|pick up)(?=\W|$)/i;
 const SELF_REFERENCE = /\b(the\s+)?synaptome(\s+mcp)?(\s+server)?\b|\b(route_task|get_capability|record_outcome|search_capabilities)\b/gi;
 
 const STEERING = new RegExp(`^(?:${ACK.source.slice(2, -3)})\\b[\\s,.!:;-]+(?:(?:now|then|next|please|also|so|and|let's)[\\s,]+)*`, 'i');
@@ -190,8 +190,9 @@ function conditions(c: CapabilityRow) {
 }
 
 export function qualifierConflict(c: { name: string }, task: string): string[] | null {
-  const lower = task.toLowerCase();
-  const words = tokenize(task.replace(/[-_/]/g, ' '));
+  const plain = withoutOrdinaryUses(task);
+  const lower = plain.toLowerCase();
+  const words = tokenize(plain.replace(/[-_/]/g, ' '));
   const quals = [...new Set(tokenize(c.name.replace(/[-_.]/g, ' ')).map(norm).filter((t) => QUALIFIERS.has(t)))];
   const named = (q: string) => [q, ...(QUALIFIER_ALIASES[q] ?? []), ...(QUALIFIER_FAMILY[q] ?? [])].some((a) => mentions(lower, a)) || words.some((w) => near(w, q));
   return quals.length && !quals.some(named) ? quals : null;
@@ -488,7 +489,8 @@ export function summarize(description: string, maxChars = 220): string {
   const sentence = /^(.{40,}?[.!?])\s/.exec(text);
   if (sentence && sentence[1].length <= maxChars) return sentence[1];
   const cut = text.slice(0, maxChars);
-  return `${cut.slice(0, Math.max(40, cut.lastIndexOf(' ')))}…`;
+  const space = cut.lastIndexOf(' ');
+  return `${space < 40 ? cut : cut.slice(0, space)}…`;
 }
 
 export interface HostContext {

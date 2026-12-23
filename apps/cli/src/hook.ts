@@ -84,7 +84,7 @@ async function sayWhyNot(home: string | undefined, session: string, plain: boole
   const { why, passing } = error ? failedReason(error) : closedReason(home);
   await noteHook(home, 'problem', `${why}; prompt passed through unrouted`);
   if (passing && firstTime(`busy ${home} ${session}`)) return;
-  await say(home, session, plain, !!error, why);
+  await say(home, session, plain, !!error || passing, why);
 }
 
 async function say(home: string | undefined, session: string, plain: boolean, once: boolean, why: string) {
