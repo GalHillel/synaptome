@@ -3,12 +3,14 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { Session } from './analyse.ts';
 import { type MeteredSession, meter, modelServerCount } from './meter.ts';
 import { startRecorder } from './recorder.ts';
 import type { ProofTask } from './trial-tasks.ts';
 
 export interface TaskResult { task: string; arm: string; solved: boolean; ended: string; seconds: number; turns: number; total: number; sources: Record<string, number> | null; unmetered?: string; problem?: string }
-export interface RunOptions { tasks: ProofTask[]; folder: string; server: string; model: string; context: number; minutes: number; arm: string; crowd: number; command?: string[]; container?: Container }
+export interface RunOptions { tasks: ProofTask[]; folder: string; server: string; model: string; context: number; minutes: number; arm: string; crowd: number; round?: number; command?: string[]; container?: Container; synaptome?: Installed }
+export interface Installed { program: string; seed?: string }
 export interface Container { image: string; network: string; address: string }
 
 const SUBJECTS = ['invoices', 'warehouse maps', 'press releases', 'garden plans', 'music scores', 'tax letters', 'train schedules', 'museum labels', 'bread recipes', 'weather charts'];
@@ -22,9 +24,15 @@ export function crowdedSkills(folder: string, count: number): void {
   }
 }
 
-export function inContainer({ image, network }: Container, name: string, project: string, account: string, env: Record<string, string>, command: string[]): string[] {
+type RunTask = ProofTask & { type?: string; family?: string; version?: number };
+
+export function sessionOf(task: RunTask, r: TaskResult, crowd: number, synaptome: boolean, round = 1): Session {
+  return { task: task.id, type: task.family ?? task.type ?? 'trial', environment: crowd ? 'crowded' : 'clean', synaptome, round: task.version === undefined ? round : task.version + 1, solved: r.solved, turns: r.turns, seconds: r.seconds, total: r.total, unmetered: r.unmetered };
+}
+
+export function inContainer({ image, network }: Container, name: string, mounts: Record<string, string>, env: Record<string, string>, command: string[]): string[] {
   const user = process.getuid ? ['--user', `${process.getuid()}:${process.getgid!()}`] : [];
-  return ['docker', 'run', '--rm', '--init', '--name', name, '--network', network, ...user, '-v', `${project}:/work`, '-v', `${account}:/account`, '-w', '/work', ...Object.keys(env).flatMap((key) => ['-e', key]), image, ...command];
+  return ['docker', 'run', '--rm', '--init', '--name', name, '--network', network, ...user, ...Object.entries(mounts).flatMap(([inside, folder]) => ['-v', `${folder}:${inside}`]), '-w', '/work', ...Object.keys(env).flatMap((key) => ['-e', key]), image, ...command];
 }
 
 function verdict(task: ProofTask, project: string): { solved: boolean; problem?: string } {
@@ -34,11 +42,14 @@ function verdict(task: ProofTask, project: string): { solved: boolean; problem?:
 
 export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
   const results: TaskResult[] = [];
-  for (const task of o.tasks) {
-    const dir = path.join(o.folder, `${task.id}-${o.arm}`);
+  const library = new Map<string, string>();
+  for (const task of o.tasks as RunTask[]) {
+    const dir = path.join(o.folder, `${task.id}-${o.arm}${(o.round ?? 1) > 1 ? `-${o.round}` : ''}`);
+    const learned = path.join(dir, 'synaptome');
     const saved = path.join(dir, 'result.json');
     if (fs.existsSync(saved)) {
       results.push(JSON.parse(fs.readFileSync(saved, 'utf8')));
+      if (o.synaptome && task.family) library.set(task.family, learned);
       continue;
     }
     if (fs.existsSync(dir)) fs.renameSync(dir, `${dir}.cut-off-${Date.now()}`);
@@ -60,8 +71,21 @@ export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
     const [seen, sep] = o.container ? ['/account', '/'] : [home, path.sep];
     const agentEnv = { HOME: seen, XDG_CONFIG_HOME: [seen, '.config'].join(sep), XDG_DATA_HOME: [seen, '.local', 'share'].join(sep), XDG_CACHE_HOME: [seen, '.cache'].join(sep), OPENCODE_CONFIG_CONTENT: JSON.stringify(settings), PROOF_TASK: task.id };
     const name = `proof-${task.id}-${o.arm}-${process.pid}`;
+    const mounts: Record<string, string> = { '/work': project, '/account': home };
+    const start = (label: string, command: string[], env: Record<string, string>) => (o.container ? inContainer(o.container, label, mounts, env, command) : command);
+    if (o.synaptome) {
+      const before = (task.family && library.get(task.family)) || o.synaptome.seed;
+      if (before) fs.cpSync(before, learned, { recursive: true });
+      else fs.mkdirSync(learned);
+      if (task.family) library.set(task.family, learned);
+      Object.assign(mounts, { '/synaptome': learned, '/opt/synaptome:ro': path.dirname(o.synaptome.program) });
+      const [program, data, place] = o.container ? [`/opt/synaptome/${path.basename(o.synaptome.program)}`, '/synaptome', '/work'] : [o.synaptome.program, learned, project];
+      const [file, ...args] = start(`${name}-connect`, ['node', program, '--home', data, 'hosts', 'connect', 'opencode', '--project', place, '--yes'], agentEnv);
+      const r = spawnSync(file, args, { cwd: project, encoding: 'utf8', timeout: 120_000, env: { ...process.env, ...agentEnv, SYNAPTOME_HOST_HOME: home } });
+      if (r.status !== 0) throw new Error(`Synaptome was not connected for ${task.id}: ${(r.stderr || r.error?.message || r.stdout).slice(-400)}`);
+    }
     const command = [...(o.command ?? ['opencode', 'run', '--format', 'json', '--auto', '-m', model]), task.prompt];
-    const [program, ...args] = o.container ? inContainer(o.container, name, project, home, agentEnv, command) : command;
+    const [program, ...args] = start(name, command, agentEnv);
     const started = Date.now();
     const ended = await new Promise<string>((resolve) => {
       const log = fs.openSync(path.join(dir, 'agent.log'), 'w');
@@ -98,6 +122,7 @@ export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
     const result: TaskResult = { task: task.id, arm: o.arm, ...verdict(task, project), ended, seconds, turns: session?.turns ?? 0, total: session?.total ?? 0, sources: session ? { ...session.sources } : null, unmetered };
     fs.writeFileSync(saved, `${JSON.stringify(result)}\n`);
     process.stdout.write(`${JSON.stringify(result)}\n`);
+    fs.appendFileSync(path.join(o.folder, 'sessions.jsonl'), `${JSON.stringify(sessionOf(task, result, o.crowd, !!o.synaptome, o.round))}\n`);
     results.push(result);
   }
   return results;
@@ -108,11 +133,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const option = (name: string, other?: string) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? other : process.argv[i + 1]; };
   const folder = option('folder');
   const model = option('model');
-  if (!folder || !model) throw new Error('usage: node scripts/proof/run.ts --folder <folder> --model <name> [--tasks scripts/proof/trial-tasks.ts] [--only id,id] [--server http://127.0.0.1:8080] [--context 65536] [--minutes 40] [--arm plain] [--crowd 0] [--image <image> --network <network> --address <address of this computer in the network>]');
+  if (!folder || !model) throw new Error('usage: node scripts/proof/run.ts --folder <folder> --model <name> [--tasks scripts/proof/trial-tasks.ts] [--only id,id] [--server http://127.0.0.1:8080] [--context 65536] [--minutes 40] [--arm plain] [--round 1] [--crowd 0] [--synaptome dist/synaptome.mjs] [--seed <a prepared home of Synaptome>] [--image <image> --network <network> --address <address of this computer in the network>]');
   const { tasks } = (await import(pathToFileURL(path.resolve(option('tasks', 'scripts/proof/trial-tasks.ts')!)).href)) as { tasks: ProofTask[] };
   const [image, network, address] = ['image', 'network', 'address'].map((name) => option(name));
   const container = image && network && address ? { image, network, address } : undefined;
   const only = option('only')?.split(',');
-  const results = await runTasks({ tasks: tasks.filter((t) => !only || only.includes(t.id)), folder: path.resolve(folder), server: option('server', 'http://127.0.0.1:8080')!, model, context: Number(option('context', '65536')), minutes: Number(option('minutes', '40')), arm: option('arm', 'plain')!, crowd: Number(option('crowd', '0')), container });
+  const program = option('synaptome');
+  const seed = option('seed');
+  const results = await runTasks({ tasks: tasks.filter((t) => !only || only.includes(t.id)), folder: path.resolve(folder), server: option('server', 'http://127.0.0.1:8080')!, model, context: Number(option('context', '65536')), minutes: Number(option('minutes', '40')), arm: option('arm', 'plain')!, crowd: Number(option('crowd', '0')), round: Number(option('round', '1')), container, synaptome: program ? { program: path.resolve(program), seed: seed && path.resolve(seed) } : undefined });
   console.table(results.map(({ sources: _, problem: __, ...r }) => r));
 }

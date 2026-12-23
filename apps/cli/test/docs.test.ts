@@ -153,6 +153,10 @@ it('the pages state what holds for this version', () => {
   expect(read('docs/BENCHMARKS.md')).not.toMatch(/Every figure here comes from a file or a command in this repository\./);
 });
 
+it('a clone has the same line ends on every system', () => {
+  expect(fs.readFileSync(path.join(ROOT, '.gitattributes'), 'utf8')).toMatch(/^\* text=auto eol=lf$/m);
+});
+
 it('every workflow has read access only and runs actions at an exact revision', () => {
   const dir = path.join(ROOT, '.github', 'workflows');
   for (const file of fs.readdirSync(dir)) {

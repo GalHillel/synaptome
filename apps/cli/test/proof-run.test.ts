@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startMockModel } from '../../../scripts/proof/mock-model';
-import { crowdedSkills, inContainer, runTasks } from '../../../scripts/proof/run';
+import { crowdedSkills, inContainer, runTasks, sessionOf } from '../../../scripts/proof/run';
 import { tasks as trial } from '../../../scripts/proof/trial-tasks';
 
 const task = { id: 'write', files: { 'a/in.txt': '4' }, prompt: 'double it', check: "if(require('fs').readFileSync('out.txt','utf8')!=='8')process.exit(1)" };
@@ -58,6 +58,24 @@ describe('proof run', () => {
     expect((await runTasks(options(agent(''))))[0].solved).toBe(false);
   });
 
+  it('connects Synaptome before the agent starts, and a repeated piece of work keeps what it learned', async () => {
+    const program = path.resolve('apps/cli/bin/synaptome.mjs');
+    const versions = [0, 1].map((version) => ({ ...task, id: `sum-${version}`, family: 'sum', version }));
+    const look = "const fs=require('fs');const c=JSON.parse(fs.readFileSync('opencode.json','utf8'));const data=require('path').resolve('..','synaptome');fs.appendFileSync(data+'/seen.txt','x');fs.writeFileSync('out.txt',c.mcp.synaptome&&fs.existsSync(data+'/synaptome.db')?'8':'no')";
+    const results = await runTasks({ ...options(agent(look), { arm: 'with', synaptome: { program } }), tasks: versions });
+    expect(results.map((r) => r.solved)).toEqual([true, true]);
+    expect(['sum-0', 'sum-1'].map((id) => fs.readFileSync(path.join(folder, `${id}-with`, 'synaptome', 'seen.txt'), 'utf8'))).toEqual(['x', 'xx']);
+    const sessions = fs.readFileSync(path.join(folder, 'sessions.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(sessions).toMatchObject([{ task: 'sum-0', type: 'sum', environment: 'clean', synaptome: true, round: 1 }, { task: 'sum-1', round: 2 }]);
+    await expect(runTasks({ ...options(agent(look), { arm: 'broken', synaptome: { program: path.join(folder, 'missing.mjs') } }) })).rejects.toThrow(/was not connected/);
+  }, 60_000);
+
+  it('describes a session in the form that the analysis reads', async () => {
+    const [r] = await runTasks(options(agent(ASK), { round: 2 }));
+    expect(fs.existsSync(path.join(folder, 'write-plain-2', 'result.json'))).toBe(true);
+    expect(sessionOf({ ...task, type: 'fix' } as any, r, 450, false, 2)).toEqual({ task: 'write', type: 'fix', environment: 'crowded', synaptome: false, round: 2, solved: true, turns: 1, seconds: r.seconds, total: r.total, unmetered: undefined });
+  });
+
   it('refuses to start an agent on the computer of a person', () => {
     const env = { ...process.env, GITHUB_ACTIONS: '', PROOF_CONTAINER: '' };
     const r = spawnSync(process.execPath, [path.resolve('scripts/proof/run.ts'), '--folder', folder, '--model', 'm'], { encoding: 'utf8', env });
@@ -77,7 +95,7 @@ describe('proof run', () => {
 });
 
 it('an agent in a container gets its project and its account, and nothing else of the computer', () => {
-  const command = inContainer({ image: 'agent', network: 'closed', address: '10.0.0.1' }, 'one', '/runs/a/project', '/runs/a/account', { HOME: '/account', SETTINGS: 'long text' }, ['opencode', 'run', 'do it']);
+  const command = inContainer({ image: 'agent', network: 'closed', address: '10.0.0.1' }, 'one', { '/work': '/runs/a/project', '/account': '/runs/a/account' }, { HOME: '/account', SETTINGS: 'long text' }, ['opencode', 'run', 'do it']);
   const values = (flag: string) => command.flatMap((part, i) => (part === flag ? [command[i + 1]] : []));
   expect(values('-v')).toEqual(['/runs/a/project:/work', '/runs/a/account:/account']);
   expect(values('--network')).toEqual(['closed']);
