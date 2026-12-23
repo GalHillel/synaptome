@@ -81,7 +81,25 @@ describe('a prompt hook that fails while it chooses', () => {
     expect(fs.readFileSync(path.join(home, 'logs', 'hook.log'), 'utf8')).toMatch(/problem .*not measured.*disk is full/);
   });
 
-  it('says that the database is busy when it stays locked', () => {
+  it('hands over what it chose while another process keeps the database locked', () => {
+    const sys = openSystem(home)!;
+    upsertCapability(sys, { id: 't.webhook-tests', name: 'webhook-tests', description: 'Write integration tests for payment webhook handlers.', kind: 'skill', domain: 'testing', entryFile: 'SKILL.md' }, { status: 'approved', ...writeSnapshot(sys, 't.webhook-tests', [{ path: 'SKILL.md', size: 0, content: '---\nname: webhook-tests\ndescription: Write integration tests for payment webhook handlers.\n---\n\nWrite them.' }]) });
+    sys.close();
+    const db = new Db(path.join(home, PRODUCT.dbFile));
+    db.raw.exec('BEGIN IMMEDIATE');
+    db.run("INSERT INTO settings (key, value, updated_at) VALUES ('x', '1', '2030-01-01')");
+    const told = [hook(['user-prompt'], prompt('a')), hook(['user-prompt'], prompt('a'))].map((r) => JSON.parse(r.out).hookSpecificOutput.additionalContext);
+    db.raw.exec('ROLLBACK');
+    expect(db.get<{ n: number }>('SELECT COUNT(*) n FROM route_decisions')!.n).toBe(0);
+    db.close();
+    for (const text of told) {
+      expect(text).toContain('t.webhook-tests');
+      expect(text).not.toMatch(/decision/);
+    }
+    expect(fs.readFileSync(path.join(home, 'logs', 'hook.log'), 'utf8')).toMatch(/problem .*decision was not stored.*locked/);
+  });
+
+  it('says that the database is busy when it stays locked and nothing was chosen', () => {
     openSystem(home)!.close();
     const db = new Db(path.join(home, PRODUCT.dbFile));
     db.raw.exec('BEGIN IMMEDIATE');

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PRODUCT, type RouteDecision, appendSpool, estimateTokens, isSealed, openForHook } from '@synaptome/core';
-import { defaultStrategy, droppedByMeaning, nearMatches, recordHostContext, renderHostContext, routeTask } from '@synaptome/router';
+import { decideRoute, defaultStrategy, droppedByMeaning, nearMatches, recordHostContext, renderHostContext, storeDecision } from '@synaptome/router';
 
 export interface HookNote { level: 'problem' | 'note'; message: string }
 
@@ -32,12 +32,20 @@ export async function routeForHook(home: string | undefined, text: string, launc
         problem(`meaning check skipped: ${(e as Error).message}`);
       }
     }
-    const d = routeTask(sys, text, { origin: 'hook', host: host.id, filter });
+    const about = { origin: 'hook', host: host.id, filter };
+    const d = { ...decideRoute(sys, text, about), id: 0 };
+    let unstored: unknown;
+    try {
+      d.id = storeDecision(sys, d, about);
+    } catch (e) {
+      unstored = e;
+      problem(`the decision was not stored: ${(e as Error).message}`);
+    }
     const project = process.env.CLAUDE_PROJECT_DIR || session?.project;
     const options = projectOptions(sys.home, project);
     const placed = new Map<string, string>();
     const ready = new Map<string, string>();
-    if (d.selected.length && options.materialize && host.id === 'claude-code') {
+    if (d.id && d.selected.length && options.materialize && host.id === 'claude-code') {
       try {
         const { materializeSelection } = await import('./materialize');
         const r = materializeSelection(sys, project!, d.selected.map((s) => s.capabilityId));
@@ -53,7 +61,7 @@ export async function routeForHook(home: string | undefined, text: string, launc
     const fwd = (p: string) => p.replace(/\\/g, '/');
     const cli = launcher ? `node "${fwd(launcher)}" --home "${fwd(sys.home)}"` : PRODUCT.bin;
     const sent = renderHostContext(sys, d, {
-      loadNote: ready.size ? 'Those marked as project skills are available now: load them with the Skill tool by that name.' : `To load one: MCP tool get_capability, or run: ${cli} activate <id> --decision ${d.id}`,
+      loadNote: ready.size ? 'Those marked as project skills are available now: load them with the Skill tool by that name.' : `To load one: MCP tool get_capability, or run: ${cli} activate <id>${d.id ? ` --decision ${d.id}` : ''}`,
       loadHint: ready.size ? (id) => (ready.has(id) ? `project skill "${ready.get(id)}" (Skill tool)` : `get_capability("${id}", decision ${d.id})`) : undefined,
     });
     let inline: { capabilityId: string; tokens: number; confidence: number; block: string } | null = null;
@@ -73,12 +81,15 @@ export async function routeForHook(home: string | undefined, text: string, launc
 
 ${inline.block}` : sent.text;
     const tokens = estimateTokens(context);
-    try {
-      recordHostContext(sys, d.id, { injectedTokens: tokens, injectedBytes: Buffer.byteLength(context), offered: sent.offered, ...(near.length ? { near: near.map((n) => n.capabilityId) } : {}), hookMs: Number((performance.now() - started).toFixed(1)), ...(gateMs != null ? { gateMs } : {}), ...(placed.size ? { placed: Object.fromEntries(placed) } : {}), ...(inline ? { inlined: { capabilityId: inline.capabilityId, tokens: inline.tokens, confidence: inline.confidence } } : {}) } as any);
-    } catch (e) {
-      problem(`decision ${d.id} was not measured: ${(e as Error).message}`);
+    if (!context && unstored) throw unstored;
+    if (d.id) {
+      try {
+        recordHostContext(sys, d.id, { injectedTokens: tokens, injectedBytes: Buffer.byteLength(context), offered: sent.offered, ...(near.length ? { near: near.map((n) => n.capabilityId) } : {}), hookMs: Number((performance.now() - started).toFixed(1)), ...(gateMs != null ? { gateMs } : {}), ...(placed.size ? { placed: Object.fromEntries(placed) } : {}), ...(inline ? { inlined: { capabilityId: inline.capabilityId, tokens: inline.tokens, confidence: inline.confidence } } : {}) } as any);
+      } catch (e) {
+        problem(`decision ${d.id} was not measured: ${(e as Error).message}`);
+      }
     }
-    if (session?.id) appendSpool(sys.home, { ts: new Date().toISOString(), sid: session.id, host: host.id, ev: 'prompt', project: session.project, decision: d.id, offered: sent.offered, tokens });
+    if (session?.id) appendSpool(sys.home, { ts: new Date().toISOString(), sid: session.id, host: host.id, ev: 'prompt', project: session.project, decision: d.id || undefined, offered: sent.offered, tokens });
     if (!context) return { output: null, notes };
     if (host.plain) return { output: context, notes };
     return { output: JSON.stringify({ hookSpecificOutput: { hookEventName: host.event, additionalContext: context } }), notes };

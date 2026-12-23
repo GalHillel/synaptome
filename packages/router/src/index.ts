@@ -71,12 +71,18 @@ function storedAnalysis(d: RouteDecision) {
   return { ...rest, ...(read ? { read: read.slice(0, STORED_READING) } : {}), metrics: d.metrics };
 }
 
-export function routeTask(sys: Sys, task: string, opts: { origin?: string; host?: string; strategy?: RoutingStrategy; filter?: (d: RouteDecision) => RouteDecision } = {}): RouteDecision & { id: number } {
+export interface RouteOptions { origin?: string; host?: string; strategy?: RoutingStrategy; filter?: (d: RouteDecision) => RouteDecision }
+
+export function decideRoute(sys: Sys, task: string, opts: RouteOptions = {}): RouteDecision {
   if (!task.trim()) throw new Error('Task text is empty');
   const routed = (opts.strategy ?? defaultStrategy(sys)).route(task, { host: opts.host });
-  const d = opts.filter ? opts.filter(routed) : routed;
+  return opts.filter ? opts.filter(routed) : routed;
+}
+
+export function storeDecision(sys: Sys, d: RouteDecision, opts: RouteOptions = {}): number {
+  const task = d.task;
   const now = nowIso();
-  const id = sys.db.tx(() => {
+  return sys.db.tx(() => {
     const id = Number(sys.db.run('INSERT INTO route_decisions (task, origin, strategy, analysis, selected, excluded, gaps, plan, created_at) VALUES (?,?,?,?,?,?,?,?,?)', task, opts.origin ?? 'cli', d.strategy, j(storedAnalysis(d)), j(d.selected), j(d.excluded), j(d.gaps), j(d.plan), now).lastInsertRowid);
     for (const g of d.gaps) {
       sys.db.run("INSERT INTO gaps (term, domain, hits, sample_task, status, first_seen_at, last_seen_at) VALUES (?,?,1,?,'open',?,?) ON CONFLICT(term) DO UPDATE SET hits = hits + 1, status = CASE status WHEN 'closed' THEN 'open' ELSE status END, last_seen_at = excluded.last_seen_at, sample_task = excluded.sample_task", g.term, g.domain, task.slice(0, 300), now, now);
@@ -85,7 +91,11 @@ export function routeTask(sys: Sys, task: string, opts: { origin?: string; host?
     emit(sys.db, 'route.decided', String(id), { complexity: d.analysis.complexity, selected: d.selected.map((s) => s.capabilityId), gaps: d.gaps.length }, opts.origin);
     return id;
   });
-  return { ...d, id };
+}
+
+export function routeTask(sys: Sys, task: string, opts: RouteOptions = {}): RouteDecision & { id: number } {
+  const d = decideRoute(sys, task, opts);
+  return { ...d, id: storeDecision(sys, d, opts) };
 }
 
 export function recordHostContext(sys: Sys, decisionId: number, sent: { injectedTokens: number; injectedBytes: number; offered: string[]; hookMs?: number }) {
