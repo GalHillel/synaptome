@@ -4,9 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AdapterRegistry, buildAdapterRegistry, claudeCodeAdapter } from '@synaptome/adapters';
-import { type CandidateDraft, type DiscoveryConnector, type FetchedFile, getCandidate, hashFiles, listNotifications, readTree, sha256, shortHash, tempSystem, setSetting } from '@synaptome/core';
+import { type CandidateDraft, type DiscoveryConnector, type FetchedFile, getCandidate, hashFiles, listNotifications, readTree, sha256, tempSystem, setSetting } from '@synaptome/core';
 import { ConnectorRegistry, checkUpdates, scan, syncSources } from '@synaptome/discovery';
-import { type Deps, applyUpdate, approve, inspectUpdate, promotionPolicy, downgrade, evaluateCandidate, getInstallation, install, listInstallations, rollback, treeDigest, uninstall, withHostLock } from '../src/index';
+import { type Deps, applyUpdate, approve, inspectUpdate, promotionPolicy, downgrade, evaluateCandidate, getInstallation, hostLockKey, install, listInstallations, rollback, treeDigest, uninstall, withHostLock } from '../src/index';
 import { reported, startTogether } from './fixtures/start-together';
 
 const ROOT = path.resolve(__dirname, '..', '..', '..');
@@ -333,7 +333,7 @@ describe('install matrix', () => {
   it('a lock left by a process that has exited is taken over', async () => {
     const r = await evaluateCandidate(sys, deps, await discover('acme/release-notes'));
     uninstall(sys, deps, r.autoInstalled[0]);
-    sys.db.run('INSERT INTO host_locks (lock_key, target, holder, pid, acquired_at) VALUES (?,?,?,?,?)', shortHash(path.resolve(sandboxTarget()).toLowerCase(), 16), sandboxTarget(), `${2 ** 22 + 7}:dead`, 2 ** 22 + 7, new Date().toISOString());
+    sys.db.run('INSERT INTO host_locks (lock_key, target, holder, pid, acquired_at) VALUES (?,?,?,?,?)', hostLockKey(sandboxTarget()), sandboxTarget(), `${2 ** 22 + 7}:dead`, 2 ** 22 + 7, new Date().toISOString());
     expect(install(sys, deps, r.capabilityId!, { host: 'claude-code', scope: 'sandbox' }).status).toBe('installed');
     expect(sys.db.all('SELECT * FROM host_locks')).toEqual([]);
   });
@@ -341,7 +341,7 @@ describe('install matrix', () => {
   it('a live lock is never taken over, and a holder can release only its own lock (C1)', async () => {
     const r = await evaluateCandidate(sys, deps, await discover('acme/release-notes'));
     uninstall(sys, deps, r.autoInstalled[0]);
-    sys.db.run('INSERT INTO host_locks (lock_key, target, holder, pid, acquired_at) VALUES (?,?,?,?,?)', shortHash(path.resolve(sandboxTarget()).toLowerCase(), 16), sandboxTarget(), `${process.pid}:other`, process.pid, new Date().toISOString());
+    sys.db.run('INSERT INTO host_locks (lock_key, target, holder, pid, acquired_at) VALUES (?,?,?,?,?)', hostLockKey(sandboxTarget()), sandboxTarget(), `${process.pid}:other`, process.pid, new Date().toISOString());
     expect(() => withHostLock(sys, sandboxTarget(), () => 'ran', 300)).toThrow(/Another process is changing/);
     expect(sys.db.all<{ holder: string }>('SELECT holder FROM host_locks').map((x) => x.holder)).toEqual([`${process.pid}:other`]);
     sys.db.run('DELETE FROM host_locks');
