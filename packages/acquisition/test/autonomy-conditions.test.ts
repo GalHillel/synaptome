@@ -4,12 +4,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildAdapterRegistry } from '@synaptome/adapters';
 import { createLocalClaudeConnector } from '@synaptome/connectors';
-import { getCapability, realPathOf, setSetting, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
+import { getCapability, realPathOf, setSetting, tempSystem } from '@synaptome/core';
 import { ConnectorRegistry, syncSources } from '@synaptome/discovery';
-import { auditPackage } from '@synaptome/security';
-import { type Deps, adoptHostCapability, autonomyState, changeSetting, emergencyStop, evaluateAutonomy, ingestInventory, placementRefusal, reviewHostCapability, setAutonomyProfile, storeAudit } from '../src/index';
+import { type Deps, adoptHostCapability, applyAutonomy, approve, autonomyInstall, autonomyState, autonomyVerifyInstalls, changeSetting, emergencyStop, evaluateAutonomy, ingestInventory, placementRefusal, reviewHostCapability, runAutonomy, setAutonomyProfile } from '../src/index';
 import { logAutonomy } from '../src/anchor';
 import { writeLedger } from '../src/grants';
+import { addFoundSkill } from './found-skill';
 
 const origin = 'tui';
 let sys: ReturnType<typeof tempSystem>;
@@ -80,6 +80,8 @@ describe('a skill of the host', () => {
   const refusal = () => placementRefusal(sys, notes());
   const decided = (decision: string, contentHash: string | null, reason = 'it asks for a shell') => logAutonomy(sys, { capabilityId: 'local.notes', action: 'authorize', decision, actor: 'policy:autonomy', origin: 'cli', reasons: [reason], evidence: contentHash ? { contentHash } : {} });
 
+  const withdraw = () => writeLedger(sys, { capabilityId: 'local.notes', version: notes().contentHash!, action: 'revoke', permission: null, rule: 'owner decision', why: 'no', evidence: [], changes: '', undo: '', actor: 'owner' });
+
   beforeEach(async () => {
     fs.mkdirSync(path.join(root, 'skills', 'notes'), { recursive: true });
     fs.writeFileSync(path.join(root, 'skills', 'notes', 'SKILL.md'), '---\nname: notes\ndescription: Write clear release notes from a list of merged changes.\n---\n# Notes\n\nGroup the changes.\n');
@@ -96,6 +98,11 @@ describe('a skill of the host', () => {
     adoptHostCapability(sys, deps, 'local.notes', { fingerprint: reviewHostCapability(sys, deps, 'local.notes').fingerprint, by: 'owner@terminal' });
     expect(notes().status).toBe('approved');
     expect(refusal()).toBe(null);
+  });
+
+  it('is not installed again once it is approved, because the host has it already', () => {
+    adoptHostCapability(sys, deps, 'local.notes', { fingerprint: reviewHostCapability(sys, deps, 'local.notes').fingerprint, by: 'owner@terminal' });
+    expect(autonomyInstall(sys, deps, 'local.notes', { origin })).toMatchObject({ decision: 'ALLOW', installed: false, reasons: [expect.stringMatching(/^already installed on the host/)] });
   });
 
   it('is not placed under a deny rule also when Synaptome does not act alone', () => {
@@ -119,6 +126,11 @@ describe('a skill of the host', () => {
     expect(refusal()).toBe('denied by policy (two findings)');
     decided('ALLOW', same);
     expect(refusal()).toBe(null);
+  });
+
+  it('is not placed after the owner took an approval of it back', () => {
+    withdraw();
+    expect(refusal()).toBe('its approval was revoked by the owner');
   });
 
   describe('is judged by the policy', () => {
@@ -145,6 +157,18 @@ describe('a skill of the host', () => {
     ])('answers for a skill that is %s: %s', (status, decision, reason) => {
       become(status);
       expect(judged()).toMatchObject({ decision, reasons: [reason], alreadyApproved: status === 'approved' });
+    });
+
+    it('denies it after the owner took an approval back, also when its files are other ones now', () => {
+      withdraw();
+      expect(judged()).toMatchObject({ decision: 'DENY', reasons: [expect.stringMatching(/its approval was revoked by the owner; only the owner approves it again$/)] });
+      write('SKILL.md', '---\nname: other\ndescription: Plan garden beds.\n---\n# Garden\n\nList the beds.\n');
+      expect(judged()).toMatchObject({ decision: 'DENY', reasons: [expect.stringMatching(/its approval was revoked by the owner; only the owner approves it again$/)] });
+    });
+
+    it('leaves a folder that is too large to a person', () => {
+      for (let i = 0; i < 2001; i++) fs.mkdirSync(path.join(root, 'skills', 'notes', `empty-${i}`));
+      expect(judged()).toMatchObject({ decision: 'QUARANTINE', reasons: ['too large to review'] });
     });
 
     it('follows the rules of the owner', () => {
@@ -221,17 +245,9 @@ describe('a skill of the host', () => {
 describe('a skill found in a source', () => {
   const id = 'acme.notes';
   const deps = (): Deps => ({ connectors: new ConnectorRegistry(), adapters: buildAdapterRegistry({ claudeRoot: root }) });
-  const text = (more = '') => `---\nname: notes\ndescription: Write clear release notes from a list of merged changes.\n---\n# Notes\n\nGroup the changes by their type and begin with what a person who uses the product will see. ${'Explain each point in plain words. '.repeat(12)}\n${more}`;
   const judged = () => evaluateAutonomy(sys, deps(), id);
   const change = (patch: Record<string, unknown>) => sys.db.run('UPDATE capabilities SET record=? WHERE id=?', JSON.stringify({ ...getCapability(sys, id)!.record, ...patch }), id);
-
-  function add(more = '', skipped: { path: string; reason: string }[] = []) {
-    const files = [{ path: 'SKILL.md', content: text(more), size: 1 }, { path: 'LICENSE', content: 'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software', size: 1 }];
-    const snap = writeSnapshot(sys, id, files);
-    sys.db.run("INSERT INTO candidates (id, source_id, external_id, kind, name, description, publisher, repo, publisher_key, state, capability_id, content_hash, first_seen_at, last_seen_at) VALUES ('c1','github','acme/skills:notes','skill','notes','','acme','acme/skills','github:acme','registered',?,?,'x','x')", id, snap.contentHash);
-    upsertCapability(sys, { id, name: 'notes', description: 'Write clear release notes from a list of merged changes.', kind: 'skill', domain: 'docs', entryFile: 'SKILL.md', publisher: 'acme', license: { spdx: 'MIT', compatible: 'yes', evidence: 'LICENSE' }, provenance: { verified: true, method: 'fixture', url: 'https://example.test' }, security: { tier: 'A', trust: 'REVIEWED_COMMUNITY' } }, { status: 'registered', origin: 'discovered', candidateId: 'c1', ...snap, body: files[0].content });
-    storeAudit(sys, 'candidate', 'c1', snap.contentHash, auditPackage({ kind: 'skill', files, skipped, publisher: 'acme', provenanceVerified: true, settings: sys.settings() }));
-  }
+  const add = (more = '', skipped: { path: string; reason: string }[] = []) => addFoundSkill(sys, id, more, skipped);
   beforeEach(() => setAutonomyProfile(sys, { mode: 'autonomous', publishers: ['Acme'] }, { origin }));
 
   it('is allowed from a publisher in the scope of the owner', () => {
@@ -266,5 +282,185 @@ describe('a skill found in a source', () => {
   it('with a file that nobody read waits for a person', () => {
     add('', [{ path: 'table.bin', reason: 'binary file not fetched' }]);
     expect(judged()).toMatchObject({ decision: 'QUARANTINE', reasons: [expect.stringMatching(/^content the audit could not read: /)] });
+  });
+
+  const log = () => sys.db.all<{ action: string; decision: string; reasons: string; evidence: string }>('SELECT action, decision, reasons, evidence FROM autonomy_log ORDER BY id').map((x) => ({ action: x.action, decision: x.decision, reasons: JSON.parse(x.reasons), evidence: JSON.parse(x.evidence) }));
+  const status = () => getCapability(sys, id)!.status;
+
+  describe('and the decision about it', () => {
+    beforeEach(() => add());
+
+    it('is carried out and logged while Synaptome acts alone, and only once', () => {
+      expect(applyAutonomy(sys, deps(), id, { origin })).toMatchObject({ decision: 'ALLOW', acted: true, simulated: false, effective: 'autonomous' });
+      expect(status()).toBe('approved');
+      expect(log().filter((x) => x.action === 'authorize')).toMatchObject([{ decision: 'ALLOW', evidence: { acted: 1, effective: 'autonomous' } }]);
+      expect(applyAutonomy(sys, deps(), id, { origin })).toMatchObject({ decision: 'ALLOW', acted: false, alreadyApproved: true });
+      expect(log().filter((x) => x.action === 'authorize')).toHaveLength(1);
+    });
+
+    it('is only logged while observing, with the reason why nothing was done', () => {
+      setAutonomyProfile(sys, { mode: 'observe' }, { origin });
+      expect(applyAutonomy(sys, deps(), id, { origin })).toMatchObject({ decision: 'ALLOW', acted: false, reasons: expect.arrayContaining([expect.stringMatching(/^not acted on: /)]) });
+      expect(status()).toBe('registered');
+      expect(log().at(-1)).toMatchObject({ action: 'authorize', decision: 'ALLOW', evidence: { acted: 0, effective: 'observe' } });
+      change({ provenance: { verified: false, method: 'fixture', url: 'https://example.test' } });
+      expect(applyAutonomy(sys, deps(), id, { origin }).reasons).toEqual(['provenance not verified']);
+      approve(sys, deps(), id);
+      expect(applyAutonomy(sys, deps(), id, { origin }).reasons).toEqual(['already approved']);
+    });
+
+    it('leaves no trace when Synaptome is off or the run is a trial', () => {
+      const before = log().length;
+      expect(applyAutonomy(sys, deps(), id, { origin, dryRun: true })).toMatchObject({ decision: 'ALLOW', acted: false, simulated: true });
+      setAutonomyProfile(sys, { mode: 'off' }, { origin });
+      const off = log().length;
+      expect(applyAutonomy(sys, deps(), id, { origin })).toMatchObject({ acted: false, simulated: false, effective: 'off' });
+      expect(log().slice(off)).toEqual([]);
+      expect(log().slice(0, before).every((x) => x.action !== 'authorize')).toBe(true);
+      expect(status()).toBe('registered');
+    });
+
+    it('is tried again later when it could not be stored', () => {
+      sys.db.run("CREATE TRIGGER no_approval BEFORE UPDATE OF status ON capabilities BEGIN SELECT RAISE(ABORT, 'the disk is full'); END");
+      expect(applyAutonomy(sys, deps(), id, { origin })).toMatchObject({ decision: 'RETRY', acted: false, reasons: expect.arrayContaining([expect.stringMatching(/^authorization did not complete: .*the disk is full/)]) });
+      expect(log().at(-1)).toMatchObject({ decision: 'RETRY', evidence: { acted: 0 } });
+      expect(status()).toBe('registered');
+    });
+
+    it('is part of a run over all that wait, up to the limit', () => {
+      expect(runAutonomy(sys, deps(), { origin, limit: 0 })).toMatchObject({ evaluated: 0 });
+      expect(runAutonomy(sys, deps(), { origin, dryRun: true })).toMatchObject({ evaluated: 1, allow: 1, authorized: 0, deny: 0, quarantine: 0, retry: 0 });
+      expect(runAutonomy(sys, deps(), { origin })).toMatchObject({ evaluated: 1, allow: 1, authorized: 1, effective: 'autonomous' });
+      expect(runAutonomy(sys, deps(), { origin })).toMatchObject({ evaluated: 0 });
+    });
+  });
+
+  describe('and its place on the host', () => {
+    const target = () => path.join(root, 'skills', 'notes');
+    const put = (with_: Deps = deps(), opts = {}) => autonomyInstall(sys, with_, id, { origin, ...opts });
+    const moved = (after: number): Deps => {
+      const real = deps();
+      const adapter = real.adapters.get('claude-code');
+      let asked = 0;
+      return { ...real, adapters: { ...real.adapters, get: () => ({ ...adapter, targetFor: (cap: never, scope: 'sandbox' | 'real', to: string) => (scope === 'real' && ++asked > after ? path.join(root, 'elsewhere', 'notes') : adapter.targetFor(cap, scope, to)) }) } as never };
+    };
+    beforeEach(() => {
+      add();
+      setAutonomyProfile(sys, { installRoots: [root] }, { origin });
+    });
+
+    it('is refused for a skill that nobody knows or approved, and the refusal is logged', () => {
+      expect(autonomyInstall(sys, deps(), 'no.such', { origin })).toMatchObject({ decision: 'DENY', reasons: ['no such capability'], installed: false });
+      expect(log().at(-1)).toMatchObject({ action: 'install', decision: 'DENY', reasons: ['no such capability'] });
+      expect(put()).toMatchObject({ decision: 'DENY', reasons: ['not approved (status registered)'] });
+      const before = log().length;
+      expect(put(deps(), { dryRun: true })).toMatchObject({ decision: 'DENY' });
+      expect(log()).toHaveLength(before);
+    });
+
+    it('is refused when a person approved it and not the policy', () => {
+      approve(sys, deps(), id);
+      expect(status()).toBe('approved');
+      expect(put()).toMatchObject({ decision: 'DENY', reasons: [expect.stringMatching(/^not authorized by policy for this content/)] });
+      expect(fs.existsSync(target())).toBe(false);
+    });
+
+    describe('after the policy allowed it', () => {
+      beforeEach(() => { applyAutonomy(sys, deps(), id, { origin }); });
+
+      it('is written, checked and logged; a trial only names the folder', () => {
+        expect(put(deps(), { dryRun: true })).toMatchObject({ decision: 'ALLOW', reasons: [`would install into ${target()}`], installed: false });
+        expect(fs.existsSync(target())).toBe(false);
+        const done = put();
+        expect(done).toMatchObject({ decision: 'ALLOW', installed: true });
+        expect(fs.existsSync(path.join(target(), 'SKILL.md'))).toBe(true);
+        expect(log().at(-1)).toMatchObject({ action: 'install', decision: 'ALLOW', evidence: { target: target(), installationId: (done as { installationId: string }).installationId } });
+      });
+
+      it('is refused when Synaptome no longer acts, or a rule of the owner denies it', () => {
+        setSetting(sys.db, 'policy.denyNamePatterns', ['notes']);
+        expect(put()).toMatchObject({ decision: 'DENY', reasons: ['a deny rule matches its publisher or name'] });
+        setSetting(sys.db, 'policy.denyNamePatterns', []);
+        setAutonomyProfile(sys, { mode: 'observe' }, { origin });
+        expect(put()).toMatchObject({ decision: 'DENY', reasons: [expect.stringMatching(/^autonomy is observe/)] });
+        expect(fs.existsSync(target())).toBe(false);
+      });
+
+      it('is refused when the text is another one than the policy allowed', () => {
+        sys.db.run('UPDATE capabilities SET content_hash=? WHERE id=?', 'f'.repeat(64), id);
+        expect(put()).toMatchObject({ decision: 'DENY', reasons: [expect.stringMatching(/^not authorized by policy for this content/)] });
+      });
+
+      it('waits for a person when it holds a program after all', () => {
+        change({ executables: ['run.sh'] });
+        expect(put()).toMatchObject({ decision: 'QUARANTINE', reasons: ['only instruction-only capabilities are installed automatically'] });
+      });
+
+      it('is refused outside the folders of the owner, which the refusal names', () => {
+        setAutonomyProfile(sys, { installRoots: [path.join(root, 'other')] }, { origin });
+        expect(put()).toMatchObject({ decision: 'DENY', reasons: [`target ${target()} is outside the owner-authorized install roots (${path.join(root, 'other')})`] });
+        setAutonomyProfile(sys, { installRoots: [] }, { origin });
+        expect(put()).toMatchObject({ decision: 'DENY', reasons: [expect.stringMatching(/install roots \(none\)$/)] });
+        expect(put(deps(), { host: 'no-such-host' })).toMatchObject({ decision: 'DENY', reasons: [expect.stringMatching(/^no real target: /)] });
+      });
+
+      it('is refused when the folder moves while it is being written', () => {
+        expect(put(moved(1))).toMatchObject({ decision: 'DENY', installed: false, reasons: [expect.stringMatching(/moved while it was being installed$/)] });
+        expect(log().at(-1)).toMatchObject({ action: 'install', decision: 'DENY', reasons: [expect.stringMatching(/^install did not complete: /)], evidence: { target: target() } });
+        expect(fs.existsSync(target())).toBe(false);
+      });
+
+      it('is tried again later when the host cannot be written, which is not a refusal', () => {
+        fs.rmSync(path.join(root, 'skills'), { recursive: true, force: true });
+        fs.writeFileSync(path.join(root, 'skills'), 'a file where the folder belongs');
+        const result = put();
+        expect(result).toMatchObject({ decision: 'ROLLBACK', installed: false });
+        expect(log().at(-1)).toMatchObject({ action: 'install', decision: 'ROLLBACK', reasons: [expect.stringMatching(/^install did not complete: /)] });
+      });
+
+      it.each([['another folder was written', 2], ['the folder moved right after', 3]])('is taken back when %s', (_, asked) => {
+        expect(put(moved(asked))).toMatchObject({ decision: 'ROLLBACK', installed: false });
+        expect(log().at(-1)).toMatchObject({ action: 'install', decision: 'ROLLBACK', reasons: ['verification failed after install (the install target moved while it was being installed); rolled back'], evidence: { target: target() } });
+        expect(fs.existsSync(target())).toBe(false);
+        expect(fs.existsSync(path.join(root, 'elsewhere', 'notes'))).toBe(false);
+      });
+
+      describe('and later', () => {
+        const file = () => path.join(target(), 'SKILL.md');
+        const look = () => autonomyVerifyInstalls(sys, deps(), { origin });
+        let installationId: string;
+        beforeEach(() => { installationId = (put() as { installationId: string }).installationId; });
+
+        it('is left alone as long as it is what was installed', () => {
+          const before = log().length;
+          expect(look()).toEqual([{ installationId, state: 'ok', rolledBack: false }]);
+          expect(log()).toHaveLength(before);
+          expect(fs.existsSync(file())).toBe(true);
+        });
+
+        it('is taken away when somebody changed it, and that is logged', () => {
+          fs.appendFileSync(file(), 'one more line');
+          expect(look()).toEqual([{ installationId, state: 'modified', rolledBack: true }]);
+          expect(log().at(-1)).toMatchObject({ action: 'rollback', decision: 'ROLLBACK', reasons: ['drift: modified'] });
+          expect(fs.existsSync(file())).toBe(false);
+          expect(look()).toEqual([]);
+        });
+
+        it('is not put back when somebody deleted it', () => {
+          fs.rmSync(target(), { recursive: true });
+          expect(look()).toEqual([{ installationId, state: 'missing', rolledBack: false }]);
+          expect(log().at(-1)).toMatchObject({ action: 'uninstall', decision: 'RECORDED', reasons: [expect.stringMatching(/were deleted from .*; they are not put back$/)] });
+          expect(fs.existsSync(target())).toBe(false);
+          expect(look()).toEqual([]);
+        });
+
+        it('is not touched when the log of the decisions was changed by hand', () => {
+          fs.appendFileSync(file(), 'one more line');
+          sys.db.run("UPDATE autonomy_log SET reasons='[]' WHERE action='install'");
+          expect(look()).toEqual([]);
+          expect(fs.existsSync(file())).toBe(true);
+        });
+      });
+    });
   });
 });
