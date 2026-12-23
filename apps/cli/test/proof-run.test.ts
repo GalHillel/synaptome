@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startMockModel } from '../../../scripts/proof/mock-model';
-import { crowdedSkills, inContainer, runTasks, sessionOf } from '../../../scripts/proof/run';
+import { crowdedSkills, failure, inContainer, runTasks, sessionOf } from '../../../scripts/proof/run';
 import { tasks as trial } from '../../../scripts/proof/trial-tasks';
 
 const task = { id: 'write', files: { 'a/in.txt': '4' }, prompt: 'double it', check: "if(require('fs').readFileSync('out.txt','utf8')!=='8')process.exit(1)" };
@@ -113,4 +113,25 @@ it('an agent in a container gets its project and its account, and nothing else o
   expect(values('-e')).toEqual(['HOME', 'SETTINGS']);
   expect(command.join(' ')).not.toMatch(/long text|docker\.sock|privileged/);
   expect(command.slice(command.indexOf('agent'))).toEqual(['agent', 'opencode', 'run', 'do it']);
+});
+
+describe('the reason a check gives', () => {
+  const fails = (code: string) => failure(spawnSync(process.execPath, ['-e', code], { encoding: 'utf8' }).stderr);
+
+  it('begins with the error and not with the text of the check', () => {
+    const said = fails("const hidden = 'the answer'; throw new Error('got 1 instead of 2')");
+    expect(said).toMatch(/^Error: got 1 instead of 2/);
+    expect(said).not.toContain('the answer');
+  });
+
+  it('keeps what was found and what was wanted when both are long', () => {
+    const said = fails("throw new Error('got ' + 'a'.repeat(5000) + ' instead of ' + 'b'.repeat(5000) + ' at the end')");
+    expect(said).toMatch(/^Error: got a+ … /);
+    expect(said.length).toBeLessThan(3000);
+  });
+
+  it('keeps the whole report of a python check, and any other text', () => {
+    expect(failure('Traceback (most recent call last):\n  File "<string>", line 1\nAssertionError: 3\n')).toBe('Traceback (most recent call last):\n  File "<string>", line 1\nAssertionError: 3');
+    expect(failure('exit 3')).toBe('exit 3');
+  });
 });

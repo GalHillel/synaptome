@@ -35,9 +35,14 @@ export function inContainer({ image, network }: Container, name: string, mounts:
   return ['docker', 'run', '--rm', '--init', '--name', name, '--network', network, ...user, ...Object.entries(mounts).flatMap(([inside, folder]) => ['-v', `${folder}:${inside}`]), '-w', '/work', ...Object.keys(env).flatMap((key) => ['-e', key]), image, ...command];
 }
 
+export function failure(output: string): string {
+  const text = output.slice(Math.max(0, output.search(/^(Traceback|[\w.]*Error\b)/m))).trim();
+  return text.length > 3000 ? `${text.slice(0, 2000)} … ${text.slice(-900)}` : text;
+}
+
 function verdict(task: ProofTask, project: string): { solved: boolean; problem?: string } {
   const r = spawnSync(process.execPath, ['-e', task.check], { cwd: project, encoding: 'utf8', timeout: 30_000 });
-  return r.status === 0 ? { solved: true } : { solved: false, problem: (r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(-400) };
+  return r.status === 0 ? { solved: true } : { solved: false, problem: failure(r.stderr || r.error?.message || `exit ${r.status}`) };
 }
 
 export async function runTasks(o: RunOptions): Promise<TaskResult[]> {

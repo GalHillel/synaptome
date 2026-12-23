@@ -1572,3 +1572,20 @@ every place that writes, deletes, runs, queries or compares, and each one gets a
    person can approve such a skill, and the approval holds for that text only.
 
 **Rejected:** trusting the words around the quote. An attacker can copy a warning and change one word of its conclusion.
+
+## D-096 — The mixed workload is calibrated against the agent alone, as a whole (2026-12-23)
+
+**Context:** the 60 mixed tasks ran once with the agent and without Synaptome. It solved 19 (measured). The aim is 40 to 75
+percent, because a harder workload leaves no room to see an effect.
+
+**Decided:**
+
+1. A session may take two hours in place of one. Seven sessions ended at the limit, most of them while the model server was
+   still reading one long output. The limit measured the server and not the agent.
+2. Requests that could be read in two ways now say what the check expects: where a file belongs, what the full name of a
+   case is, that a command has to be run, and that a package uses ES modules.
+3. Two of the questions about code lost one part each. No check became weaker for the parts that stayed.
+4. All 60 tasks run again, not only the ones that failed. A second try of the failures alone would show a rate that is too
+   high.
+
+**Rejected:** choosing tasks by their result, and any change after the first run with Synaptome.
