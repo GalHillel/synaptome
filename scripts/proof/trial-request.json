@@ -11,6 +11,20 @@
   "agent": "opencode-ai@1.19.6",
   "context": 65536,
   "jobs": [
-    { "only": "fix", "arm": "clean", "crowd": 0, "minutes": 60 }
+    { "name": "calibrate-01", "tasks": "scripts/proof/mixed/index.ts", "only": "understand-events,understand-schema,understand-state,understand-docs", "arm": "clean", "crowd": 0, "minutes": 60 },
+    { "name": "calibrate-02", "tasks": "scripts/proof/mixed/index.ts", "only": "fix-lru,fix-dates,fix-sql,fix-tree", "arm": "clean", "crowd": 0, "minutes": 60 },
+    { "name": "calibrate-03", "tasks": "scripts/proof/mixed/index.ts", "only": "build-duration,build-events,build-report-sql,build-limiter", "arm": "clean", "crowd": 0, "minutes": 60 },
+    { "name": "calibrate-04", "tasks": "scripts/proof/mixed/index.ts", "only": "operate-access-log,operate-sales-report,operate-lock-diff,operate-history", "arm": "clean", "crowd": 0, "minutes": 60 },
+    { "name": "calibrate-05", "tasks": "scripts/proof/mixed/index.ts", "only": "repeat-hours-1,repeat-hours-2,repeat-hours-3,repeat-hours-4", "arm": "clean", "crowd": 0, "minutes": 60 },
+    { "name": "calibrate-06", "tasks": "scripts/proof/mixed/index.ts", "only": "understand-access,understand-cache,understand-money,understand-types", "arm": "clean", "crowd": 0, "minutes": 60 },
+    { "name": "calibrate-07", "tasks": "scripts/proof/mixed/index.ts", "only": "fix-csv,fix-router,fix-shell,fix-state", "arm": "clean", "crowd": 0, "minutes": 60 },
+    { "name": "calibrate-08", "tasks": "scripts/proof/mixed/index.ts", "only": "build-todo-cli,build-template,build-rotate,build-expression", "arm": "clean", "crowd": 0, "minutes": 60 },
+    { "name": "calibrate-09", "tasks": "scripts/proof/mixed/index.ts", "only": "operate-long-tests,operate-checksums,operate-build-log,operate-translations", "arm": "clean", "crowd": 0, "minutes": 60 },
+    { "name": "calibrate-10", "tasks": "scripts/proof/mixed/index.ts", "only": "repeat-tickets-1,repeat-tickets-2,repeat-tickets-3,repeat-tickets-4", "arm": "clean", "crowd": 0, "minutes": 60 },
+    { "name": "calibrate-11", "tasks": "scripts/proof/mixed/index.ts", "only": "understand-config,understand-shell,understand-async,understand-regex", "arm": "clean", "crowd": 0, "minutes": 60 },
+    { "name": "calibrate-12", "tasks": "scripts/proof/mixed/index.ts", "only": "fix-queue,fix-inventory,fix-merge,fix-search", "arm": "clean", "crowd": 0, "minutes": 60 },
+    { "name": "calibrate-13", "tasks": "scripts/proof/mixed/index.ts", "only": "build-api,build-diff,build-page,build-import-graph", "arm": "clean", "crowd": 0, "minutes": 60 },
+    { "name": "calibrate-14", "tasks": "scripts/proof/mixed/index.ts", "only": "operate-rename-setting,operate-long-help,operate-archive,operate-metrics", "arm": "clean", "crowd": 0, "minutes": 60 },
+    { "name": "calibrate-15", "tasks": "scripts/proof/mixed/index.ts", "only": "repeat-schema-1,repeat-schema-2,repeat-schema-3,repeat-schema-4", "arm": "clean", "crowd": 0, "minutes": 60 }
   ]
 }

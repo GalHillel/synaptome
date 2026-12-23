@@ -23,7 +23,7 @@ jobs:
 
   run:
     needs: plan
-    name: ${{ matrix.job.only }}-${{ matrix.job.arm }}
+    name: ${{ matrix.job.name }}-${{ matrix.job.arm }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
@@ -39,6 +39,7 @@ jobs:
       MODEL_NAME: ${{ fromJSON(needs.plan.outputs.request).model.name }}
       AGENT: ${{ fromJSON(needs.plan.outputs.request).agent }}
       CONTEXT: ${{ fromJSON(needs.plan.outputs.request).context }}
+      TASKS: ${{ matrix.job.tasks }}
       ONLY: ${{ matrix.job.only }}
       ARM: ${{ matrix.job.arm }}
       CROWD: ${{ matrix.job.crowd }}
@@ -77,7 +78,7 @@ jobs:
           "$RUNNER_TEMP/model/bin/llama-server" -m "$RUNNER_TEMP/model/model.gguf" --alias "$MODEL_NAME" -c "$CONTEXT" -np 1 -t 4 --jinja --host 127.0.0.1 --port 8080 > "$results/server.log" 2>&1 &
           server=$!
           for i in $(seq 120); do curl -fs http://127.0.0.1:8080/health > /dev/null && break; sleep 2; done
-          node scripts/proof/run.ts --folder "$results" --model "$MODEL_NAME" --context "$CONTEXT" --only "$ONLY" --arm "$ARM" --crowd "$CROWD" --minutes "$MINUTES" --image proof-agent --network proof --address "$ADDRESS"
+          node scripts/proof/run.ts --folder "$results" --model "$MODEL_NAME" --context "$CONTEXT" --tasks "$TASKS" --only "$ONLY" --arm "$ARM" --crowd "$CROWD" --minutes "$MINUTES" --image proof-agent --network proof --address "$ADDRESS"
           grep -E 'VmHWM|VmRSS' "/proc/$server/status" | tee "$results/memory.txt"
           grep -E 'prompt eval time|eval time' "$results/server.log" | tail -40 > "$results/speed.txt" || true
           kill "$server"
@@ -85,7 +86,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ${{ matrix.job.only }}-${{ matrix.job.arm }}
+          name: ${{ matrix.job.name }}-${{ matrix.job.arm }}
           path: |
             ${{ runner.temp }}/results/
             !${{ runner.temp }}/results/*/account/
