@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { HOME_PATH, PLACEHOLDER, SECRET, localIdentifiers } from './proof/private-data';
+import { HOME_PATH, PLACEHOLDER, hasSecret, localIdentifiers } from './proof/private-data';
 
 const SKIP = new Set(['node_modules', 'dist', 'coverage', 'test-results']);
 const local = (name: string) => name.startsWith('.') && name !== '.github';
@@ -45,7 +45,7 @@ export function checkRepository(root: string, forbid: string[] = localIdentifier
       continue;
     }
     const text = raw.toString('utf8');
-    if (SECRET.test(text) && !/\/test\/|private-data/.test(f)) problems.push(`${f}: secret-like string`);
+    if (hasSecret(text) && !/\/test\/|private-data/.test(f)) problems.push(`${f}: secret-like string`);
     for (const id of forbid) if (text.toLowerCase().includes(id.toLowerCase())) problems.push(`${f}: contains a personal identifier`);
     if (!/\/test\/|^tests\//.test(f)) for (const m of text.matchAll(HOME_PATH)) if (!PLACEHOLDER.test(m[1])) problems.push(`${f}: home path of an account ("${m[1]}")`);
     if (!f.endsWith('.md')) continue;

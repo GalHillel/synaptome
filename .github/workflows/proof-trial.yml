@@ -82,12 +82,15 @@ jobs:
           grep -E 'VmHWM|VmRSS' "/proc/$server/status" | tee "$results/memory.txt"
           grep -E 'prompt eval time|eval time' "$results/server.log" | tail -40 > "$results/speed.txt" || true
           kill "$server"
+      - name: Pack the results
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          tar --exclude='./*/account' -czf "$RUNNER_TEMP/results.tar.gz" -C "$RUNNER_TEMP/results" .
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ${{ matrix.job.name }}-${{ matrix.job.arm }}
-          path: |
-            ${{ runner.temp }}/results/
-            !${{ runner.temp }}/results/*/account/
+          path: ${{ runner.temp }}/results.tar.gz
           retention-days: 7

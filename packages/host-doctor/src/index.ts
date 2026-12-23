@@ -83,7 +83,7 @@ const commandLine = (command: unknown, args: unknown) => [String(command ?? ''),
 const wordsOf = (command: string) => command.match(/"[^"]*"|'[^']*'|\S+/g)?.map((t) => t.replace(/^["']|["']$/g, '')) ?? [];
 
 const SECRET_NAME = /(key|token|secret|pass(w(or)?d|phrase)?|pwd|credentials?|auth(orization)?|bearer|cookie|session|signature|sig)$/i;
-const SECRET_VALUE = /(?<![A-Za-z0-9])(?:(?:sk|pk|rk|xox[a-z]|glpat|npm|gh[a-z]|github_pat)[-_]|AKIA|ASIA|AIza|eyJ)[-_A-Za-z0-9.]{12,}/g;
+const SECRET_VALUE = /(?<![A-Za-z0-9])(?:(?:sk|pk|rk|xox[a-z]|glpat|npm|hf|gh[a-z]|github_pat)[-_]|AKIA|ASIA|AIza|eyJ)[-_A-Za-z0-9.]{12,}/g;
 const JSON_FIELD = /(\\*["'])([\w.-]+)\1\s*:\s*(\\*["'])(.*?)\3/g;
 const HIDDEN = '[hidden]';
 const inUrl = (url: string) =>

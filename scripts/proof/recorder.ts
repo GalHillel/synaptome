@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { type ProtocolName, type TokenUse, protocolOf, usageOf } from './protocols.ts';
-import { HOME_PATH, PLACEHOLDER, SECRET, localIdentifiers } from './private-data.ts';
+import { HOME_PATH, PLACEHOLDER, hasSecret, localIdentifiers } from './private-data.ts';
 
 export interface Turn {
   n: number; session: string; at: string; url: string; protocol: ProtocolName | null; bytes: number; status: number;
@@ -16,7 +16,7 @@ export interface RecorderOptions { target: string; folder: string; port?: number
 
 export function privateData(request: string, deny: string[]): string | null {
   const text = request.replace(/\\u([0-9a-f]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16)));
-  if (SECRET.test(text)) return 'a key';
+  if (hasSecret(text)) return 'a key';
   const lower = text.toLowerCase();
   if (deny.some((word) => lower.includes(word.toLowerCase()))) return 'a personal word';
   for (const m of text.matchAll(HOME_PATH)) if (!PLACEHOLDER.test(m[1])) return 'the home folder of an account';
