@@ -1,12 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Empty, Loaded, PageHeader, useApp, useQuery } from './lib';
 
-/* =====================================================================
- * Capability graph. Clusters by domain, nodes on a phyllotaxis spiral inside each cluster (deterministic, linear in
- * the number of nodes, so 10k stays responsive). Zoomed out it draws clusters only; zoomed in, nodes, edges and labels.
- * Edges: explicit relations and "used together" (selected for the same task by the router).
- * ===================================================================== */
-
 export interface GNode { id: string; name: string; domain: string; kind: string; status: string; quality: number | null }
 export interface GEdge { src: string; dst: string; rel: string; weight: number }
 export interface Cluster { domain: string; x: number; y: number; r: number; count: number; approved: number }
@@ -14,7 +8,6 @@ export interface Cluster { domain: string; x: number; y: number; r: number; coun
 const SPACING = 7;
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
-/** Positions for every node and cluster. Pure and deterministic. */
 export function layoutGraph(nodes: GNode[]): { clusters: Cluster[]; pos: Map<string, { x: number; y: number }> } {
   const groups = new Map<string, GNode[]>();
   for (const n of nodes) groups.set(n.domain || 'general', [...(groups.get(n.domain || 'general') ?? []), n]);
@@ -23,7 +16,6 @@ export function layoutGraph(nodes: GNode[]): { clusters: Cluster[]; pos: Map<str
   const pos = new Map<string, { x: number; y: number }>();
   for (const [domain, members] of sorted) {
     const r = SPACING * Math.sqrt(members.length) + 18;
-    // Place along an outward spiral at the first spot that does not overlap an earlier cluster.
     let x = 0;
     let y = 0;
     for (let t = 0; clusters.length; t += 0.35) {
@@ -103,7 +95,6 @@ function GraphCanvas({ g, onOpen }: { g: { nodes: GNode[]; edges: GEdge[] }; onO
     }
     return m;
   }, [g]);
-  // Spatial grid for click hit-testing in constant time.
   const grid = useMemo(() => {
     const cell = 12;
     const m = new Map<string, string[]>();
@@ -118,7 +109,6 @@ function GraphCanvas({ g, onOpen }: { g: { nodes: GNode[]; edges: GEdge[] }; onO
     return s ? new Set(g.nodes.filter((n) => n.name.toLowerCase().includes(s) || n.id.toLowerCase().includes(s)).map((n) => n.id)) : null;
   }, [search, g]);
 
-  // Centre on first render.
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
@@ -144,14 +134,12 @@ function GraphCanvas({ g, onOpen }: { g: { nodes: GNode[]; edges: GEdge[] }; onO
     ctx.translate(view.tx, view.ty);
     ctx.scale(view.scale, view.scale);
     const detail = view.scale >= 0.35;
-    // Only what is on screen is drawn, so cost follows what is visible, not the size of the registry.
     const pad = 20 / view.scale;
     const vx0 = -view.tx / view.scale - pad;
     const vy0 = -view.ty / view.scale - pad;
     const vx1 = (w - view.tx) / view.scale + pad;
     const vy1 = (hgt - view.ty) / view.scale + pad;
     const visible = (p: { x: number; y: number }) => p.x >= vx0 && p.x <= vx1 && p.y >= vy0 && p.y <= vy1;
-    // clusters
     for (const cl of clusters) {
       ctx.beginPath();
       ctx.arc(cl.x, cl.y, cl.r, 0, Math.PI * 2);
@@ -164,7 +152,6 @@ function GraphCanvas({ g, onOpen }: { g: { nodes: GNode[]; edges: GEdge[] }; onO
       }
     }
     if (detail) {
-      // edges: all when zoomed in, otherwise only the selection's
       const focus = selected ? neighbours.get(selected) ?? new Set<string>() : null;
       ctx.lineWidth = 0.6 / view.scale;
       for (const e of g.edges) {
@@ -181,7 +168,6 @@ function GraphCanvas({ g, onOpen }: { g: { nodes: GNode[]; edges: GEdge[] }; onO
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      // nodes
       for (const n of g.nodes) {
         const p = pos.get(n.id)!;
         if (!visible(p)) continue;
@@ -195,7 +181,6 @@ function GraphCanvas({ g, onOpen }: { g: { nodes: GNode[]; edges: GEdge[] }; onO
       }
       ctx.globalAlpha = 1;
     }
-    // labels (screen-space size)
     ctx.fillStyle = col('--ink-2');
     ctx.font = `${11 / view.scale}px ${col('--font-ui')}`;
     ctx.textAlign = 'center';
@@ -247,7 +232,6 @@ function GraphCanvas({ g, onOpen }: { g: { nodes: GNode[]; edges: GEdge[] }; onO
         <label className="sr-only" htmlFor="graph-search">Find a capability</label>
         <input id="graph-search" className="field" type="search" placeholder="Find a capability" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => {
             if (e.key !== 'Enter' || !matches?.size) return;
-            // Keyboard path to a node: zoom to the results and select the first, so "Open" is one Tab away.
             fitTo([...matches]);
             setSelected([...matches][0]);
           }} />

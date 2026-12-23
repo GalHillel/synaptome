@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { getEventListeners } from 'node:events';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type DiscoveryConnector, listNotifications, recentEvents, setSetting, tempSystem, upsertCapability } from '@synaptome/core';
-import { ConnectorRegistry, cadenceMs, runDueJobs, runScheduler, scan, scheduleStatus, setSourceEnabled, syncSources } from '../src/index';
+import { whileAnswering } from '../src/requests';
+import { ConnectorRegistry, cadenceMs, runDueJobs, runScheduler, runWatch, scan, scheduleStatus, setSourceEnabled, syncSources } from '../src/index';
 
 let sys: ReturnType<typeof tempSystem>;
 beforeEach(() => {
@@ -72,16 +74,13 @@ describe('running due jobs', () => {
     expect(a.calls).toEqual(['incremental', 'broad']);
     expect(recentEvents(sys.db, 20, 'scan.completed').every((e) => e.origin === 'scheduler')).toBe(true);
 
-    // an hour later nothing is due
     expect((await runDueJobs(sys, reg, { now: at('2026-11-12T09:00:00Z') })).ran).toEqual([]);
-    // the scheduler reads scan history, so it sees scans recorded with their own times
     expect(scheduleStatus(sys, reg, at('2026-11-12T09:00:00Z')).find((j) => j.id === 'scan:alpha:incremental')!.lastRun).toBeTruthy();
-    // a day later only the daily jobs are due
     const nextDay = await runDueJobs(sys, reg, { now: at('2026-11-13T09:00:00Z') });
     expect(nextDay.ran.map((r) => r.job)).toEqual(['scan:alpha:incremental', 'updates', 'gaps']);
   });
 
-  it('still applies gates: a due job for a source that is backing off is reported as skipped with the reason', async () => {
+  it('still applies gates: a source that is backing off is not contacted, says why, and is scanned once the wait is over', async () => {
     let up = false;
     const a = source('flaky', {
       async health() {
@@ -93,7 +92,11 @@ describe('running due jobs', () => {
     const status = scheduleStatus(sys, reg, at('2026-11-12T08:01:00Z'));
     expect(status.find((j) => j.id === 'scan:flaky:incremental')!.waiting).toMatch(/backing off/);
     up = true;
+    const inside = await runDueJobs(sys, reg, { now: at('2026-11-12T08:01:00Z') });
+    expect(inside.ran.filter((r) => r.job.startsWith('scan:') && r.status !== 'skipped')).toEqual([]);
     expect(a.calls).toEqual([]);
+    const after = await runDueJobs(sys, reg, { now: at('2026-11-12T10:00:00Z') });
+    expect(after.ran.map((r) => [r.job, r.status])).toContainEqual(['scan:flaky:incremental', 'completed']);
   });
 
   it('tells a person when an approved or installed capability has an update, and never applies it', async () => {
@@ -117,7 +120,6 @@ describe('running due jobs', () => {
     expect(n[0]).toMatchObject({ level: 'action', kind: 'capability.update', subject: 'alpha.skill' });
     expect(n[0].body).toMatch(/Nothing is applied automatically/);
     expect(sys.db.get<{ status: string }>("SELECT status FROM capabilities WHERE id = 'alpha.skill'")!.status).toBe('approved');
-    // the same pending update is not announced twice
     await runDueJobs(sys, reg, { now: at('2026-11-13T08:00:00Z') });
     expect(listNotifications(sys, { unreadOnly: true })).toHaveLength(1);
   });
@@ -138,6 +140,70 @@ describe('foreground loop', () => {
     });
     expect(passes[0]).toBe(4);
     expect(passes.slice(1)).toEqual([0, 0]);
+  });
+
+  it('leaves nothing behind on the stop signal after each wait', async () => {
+    const reg = new ConnectorRegistry().register(source('alpha').c);
+    const counts: number[][] = [];
+    for (const start of [
+      (signal: AbortSignal, tick: () => void) => runScheduler(sys, reg, { intervalMs: 1, signal, onRun: tick }),
+      (signal: AbortSignal, tick: () => void) => runWatch(sys, reg, { tickMs: 1, signal, onEvent: (e) => e.type === 'pass' && tick() }),
+    ]) {
+      const stop = new AbortController();
+      const seen: number[] = [];
+      await start(stop.signal, () => {
+        seen.push(getEventListeners(stop.signal, 'abort').length);
+        if (seen.length === 6) stop.abort();
+      });
+      counts.push(seen);
+    }
+    expect(counts).toEqual([Array(6).fill(0), Array(6).fill(0)]);
+  });
+});
+
+describe('the scheduler, after an independent scan', () => {
+  it('goes on with the other sources and the next pass when one of them fails inside Synaptome', async () => {
+    const alpha = source('alpha');
+    const beta = source('beta');
+    const reg = new ConnectorRegistry().register(alpha.c).register(beta.c);
+    syncSources(sys, reg);
+    const run = sys.db.run.bind(sys.db);
+    let locked = 1;
+    const spy = vi.spyOn(sys.db, 'run').mockImplementation(((sql: string, ...args: any[]) => {
+      if (/INSERT INTO scan_runs/.test(sql) && locked-- > 0) throw new Error('database is locked');
+      return run(sql, ...args);
+    }) as any);
+    const stop = new AbortController();
+    const passes: { job: string; status: string; detail: string }[][] = [];
+    await runScheduler(sys, reg, { intervalMs: 1, signal: stop.signal, onRun: (r) => (passes.push(r.ran), passes.length === 2 && stop.abort()) });
+    spy.mockRestore();
+    expect(passes[0].filter((r) => r.status === 'failed')).toEqual([expect.objectContaining({ detail: 'database is locked' })]);
+    expect(passes[0].filter((r) => r.status === 'completed').length).toBeGreaterThan(0);
+    expect(beta.calls.length).toBeGreaterThan(0);
+  });
+
+  it('reports a pass that could not start, and tries again', async () => {
+    const reg = new ConnectorRegistry().register(source('alpha').c);
+    const list = reg.list.bind(reg);
+    let broken = 1;
+    vi.spyOn(reg, 'list').mockImplementation(() => {
+      if (broken-- > 0) throw new Error('database is locked');
+      return list();
+    });
+    const stop = new AbortController();
+    const passes: string[][] = [];
+    await runScheduler(sys, reg, { intervalMs: 1, signal: stop.signal, onRun: (r) => (passes.push(r.ran.map((x) => x.status)), passes.length === 2 && stop.abort()) });
+    expect(passes[0]).toEqual(['failed']);
+    expect(passes[1]).toContain('completed');
+  });
+
+  it('starts no new time limit after the answer has arrived', async () => {
+    let late = () => undefined as void;
+    await whileAnswering('x', async ({ progress }) => void (late = progress), { stallMs: 60_000 });
+    const timers = () => process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length;
+    const before = timers();
+    late();
+    expect(timers()).toBe(before);
   });
 });
 
@@ -163,14 +229,24 @@ describe('gap-driven discovery', () => {
     expect(r.ran.find((x) => x.job === 'gaps')!.detail).toMatch(/searched "webgl configurator", "cobol batch": 4 new/);
     expect(queries.sort()).toEqual(['github:cobol batch', 'github:webgl configurator', 'npm:cobol batch', 'npm:webgl configurator']);
 
-    // the next day the gaps job runs again, but those gaps were searched within the week
     queries.length = 0;
     const next = await runDueJobs(sys, reg, { now: at('2026-11-13T09:00:00Z') });
     expect(next.ran.find((x) => x.job === 'gaps')!.detail).toBe('no recurring gaps to search');
     expect(queries).toEqual([]);
-    // eight days later they are due again
     await runDueJobs(sys, reg, { now: at('2026-11-20T09:00:00Z') });
     expect(queries.length).toBe(4);
+  });
+
+  it('searches a gap again the next day when no source could be asked', async () => {
+    let up = false;
+    const c = source('github', { health: async () => (up ? { ok: true, authenticated: true, detail: 'up' } : { ok: false, authenticated: false, detail: 'offline' }) });
+    const reg = new ConnectorRegistry().register(c.c);
+    sys.db.run("INSERT INTO gaps (term, domain, hits, sample_task, status, first_seen_at, last_seen_at) VALUES ('webgl configurator', 'x', 4, 't', 'open', '2026-11-12', '2026-11-12')");
+    const gaps = async (now: string) => (await runDueJobs(sys, reg, { now: at(now), kinds: ['gaps'] })).ran[0];
+    expect(await gaps('2026-11-12T08:00:00Z')).toMatchObject({ status: 'failed', detail: 'no source could be searched for "webgl configurator": source unavailable: offline' });
+    up = true;
+    expect(await gaps('2026-11-13T09:00:00Z')).toMatchObject({ status: 'completed', detail: 'searched "webgl configurator": 1 new candidate(s)' });
+    expect(await gaps('2026-11-14T10:00:00Z')).toMatchObject({ detail: 'no recurring gaps to search' });
   });
 });
 

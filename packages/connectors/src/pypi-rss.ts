@@ -1,55 +1,69 @@
 import { type CandidateDraft, type DiscoveryConnector, PRODUCT, type SearchRequest, type SearchResult } from '@synaptome/core';
 import type { FetchLike } from './github-api';
+import { countedFetch } from './network';
 
 const BASE = 'https://pypi.org';
-/** The two feeds PyPI documents for following new and updated projects. */
 const FEEDS = ['/rss/packages.xml', '/rss/updates.xml'] as const;
 
-/** One feed item, as published. The item's author field (an e-mail address) is never read. */
 export interface FeedItem { title: string; link: string; description: string; pubDate: string }
 
+const character = (reference: string, code: number) => (code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : reference);
 const decode = (s: string) =>
   s
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d{1,7});/g, (all, n) => character(all, Number(n)))
+    .replace(/&#x([\da-f]{1,6});/gi, (all, n) => character(all, parseInt(n, 16)))
     .replace(/&amp;/g, '&')
     .trim();
-const tag = (item: string, name: string) => decode(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(item)?.[1] ?? '');
+const tag = (item: string, name: string) => decode(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`).exec(item)?.[1] ?? '');
 
-/** Reads the items of an RSS 2.0 feed (title, link, description, date only). */
 export function parseFeed(xml: string): FeedItem[] {
   return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => ({ title: tag(m[1], 'title'), link: tag(m[1], 'link'), description: tag(m[1], 'description'), pubDate: tag(m[1], 'pubDate') }));
 }
 
-/** Project name and version from a feed link: https://pypi.org/project/<name>/[<version>/] */
+function linkOf(entry: string): string {
+  const links = [...entry.matchAll(/<link\b[^>]*>/g)].map(([link]) => {
+    const attribute = (name: string) => {
+      const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(link);
+      return m?.[1] ?? m?.[2];
+    };
+    return { rel: attribute('rel') ?? 'alternate', href: attribute('href') };
+  }).filter((l) => l.href);
+  return decode((links.find((l) => l.rel === 'alternate') ?? links[0])?.href ?? '');
+}
+
+export function parseAtom(xml: string): FeedItem[] {
+  return [...xml.matchAll(/<entry(?:\s[^>]*)?>([\s\S]*?)<\/entry>/g)].map((m) => ({
+    title: tag(m[1], 'title'),
+    link: linkOf(m[1]),
+    description: tag(m[1], 'summary') || tag(m[1], 'content'),
+    pubDate: tag(m[1], 'updated') || tag(m[1], 'published'),
+  }));
+}
+
+const FEED = /<(?:[\w-]+:)?(rss|feed|rdf)[\s>]/i;
+export function readFeed(xml: string, what: string): FeedItem[] {
+  if (!FEED.test(xml)) throw new Error(`${what} did not answer with a feed`);
+  return [...parseFeed(xml), ...parseAtom(xml)];
+}
+
 export function projectOf(link: string): { name: string; version?: string } | null {
   const m = /^https:\/\/pypi\.org\/project\/([^/]+)\/(?:([^/]+)\/)?$/.exec(link);
   return m ? { name: m[1], version: m[2] } : null;
 }
 
-/**
- * A capability, not a library: only packages that describe themselves as MCP servers (or Model Context Protocol
- * tooling) are kept; everything else in the feeds is ignored (plan §4: a package is a capability only with a
- * recognisable entry point; otherwise it is at most a signal).
- */
 export function isMcpPackage(name: string, description: string): boolean {
   const n = name.toLowerCase();
   const d = description.toLowerCase();
   return /(^|[-_.])mcp([-_.]|$)/.test(n) || /\bmcp server\b|\bmcp-server\b|model context protocol/.test(d) || (/\bmcp\b/.test(d) && /\b(server|claude|tool|agent)s?\b/.test(d));
 }
 
-/**
- * PyPI, through its documented RSS feeds only (plan NG §3: robots.txt disallows /pypi/*\/json and /search, not /rss/).
- * New and updated projects are read from the two site-wide feeds; MCP servers among them become metadata-only
- * candidates. Nothing else on PyPI is requested, no package is downloaded, and the author e-mail in each item is never
- * stored. The feeds hold the latest 40 and 100 items, so this source finds what appears while it is polled; it cannot
- * be walked completely.
- */
 export function createPypiRssConnector(opts: { fetchImpl?: FetchLike; base?: string } = {}): DiscoveryConnector {
-  const f = opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+  const f = countedFetch(opts.fetchImpl);
   const base = opts.base ?? BASE;
   async function feed(path: string, etag?: string): Promise<{ status: 'fresh' | 'unchanged'; xml: string; etag?: string }> {
     const headers: Record<string, string> = { Accept: 'application/rss+xml, application/xml, text/xml', 'User-Agent': PRODUCT.userAgent };
@@ -104,25 +118,29 @@ export function createPypiRssConnector(opts: { fetchImpl?: FetchLike; base?: str
       let requests = 0;
       let items = 0;
       const q = req.query?.toLowerCase();
+      const limit = req.mode === 'incremental' && !q ? Number.POSITIVE_INFINITY : req.limit;
       for (const path of FEEDS) {
-        // Need-driven scans filter the same feeds by the query; they never use the PyPI search, which robots.txt disallows.
+        if (drafts.length >= limit) break;
         const r = await feed(path, req.mode === 'incremental' ? cursor.etags[path] : undefined);
         requests++;
-        if (r.etag) cursor.etags[path] = r.etag;
         if (r.status === 'unchanged') {
           notes.push(`${path}: unchanged since the last scan`);
           continue;
         }
-        const list = parseFeed(r.xml);
+        const list = readFeed(r.xml, `PyPI ${path}`);
         items += list.length;
+        let read = 0;
         for (const it of list) {
+          if (drafts.length >= limit) break;
+          read++;
           const d = toDraft(it);
           if (!d || seen.has(d.externalId)) continue;
           if (q && !`${d.name} ${d.description}`.toLowerCase().includes(q)) continue;
           seen.add(d.externalId);
           drafts.push(d);
-          if (drafts.length >= req.limit) break;
         }
+        if (q || read < list.length) delete cursor.etags[path];
+        else if (r.etag) cursor.etags[path] = r.etag;
       }
       notes.push(`${requests} feed request(s), ${items} item(s) read, ${drafts.length} MCP server(s) kept; the feeds show only the latest items, so this source finds what appears while it is scanned regularly`);
       return { drafts, cursor, notes, requests };

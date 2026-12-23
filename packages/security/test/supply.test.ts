@@ -12,8 +12,8 @@ describe('licence expressions', () => {
     expect(isSpdxExpression('(MIT AND BSD-3-Clause)')).toBe(true);
     expect(isSpdxExpression('GPL-2.0-only WITH Classpath-exception-2.0')).toBe(true);
     expect(isSpdxExpression('Proprietary OR MIT')).toBe(false);
-    expect(spdxCompatible('MIT OR GPL-3.0', allowed)).toBe(true); // you may choose MIT
-    expect(spdxCompatible('MIT AND GPL-3.0', allowed)).toBe(false); // both apply
+    expect(spdxCompatible('MIT OR GPL-3.0', allowed)).toBe(true);
+    expect(spdxCompatible('MIT AND GPL-3.0', allowed)).toBe(false);
     expect(spdxCompatible('(Apache-2.0 AND MIT) OR AGPL-3.0', allowed)).toBe(true);
     expect(spdxCompatible('AGPL-3.0', allowed)).toBe(false);
   });
@@ -37,7 +37,7 @@ describe('dependency extraction', () => {
         f('requirements.txt', 'requests>=2.31  # http\n# comment\n-r other.txt\nuvicorn[standard]==0.30.0\n'),
         f('pyproject.toml', '[project]\nname = "x"\nrequires-python = ">=3.11"\ndependencies = [\n  "httpx>=0.27",\n  "pydantic[email]",\n]\n'),
         f('server.json', JSON.stringify({ name: 'w', packages: [{ registryType: 'npm', identifier: '@acme/weather', version: '1.2.0' }], remotes: [{ type: 'streamable-http', url: 'https://mcp.example.net/v1' }] })),
-        f('.upstream/package.json', JSON.stringify({ dependencies: { ignored: '1' } })),
+        f('.upstream/package.json', JSON.stringify({ dependencies: { shipped: '1' } })),
       ],
       { requires: ['gh', 'acme.formatter'] },
     );
@@ -54,7 +54,7 @@ describe('dependency extraction', () => {
     expect(by('mcp.example.net')).toMatchObject({ kind: 'service' });
     expect(by('gh')).toMatchObject({ kind: 'tool' });
     expect(by('acme.formatter')).toMatchObject({ kind: 'capability' });
-    expect(by('npm:ignored')).toBeUndefined();
+    expect(by('npm:shipped')).toBeTruthy();
     expect(deps.some((d) => d.name.startsWith('pypi:-r'))).toBe(false);
   });
 

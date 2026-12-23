@@ -2,13 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import type { Command } from 'commander';
-import { PRODUCT } from '@synaptome/core';
-import { type ConnectionPlan, type FeatureStatus, HostError, MANIFEST_SCHEMA, customHostsDir, hostMatrix, loadHosts, matrixMarkdown, parseManifest } from '@synaptome/hosts';
+import { localTime, PRODUCT } from '@synaptome/core';
+import { type ConnectionPlan, type FeatureStatus, HostError, MANIFEST_SCHEMA, customHostsDir, hostMatrix, hostVersion, loadHosts, matrixMarkdown, parseManifest } from '@synaptome/hosts';
 import { OwnershipError } from '@synaptome/ownership';
 import { type HostTarget, checkHost, connectHost, connectionOf, disconnectHost, hostManifest, listHostConnections, listHosts, planHost, recoverHosts } from '@synaptome/service';
-import { CliError, EXIT, action, kv, table } from '../ctx';
-
-/** Agent hosts from the command line: what is here, what would change, connect, check, disconnect. */
+import { CliError, EXIT, action, kv, print, table } from '../ctx';
+import { readJsonFile } from '../json-file';
 
 function guard<T>(fn: () => T): T {
   try {
@@ -58,7 +57,7 @@ export function registerHosts(program: Command) {
         const shown = r.hosts.filter((h) => o.all || h.detected.present || h.connections.length);
         ctx.out({ ...r, hosts: o.all ? r.hosts : shown }, () =>
           [
-            shown.length ? table(shown.map((h) => ({ id: h.id, title: h.title, here: h.lifecycle === 'discontinued' ? 'discontinued' : h.detected.program ? 'installed' : h.detected.folder ? 'settings only' : 'no', connected: h.connections.length ? h.connections.map((c) => c.scope).join(', ') : '-', mcp: level(h.features, 'mcp'), skills: level(h.features, 'skills'), hook: level(h.features, 'hooks'), seen: h.lastSeen?.at.slice(0, 16).replace('T', ' ') ?? '-' })), [{ key: 'id' }, { key: 'title', max: 30 }, { key: 'here', title: 'on this machine' }, { key: 'connected' }, { key: 'mcp' }, { key: 'skills' }, { key: 'hook', title: 'prompt hook' }, { key: 'seen', title: 'last connection' }]) : 'no supported agent host was found on this machine',
+            shown.length ? table(shown.map((h) => ({ id: h.id, title: h.title, here: h.lifecycle === 'discontinued' ? 'discontinued' : h.detected.program ? 'installed' : h.detected.folder ? 'settings only' : 'no', connected: h.connections.length ? h.connections.map((c) => c.scope).join(', ') : '-', mcp: level(h.features, 'mcp'), skills: level(h.features, 'skills'), hook: level(h.features, 'hooks'), seen: localTime(h.lastSeen?.at).slice(0, 16) || '-' })), [{ key: 'id' }, { key: 'title', max: 30 }, { key: 'here', title: 'on this machine' }, { key: 'connected' }, { key: 'mcp' }, { key: 'skills' }, { key: 'hook', title: 'prompt hook' }, { key: 'seen', title: 'last connection' }]) : 'no supported agent host was found on this machine',
             '',
             `${o.all ? '' : `${r.hosts.length - shown.length} more are supported: ${PRODUCT.bin} hosts --all\n`}levels: E2E = a model used it; native = the real host loaded it; config = the host read it; contract = file tests; docs only = not yet checked`,
             ...r.problems.map((p) => `problem in ${p.file}: ${p.message}`),
@@ -72,10 +71,11 @@ export function registerHosts(program: Command) {
     .command('show <host>')
     .description('one host: where it keeps things, what is proven, and by which check')
     .action(
-      action((ctx, id: string) => {
+      action(async (ctx, id: string) => {
         const m = guard(() => hostManifest(ctx.sys, id));
-        const h = listHosts(ctx.sys, { version: true, only: id }).hosts.find((x) => x.id === id)!;
-        ctx.out({ ...h, manifest: m }, () => [`${m.title} (${m.vendor})  ${m.docs}`, ...(m.note ? [m.note] : []), '', kv([['program', h.detected.program ?? 'not found'], ['version', h.detected.version ?? 'unknown'], ['settings', h.detected.folder ?? 'not found'], ['last connection', h.lastSeen ? `${h.lastSeen.at} (${h.lastSeen.client} ${h.lastSeen.clientVersion ?? ''}, MCP ${h.lastSeen.protocol})` : 'never']]), '', ...h.features.map((f) => `${f.feature.padEnd(13)} ${f.level}${f.version ? ` (version ${f.version}, ${f.date})` : ''}\n              ${f.detail}`)].join('\n'));
+        const found = listHosts(ctx.sys).hosts.find((x) => x.id === id)!;
+        const h = { ...found, detected: { ...found.detected, version: found.detected.program && !found.custom ? await hostVersion(m, found.detected.program) : null } };
+        ctx.out({ ...h, manifest: m }, () => [`${m.title} (${m.vendor})  ${m.docs}`, ...(m.note ? [m.note] : []), '', kv([['program', h.detected.program ?? 'not found'], ['version', h.detected.version ?? 'unknown'], ['settings', h.detected.folder ?? 'not found'], ['last connection', h.lastSeen ? `${localTime(h.lastSeen.at)} (${h.lastSeen.client} ${h.lastSeen.clientVersion ?? ''}, MCP ${h.lastSeen.protocol})` : 'never']]), '', ...h.features.map((f) => `${f.feature.padEnd(13)} ${f.level}${f.version ? ` (version ${f.version}, ${f.date})` : ''}\n              ${f.detail}`)].join('\n'));
       }),
     );
 
@@ -100,13 +100,12 @@ export function registerHosts(program: Command) {
         if (o.dryRun) return ctx.out({ ok: true, dryRun: true, plan }, () => `${planText(plan)}\n\nnothing was changed`);
         if (!o.yes) {
           if (ctx.json || !process.stdin.isTTY) throw new CliError('this command asks before it writes, and nobody is here to answer', EXIT.blocked, 'look at --dry-run, then run again with --yes', { reason: 'needs-confirmation', plan });
-          process.stdout.write(`${planText(plan)}\n\n`);
+          print(`${planText(plan)}\n`);
           const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
           const answer = await rl.question('Make these changes? [y/N] ');
           rl.close();
           if (!/^y(es)?$/i.test(answer.trim())) return ctx.out({ ok: false, cancelled: true }, () => 'cancelled; nothing was changed');
         } else if (o.user && !o.expect && !process.stdin.isTTY) {
-          // Settings for the whole account: a script has to show that it looked at what it is about to write.
           throw new CliError('changing account-wide host settings without a person needs the fingerprint of the preview', EXIT.blocked, 'run with --dry-run --json, then pass its plan.fingerprint as --expect', { reason: 'needs-fingerprint', fingerprint: plan.fingerprint });
         }
         const done = guard(() => connectHost(ctx.sys, { ...t, expect: o.expect ?? plan.fingerprint }));
@@ -121,8 +120,18 @@ export function registerHosts(program: Command) {
       action((ctx, id: string | undefined, o: TargetOpts & { all?: boolean }) => {
         if (!id && !o.all) throw new CliError('name a host, or use --all', EXIT.usage);
         const ids = o.all ? listHostConnections(ctx.sys).filter((c) => !id || c.host === id).map((c) => c.id) : [connectionOf(targetOf(id!, o))];
-        const r = ids.map((x) => guard(() => disconnectHost(ctx.sys, x)));
-        ctx.out({ ok: true, disconnected: r }, () => (r.length ? r.flatMap((x) => [`disconnected ${x.id}`, ...x.removed.map((f) => `  removed ${f}`), ...x.stillUsed.map((f) => `  left for another connected host: ${f}`), ...x.kept.map((f) => `  kept, because you changed it: ${f}`)]).join('\n') : 'nothing was connected'));
+        const r: ReturnType<typeof disconnectHost>[] = [];
+        const failed: { id: string; error: string }[] = [];
+        for (const x of ids) {
+          try {
+            r.push(guard(() => disconnectHost(ctx.sys, x)));
+          } catch (e) {
+            if (!o.all) throw e;
+            failed.push({ id: x, error: (e as Error).message });
+          }
+        }
+        if (failed.length) process.exitCode = EXIT.error;
+        ctx.out({ ok: !failed.length, disconnected: r, failed }, () => (ids.length ? [...failed.map((f) => `FAILED ${f.id}: ${f.error}`), ...r.flatMap((x) => [x.gone ? `forgot ${x.id}: ${x.gone} no longer exists` : `disconnected ${x.id}`, ...x.before.map((f) => `  left, it was there before: ${f}`), ...x.removed.map((f) => `  removed ${f}`), ...x.stillUsed.map((f) => `  left for another connected host: ${f}`), ...x.kept.map((f) => `  kept, because you changed it: ${f}`)])].join('\n') : 'nothing was connected'));
       }),
     );
 
@@ -132,8 +141,8 @@ export function registerHosts(program: Command) {
     .action(
       action((ctx) => {
         const c = listHostConnections(ctx.sys);
-        const bad = c.filter((x) => x.status !== 'connected' || x.parts.some((p) => p.state !== 'ok'));
-        ctx.out({ ok: !bad.length, connections: c }, () => (c.length ? c.map((x) => `${x.host}  ${x.scope === 'project' ? x.project : 'user account'}${x.status === 'applying' ? `  INTERRUPTED (run: ${PRODUCT.bin} hosts repair)` : ''}\n${x.parts.map((p) => `  ${p.state.padEnd(10)} ${`${p.part}${p.count > 1 ? ` (${p.count})` : ''}`.padEnd(12)} ${p.file}${p.shared ? '  (shared)' : ''}`).join('\n')}`).join('\n') : 'no host is connected'));
+        const bad = c.filter((x) => x.status !== 'left' && (x.status !== 'connected' || x.parts.some((p) => p.state !== 'ok')));
+        ctx.out({ ok: !bad.length, connections: c }, () => (c.length ? c.map((x) => `${x.host}  ${x.scope === 'project' ? x.project : 'user account'}${x.status === 'applying' ? `  INTERRUPTED (run: ${PRODUCT.bin} hosts repair)` : x.status === 'left' ? '  DISCONNECTED, but what you changed is still there:' : x.outdated ? `  OLD: ${x.outdated} (run: ${PRODUCT.bin} repair --fix)` : ''}\n${x.parts.map((p) => `  ${p.state.padEnd(10)} ${`${p.part}${p.count > 1 ? ` (${p.count})` : ''}`.padEnd(12)} ${p.file}${p.shared ? '  (shared)' : ''}`).join('\n')}`).join('\n') : 'no host is connected'));
         if (bad.length) process.exitCode = EXIT.blocked;
       }),
     );
@@ -142,8 +151,9 @@ export function registerHosts(program: Command) {
     .description("ask the host's own program what it loaded (runs its read-only list commands; no model, no login)")
     .option('--run', 'for a host you added yourself: yes, run the commands its manifest names (they are shown without this)')
     .action(
-      action((ctx, id: string, o: TargetOpts & { run?: boolean }) => {
-        const r = guard(() => checkHost(ctx.sys, { ...targetOf(id, o), mayRun: !!o.run }));
+      action(async (ctx, id: string, o: TargetOpts & { run?: boolean }) => {
+        guard(() => hostManifest(ctx.sys, id));
+        const r = await checkHost(ctx.sys, { ...targetOf(id, o), mayRun: !!o.run });
         const ok = r.checks.length > 0 && r.checks.every((c) => c.sees);
         ctx.out({ ok, ...r }, () => [r.program ? `${r.host} ${r.version ?? ''}  ${r.program}` : r.note!, ...(r.program && r.note ? [r.note] : []), ...r.checks.map((c) => `${c.sees ? 'sees Synaptome    ' : 'does not see it   '} ${c.command}${c.sees ? '' : `\n${c.output.split('\n').slice(0, 8).map((l) => `    ${l}`).join('\n')}`}`), ...(r.handshake ? [`its MCP client connected: ${(r.handshake as any).client} ${(r.handshake as any).clientVersion ?? ''}, protocol ${(r.handshake as any).protocol}`] : [])].join('\n'));
         if (!ok) process.exitCode = r.program ? EXIT.blocked : EXIT.unavailable;
@@ -153,7 +163,7 @@ export function registerHosts(program: Command) {
   hosts
     .command('repair')
     .description('undo connections that were interrupted halfway')
-    .action(action((ctx) => { const r = recoverHosts(ctx.sys); ctx.out({ ok: true, recovered: r }, () => (r.length ? r.map((x) => `${x.id}: ${x.files.map((f) => `${f.file} ${f.result}`).join('; ')}`).join('\n') : 'nothing to repair')); }));
+    .action(action((ctx) => { const r = recoverHosts(ctx.sys); const ok = r.every((x) => !x.error); if (!ok) process.exitCode = EXIT.error; ctx.out({ ok, recovered: r }, () => (r.length ? r.map((x) => `${x.id}: ${x.error ? `not repaired: ${x.error}` : x.files.map((f) => `${f.file} ${f.result}`).join('; ')}`).join('\n') : 'nothing to repair')); }));
 
   hosts
     .command('matrix')
@@ -174,10 +184,10 @@ export function registerHosts(program: Command) {
     .action(
       action((ctx, file: string, o: { check?: boolean }) => {
         const src = path.resolve(file);
-        if (!fs.existsSync(src)) throw new CliError(`${src} does not exist`, EXIT.notFound);
+        const raw = readJsonFile(src, 'object');
         let m: ReturnType<typeof parseManifest>;
         try {
-          m = parseManifest(JSON.parse(fs.readFileSync(src, 'utf8')), path.basename(src));
+          m = parseManifest(raw, path.basename(src));
         } catch (e: any) {
           throw new CliError(e.message, EXIT.usage, `start from: ${PRODUCT.bin} hosts template`);
         }

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, expect, it } from 'vitest';
+import { afterAll, expect, it, vi } from 'vitest';
 import { OwnershipError, Transaction, writeAtomic } from '../src/index';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-own-'));
@@ -12,7 +12,7 @@ const canLink = (() => {
     fs.symlinkSync(path.join(dir, 'probe'), path.join(dir, 'probe-link'));
     return true;
   } catch {
-    return false; // Windows without developer mode
+    return false;
   }
 })();
 
@@ -46,4 +46,24 @@ it.skipIf(!canLink)('a link to a missing file is refused, not replaced', () => {
   fs.symlinkSync(path.join(dir, 'nowhere.json'), link);
   expect(() => writeAtomic(link, 'x')).toThrow(OwnershipError);
   expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+});
+
+it('a write that fails half way leaves no temporary file and the old content', () => {
+  const f = path.join(dir, 'full.json');
+  fs.writeFileSync(f, 'old');
+  const write = fs.writeFileSync;
+  vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((file, data, options) => {
+    write(file, String(data).slice(0, 2), options);
+    throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+  });
+  expect(() => writeAtomic(f, 'new content')).toThrow('no space');
+  expect(fs.readFileSync(f, 'utf8')).toBe('old');
+  expect(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+});
+
+it('a file of the user reaches the disk before it takes the place of the old one', () => {
+  const spy = vi.spyOn(fs, 'writeFileSync');
+  new Transaction().write(path.join(dir, 'settings.json'), '{}');
+  expect(spy.mock.calls.at(-1)?.[2]).toMatchObject({ flush: true });
+  spy.mockRestore();
 });

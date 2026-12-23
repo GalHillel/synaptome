@@ -2,10 +2,6 @@ import { type ViewDef, mark, dim, mid, strong, when, P, KV, BLANK, H } from '../
 
 const stateMark = (s: string) => mark(s === 'active' ? 'ok' : s === 'stale' ? 'warn' : 'waiting', s);
 
-/**
- * Sessions (M3): Claude Code sessions in connected projects, as their hooks reported them. Offered and loaded are
- * separate facts; every event is OBSERVED (reported by the host), and the state is derived from timestamps.
- */
 export const view: ViewDef = {
   id: 'sessions', title: 'Sessions', filterHint: 'filter by session id or project', empty: 'No session observed yet. Sessions appear here when a project connected with `synaptome bridge init` is used in Claude Code.',
   columns: [{ title: 'Session', width: 0 }, { title: 'State', width: 10 }, { title: 'Prompts', width: 8 }, { title: 'Offered', width: 8 }, { title: 'Loaded', width: 8 }, { title: 'Last seen', width: 12, optional: true }],

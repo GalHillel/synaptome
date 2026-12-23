@@ -1,35 +1,21 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
-import { PRODUCT, type Sys, emit, notify } from '@synaptome/core';
-import { type ConnectorRegistry, type ScanReport, scan, sourceGate, syncSources } from './index';
-import { cadenceMs, runDueJobs } from './scheduler';
-
-/* =====================================================================
- * `synaptome discover watch` (plan NG M4.5): foreground continuous discovery. One process per home keeps every
- * enabled source in sync on its own schedule while its terminal is open; nothing is registered with the operating
- * system. A database row holds the instance (owner token, PID, heartbeat); a second watcher refuses to start while the
- * first is alive, and takes over only when the first stopped beating. Full syncs store each page with its checkpoint
- * (scan `onPage`), so a killed watcher's walk resumes where it was. Scans go through `scan()`, so terms, backoff and
- * budgets apply exactly as for a manual scan.
- * ===================================================================== */
+import { PRODUCT, type Sys, emit, notify, processAlive } from '@synaptome/core';
+import { type ConnectorRegistry, type ScanReport, closeInterruptedScans, scan, sourceGate, syncSources } from './index';
+import { pause, whileAnswering } from './requests';
+import { cadenceMs, runDueJobs, scanDue } from './scheduler';
 
 const ROW = 'discover';
 export const WATCH_STALE_MS = 30_000;
+const SILENT_PROCESS_MS = 10 * 60_000;
+const PERIODIC_LIMIT_MS = 60 * 60_000;
+const MISSED_BEATS = 12;
+const FAILED_PASSES = 3;
 
 export interface WatchClaim { ok: true; owner: string }
 export interface WatchBusy { ok: false; reason: string; pid: number | null; host: string | null; heartbeatAt: string | null }
 
-const pidAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e: any) {
-    return e?.code === 'EPERM';
-  }
-};
-
-/** Takes the watcher row unless a live watcher holds it (fresh heartbeat, and its process alive when on this host). */
-export function claimWatch(sys: Sys, o: { now?: Date; staleMs?: number; pid?: number; host?: string } = {}): WatchClaim | WatchBusy {
+export function claimWatch(sys: Sys, o: { now?: Date; pid?: number; host?: string } = {}): WatchClaim | WatchBusy {
   const now = o.now ?? new Date();
   const pid = o.pid ?? process.pid;
   const host = o.host ?? os.hostname();
@@ -38,7 +24,7 @@ export function claimWatch(sys: Sys, o: { now?: Date; staleMs?: number; pid?: nu
     const row = sys.db.get<any>('SELECT * FROM watch_state WHERE id=?', ROW);
     if (row?.owner) {
       const age = row.heartbeat_at ? now.getTime() - Date.parse(row.heartbeat_at) : Infinity;
-      const alive = age < (o.staleMs ?? WATCH_STALE_MS) && (row.host !== host || pidAlive(row.pid));
+      const alive = row.host === host ? age < SILENT_PROCESS_MS && processAlive(row.pid) : age < WATCH_STALE_MS;
       if (alive) return { ok: false as const, reason: `another watcher is running (process ${row.pid} on ${row.host}, heartbeat ${Math.round(age / 1000)} s ago)`, pid: row.pid, host: row.host, heartbeatAt: row.heartbeat_at };
     }
     const at = now.toISOString();
@@ -48,7 +34,6 @@ export function claimWatch(sys: Sys, o: { now?: Date; staleMs?: number; pid?: nu
   });
 }
 
-/** Heartbeat of the running watcher; false when it no longer owns the row (another one took over). */
 export function watchHeartbeat(sys: Sys, owner: string, now = new Date(), currentJob?: string | null): boolean {
   const r = currentJob === undefined
     ? sys.db.run('UPDATE watch_state SET heartbeat_at=? WHERE id=? AND owner=?', now.toISOString(), ROW, owner)
@@ -60,8 +45,8 @@ export function releaseWatch(sys: Sys, owner: string, reason: string, now = new 
   sys.db.run('UPDATE watch_state SET owner=NULL, stopped_at=?, stop_reason=?, current_job=NULL WHERE id=? AND owner=?', now.toISOString(), reason, ROW, owner);
 }
 
-/** Pauses or resumes the whole watcher, or one source. Works from another terminal while the watcher runs. */
 export function setWatchPaused(sys: Sys, paused: boolean, sourceId?: string) {
+  if (sourceId && !sys.db.get('SELECT 1 FROM sources WHERE id=?', sourceId)) throw new Error(`Unknown source "${sourceId}"`);
   if (!sys.db.get('SELECT 1 FROM watch_state WHERE id=?', ROW)) sys.db.run('INSERT INTO watch_state (id) VALUES (?)', ROW);
   if (!sourceId) {
     sys.db.run('UPDATE watch_state SET paused=? WHERE id=?', paused ? 1 : 0, ROW);
@@ -74,18 +59,11 @@ export function setWatchPaused(sys: Sys, paused: boolean, sourceId?: string) {
   sys.db.run('UPDATE watch_state SET paused_sources=? WHERE id=?', JSON.stringify([...set].sort()), ROW);
 }
 
-/* ---------- what is due ---------- */
-
 export interface WatchJob { sourceId: string; mode: 'incremental' | 'full'; reason: string; due: boolean; nextDue: string | null }
 
 const lastRun = (sys: Sys, sourceId: string, mode: string, statuses: string[]) =>
   sys.db.get<{ t: string }>(`SELECT MAX(started_at) t FROM scan_runs WHERE source_id=? AND mode=? AND status IN (${statuses.map(() => '?').join(',')})`, sourceId, mode, ...statuses)?.t ?? null;
 
-/**
- * Jobs per enabled source, in priority order: an interrupted full sync (resumed now), the incremental scan at the
- * source's cadence (`discovery.intervals.<id>`, else `discovery.schedule.incremental`), and the reconciling full sync
- * of sources that can be walked completely (`discovery.schedule.full`; due at once if never completed).
- */
 export function watchPlan(sys: Sys, reg: ConnectorRegistry, now = new Date()): WatchJob[] {
   syncSources(sys, reg);
   const settings = sys.settings().discovery;
@@ -104,7 +82,6 @@ export function watchPlan(sys: Sys, reg: ConnectorRegistry, now = new Date()): W
       try {
         checkpoint = !!(cur && JSON.parse(cur)?.fullResume);
       } catch {
-        /* unreadable cursor: no checkpoint */
       }
       if (checkpoint || (lastAttempt && lastAttempt !== lastComplete)) jobs.push({ sourceId: c.id, mode: 'full', reason: 'resume the interrupted full sync from its checkpoint', due: true, nextDue: now.toISOString() });
       else {
@@ -114,8 +91,8 @@ export function watchPlan(sys: Sys, reg: ConnectorRegistry, now = new Date()): W
     }
     const adaptive = !settings.intervals?.[c.id] && (sys.settings() as any).service?.adaptiveCadence !== false ? adaptiveCadence(sys, c.id, settings.schedule.incremental) : null;
     const cadence = settings.intervals?.[c.id] ?? adaptive?.cadence ?? settings.schedule.incremental;
-    const nextInc = at(lastRun(sys, c.id, 'incremental', ['completed', 'partial', 'failed']), cadenceMs(cadence));
-    jobs.push({ sourceId: c.id, mode: 'incremental', reason: `incremental scan (${cadence}${adaptive && adaptive.cadence !== settings.schedule.incremental ? `, adaptive: ${adaptive.why}` : ''})`, due: nextInc != null && Date.parse(nextInc) <= now.getTime(), nextDue: nextInc });
+    const next = scanDue(sys, c.id, 'incremental', cadence, now);
+    jobs.push({ sourceId: c.id, mode: 'incremental', reason: `incremental scan (${cadence}${adaptive && adaptive.cadence !== settings.schedule.incremental ? `, adaptive: ${adaptive.why}` : ''})`, due: next.due, nextDue: next.nextDue });
   }
   const rank = (j: WatchJob) => (j.mode === 'full' && j.reason.startsWith('resume') ? 0 : j.mode === 'incremental' ? 1 : 2);
   return jobs.sort((a, b) => rank(a) - rank(b));
@@ -123,15 +100,12 @@ export function watchPlan(sys: Sys, reg: ConnectorRegistry, now = new Date()): W
 
 export interface SourceSync {
   lastRun: { mode: string; at: string; status: string; found: number; added: number; updated: number } | null;
-  /** Where the next scan continues; the full-sync checkpoint when one is open. */
   cursor: { position: string | null; since: string | null; fullSync: { pages: number | null; startedAt: string | null } | null } | null;
-  /** Rate-limit state as the source last reported it, when it reports one. */
   rate: Record<string, unknown> | null;
   nextDue: { mode: string; due: boolean; at: string | null; reason: string } | null;
   updateRate: { scans: number; withChanges: number; cadence: string };
 }
 
-/** The plan §3 sync fields per source (M3.3): last run, cursor, rate, next due and observed update rate. */
 export function sourceSyncState(sys: Sys, reg: ConnectorRegistry, now = new Date()): Map<string, SourceSync> {
   const plan = watchPlan(sys, reg, now);
   const fallback = sys.settings().discovery.schedule.incremental;
@@ -168,10 +142,6 @@ export function sourceSyncState(sys: Sys, reg: ConnectorRegistry, now = new Date
   return out;
 }
 
-/**
- * Incremental cadence from what a source actually does (plan M8 adaptive schedules): over its last six completed
- * incremental scans, changes in at least five → hourly; none in at least four → weekly; otherwise the default.
- */
 export function adaptiveCadence(sys: Sys, sourceId: string, fallback: string): { cadence: string; why: string } {
   const runs = sys.db.all<{ added: number; updated: number }>("SELECT added, updated FROM scan_runs WHERE source_id=? AND mode='incremental' AND status='completed' ORDER BY id DESC LIMIT 6", sourceId);
   const changed = runs.filter((r) => (r.added ?? 0) + (r.updated ?? 0) > 0).length;
@@ -180,106 +150,133 @@ export function adaptiveCadence(sys: Sys, sourceId: string, fallback: string): {
   return { cadence: fallback, why: `${changed} of the last ${runs.length} scans found changes` };
 }
 
-/* ---------- the loop ---------- */
-
 export type WatchEvent =
   | { type: 'started'; owner: string }
   | { type: 'paused'; at: string }
   | { type: 'job'; sourceId: string; mode: string; report: ScanReport }
   | { type: 'pass'; at: string; ran: number; due: number }
-  | { type: 'periodic'; id: string; detail: string }
+  | { type: 'periodic'; id: string; ok: boolean; detail: string }
+  | { type: 'problem'; what: string; detail: string }
   | { type: 'stopped'; reason: string };
 
 export class WatchBusyError extends Error {}
 
-/** A job the watcher runs at its own cadence (hourly, daily, weekly, off); `run` returns a one-line result. */
-export interface PeriodicJob { id: string; cadence: string; run: () => Promise<string> }
+export interface PeriodicJob { id: string; cadence: string; run: (signal?: AbortSignal) => Promise<string> }
 
 export async function runWatch(
   sys: Sys,
   reg: ConnectorRegistry,
-  opts: { signal: AbortSignal; tickMs?: number; heartbeatMs?: number; maxJobsPerPass?: number; limit?: number; now?: () => Date; onEvent?: (e: WatchEvent) => void; once?: boolean; periodic?: PeriodicJob[] },
+  opts: { signal: AbortSignal; tickMs?: number; heartbeatMs?: number; maxJobsPerPass?: number; limit?: number; now?: () => Date; onEvent?: (e: WatchEvent) => void; once?: boolean; periodic?: PeriodicJob[]; claim?: WatchClaim },
 ): Promise<void> {
   const clock = opts.now ?? (() => new Date());
-  const claim = claimWatch(sys, { now: clock() });
+  const claim = opts.claim ?? claimWatch(sys, { now: clock() });
   if (!claim.ok) throw new WatchBusyError(claim.reason);
   const owner = claim.owner;
-  // Scans a previous watcher left running died with it (one watcher per home): say so instead of leaving them open.
-  const orphaned = sys.db.run("UPDATE scan_runs SET status='failed', finished_at=?, error='interrupted: the watcher process ended during this scan; a full sync resumes from its checkpoint' WHERE status='running' AND origin='watch'", clock().toISOString()).changes;
-  emit(sys.db, 'watch.started', ROW, { pid: process.pid, version: PRODUCT.version, orphanedScans: Number(orphaned) }, 'watch');
+  emit(sys.db, 'watch.started', ROW, { pid: process.pid, version: PRODUCT.version, orphanedScans: closeInterruptedScans(sys, clock()) }, 'watch');
   opts.onEvent?.({ type: 'started', owner });
   let lost = false;
+  let missed = 0;
   const beat = setInterval(() => {
-    if (!watchHeartbeat(sys, owner, clock())) lost = true;
+    try {
+      if (!watchHeartbeat(sys, owner, clock())) lost = true;
+      missed = 0;
+    } catch {
+      missed++;
+    }
   }, opts.heartbeatMs ?? 5_000);
   beat.unref?.();
   let reason = 'stopped by the user';
-  try {
-    while (!opts.signal.aborted && !lost) {
-      const state = sys.db.get<{ paused: number }>('SELECT paused FROM watch_state WHERE id=?', ROW);
-      if (state?.paused) {
-        opts.onEvent?.({ type: 'paused', at: clock().toISOString() });
-      } else {
-        const now = clock();
-        const due = watchPlan(sys, reg, now).filter((j) => j.due && sourceGate(sys, reg.get(j.sourceId), now).ok);
-        let ran = 0;
-        for (const job of due.slice(0, opts.maxJobsPerPass ?? 6)) {
-          if (opts.signal.aborted || lost) break;
-          watchHeartbeat(sys, owner, clock(), `${job.mode} scan of ${job.sourceId}`);
-          const report = await scan(sys, reg.get(job.sourceId), { mode: job.mode, limit: opts.limit, origin: 'watch', signal: opts.signal, now: clock() });
-          ran++;
-          watchHeartbeat(sys, owner, clock(), null);
-          opts.onEvent?.({ type: 'job', sourceId: job.sourceId, mode: job.mode, report });
-          notifyAbout(sys, job, report, clock());
-        }
-        // Update checks and recurring-gap searches keep their own cadence (the scheduler's jobs, not its scans).
-        if (!opts.signal.aborted && !lost) await runDueJobs(sys, reg, { now: clock(), kinds: ['updates', 'gaps'], limit: opts.limit });
-        // Further jobs on their own cadence (e.g. source discovery, Loop B), recorded like the scheduler's jobs.
-        for (const job of opts.periodic ?? []) {
-          if (opts.signal.aborted || lost) break;
-          const every = cadenceMs(job.cadence);
-          const last = sys.db.get<{ t: string }>("SELECT MAX(COALESCE(json_extract(payload, '$.at'), ts)) t FROM events WHERE type = 'scheduler.job' AND subject = ?", job.id)?.t;
-          if (every == null || (last && Date.parse(last) + every > clock().getTime())) continue;
-          watchHeartbeat(sys, owner, clock(), job.id);
-          let detail: string;
-          try {
-            detail = await job.run();
-          } catch (e) {
-            detail = `failed: ${(e as Error).message}`;
-          }
-          watchHeartbeat(sys, owner, clock(), null);
-          emit(sys.db, 'scheduler.job', job.id, { at: clock().toISOString(), detail }, 'watch');
-          opts.onEvent?.({ type: 'periodic', id: job.id, detail });
-        }
-        sys.db.run('UPDATE watch_state SET last_pass_at=? WHERE id=? AND owner=?', clock().toISOString(), ROW, owner);
-        opts.onEvent?.({ type: 'pass', at: clock().toISOString(), ran, due: due.length });
-      }
-      if (opts.once) break;
-      await new Promise<void>((resolve) => {
-        const t = setTimeout(resolve, opts.tickMs ?? sys.settings().discovery.watchTickSeconds * 1000);
-        opts.signal.addEventListener('abort', () => (clearTimeout(t), resolve()), { once: true });
+  let failedPasses = 0;
+  const going = () => !opts.signal.aborted && !lost && missed < MISSED_BEATS;
+  const problem = (what: string, e: unknown) => opts.onEvent?.({ type: 'problem', what, detail: e instanceof Error ? e.message : String(e) });
+  const doing = (job: string | null) => {
+    try {
+      watchHeartbeat(sys, owner, clock(), job);
+    } catch {
+      missed++;
+    }
+  };
+  const attempt = async (what: string, work: () => Promise<void>) => {
+    doing(what);
+    try {
+      await work();
+    } catch (e) {
+      problem(what, e);
+    }
+    doing(null);
+  };
+  const pass = async () => {
+    if (sys.db.get<{ paused: number }>('SELECT paused FROM watch_state WHERE id=?', ROW)?.paused) {
+      opts.onEvent?.({ type: 'paused', at: clock().toISOString() });
+      return;
+    }
+    const now = clock();
+    const due = watchPlan(sys, reg, now).filter((j) => j.due && sourceGate(sys, reg.get(j.sourceId), now).ok);
+    let ran = 0;
+    for (const job of due.slice(0, opts.maxJobsPerPass ?? 6)) {
+      if (!going()) break;
+      await attempt(`${job.mode} scan of ${job.sourceId}`, async () => {
+        const report = await scan(sys, reg.get(job.sourceId), { mode: job.mode, limit: opts.limit, origin: 'watch', signal: opts.signal, now: clock() });
+        ran++;
+        opts.onEvent?.({ type: 'job', sourceId: job.sourceId, mode: job.mode, report });
+        notifyAbout(sys, job, report, clock());
       });
     }
+    if (going()) {
+      await attempt('update checks and searches for gaps', async () => {
+        const { ran } = await runDueJobs(sys, reg, { now: clock(), kinds: ['updates', 'gaps'], limit: opts.limit, signal: opts.signal });
+        for (const r of ran) if (r.status === 'failed') problem(r.job, r.detail);
+      });
+    }
+    for (const job of opts.periodic ?? []) {
+      if (!going()) break;
+      const every = cadenceMs(job.cadence);
+      const last = sys.db.get<{ t: string }>("SELECT MAX(COALESCE(json_extract(payload, '$.at'), ts)) t FROM events WHERE type = 'scheduler.job' AND subject = ?", job.id)?.t;
+      if (every == null || (last && Date.parse(last) + every > clock().getTime())) continue;
+      await attempt(job.id, async () => {
+        let ok = true;
+        const detail = await whileAnswering(job.id, ({ signal }) => job.run(signal), { stallMs: PERIODIC_LIMIT_MS, stop: opts.signal }).catch((e) => ((ok = false), `failed: ${(e as Error).message}`));
+        emit(sys.db, 'scheduler.job', job.id, { at: clock().toISOString(), detail }, 'watch');
+        opts.onEvent?.({ type: 'periodic', id: job.id, ok, detail });
+      });
+    }
+    sys.db.run('UPDATE watch_state SET last_pass_at=? WHERE id=? AND owner=?', clock().toISOString(), ROW, owner);
+    opts.onEvent?.({ type: 'pass', at: clock().toISOString(), ran, due: due.length });
+  };
+  try {
+    while (going()) {
+      try {
+        await pass();
+        failedPasses = 0;
+      } catch (e) {
+        if (++failedPasses >= FAILED_PASSES || opts.once) throw e;
+        problem('a pass', e);
+      }
+      if (opts.once || !going()) break;
+      await pause(opts.tickMs ?? sys.settings().discovery.watchTickSeconds * 1000, opts.signal);
+    }
     if (lost) reason = 'another watcher took over (this one had stopped beating)';
+    else if (missed >= MISSED_BEATS) reason = 'its heartbeat could not be written';
   } catch (e) {
     reason = `stopped by an error: ${(e as Error).message}`;
     throw e;
   } finally {
     clearInterval(beat);
-    releaseWatch(sys, owner, reason, clock());
-    emit(sys.db, 'watch.stopped', ROW, { reason }, 'watch');
+    try {
+      releaseWatch(sys, owner, reason, clock());
+      emit(sys.db, 'watch.stopped', ROW, { reason }, 'watch');
+    } catch (e) {
+      problem('recording the stop', e);
+    }
     opts.onEvent?.({ type: 'stopped', reason });
   }
 }
 
-/** One notification per meaningful outcome, deduplicated per source and day; routine passes stay silent. */
 function notifyAbout(sys: Sys, job: WatchJob, r: ScanReport, now: Date) {
   const day = now.toISOString().slice(0, 10);
   if (r.queued > 0) notify(sys, { level: 'info', kind: 'discovery', subject: job.sourceId, title: `${r.queued} new candidate(s) to evaluate from ${job.sourceId}`, body: `Found by the ${job.mode} scan. Review them with: synaptome candidates --queue`, dedupeKey: `watch:queued:${job.sourceId}:${day}` });
   if (r.status === 'failed') notify(sys, { level: 'warning', kind: 'discovery', subject: job.sourceId, title: `Discovery from ${job.sourceId} failed`, body: `${r.error ?? 'unknown error'}. The source backs off and is retried later; details: synaptome source show ${job.sourceId}`, dedupeKey: `watch:failed:${job.sourceId}:${day}` });
 }
-
-/* ---------- status ---------- */
 
 export interface WatchStatus {
   state: 'running' | 'stopped' | 'never-run' | 'not-responding';
@@ -295,12 +292,10 @@ export interface WatchStatus {
   jobs: WatchJob[];
 }
 
-/** What the watcher is doing, or since when it is stopped and why; with every source's next due scans. */
 export function watchStatus(sys: Sys, reg: ConnectorRegistry, now = new Date()): WatchStatus {
   const row = sys.db.get<any>('SELECT * FROM watch_state WHERE id=?', ROW);
   const age = row?.heartbeat_at ? Math.round((now.getTime() - Date.parse(row.heartbeat_at)) / 1000) : null;
-  // On this machine a watcher whose process is gone is reported at once, not after the heartbeat goes stale.
-  const gone = !!row?.owner && row.host === os.hostname() && row.pid && !pidAlive(row.pid);
+  const gone = !!row?.owner && row.host === os.hostname() && row.pid && !processAlive(row.pid);
   const state: WatchStatus['state'] = !row?.started_at ? 'never-run' : row.owner ? (age != null && age * 1000 < WATCH_STALE_MS && !gone ? 'running' : 'not-responding') : 'stopped';
   return {
     state,

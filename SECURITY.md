@@ -2,12 +2,11 @@
 
 Synaptome treats everything it imports as untrusted: skills, repositories, registry records, scripts, tool metadata
 and the instructions inside them. How that is enforced, threat by threat, with the test for each control:
-[`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) and [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md). The most
-recent review and its findings: [`docs/history/SECURITY_REVIEW.md`](docs/history/SECURITY_REVIEW.md).
+[`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) and [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).
 
 ## Supported versions
 
-Synaptome is pre-release. Only the latest 0.x release receives security fixes.
+The latest release receives security fixes. Older ones do not; `synaptome upgrade` keeps your data.
 
 ## Reporting a vulnerability
 
@@ -23,7 +22,7 @@ release notes unless you ask otherwise.
 ## In scope
 
 - Content from a discovery source causing code execution, a host change, a permission change or a credential leak
-  without a person's decision.
+  without a person's decision or a policy that a person signed.
 - Capability text served to a host causing actions beyond what the person asked for (prompt injection through
   Synaptome).
 - The local dashboard or API being reachable or usable from another site, another origin or another Host name.

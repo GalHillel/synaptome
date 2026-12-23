@@ -1,13 +1,3 @@
-/**
- * The Forge with real models, in throwaway containers: one agent writes the skill, a different model that never sees it
- * writes the held-out cases, and ordinary sessions answer every case with and without the skill. The verdict is the
- * Forge's own. Needs Docker; uses OpenCode's free models in ordinary sessions and stops when their quota ends.
- *
- * OpenCode only logs that the free quota ended and goes on waiting, so the log is read too and the run stops there.
- * --resume goes on later with the answers that are still missing.
- *
- *   node scripts/forge-lab/run.mjs --work <new folder> --gap "<text>" --name <skill-name> [--source <file.md>] [--out <report.json>]
- */
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,14 +5,15 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const opt = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : process.argv[i + 1]; };
+if (!opt('work') || !opt('writer') || !opt('examiner')) throw new Error('usage: node scripts/forge-lab/run.mjs --work <folder> --gap <task> --name <name> --writer <provider/model> --examiner <provider/model>; use local models, or ones whose provider keeps nothing and does not train on it');
 const work = path.resolve(opt('work'));
 const resume = process.argv.includes('--resume');
 if (fs.existsSync(work) !== resume) throw new Error(resume ? `${work} does not exist` : `${work} exists; name a new folder`);
 const gap = opt('gap');
 const name = opt('name');
 const source = opt('source');
-const writer = opt('writer', 'opencode/big-pickle');
-const examiner = opt('examiner', 'opencode/deepseek-v4.1-flash-free');
+const writer = opt('writer');
+const examiner = opt('examiner');
 const LIMIT = /usage limit reached|rate limit/i;
 const home = path.join(work, 'home');
 fs.mkdirSync(home, { recursive: true });
@@ -32,7 +23,6 @@ const syn = (...a) => {
   try { return JSON.parse(r.stdout); } catch { throw new Error(`synaptome ${a.join(' ')}: ${r.stdout}${r.stderr}`); }
 };
 
-/** One ordinary agent session in a folder of its own. Returns its last text. */
 let count = 0;
 let tokens = 0;
 function session(dir, model, prompt) {
@@ -64,24 +54,23 @@ const folder = (n) => { const d = path.join(work, n); fs.mkdirSync(d, { recursiv
 const about = given ? ' SOURCE.md holds the rules the team follows.' : '';
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 
-let c = resume ? syn('forge', 'list')[0] : null;
-if (!resume) {
-  c = syn('forge', 'new', gap, '--name', name, '--author', writer);
+const c = syn('forge', 'list')[0] ?? syn('forge', 'new', gap, '--name', name, '--author', writer);
+const answers = path.join(work, 'answers');
+const written = (dir, files) => files.every((f) => fs.existsSync(path.join(dir, f)));
+if (!fs.existsSync(path.join(answers, 'prompts'))) {
   const ws = c.path;
   const a = folder('writer');
   fs.copyFileSync(path.join(ws, 'BRIEF.md'), path.join(a, 'BRIEF.md'));
-  await session(a, writer, `Read BRIEF.md and do what it asks.${about} Write SKILL.md (front matter with name "${name}", a description of what it does and "Use when ...", and license: MIT; then at least four sections and 900 characters, self-contained: a reader has only this file, so it states every rule; one section says when not to use it), activation.json {"positive": [4 task prompts it should be used for], "negative": [4 it should not]} and cases.json, a JSON array of 3 cases. ${FORMAT} Write only these three files in the current folder.`);
+  if (!written(a, ['SKILL.md', 'activation.json', 'cases.json'])) await session(a, writer, `Read BRIEF.md and do what it asks.${about} Write SKILL.md (front matter with name "${name}", a description of what it does and "Use when ...", and license: MIT; then at least four sections and 900 characters, self-contained: a reader has only this file, so it states every rule; one section says when not to use it), activation.json {"positive": [4 task prompts it should be used for], "negative": [4 it should not]} and cases.json, a JSON array of 3 cases. ${FORMAT} Write only these three files in the current folder.`);
   const b = folder('examiner');
-  await session(b, examiner, `You write an exam for someone who does this task: "${gap}".${about} Write heldout.json in the current folder: a JSON array of 6 different cases. ${FORMAT}`);
+  if (!written(b, ['heldout.json'])) await session(b, examiner, `You write an exam for someone who does this task: "${gap}".${about} Write heldout.json in the current folder: a JSON array of 6 different cases. ${FORMAT}`);
   fs.copyFileSync(path.join(a, 'SKILL.md'), path.join(ws, 'SKILL.md'));
   fs.mkdirSync(path.join(ws, 'evals'), { recursive: true });
   for (const [d, f] of [[a, 'activation.json'], [a, 'cases.json'], [b, 'heldout.json']]) { readJson(path.join(d, f)); fs.copyFileSync(path.join(d, f), path.join(ws, 'evals', f)); }
-
   const checked = syn('forge', 'check', c.id);
   console.log('check:', JSON.stringify({ lint: checked.record.lint, security: checked.record.audit?.tier ?? null, activation: checked.record.activation ?? null }).slice(0, 900));
+  syn('forge', 'export-evals', c.id, answers);
 }
-const answers = path.join(work, 'answers');
-if (!resume) syn('forge', 'export-evals', c.id, answers);
 const jobs = fs.readdirSync(path.join(answers, 'prompts')).flatMap((v) => fs.readdirSync(path.join(answers, 'prompts', v)).map((f) => ({ v, f }))).filter((j) => !fs.existsSync(path.join(answers, j.v, j.f)));
 await Promise.all([0, 1].map(async () => {
   for (let j; (j = jobs.shift()); ) {

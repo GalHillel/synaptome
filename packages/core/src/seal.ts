@@ -1,25 +1,38 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { renameWithRetry } from './paths';
 
-/**
- * Records that Synaptome keeps inside a project (which skills it placed, how the project is connected) travel with the
- * project, so a cloned repository can bring forged ones along. They are sealed with a key that never leaves the home:
- * a record without a valid seal for this folder may be shown, but nothing is removed, switched on or restored by it.
- */
 const KEY = 'project.key';
+const KEY_BYTES = 32;
 const stable = (v: unknown): string => (Array.isArray(v) ? `[${v.map(stable).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable((v as any)[k])}`).join(',')}}` : JSON.stringify(v) ?? 'null');
 const place = (project: string) => { const p = fs.existsSync(project) ? fs.realpathSync(project) : path.resolve(project); return process.platform === 'win32' ? p.toLowerCase() : p; };
+function claim(staged: string, file: string) {
+  try {
+    fs.linkSync(staged, file);
+  } catch (e: any) {
+    if (e?.code !== 'EEXIST') renameWithRetry(staged, file);
+  }
+}
 function key(home: string, create: boolean): Buffer | null {
   const file = path.join(home, KEY);
-  if (fs.existsSync(file)) return fs.readFileSync(file);
-  if (!create) return null;
+  const usable = () => {
+    const k = fs.existsSync(file) ? fs.readFileSync(file) : null;
+    return k?.length === KEY_BYTES ? k : null;
+  };
+  const existing = usable();
+  if (existing || !create) return existing;
+  const staged = `${file}.${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {
-    fs.writeFileSync(file, crypto.randomBytes(32), { mode: 0o600, flag: 'wx' });
-  } catch (e: any) {
-    if (e?.code !== 'EEXIST') throw e; // another process made it first
+    fs.writeFileSync(staged, crypto.randomBytes(KEY_BYTES), { mode: 0o600 });
+    if (!fs.existsSync(file)) claim(staged, file);
+    else if (!usable()) renameWithRetry(staged, file);
+  } finally {
+    fs.rmSync(staged, { force: true });
   }
-  return fs.readFileSync(file);
+  const made = usable();
+  if (!made) throw new Error(`${file} could not be written`);
+  return made;
 }
 const mac = (k: Buffer, project: string, kind: string, record: Record<string, unknown>) => {
   const { seal: _, ...rest } = record;

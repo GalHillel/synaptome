@@ -1,19 +1,6 @@
 import { type Sys, emit, nowIso } from './db';
 import type { CapabilityStatus } from './schema';
 
-/**
- * The capability lifecycle as an enforced state machine. Every status change goes through `transitionCapability`:
- * it refuses transitions that are not allowed, requires a reason, records who did it, and emits one event.
- *
- *   registered ──approve──> approved ──(update arrives, revision)──> registered
- *        │                     │
- *        ├──reject──> rejected ├──reject──> rejected ──reconsider──> registered
- *        ├──block───> blocked  ├──block───> blocked  ──re-audit────> registered
- *        └──deprecate─> deprecated <──deprecate──┘   deprecated ──reinstate──> registered
- *
- * Nothing goes straight from rejected, blocked or deprecated to approved: it must be registered again, which means it
- * passes the audit and the promotion gate again.
- */
 export const TRANSITIONS: Record<CapabilityStatus, readonly CapabilityStatus[]> = {
   registered: ['approved', 'rejected', 'blocked', 'deprecated'],
   approved: ['registered', 'rejected', 'blocked', 'deprecated'],
@@ -41,15 +28,10 @@ export interface TransitionRecord {
   at: string;
 }
 
-/** Writes the transition row. Callers that change `status` themselves (inside a larger update) use this directly. */
 export function recordTransition(sys: Sys, capabilityId: string, from: CapabilityStatus | null, to: CapabilityStatus, reason: string, by: string): number {
-  return Number(sys.db.run('INSERT INTO capability_transitions (capability_id, from_status, to_status, reason, actor, at) VALUES (?,?,?,?,?,?)', capabilityId, from, to, reason, by, nowIso()).lastInsertRowid);
+  return Number(sys.db.run('INSERT INTO capability_transitions (capability_id, from_status, to_status, reason, actor, at, content_hash) VALUES (?,?,?,?,?,?,(SELECT content_hash FROM capabilities WHERE id = ?))', capabilityId, from, to, reason, by, nowIso(), capabilityId).lastInsertRowid);
 }
 
-/**
- * Moves a capability to `to`. A transition to the current status is a no-op and returns null.
- * `extraSql` adds column assignments to the same UPDATE (for example trust when a person approves).
- */
 export function transitionCapability(
   sys: Sys,
   capabilityId: string,
@@ -66,6 +48,7 @@ export function transitionCapability(
     const at = nowIso();
     sys.db.run(`UPDATE capabilities SET status = ?, updated_at = ?${opts.extraSql ? `, ${opts.extraSql}` : ''} WHERE id = ?`, to, at, capabilityId);
     const id = recordTransition(sys, capabilityId, from, to, opts.reason.trim(), opts.by);
+    if (to === 'approved') sys.db.run("UPDATE gaps SET status = 'closed' WHERE term IN (SELECT gap FROM forge_candidates WHERE 'forge.' || name = ?)", capabilityId);
     emit(sys.db, `capability.${to}`, capabilityId, { from, reason: opts.reason.trim(), by: opts.by, ...(opts.payload ?? {}) });
     return { id, capabilityId, from, to, reason: opts.reason.trim(), by: opts.by, at };
   });

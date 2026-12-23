@@ -3,9 +3,6 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { read, readJson, syn, tempDir, writeJson } from './harness';
 
-// Connecting a project and disconnecting it must never lose anything the user wrote (plan NG, M1; audit B1, B2).
-// Tests marked `it.fails` reproduce a confirmed defect: they assert the correct behaviour and currently fail. When the
-// fix lands the test starts passing, `it.fails` then reports an error, and the test is flipped to `it`.
 const skillFile = (p: string) => path.join(p, '.claude', 'skills', 'synaptome', 'SKILL.md');
 
 function connected() {
@@ -16,7 +13,13 @@ function connected() {
   return { home, project };
 }
 
-/** A project as Synaptome 0.2.0 connected it, reconstructed from its documented record format (format 1). */
+function disconnected(home: string, project: string) {
+  const r = syn(home, ['bridge', 'remove', project]);
+  expect(r.code, r.err).toBe(0);
+  const mcp = path.join(project, '.mcp.json');
+  expect(fs.existsSync(mcp) ? readJson(mcp).mcpServers?.synaptome : undefined).toBeUndefined();
+}
+
 function connectedBy020() {
   const home = tempDir('home');
   const project = tempDir('project');
@@ -61,14 +64,14 @@ describe('bridge ownership', () => {
   it('B2 fixed: a bridge skill the user edited is kept, not deleted', () => {
     const { home, project } = connected();
     fs.appendFileSync(skillFile(project), '\n## My own notes\nkeep me\n');
-    syn(home, ['bridge', 'remove', project]);
+    disconnected(home, project);
     expect(read(skillFile(project))).toContain('keep me');
   });
 
   it('B2 fixed: a file the user added next to the bridge skill is kept', () => {
     const { home, project } = connected();
     fs.writeFileSync(path.join(path.dirname(skillFile(project)), 'notes.md'), 'mine');
-    syn(home, ['bridge', 'remove', project]);
+    disconnected(home, project);
     expect(read(path.join(path.dirname(skillFile(project)), 'notes.md'))).toBe('mine');
   });
 
@@ -111,10 +114,9 @@ describe('bridge ownership', () => {
     expect(r.code, r.err).toBe(0);
     const servers = readJson(path.join(project, '.mcp.json')).mcpServers;
     expect(servers.mine).toEqual({ command: 'node', args: ['mine.js'] });
-    expect(JSON.stringify(servers.synaptome)).not.toContain('old-launcher.mjs'); // points at the running copy now
+    expect(JSON.stringify(servers.synaptome)).not.toContain('old-launcher.mjs');
     expect(read(skillFile(project))).toBe('an old bridge skill the user rewrote');
     expect(readJson(path.join(project, '.claude', 'settings.local.json')).permissions).toEqual({ allow: ['Bash(ls)'] });
-    // The record is now the hashed format; disconnecting afterwards still keeps the user's server and skill.
     expect(syn(home, ['bridge', 'remove', project]).code).toBe(0);
     expect(readJson(path.join(project, '.mcp.json')).mcpServers).toEqual({ mine: { command: 'node', args: ['mine.js'] } });
     expect(read(skillFile(project))).toBe('an old bridge skill the user rewrote');
@@ -131,7 +133,6 @@ describe('bridge ownership', () => {
     expect(r.code, r.err).toBe(0);
     expect(read(skillFile(project))).toContain('my addition');
     expect(Object.keys(readJson(path.join(project, '.mcp.json')).mcpServers).sort()).toEqual(['mine', 'synaptome']);
-    // The edited skill is now the user's: disconnecting keeps it.
     expect(syn(home, ['bridge', 'remove', project]).code).toBe(0);
     expect(read(skillFile(project))).toContain('my addition');
     expect(readJson(path.join(project, '.mcp.json')).mcpServers).toEqual({ mine: { command: 'x' } });
@@ -144,7 +145,7 @@ describe('bridge ownership', () => {
     const r = syn(home, ['--json', 'bridge', 'status', project]);
     expect(r.code, r.err).toBe(0);
     expect(r.json).toMatchObject({ connected: true, format: 2, status: 'installed' });
-    expect(r.json.parts.map((p: any) => p.state)).toEqual(['ok', 'ok', 'ok', 'ok']); // MCP entry, skill, prompt hook, observer hooks
+    expect(r.json.parts.map((p: any) => p.state)).toEqual(['ok', 'ok', 'ok', 'ok']);
     expect(snapshot()).toEqual(before);
   });
 
@@ -153,7 +154,7 @@ describe('bridge ownership', () => {
     const rec = readJson(path.join(project, '.synaptome-bridge.json'));
     rec.status = 'installing';
     writeJson(path.join(project, '.synaptome-bridge.json'), rec);
-    fs.rmSync(skillFile(project)); // the run stopped before writing the skill
+    fs.rmSync(skillFile(project));
     expect(syn(home, ['bridge', 'remove', project]).code).toBe(0);
     expect(fs.readdirSync(project)).toEqual([]);
   });

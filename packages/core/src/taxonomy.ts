@@ -1,11 +1,9 @@
 import { tokenize } from './registry';
 
-/** Task/capability domains. Shared by acquisition (classification) and the router (task analysis). */
 export interface Domain {
   id: string;
   title: string;
   keywords: string[];
-  /** Typical workflow stage this domain contributes. */
   stage: string;
 }
 
@@ -22,7 +20,7 @@ export const DOMAINS: Domain[] = [
   { id: 'data', title: 'Data & Analytics', stage: 'build', keywords: ['data', 'dataset', 'analysis', 'analyze', 'analytics', 'pandas', 'numpy', 'statistics', 'visualization', 'chart', 'charts', 'dashboard', 'etl', 'spreadsheet', 'excel', 'csv', 'xlsx', 'notebook'] },
   { id: 'ai', title: 'AI & Agents', stage: 'build', keywords: ['ai', 'llm', 'agent', 'agents', 'mcp', 'prompt', 'prompts', 'rag', 'embedding', 'embeddings', 'model', 'fine-tune', 'claude', 'openai', 'anthropic', 'skill', 'skills', 'subagent', 'eval', 'evals'] },
   { id: 'research', title: 'Research', stage: 'research', keywords: ['research', 'investigate', 'investigation', 'literature', 'sources', 'survey', 'competitive', 'market', 'synthesis', 'fact-check', 'verify', 'citations'] },
-  { id: 'docs', title: 'Documentation & Writing', stage: 'document', keywords: ['documentation', 'docs', 'readme', 'write', 'writing', 'technical-writing', 'changelog', 'tutorial', 'guide', 'article', 'blog', 'copy', 'docx', 'pdf', 'pptx', 'slides', 'report', 'memo', 'status', 'newsletter', 'announcement', 'communication', 'communications', 'email', 'summary', 'faq', 'release-notes'] },
+  { id: 'docs', title: 'Documentation & Writing', stage: 'document', keywords: ['documentation', 'docs', 'readme', 'writing', 'technical-writing', 'changelog', 'tutorial', 'guide', 'article', 'blog', 'copy', 'docx', 'pdf', 'pptx', 'slides', 'report', 'memo', 'status', 'newsletter', 'announcement', 'communication', 'communications', 'email', 'summary', 'faq', 'release-notes'] },
   { id: 'product', title: 'Product & Business', stage: 'research', keywords: ['product', 'roadmap', 'prd', 'spec', 'requirements', 'stakeholder', 'strategy', 'pricing', 'marketing', 'seo', 'sales', 'startup', 'customer', 'growth'] },
   { id: 'finance', title: 'Finance', stage: 'research', keywords: ['finance', 'financial', 'investment', 'investing', 'stock', 'stocks', 'portfolio', 'trading', 'accounting', 'valuation', 'budget', 'invoice', 'tax'] },
   { id: 'mobile', title: 'Mobile', stage: 'build', keywords: ['mobile', 'ios', 'android', 'swift', 'swiftui', 'kotlin', 'flutter', 'react-native', 'expo', 'app-store'] },
@@ -32,12 +30,18 @@ export const DOMAINS: Domain[] = [
 
 export const STAGE_ORDER = ['research', 'design', 'build', 'verify', 'ship', 'document'];
 
-/** Scores every domain against a text; returns matches sorted by score. */
+function singular(word: string): string {
+  if (word.length < 4 || !word.endsWith('s') || /(ss|as|os)$/.test(word)) return word;
+  return word.endsWith('ies') && word.length > 4 ? `${word.slice(0, -3)}y` : word.slice(0, -1);
+}
+const holds = (text: string, phrase: string) => new RegExp(`(?<![\\p{L}\\p{N}])${phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(text);
+
 export function scoreDomains(text: string): { id: string; score: number; matched: string[] }[] {
-  const toks = new Set(tokenize(text.replace(/[-_/]/g, ' ')).concat(tokenize(text)));
+  const lower = text.toLowerCase();
+  const toks = new Set(tokenize(text.replace(/[-_/]/g, ' ')).concat(tokenize(text)).flatMap((t) => [t, singular(t)]));
   const out: { id: string; score: number; matched: string[] }[] = [];
   for (const d of DOMAINS) {
-    const matched = d.keywords.filter((k) => toks.has(k) || (k.includes('-') && text.toLowerCase().includes(k)) || toks.has(k.replace(/s$/, '')));
+    const matched = d.keywords.filter((k) => toks.has(k) || toks.has(singular(k)) || (/[-/]/.test(k) && holds(lower, k)));
     if (matched.length) out.push({ id: d.id, score: matched.length, matched });
   }
   return out.sort((a, b) => b.score - a.score);

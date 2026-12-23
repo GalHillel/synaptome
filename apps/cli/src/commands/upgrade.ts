@@ -3,18 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { backup } from 'node:sqlite';
 import type { Command } from 'commander';
-import { Db, PRODUCT, type Sys, assertOwner, cliOrigin, emit, isProtectedSetting } from '@synaptome/core';
+import { localTime, Db, PRODUCT, type Sys, assertOwner, cliOrigin, emit, isProtectedSetting, samePlace } from '@synaptome/core';
 import { CliError, type Ctx, EXIT, action, kv } from '../ctx';
+import { renameRetry, writeAtomic } from '@synaptome/ownership';
 import { launcherPath } from './routing';
-
-/**
- * Upgrading an installed copy (Phase 10 S4). Before anything changes, the running version is packed into
- * `<home>/versions/` and the database is copied with SQLite's online backup; the new version is installed into the
- * same place with npm and must pass `doctor` on this home, or the previous version and database are put back.
- * `upgrade --rollback` returns to the previous version. It keeps the current database when the schema did not change;
- * when it did, the pre-upgrade copy can only replace it if nothing was recorded since the upgrade, or when asked by
- * name (--discard-newer-data), and the current database is copied to backups first either way.
- */
 
 export interface Installation { pkgDir: string; prefix: string; layout: 'local' | 'global'; version: string }
 export interface UpgradeRecord {
@@ -23,23 +15,28 @@ export interface UpgradeRecord {
   prefix: string; layout: 'local' | 'global'; at: string; status: 'started' | 'completed' | 'failed-restored' | 'failed-unrestored' | 'rolled-back'; detail?: string;
 }
 
-/** Where this copy is installed: `<prefix>/node_modules/synaptome/`. Null when it runs from a source checkout. */
-export function locateInstallation(launcher = launcherPath()): Installation | null {
+export function locateInstallation(launcher = launcherPath(), platform: NodeJS.Platform = process.platform): Installation | null {
   const pkgDir = path.dirname(launcher);
   const pkgFile = path.join(pkgDir, 'package.json');
   if (path.basename(path.dirname(pkgDir)) !== 'node_modules' || !fs.existsSync(pkgFile)) return null;
   const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
   if (pkg.name !== PRODUCT.bin) return null;
-  const prefix = path.dirname(path.dirname(pkgDir));
-  // A local install puts the command in node_modules/.bin; a global one (npm -g) puts it in the prefix itself.
-  const layout = fs.existsSync(path.join(prefix, 'node_modules', '.bin', process.platform === 'win32' ? `${PRODUCT.bin}.cmd` : PRODUCT.bin)) ? 'local' : 'global';
-  return { pkgDir, prefix, layout, version: pkg.version };
+  const above = path.dirname(path.dirname(pkgDir));
+  if (fs.existsSync(path.join(above, 'node_modules', '.bin', platform === 'win32' ? `${PRODUCT.bin}.cmd` : PRODUCT.bin))) return { pkgDir, prefix: above, layout: 'local', version: pkg.version };
+  return { pkgDir, prefix: platform !== 'win32' && path.basename(above) === 'lib' ? path.dirname(above) : above, layout: 'global', version: pkg.version };
 }
 
-/**
- * npm's own script for the running Node, so npm can be run without a shell: beside `node.exe` on Windows, in
- * `<prefix>/lib/node_modules` on Linux and macOS (where Node is `<prefix>/bin/node`). Null when neither exists.
- */
+const isFile = (p: string) => !!fs.statSync(p, { throwIfNoEntry: false })?.isFile();
+
+export function packageSpec(spec: string): string {
+  if (isFile(spec)) return path.resolve(spec);
+  if (/^https?:\/\/[^\s"]+\.tgz$/.test(spec)) return spec;
+  if (/\.t(ar\.)?gz$/.test(spec)) throw new CliError(`There is no such file: ${spec}`, EXIT.notFound);
+  const version = spec === PRODUCT.bin ? 'latest' : spec.startsWith(`${PRODUCT.bin}@`) ? spec.slice(PRODUCT.bin.length + 1) : spec;
+  if (!/^[\^~]?[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(version)) throw new CliError(`"${spec}" is not a version of ${PRODUCT.bin}`, EXIT.usage, 'use a version such as 1.1.0, a tag such as latest, or a package file');
+  return `${PRODUCT.bin}@${version}`;
+}
+
 export function npmCliScript(execPath = process.execPath): string | null {
   const dir = path.dirname(execPath);
   for (const c of [path.join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js'), path.join(dir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')]) if (fs.existsSync(c)) return path.resolve(c);
@@ -50,12 +47,10 @@ function npm(args: string[], cwd: string) {
   const cli = npmCliScript();
   const env = { ...process.env, npm_config_update_notifier: 'false', npm_config_fund: 'false', npm_config_audit: 'false' };
   if (cli) return spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8', env });
-  // Only when npm's script is not beside Node: through the shell, so every argument must be free of shell syntax (T-06).
   const bad = args.find((a) => /["&|<>^%!`$;]/.test(a));
   if (bad) throw new CliError(`"${bad}" contains characters that cannot be passed to npm safely here`, EXIT.usage, 'use a package file path or a plain version spec such as synaptome@0.3.0');
   return spawnSync(['npm', ...args.map((a) => (/\s/.test(a) ? `"${a}"` : a))].join(' '), { cwd, encoding: 'utf8', env, shell: true });
 }
-/** Moves a folder, across volumes too (copy, then remove the original only after the copy exists). */
 function moveDir(from: string, to: string) {
   fs.mkdirSync(path.dirname(to), { recursive: true });
   try {
@@ -70,7 +65,6 @@ function npmInstall(inst: Installation, spec: string, extra: string[] = []) {
   const r = npm(['install', ...(inst.layout === 'global' ? ['--global'] : []), '--prefix', inst.prefix, spec, '--no-audit', '--no-fund', ...extra], inst.prefix);
   if (r.status !== 0) throw new Error(`npm install ${spec} failed: ${(r.stderr || r.stdout || r.error?.message || '').trim().split('\n').slice(-3).join(' ')}`);
 }
-/** Runs the installed copy (whatever version is there now) against this home. */
 function runInstalled(inst: Installation, home: string, args: string[]) {
   const env = { ...process.env };
   delete env[`${PRODUCT.envPrefix}_LAUNCHER`];
@@ -78,38 +72,105 @@ function runInstalled(inst: Installation, home: string, args: string[]) {
 }
 
 const recordsFile = (home: string) => path.join(home, 'upgrades.json');
-export const readRecords = (home: string): UpgradeRecord[] => (fs.existsSync(recordsFile(home)) ? JSON.parse(fs.readFileSync(recordsFile(home), 'utf8')) : []);
-const saveRecords = (home: string, r: UpgradeRecord[]) => fs.writeFileSync(recordsFile(home), JSON.stringify(r, null, 2) + '\n');
+export function readRecords(home: string): UpgradeRecord[] {
+  const file = recordsFile(home);
+  if (!fs.existsSync(file)) return [];
+  try {
+    const list = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (Array.isArray(list)) return list;
+  } catch {
+  }
+  throw new CliError(`The upgrade history ${file} is damaged and was left as it is`, EXIT.error, 'rename the file to start a new history; the kept versions and database copies stay in the versions and backups folders');
+}
+const saveRecords = (home: string, r: UpgradeRecord[]) => writeAtomic(recordsFile(home), JSON.stringify(r, null, 2) + '\n');
 const schemaOf = (db: Db) => db.get<{ v: number }>('SELECT MAX(version) v FROM schema_migrations')?.v ?? 0;
 const lastEvent = (db: Db) => db.get<{ m: number }>('SELECT COALESCE(MAX(id),0) m FROM events')!.m;
 
-/**
- * What a rollback must do with the database. Pure, so the rule is testable on its own:
- * - schema unchanged: keep the current database (the earlier version reads it; nothing is lost);
- * - schema changed, nothing recorded since the upgrade: put back the pre-upgrade copy;
- * - schema changed and something was recorded since: refuse, unless discarding was asked for by name.
- */
-export function rollbackDatabasePlan(rec: Pick<UpgradeRecord, 'fromSchema' | 'eventsAfter'>, currentSchema: number, lastEventId: number, discardNewer: boolean): { action: 'keep' | 'restore' | 'refuse'; newerEvents: number } {
-  const newerEvents = rec.eventsAfter == null ? 0 : Math.max(0, lastEventId - rec.eventsAfter);
+export function upgradeToUndo(records: UpgradeRecord[], installed: string, schema: number): UpgradeRecord | null {
+  for (const r of [...records].reverse()) {
+    if (r.status === 'rolled-back') continue;
+    if (r.status === 'completed') {
+      if (r.to === installed) return r;
+      throw new CliError(`Version ${installed} is in place, but it was not installed by an upgrade of this home; the last one went from ${r.from} to ${r.to}`, EXIT.blocked, `install the version you want with npm, for example: ${PRODUCT.bin} upgrade ${r.from}`);
+    }
+    if (schema > r.fromSchema || (r.status !== 'failed-restored' && r.from !== installed)) return r;
+  }
+  return null;
+}
+
+export function rollbackDatabasePlan(rec: Pick<UpgradeRecord, 'fromSchema' | 'eventsAfter'> & { eventsBefore?: number }, currentSchema: number, lastEventId: number, discardNewer: boolean): { action: 'keep' | 'restore' | 'refuse'; newerEvents: number } {
+  const newerEvents = Math.max(0, lastEventId - (rec.eventsAfter ?? rec.eventsBefore ?? lastEventId));
   if (currentSchema <= rec.fromSchema) return { action: 'keep', newerEvents };
   if (newerEvents > 0 && !discardNewer) return { action: 'refuse', newerEvents };
   return { action: 'restore', newerEvents };
 }
 
-/** Replaces the database file with a copy, after copying the current one aside. The caller has closed every connection. */
+const inUse = (what: string) => new CliError(`${what}, but another program has the database open`, EXIT.blocked, 'close open agent sessions, dashboards and the service of this home, then try again');
+
 function restoreDatabase(dbFile: string, from: string, backupsDir: string): string {
   const aside = path.join(backupsDir, `${PRODUCT.bin}-pre-rollback-${Date.now()}.db`);
   fs.copyFileSync(dbFile, aside);
-  for (const s of ['-wal', '-shm']) if (fs.existsSync(dbFile + s)) fs.copyFileSync(dbFile + s, aside + s);
+  const part = `${dbFile}.part`;
+  fs.copyFileSync(from, part);
   for (const s of ['-wal', '-shm']) fs.rmSync(dbFile + s, { force: true });
-  fs.copyFileSync(from, dbFile);
+  renameRetry(part, dbFile);
   return aside;
+}
+
+function keepCopy(inst: Installation, versions: string): string {
+  fs.mkdirSync(versions, { recursive: true });
+  const pack = npm(['pack', inst.pkgDir, '--pack-destination', versions, '--json'], versions);
+  if (pack.status !== 0) throw new CliError(`Could not keep a copy of version ${inst.version}: ${pack.stderr.trim()}`, EXIT.error, 'nothing was changed');
+  return path.join(versions, JSON.parse(pack.stdout)[0].filename);
+}
+
+function putBack(inst: Installation, pkg: string, home: string, versions: string): { ok: boolean; detail: string } {
+  let detail = '';
+  for (const attempt of ['reinstall', 'fresh'] as const) {
+    if (attempt === 'fresh') {
+      const aside = path.join(versions, `half-written-${Date.now()}`);
+      try {
+        moveDir(inst.pkgDir, aside);
+        detail += `; the half-written package folder was moved to ${aside}`;
+      } catch (e: any) {
+        detail += `; could not move the half-written package folder aside (${e.message})`;
+        break;
+      }
+    }
+    try {
+      npmInstall(inst, pkg);
+    } catch (e: any) {
+      detail += `; reinstalling ${inst.version} failed (${e.message})`;
+    }
+    if (runInstalled(inst, home, ['--version']).stdout.trim() === inst.version) return { ok: true, detail };
+    if (attempt === 'reinstall') detail += `; the reinstalled ${inst.version} did not start`;
+  }
+  return { ok: false, detail: `${detail}; reinstall it with: npm install ${inst.layout === 'global' ? '--global ' : ''}--prefix "${inst.prefix}" "${pkg}"` };
+}
+
+function schemaAfter(inst: Installation, dbCopy: string, versions: string): number {
+  const home = path.join(versions, `trial-${Date.now()}`);
+  fs.mkdirSync(home, { recursive: true });
+  try {
+    const file = path.join(home, PRODUCT.dbFile);
+    fs.copyFileSync(dbCopy, file);
+    const r = runInstalled(inst, home, ['--json', 'config', 'get', 'ui.theme']);
+    if (r.status !== 0) throw new Error(`the new version cannot open a copy of this database: ${(r.stdout + r.stderr).trim().slice(0, 300)}`);
+    const db = new Db(file);
+    try {
+      return schemaOf(db);
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  }
 }
 
 export function registerUpgrade(program: Command) {
   program
     .command('upgrade [spec]')
-    .description('upgrade this installed copy to another version (an npm version spec or a package file); keeps the previous version and a database copy for --rollback')
+    .description('upgrade this installed copy to another version (a version, a tag such as latest, or a package file); keeps the previous version and a database copy for --rollback')
     .option('--rollback', 'return to the version before the last upgrade')
     .option('--discard-newer-data', 'with --rollback: allowed to replace a database that was changed after an upgrade that changed its schema (the current one is copied to backups first)')
     .option('--status', 'show the upgrade history of this home')
@@ -118,7 +179,7 @@ export function registerUpgrade(program: Command) {
         const records = readRecords(ctx.sys.home);
         if (opts.status || (!spec && !opts.rollback)) {
           const inst = locateInstallation();
-          ctx.out({ installation: inst, records }, () => [kv([['running', `${PRODUCT.name} ${PRODUCT.version}`], ['installed in', inst ? `${inst.prefix} (${inst.layout})` : 'a source checkout (upgrade applies to installed copies)']]), '', ...(records.length ? records.map((r) => `${r.at.slice(0, 16).replace('T', ' ')}  ${r.from} -> ${r.to ?? r.spec}  ${r.status}${r.detail ? `  (${r.detail})` : ''}`) : ['no upgrades recorded'])].join('\n'));
+          ctx.out({ installation: inst, records }, () => [kv([['running', `${PRODUCT.name} ${PRODUCT.version}`], ['installed in', inst ? `${inst.prefix} (${inst.layout})` : 'a source checkout (upgrade applies to installed copies)']]), '', ...(records.length ? records.map((r) => `${localTime(r.at).slice(0, 16)}  ${r.from} -> ${r.to ?? r.spec}  ${r.status}${r.detail ? `  (${r.detail})` : ''}`) : ['no upgrades recorded'])].join('\n'));
           return;
         }
         const inst = locateInstallation();
@@ -129,33 +190,45 @@ export function registerUpgrade(program: Command) {
     );
 }
 
-/** `expect`: the exact version the install must produce (a package file verified against its published integrity, for example). */
 export async function upgrade(ctx: Ctx, inst: Installation, spec: string, records: UpgradeRecord[], opts: { expect?: string } = {}) {
   const sys = ctx.sys;
-  const specArg = fs.existsSync(spec) ? path.resolve(spec) : spec;
+  const specArg = packageSpec(spec);
+  const named = specArg.startsWith(`${PRODUCT.bin}@`) ? specArg.slice(PRODUCT.bin.length + 1) : null;
   const versions = path.join(sys.home, 'versions');
   fs.mkdirSync(versions, { recursive: true });
   fs.mkdirSync(sys.paths.backups, { recursive: true });
-  // 1. Keep the running version as a package file, and the database as an online-backup copy.
-  const pack = npm(['pack', inst.pkgDir, '--pack-destination', versions, '--json'], versions);
-  if (pack.status !== 0) throw new CliError(`Could not keep a copy of version ${inst.version}: ${pack.stderr.trim()}`, EXIT.error, 'nothing was changed');
-  const previousPackage = path.join(versions, JSON.parse(pack.stdout)[0].filename);
+  if (!named) {
+    const look = npm(['pack', specArg, '--dry-run', '--json'], versions);
+    if (look.status !== 0) throw new CliError(`npm cannot read ${spec}: ${(look.stderr || look.stdout).trim().split('\n').slice(-3).join(' ')}`, EXIT.error, 'nothing was changed');
+    const name = JSON.parse(look.stdout)[0].name;
+    if (name !== PRODUCT.bin) throw new CliError(`${spec} is a package of "${name}", not of ${PRODUCT.bin}`, EXIT.usage, 'nothing was changed');
+  }
+  const previousPackage = keepCopy(inst, versions);
   const dbBackup = path.join(sys.paths.backups, `${PRODUCT.bin}-pre-upgrade-${inst.version}-${Date.now()}.db`);
   await backup(sys.db.raw, dbBackup);
   const rec: UpgradeRecord = { from: inst.version, to: null, spec, fromSchema: schemaOf(sys.db), toSchema: null, previousPackage, dbBackup, eventsBefore: lastEvent(sys.db), eventsAfter: null, prefix: inst.prefix, layout: inst.layout, at: new Date().toISOString(), status: 'started' };
   records.push(rec);
   saveRecords(sys.home, records);
 
-  // 2. Install the new version where this one is; it must start and pass doctor on this home (which applies its migrations).
   let problem: string | null = null;
+  let blocked: CliError | null = null;
   try {
     npmInstall(inst, specArg);
     const v = runInstalled(inst, sys.home, ['--version']);
     rec.to = v.stdout.trim();
     if (v.status !== 0 || !rec.to) throw new Error(`the new version does not start: ${v.stderr.trim().slice(0, 300)}`);
-    // An exact version was asked for: anything else installed (a registry whose metadata points at other bytes) is a failure, not an upgrade.
-    const asked = opts.expect ?? (spec.startsWith(`${PRODUCT.bin}@`) ? spec.slice(PRODUCT.bin.length + 1) : null);
+    const asked = opts.expect ?? named;
     if (asked && /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(asked) && rec.to !== asked) throw new Error(`npm installed version ${rec.to}, not the requested ${asked}`);
+    if (named && rec.to === inst.version) {
+      records.pop();
+      saveRecords(sys.home, records);
+      return ctx.out({ ok: true, changed: false, from: rec.from, to: rec.to }, () => `${PRODUCT.bin}@${named} is ${rec.to}, the version that is already installed in ${inst.prefix}`);
+    }
+    const next = schemaAfter(inst, dbBackup, versions);
+    if (next > rec.fromSchema) {
+      if (!sys.db.seize()) throw (blocked = inUse(`Version ${rec.to} changes the database (schema ${rec.fromSchema} -> ${next})`));
+      sys.db.release();
+    }
     const d = runInstalled(inst, sys.home, ['--json', 'doctor']);
     if (d.status !== 0) throw new Error(`the new version's doctor failed: ${(d.stdout + d.stderr).trim().slice(0, 300)}`);
   } catch (e: any) {
@@ -166,38 +239,15 @@ export async function upgrade(ctx: Ctx, inst: Installation, spec: string, record
   const dbFile = sys.paths.db;
   const backupsDir = sys.paths.backups;
   if (problem) {
-    // 3. Put everything back: the previous package, and the database copy if the new version migrated it.
-    let detail = problem;
-    // npm can stop half way through writing the package (an integrity failure, a dropped connection, a full disk) and
-    // then consider the same version "already installed", even with --force. The restored copy must start and report
-    // the previous version; if it does not, the half-written folder is moved aside (kept under <home>/versions) so
-    // npm has to write the saved package afresh, and the outcome is stated as it is.
-    const restored = () => runInstalled(inst, sys.home, ['--version']).stdout.trim() === inst.version;
-    let ok = false;
-    for (const attempt of ['reinstall', 'fresh'] as const) {
-      if (attempt === 'fresh') {
-        const aside = path.join(versions, `half-written-${Date.now()}`);
-        try {
-          moveDir(inst.pkgDir, aside);
-          detail += `; the half-written package folder was moved to ${aside}`;
-        } catch (e: any) {
-          detail += `; could not move the half-written package folder aside (${e.message})`;
-          break;
-        }
-      }
-      try {
-        npmInstall(inst, previousPackage);
-      } catch (e: any) {
-        detail += `; reinstalling ${inst.version} failed (${e.message})`;
-      }
-      if ((ok = restored())) break;
-      if (attempt === 'reinstall') detail += `; the reinstalled ${inst.version} did not start`;
-    }
-    if (!ok) detail += `; reinstall it with: npm install ${inst.layout === 'global' ? '--global ' : ''}--prefix "${inst.prefix}" "${previousPackage}"`;
+    const back = putBack(inst, previousPackage, home, versions);
+    const ok = back.ok;
+    let detail = problem + back.detail;
     if (schemaOf(sys.db) > rec.fromSchema) {
-      sys.close();
-      const aside = restoreDatabase(dbFile, dbBackup, backupsDir);
-      detail += `; database restored from before the upgrade (the migrated one is kept at ${aside})`;
+      if (sys.db.seize()) {
+        sys.close();
+        const aside = restoreDatabase(dbFile, dbBackup, backupsDir);
+        detail += `; database restored from before the upgrade (the migrated one is kept at ${aside})`;
+      } else detail += `; the database was already changed for the new version and another program has it open, so it was left; close that program and put this copy back as ${dbFile}: ${dbBackup}`;
     }
     rec.status = ok ? 'failed-restored' : 'failed-unrestored';
     rec.detail = detail;
@@ -205,10 +255,9 @@ export async function upgrade(ctx: Ctx, inst: Installation, spec: string, record
     const db = new Db(dbFile);
     emit(db, 'system.upgrade-failed', spec, { from: rec.from, detail });
     db.close();
-    throw new CliError(ok ? `Upgrade to ${spec} failed and was undone: ${detail}` : `Upgrade to ${spec} failed and the previous version could not be put back: ${detail}`, EXIT.error);
+    throw new CliError(ok ? `Upgrade to ${spec} failed and was undone: ${detail}` : `Upgrade to ${spec} failed and the previous version could not be put back: ${detail}`, blocked && ok ? blocked.code : EXIT.error, blocked?.hint);
   }
 
-  // The new version may have migrated the database; read the facts from a fresh connection.
   const db = new Db(dbFile);
   rec.toSchema = schemaOf(db);
   emit(db, 'system.upgraded', rec.to, { from: rec.from, to: rec.to, fromSchema: rec.fromSchema, toSchema: rec.toSchema });
@@ -217,11 +266,10 @@ export async function upgrade(ctx: Ctx, inst: Installation, spec: string, record
   rec.status = 'completed';
   saveRecords(home, records);
   ctx.out({ ok: true, ...rec }, () =>
-    [`upgraded ${rec.from} -> ${rec.to} in ${inst.prefix}`, kv([['database', rec.toSchema === rec.fromSchema ? `schema ${rec.toSchema} (unchanged)` : `schema ${rec.fromSchema} -> ${rec.toSchema}`], ['previous version', previousPackage], ['database copy', dbBackup], ['undo', `${PRODUCT.bin} upgrade --rollback`]])].join('\n'),
+    [`upgraded ${rec.from} -> ${rec.to} in ${inst.prefix}`, kv([['database', rec.toSchema === rec.fromSchema ? `schema ${rec.toSchema} (unchanged)` : `schema ${rec.fromSchema} -> ${rec.toSchema}`], ['previous version', previousPackage], ['database copy', dbBackup], ['undo', `${PRODUCT.bin} upgrade --rollback`]]), `connected projects and hosts keep the files of ${rec.from} until you run: ${PRODUCT.bin} repair --fix`].join('\n'),
   );
 }
 
-/** The owner's limits recorded since `at`, in words: going back to an older database would drop them (D-079). */
 export function ownerLimitsSince(sys: Sys, at: string): string[] {
   const n = sys.db.get<{ n: number }>("SELECT (SELECT COUNT(*) FROM decision_ledger WHERE (action='revoke' AND at >= ?) OR undone_at >= ?) + (SELECT COUNT(*) FROM capability_transitions WHERE to_status='rejected' AND at >= ?) n", at, at, at)!.n;
   const keys = sys.db.all<{ key: string }>('SELECT key FROM settings WHERE updated_at >= ? ORDER BY key', at).map((r) => r.key).filter(isProtectedSetting);
@@ -230,34 +278,45 @@ export function ownerLimitsSince(sys: Sys, at: string): string[] {
 
 export function rollbackUpgrade(ctx: Ctx, inst: Installation, records: UpgradeRecord[], discardNewer: boolean) {
   const sys = ctx.sys;
-  const rec = [...records].reverse().find((r) => r.status === 'completed');
-  if (!rec) throw new CliError('No completed upgrade to roll back', EXIT.notFound, `see the history with: ${PRODUCT.bin} upgrade --status`);
+  const schema = schemaOf(sys.db);
+  const rec = upgradeToUndo(records, inst.version, schema);
+  if (!rec) throw new CliError('No upgrade to roll back', EXIT.notFound, `see the history with: ${PRODUCT.bin} upgrade --status`);
   if (!fs.existsSync(rec.previousPackage)) throw new CliError(`The kept copy of version ${rec.from} is missing: ${rec.previousPackage}`, EXIT.blocked);
-  // Decide about the database before changing anything.
-  const plan = rollbackDatabasePlan(rec, schemaOf(sys.db), lastEvent(sys.db), discardNewer);
+  if (!samePlace(rec.prefix, inst.prefix)) throw new CliError(`The last upgrade of this home was made by the copy in ${rec.prefix}, and this one is in ${inst.prefix}`, EXIT.blocked, 'run the rollback with that copy');
+  const plan = rollbackDatabasePlan(rec, schema, lastEvent(sys.db), discardNewer);
   if (plan.action === 'refuse')
-    throw new CliError(`${plan.newerEvents} change(s) were recorded after the upgrade, and the upgrade changed the database schema (${rec.fromSchema} -> ${rec.toSchema}); version ${rec.from} cannot read the current database and returning to the pre-upgrade copy would drop those changes. Nothing was changed.`, EXIT.blocked, `keep version ${rec.to}; or, to return anyway, repeat with --discard-newer-data (the current database is copied to backups first)`);
+    throw new CliError(`${plan.newerEvents} change(s) were recorded after the upgrade, and the upgrade changed the database schema (${rec.fromSchema} -> ${schema}); version ${rec.from} cannot read the current database and returning to the pre-upgrade copy would drop those changes. Nothing was changed.`, EXIT.blocked, `keep version ${inst.version}; or, to return anyway, repeat with --discard-newer-data (the current database is copied to backups first)`);
   const limits = plan.action === 'restore' ? ownerLimitsSince(sys, rec.at) : [];
   if (limits.length) assertOwner(cliOrigin(ctx.json), `Going back to the database of before the upgrade, which drops limits set since (${limits.join('; ')}),`);
   if (plan.action === 'restore' && !fs.existsSync(rec.dbBackup)) throw new CliError(`The pre-upgrade database copy is missing: ${rec.dbBackup}`, EXIT.blocked, 'nothing was changed');
 
-  npmInstall(inst, rec.previousPackage);
   const home = sys.home;
   const dbFile = sys.paths.db;
   const backupsDir = sys.paths.backups;
+  const versions = path.join(home, 'versions');
+  const current = keepCopy(inst, versions);
+  if (plan.action === 'restore' && !sys.db.seize()) throw inUse(`Going back to ${rec.from} replaces the database with the copy from before the upgrade`);
+  try {
+    npmInstall(inst, rec.previousPackage);
+    const started = runInstalled(inst, home, ['--version']);
+    if (started.stdout.trim() !== rec.from) throw new Error(started.stdout.trim() ? `npm installed ${started.stdout.trim()} instead of ${rec.from}` : `version ${rec.from} does not start: ${started.stderr.trim().slice(0, 300)}`);
+  } catch (e: any) {
+    const back = putBack(inst, current, home, versions);
+    if (plan.action === 'restore') sys.db.release();
+    throw new CliError(`${back.ok ? `Nothing was rolled back; version ${inst.version} is in place` : `The rollback failed and version ${inst.version} could not be put back`}: ${e.message}${back.detail}`, EXIT.error);
+  }
   let aside: string | null = null;
   if (plan.action === 'restore') {
     sys.close();
     aside = restoreDatabase(dbFile, rec.dbBackup, backupsDir);
   }
-  const v = runInstalled(inst, home, ['--version']).stdout.trim();
   const d = runInstalled(inst, home, ['--json', 'doctor']);
   rec.status = 'rolled-back';
   rec.detail = plan.action === 'restore' ? `database restored from before the upgrade${plan.newerEvents ? ` (${plan.newerEvents} later change(s) discarded as asked)` : ''}; the replaced one is kept at ${aside}` : 'database kept (schema unchanged)';
   saveRecords(home, records);
   const db = new Db(dbFile);
-  emit(db, 'system.rolled-back', rec.from, { from: rec.to, to: rec.from, database: plan.action, newerEvents: plan.newerEvents });
+  emit(db, 'system.rolled-back', rec.from, { from: inst.version, to: rec.from, database: plan.action, newerEvents: plan.newerEvents });
   db.close();
-  ctx.out({ ok: v === rec.from && d.status === 0, version: v, doctor: d.status === 0 ? 'ok' : 'failed', database: plan.action, keptAt: aside }, () => [`returned to ${v} in ${inst.prefix}`, kv([['database', rec.detail], ['doctor', d.status === 0 ? 'all checks pass' : `failing: ${(d.stdout + d.stderr).trim().slice(0, 200)}`]])].join('\n'));
-  if (v !== rec.from || d.status !== 0) process.exitCode = EXIT.error;
+  ctx.out({ ok: d.status === 0, version: rec.from, doctor: d.status === 0 ? 'ok' : 'failed', database: plan.action, keptAt: aside }, () => [`returned to ${rec.from} in ${inst.prefix}`, kv([['database', rec.detail], ['doctor', d.status === 0 ? 'all checks pass' : `failing: ${(d.stdout + d.stderr).trim().slice(0, 200)}`]])].join('\n'));
+  if (d.status !== 0) process.exitCode = EXIT.error;
 }

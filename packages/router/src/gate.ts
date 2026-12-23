@@ -1,19 +1,11 @@
 import type { RouteDecision, Sys } from '@synaptome/core';
 
-/**
- * Similarity gate (plan NG, M2, D-039). The lexical router finds candidates by words; this drops a selection whose
- * meaning is not close to the task's. Measured on 36 development tasks with all-MiniLM-L6-v2 at 0.35: tasks with any
- * wrong selection 9 → 2, tasks needing nothing that still got a selection 3/4 → 1/4, right selections 11 → 8.
- * Pure: the caller supplies the task's vector; capability vectors come from `capability_embeddings`. A selection with
- * no stored vector is kept (the gate fails open, and says so), so a partly indexed registry never loses selections.
- */
+const FAILED_MEANING = 'meaning check:';
+export const droppedByMeaning = (d: { excluded: { capabilityId: string; reason: string }[] }): string[] => d.excluded.filter((x) => x.reason.startsWith(FAILED_MEANING)).map((x) => x.capabilityId);
 
-/** Packs a float vector for storage. */
 export const packVector = (v: ArrayLike<number>) => Buffer.from(new Float32Array(Array.from(v)).buffer);
-/** Unpacks a stored vector. */
 export const unpackVector = (b: Uint8Array) => new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
 
-/** Cosine similarity of two vectors (normalised or not). */
 export function similarity(a: ArrayLike<number>, b: ArrayLike<number>): number {
   let dot = 0;
   let na = 0;
@@ -28,7 +20,6 @@ export function similarity(a: ArrayLike<number>, b: ArrayLike<number>): number {
 
 export interface GateResult {
   decision: RouteDecision;
-  /** Per selected capability: its similarity, or null when it had no stored vector. */
   similarities: Record<string, number | null>;
   dropped: string[];
 }
@@ -49,7 +40,7 @@ export function similarityGate(sys: Sys, d: RouteDecision, taskVector: ArrayLike
     similarities[s.capabilityId] = sim;
     if (sim < opts.minSimilarity) {
       dropped.push(s.capabilityId);
-      excluded.unshift({ capabilityId: s.capabilityId, name: s.name, reason: `meaning check: similarity ${sim} is below ${opts.minSimilarity} (matched on words, not on what the task is about)` });
+      excluded.unshift({ capabilityId: s.capabilityId, name: s.name, reason: `${FAILED_MEANING} similarity ${sim} is below ${opts.minSimilarity} (matched on words, not on what the task is about)` });
       continue;
     }
     kept.push({ ...s, reasons: [...(s.reasons ?? []), `meaning check: similarity ${sim}`] });

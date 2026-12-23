@@ -1,6 +1,3 @@
-// Runs inside a disposable container (scripts/host-lab/run.mjs): installs one real host, connects it with the built
-// Synaptome package beside settings a person already had, asks the host's own program what it loaded, disconnects, and
-// compares every file. No account, key or model is involved. Prints one JSON line starting with @@EVIDENCE.
 import { execFileSync, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -23,7 +20,6 @@ sh(`cd ${PROJECT} && (command -v git >/dev/null && git init -q . || mkdir -p .gi
 if (spec.prepare) log('prepare', sh(spec.prepare, { cwd: PROJECT }).stderr.slice(-300));
 S(['init']);
 
-/** Every file of the project and of the folders the host's manifest can touch, by content. */
 function snapshot(m) {
   const out = {};
   const roots = [PROJECT, ...['.claude', '.codex', '.gemini', '.config', '.copilot', '.cline', '.agents', '.grok', '.openclaw', '.kiro', '.hermes', '.cursor', '.qwen', '.factory'].map((d) => path.join(HOME, d))];
@@ -46,6 +42,7 @@ for (const scope of spec.scopes) {
   const chk = json(S(['--json', 'hosts', 'check', spec.id, ...flag]));
   version = chk.version ?? version;
   transcript.push({ scope, check: chk });
+  if (!chk.checks?.length) checks.push({ feature: 'lifecycle', stage: 'config-read', result: 'fail', detail: `${scope}: the host was not checked: ${chk.error?.message ?? 'no check was made'}` });
   for (const c of chk.checks ?? []) {
     const loaded = c.what === 'skills' || (c.what === 'mcp' && chk.handshake);
     checks.push({ feature: c.what, stage: c.sees && loaded ? 'loaded' : 'config-read', result: c.sees ? 'pass' : 'fail', command: c.command, detail: c.sees ? `${scope} scope: ${c.what === 'mcp' ? (chk.handshake ? `the host started the server and completed the MCP handshake as "${chk.handshake.client}" ${chk.handshake.clientVersion ?? ''} (protocol ${chk.handshake.protocol})` : 'the host lists the server from the file Synaptome wrote') : 'the host lists the bridge skill'}` : `${scope} scope: not in the output of the command (exit ${c.status}): ${c.output.replace(/\s+/g, ' ').slice(0, 220)}` });
@@ -56,7 +53,6 @@ for (const scope of spec.scopes) {
     transcript.push({ scope, command: x.command, sees, output: (r.stdout + r.stderr).slice(0, 1500) });
     checks.push({ feature: x.feature, stage: 'loaded', result: sees ? 'pass' : 'fail', command: x.command, detail: sees ? `${scope} scope: ${x.says}` : `${scope} scope: expected text not found: ${(r.stdout + r.stderr).replace(/\s+/g, ' ').slice(0, 200)}` });
   }
-  // Some hosts rewrite their own settings when they run (OpenCode adds "$schema"). That change is theirs and must stay.
   const ran = snapshot();
   const dis = json(S(['--json', 'hosts', 'disconnect', spec.id, ...flag]));
   const after = snapshot();

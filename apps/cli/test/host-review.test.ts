@@ -5,7 +5,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// D-070 through the real CLI: a non-interactive shell (a script or an agent) can review a host install but never approve it.
 vi.setConfig({ testTimeout: 90_000 });
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'synaptome.mjs');
 let root: string;
@@ -19,7 +18,6 @@ function cli(...args: string[]): Promise<{ code: number; json: any; out: string;
       try {
         json = JSON.parse(stdout);
       } catch {
-        /* not JSON */
       }
       resolve({ code: e ? (typeof e.code === 'number' ? e.code : 1) : 0, json, out: stdout, err: stderr });
     }),
@@ -53,11 +51,11 @@ describe('synaptome review / approve / revoke for host installs (D-070)', () => 
     const noFp = await cli('--json', 'approve', id);
     expect(noFp.code).not.toBe(0);
     expect(noFp.err + noFp.out).toMatch(/review it first/);
-    const agent = await cli('approve', id, '--fingerprint', r.fingerprint); // stdin is not a terminal here
+    const agent = await cli('approve', id, '--fingerprint', r.fingerprint);
     expect(agent.code).not.toBe(0);
     expect(agent.err + agent.out).toMatch(/needs a person at an interactive terminal; nothing was approved/);
     expect((await cli('--json', 'inspect', id)).json.capability.status).toBe('registered');
-    expect((await cli('--json', 'revoke', id, '--reason', 'x')).code).not.toBe(0); // nothing to revoke
+    expect((await cli('--json', 'revoke', id, '--reason', 'x')).code).not.toBe(0);
     expect((await cli('--json', 'review')).json).toEqual({ checked: [] });
     expect(fs.readFileSync(path.join(claudeRoot, 'skills', 'release-notes', 'SKILL.md'))).toEqual(before);
   });

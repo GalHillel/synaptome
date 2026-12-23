@@ -1,18 +1,22 @@
 import type { CandidateDraft, DiscoveryConnector, SearchRequest, SearchResult } from '@synaptome/core';
 import { PRODUCT } from '@synaptome/core';
-import type { FetchLike } from './github-api';
+import { textOf, textsOf } from './fields';
+import type { GitHubConnector } from './github';
+import { type FetchLike, GitHubNotFound } from './github-api';
+import { countedFetch } from './network';
 
 const BASE = 'https://collectivebrain.de';
 const ATTRIBUTION = 'Collective Brain skill catalog (collectivebrain.de), CC BY-SA 4.0';
 const GH = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/]+)\/(.+?))?\/?$/;
 
-/** One catalog entry of `skills.json` (the fields Synaptome uses). */
 export interface BrainEntry { slug: string; title?: string; category?: string; source?: string; sourceLink?: string; author?: string; version?: string; lastUpdated?: string; description?: string; triggers?: string[]; installCommand?: string; skillMd?: string; compatibility?: string[] }
 
 export function brainDraft(e: BrainEntry): CandidateDraft | null {
   if (!e?.slug || !/^[\w.-]+$/.test(e.slug)) return null;
   const gh = GH.exec(e.sourceLink ?? '');
   const path = gh?.[3]?.replace(/\/SKILL\.md$/i, '');
+  const updated = textOf(e.lastUpdated);
+  const command = textOf(e.installCommand);
   const own = /collectivebrain\.de/.test(e.sourceLink ?? '') || e.source === 'Collective Brain';
   return {
     externalId: `collectivebrain:${e.slug}`,
@@ -23,15 +27,15 @@ export function brainDraft(e: BrainEntry): CandidateDraft | null {
     repo: gh?.[1],
     path,
     publisher: gh ? gh[1].split('/')[0] : own ? 'collectivebrain' : undefined,
-    upstreamVersion: e.lastUpdated && e.version ? `${e.version}@${e.lastUpdated}` : e.lastUpdated ?? e.version,
-    pushedAt: e.lastUpdated && !Number.isNaN(Date.parse(e.lastUpdated)) ? new Date(e.lastUpdated).toISOString() : undefined,
-    topics: [...new Set(['skill', ...(e.category ? [e.category] : []), ...(e.compatibility ?? [])])],
+    upstreamVersion: updated && e.version ? `${e.version}@${updated}` : updated ?? textOf(e.version),
+    pushedAt: updated && !Number.isNaN(Date.parse(updated)) ? new Date(updated).toISOString() : undefined,
+    topics: [...new Set(['skill', ...textsOf([e.category]), ...textsOf(e.compatibility)])],
     licenseEvidence: own ? `${ATTRIBUTION}; this skill is published by Collective Brain` : `catalog text: ${ATTRIBUTION}; the skill's own licence is read from its source at evaluation`,
     signals: {
       catalog: 'collectivebrain',
       listedAs: e.source ?? 'unknown',
       ...(e.author ? { author: e.author } : {}),
-      ...(e.installCommand ? { installCommand: e.installCommand.slice(0, 300), installPipesToShell: /\|\s*(ba|z)?sh\b/.test(e.installCommand) } : {}),
+      ...(command ? { installCommand: command.slice(0, 300), installPipesToShell: /\|\s*(ba|z)?sh\b/.test(command) } : {}),
       ...(e.skillMd ? { catalogCopy: true } : {}),
       attribution: ATTRIBUTION,
     },
@@ -39,22 +43,11 @@ export function brainDraft(e: BrainEntry): CandidateDraft | null {
   };
 }
 
-/**
- * Collective Brain's public skill catalog (plan NG §4): `skills.json` (robots.txt allows it; llms.txt names it as the
- * machine-readable catalog under CC BY-SA 4.0). One request per scan, conditional on the stored ETag. Entries become
- * skill candidates with attribution recorded; those that point at GitHub carry their repository (and path when the link
- * names one), so they meet the same skill found elsewhere. The listed install command is a signal only (some pipe a
- * download into a shell) and is never run. Content: the original from GitHub when the entry points there and a GitHub
- * connector is configured; otherwise the catalog's own copy of SKILL.md, labelled as such. Removed entries are deleted.
- */
-export function createCollectiveBrainConnector(opts: { fetchImpl?: FetchLike; base?: string; github?: DiscoveryConnector } = {}): DiscoveryConnector {
-  const f = opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+export function createCollectiveBrainConnector(opts: { fetchImpl?: FetchLike; base?: string; github?: Pick<GitHubConnector, 'findSkill' | 'fetchPackage'> } = {}): DiscoveryConnector {
+  const f = countedFetch(opts.fetchImpl);
   const base = opts.base ?? BASE;
-  // Checked 2026-11-17: the server answers If-Modified-Since with 304; an If-None-Match with its ETag gets 200.
   async function catalog(v: { etag?: string; lastModified?: string } = {}): Promise<{ status: 'fresh' | 'unchanged'; entries: BrainEntry[]; etag?: string; lastModified?: string }> {
     const headers: Record<string, string> = { Accept: 'application/json', 'User-Agent': PRODUCT.userAgent };
-    // If-None-Match takes precedence over If-Modified-Since (RFC 9110), and this server's ETag never matches (it varies
-    // with compression), so the date is sent alone when known.
     if (v.lastModified) headers['If-Modified-Since'] = v.lastModified;
     else if (v.etag) headers['If-None-Match'] = v.etag;
     const res = await f(`${base}/skills.json`, { headers });
@@ -94,23 +87,29 @@ export function createCollectiveBrainConnector(opts: { fetchImpl?: FetchLike; ba
       const notes = [`1 request; ${r.entries.length} entries, ${all.length} readable${words.length ? `, ${drafts.length} match` : ''}; catalog text ${ATTRIBUTION}`];
       if (words.length) return { drafts, cursor: req.cursor, notes, requests: 1 };
       const now = new Set(all.map((d) => d.name));
-      for (const slug of prev.slugs) if (!now.has(slug)) drafts.push({ externalId: `collectivebrain:${slug}`, kind: 'skill', name: slug, description: '', upstreamStatus: 'deleted' });
-      return { drafts, cursor: { etag: r.etag, lastModified: r.lastModified, slugs: [...now] }, notes, requests: 1 };
+      const gone = prev.slugs.filter((slug) => !now.has(slug));
+      const over = req.budget != null && drafts.length > req.budget;
+      if (over) {
+        const known = new Set(prev.slugs);
+        for (const d of drafts.sort((a, b) => Number(known.has(a.name)) - Number(known.has(b.name))).splice(req.budget!)) if (!known.has(d.name)) now.delete(d.name);
+      }
+      for (const slug of gone) drafts.push({ externalId: `collectivebrain:${slug}`, kind: 'skill', name: slug, description: '', upstreamStatus: 'deleted' });
+      return { drafts, cursor: { ...(over ? {} : { etag: r.etag, lastModified: r.lastModified }), slugs: [...now] }, notes, requests: 1, stoppedEarly: over ? `source budget of ${req.budget} item(s) reached; the next scan goes on with the rest` : undefined };
     },
 
     async fetchPackage(c) {
-      // Prefer the original at its source, at a pinned commit, through the GitHub connector.
+      let why = 'no GitHub connector is configured';
       if (c.repo && opts.github) {
-        const want = String(c.path ?? c.raw?.slug ?? '').toLowerCase();
         try {
-          const r = await opts.github.search({ mode: 'broad', query: `repo:${c.repo}`, limit: 200 });
-          const unit = r.drafts.find((d) => d.kind === 'skill' && ((d.path ?? '').toLowerCase() === want || (d.path ?? '').toLowerCase().split('/').pop() === want.split('/').pop() || d.name.toLowerCase() === String(c.raw?.slug ?? '').toLowerCase()));
+          const unit = await opts.github.findSkill(c.repo, { path: c.path, name: String((c.path || c.raw?.slug) ?? '').split('/').pop()! });
           if (unit) {
             const pkg = await opts.github.fetchPackage({ ...c, repo: unit.repo, ref: unit.ref, path: unit.path, raw: unit.raw });
             return { ...pkg, provenance: { ...pkg.provenance, method: `Collective Brain entry resolved to ${pkg.provenance.method}` } };
           }
-        } catch {
-          /* fall back to the catalog copy below, labelled as such */
+          why = `github.com/${c.repo} has no skill of that name`;
+        } catch (e) {
+          if (!(e instanceof GitHubNotFound)) throw e;
+          why = `github.com/${c.repo} was not found`;
         }
       }
       const md = c.raw?.skillMd;
@@ -118,7 +117,7 @@ export function createCollectiveBrainConnector(opts: { fetchImpl?: FetchLike; ba
       return {
         files: [{ path: 'SKILL.md', content: md, size: Buffer.byteLength(md) }],
         license: { spdx: 'CC-BY-SA-4.0', evidence: `catalog copy: ${ATTRIBUTION}` },
-        skipped: [{ path: '(original source)', reason: c.raw?.sourceLink ? `the copy in skills.json was used; the original at ${c.raw.sourceLink} was not resolved` : 'the catalog names no source; only its copy of SKILL.md was read' }],
+        skipped: [{ path: '(original source)', reason: c.raw?.sourceLink ? `the copy in skills.json was used; the original at ${c.raw.sourceLink} was not used: ${c.repo ? why : 'the link does not name a GitHub repository'}` : 'the catalog names no source; only its copy of SKILL.md was read' }],
         provenance: { url: `${base}/skills.json#${c.raw?.slug ?? ''}`, method: 'collective-brain: SKILL.md copy from skills.json', verified: false },
       };
     },

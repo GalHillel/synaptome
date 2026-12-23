@@ -36,25 +36,22 @@ describe('source sync state, plan §3 fields (M3.3)', () => {
     expect(a.rate).toEqual({ limit: 30, remaining: 12, resetAt: '2026-11-18T12:00:00Z' });
     expect(a.nextDue).toMatchObject({ mode: 'full', due: true, reason: 'resume the interrupted full sync from its checkpoint' });
     expect(a.updateRate).toEqual({ scans: 2, withChanges: 2, cadence: 'daily' });
-    // Never scanned: nothing invented.
     expect(st.get('beta')).toMatchObject({ lastRun: null, cursor: null, rate: null, updateRate: { scans: 0, withChanges: 0 } });
   });
 });
 
 describe('discover watch: one instance per home (M4.5)', () => {
-  it('a second watcher is refused while the first beats; a silent one is taken over; a dead process never blocks', () => {
+  it('a second watcher is refused while the first beats; one silent for ten minutes is taken over; a dead process never blocks', () => {
     sys = tempSystem();
     const t0 = new Date('2026-11-17T10:00:00Z');
     const a = claimWatch(sys, { now: t0 });
     expect(a.ok).toBe(true);
     const b = claimWatch(sys, { now: new Date(t0.getTime() + 10_000) });
     expect(b).toMatchObject({ ok: false, reason: expect.stringMatching(/another watcher is running \(process \d+/) });
-    // The first stops beating: after the stale window a new watcher takes over, and the old one notices it lost the row.
-    const c = claimWatch(sys, { now: new Date(t0.getTime() + 31_000) });
+    const c = claimWatch(sys, { now: new Date(t0.getTime() + 601_000) });
     expect(c.ok).toBe(true);
     expect(watchHeartbeat(sys, (a as any).owner)).toBe(false);
     expect(sys.db.get<any>("SELECT stop_reason FROM watch_state WHERE id='discover'").stop_reason).toMatch(/took over from process/);
-    // A watcher whose process is gone on this host does not block, even with a fresh heartbeat.
     releaseWatch(sys, (c as any).owner, 'test');
     expect(claimWatch(sys, { now: t0, pid: 2 ** 22 + 12345 }).ok).toBe(true);
     expect(claimWatch(sys, { now: new Date(t0.getTime() + 1000) }).ok).toBe(true);
@@ -91,7 +88,6 @@ describe('discover watch: what is due (M4.5)', () => {
     await scan(sys, reg.get('hourly'), { mode: 'incremental', now });
     const later = new Date(now.getTime() + 2 * 3600_000);
     expect(plan(later)).toEqual(['reg:incremental:later:incremental scan (daily)', 'hourly:incremental:due:incremental scan (hourly)', 'reg:full:later:reconciling full sync']);
-    // An interrupted full sync (a partial run after the last complete one) is resumed first.
     sys.db.run("INSERT INTO scan_runs (source_id, mode, origin, started_at, status) VALUES ('reg', 'full', 'watch', ?, 'partial')", new Date(now.getTime() + 60_000).toISOString());
     expect(plan(later)[0]).toBe('reg:full:due:resume the interrupted full sync from its checkpoint');
     setWatchPaused(sys, true, 'hourly');
@@ -114,7 +110,6 @@ describe('discover watch: the loop (M4.5)', () => {
     const st = watchStatus(sys, reg);
     expect(st).toMatchObject({ state: 'stopped', stopReason: 'stopped by the user' });
     expect(st.lastPassAt).toBeTruthy();
-    // Nothing due on the next pass (daily cadence): no scan, no new notification.
     await runWatch(sys, reg, { signal: new AbortController().signal, once: true });
     expect(sys.db.get<any>("SELECT COUNT(*) n FROM scan_runs WHERE origin='watch'").n).toBe(2);
   });
@@ -124,10 +119,14 @@ describe('discover watch: the loop (M4.5)', () => {
     const reg = new ConnectorRegistry();
     let runs = 0;
     const periodic = [{ id: 'loop-b', cadence: 'daily', run: async () => `run ${++runs}` }];
+    const failing: unknown[] = [];
+    const broken = { id: 'broken', cadence: 'daily', run: async () => Promise.reject(new Error('no answer')) };
+    await runWatch(sys, reg, { signal: new AbortController().signal, once: true, periodic: [broken], onEvent: (e) => e.type === 'periodic' && failing.push(e) });
+    expect(failing).toEqual([{ type: 'periodic', id: 'broken', ok: false, detail: 'failed: no answer' }]);
     const seen: string[] = [];
     await runWatch(sys, reg, { signal: new AbortController().signal, once: true, periodic, onEvent: (e) => e.type === 'periodic' && seen.push(`${e.id}:${e.detail}`) });
     await runWatch(sys, reg, { signal: new AbortController().signal, once: true, periodic, onEvent: (e) => e.type === 'periodic' && seen.push(`${e.id}:${e.detail}`) });
-    expect(seen).toEqual(['loop-b:run 1']); // not due again within the day
+    expect(seen).toEqual(['loop-b:run 1']);
     expect(sys.db.get<any>("SELECT COUNT(*) n FROM events WHERE type='scheduler.job' AND subject='loop-b'").n).toBe(1);
   });
 
@@ -149,7 +148,7 @@ describe('discover watch: the loop (M4.5)', () => {
     const t = Date.now();
     stop.abort();
     await running;
-    expect(Date.now() - t).toBeLessThan(2000); // did not wait out the 60 s tick
+    expect(Date.now() - t).toBeLessThan(2000);
     expect(watchStatus(sys, reg).state).toBe('stopped');
   });
 });

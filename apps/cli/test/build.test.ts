@@ -8,13 +8,11 @@ import { PRODUCT } from '@synaptome/core';
 import { npmCliScript } from '../src/commands/upgrade';
 import { sourceRevision } from '../../../scripts/revision.ts';
 
-// The built distribution, exercised the way a user runs it: a plain `node <launcher>`, no tsx, no repository env.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 let out: string;
 let homes: string[] = [];
 const children: ChildProcess[] = [];
 
-/** Environment without anything that points back into the repository. */
 function cleanEnv(extra: Record<string, string> = {}) {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(SYNAPTOME|DRELQAVO|TSX|NODE_OPTIONS)/.test(k)) env[k] = v;
@@ -30,9 +28,7 @@ const run = (args: string[], input?: string) => {
   return spawnSync(process.execPath, [path.join(out, `${PRODUCT.bin}.mjs`), '--home', h, ...args], { encoding: 'utf8', input, cwd: os.tmpdir(), env: cleanEnv({ SYNAPTOME_CLAUDE_ROOT: path.join(h, 'no-claude') }) });
 };
 
-/** npm, run through the Node that runs the tests (no shell, no PATH lookup). */
 const NPM_CLI = npmCliScript() ?? (() => { throw new Error('npm-cli.js not found for this Node'); })();
-// Asynchronous: long synchronous waits (build, npm) keep the test worker from answering vitest and trip its RPC timeout.
 const exec = (args: string[], cwd: string, env = cleanEnv()) => new Promise<{ status: number; stdout: string; stderr: string }>((resolve) => execFile(process.execPath, args, { cwd, env, encoding: 'utf8', maxBuffer: 32 << 20 }, (e: any, stdout, stderr) => resolve({ status: e ? (typeof e.code === 'number' ? e.code : 1) : 0, stdout, stderr })));
 const npm = (args: string[], cwd: string) => exec([NPM_CLI, ...args], cwd, cleanEnv({ npm_config_update_notifier: 'false' }));
 
@@ -52,12 +48,10 @@ afterAll(() => {
 
 describe('built distribution', () => {
   it('contains only JavaScript, the web assets and a build record, with no TypeScript, no tsx and no repository path', () => {
-    // hook/ holds the small per-prompt bundle: an entry and chunks whose names carry content hashes.
     const all = fs.readdirSync(out, { recursive: true }).map(String).map((f) => f.replace(/\\/g, '/')).sort();
     const files = all.filter((f) => !/^hook\/chunk-[\w-]+\.mjs$/.test(f));
     expect(files).toEqual(['LICENSE', 'NOTICE', 'README.md', 'THIRD_PARTY_LICENSES.md', 'build-info.json', 'cli.mjs', 'hook', 'hook/index.mjs', 'package.json', `${PRODUCT.bin}.mjs`, 'web', 'web/app.css', 'web/app.js']);
     expect(all.filter((f) => f.startsWith('hook/chunk-')).length).toBeGreaterThan(0);
-    // The hook bundle stays small: no validation library, installers or discovery code (they cost start-up time).
     const hookBytes = all.filter((f) => f.startsWith('hook/') && f.endsWith('.mjs')).reduce((n, f) => n + fs.statSync(path.join(out, f)).size, 0);
     expect(hookBytes).toBeLessThan(150_000);
     const cli = fs.readFileSync(path.join(out, 'cli.mjs'), 'utf8');
@@ -65,8 +59,6 @@ describe('built distribution', () => {
     for (const p of [ROOT, ROOT.replace(/\\/g, '/'), ROOT.replace(/\\/g, '\\\\'), os.homedir()]) expect(cli.includes(p), `absolute path ${p} in the bundle`).toBe(false);
     const info = JSON.parse(fs.readFileSync(path.join(out, 'build-info.json'), 'utf8'));
     expect(info).toMatchObject({ name: PRODUCT.name, version: PRODUCT.version, node: '>=24' });
-    // Provenance (D-074): the full commit, and whether the tree that was built differed from it. Before, a build from
-    // uncommitted changes recorded the previous commit with no warning, and an export without git recorded nothing.
     expect(info.commit).toBe(gitHead);
     expect(info.sourceDirty).toBe(gitDirty);
     expect(Object.keys(info.bundledPackages)).toEqual(expect.arrayContaining(['commander', 'ink', 'react']));
@@ -128,7 +120,7 @@ describe('built distribution', () => {
       expect(secret.test(text), `secret-like string in ${f.path}`).toBe(false);
       for (const bad of ['.synaptome-dev', '.drelqavo-dev', 'docs/internal', ROOT, ROOT.replace(/\\/g, '/'), os.homedir()]) expect(text.includes(bad), `"${bad}" in ${f.path}`).toBe(false);
     }
-    expect(pack.size).toBeLessThan(1_500_000); // packed size (gzip)
+    expect(pack.size).toBeLessThan(1_500_000);
   }, 60_000);
 
   it('installs from the tarball into an empty prefix without the network and runs from there', async () => {
@@ -144,12 +136,12 @@ describe('built distribution', () => {
     const v = spawnSync(`"${shim}" --home "${h}" status --json`, { shell: true, encoding: 'utf8', cwd: os.tmpdir(), env: cleanEnv({ SYNAPTOME_CLAUDE_ROOT: path.join(h, 'no-claude') }) });
     expect(v.status, v.stderr).toBe(0);
     expect(JSON.parse(v.stdout)).toMatchObject({ capabilities: expect.anything() });
-    expect(fs.readdirSync(path.join(prefix, 'node_modules')).filter((d) => !d.startsWith('.'))).toEqual([PRODUCT.bin]); // nothing else pulled in
+    expect(fs.readdirSync(path.join(prefix, 'node_modules')).filter((d) => !d.startsWith('.'))).toEqual([PRODUCT.bin]);
   }, 120_000);
 
   it('refuses to start on an older Node.js with a clear message', () => {
     const launcher = fs.readFileSync(path.join(out, `${PRODUCT.bin}.mjs`), 'utf8');
-    // Run the launcher's version check with a pretend version (the real check runs before cli.mjs is loaded).
+    expect(launcher.split('\n').filter((line) => line.trim().startsWith('//'))).toEqual([]);
     const probe = path.join(out, 'old-node-probe.mjs');
     fs.writeFileSync(probe, `Object.defineProperty(process.versions, 'node', { value: '22.1.0' }); Object.defineProperty(process, 'version', { value: 'v22.1.0' });\n${launcher.replace(/^#!.*\n/, '')}`);
     const r = spawnSync(process.execPath, [probe, '--version'], { encoding: 'utf8', env: cleanEnv() });

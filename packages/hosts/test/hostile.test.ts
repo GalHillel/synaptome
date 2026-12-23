@@ -5,7 +5,6 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type ConnectContext, connect, connectionState, disconnect, hostEnv, listConnections, loadHosts, parseManifest, planConnection } from '../src/index';
 
-// Every case here was reproduced against an earlier version by an independent review (D-081).
 const roots: string[] = [];
 afterAll(() => roots.forEach((r) => fs.rmSync(r, { recursive: true, force: true })));
 const host = (id: string) => loadHosts().hosts.find((h) => h.id === id)!;
@@ -100,7 +99,6 @@ it('two processes that change shared files at once both tell the truth', { timeo
   const a = connect(ctx, host('codex'), { ...opts(), parts: { instructions: true } }).record;
   const b = connect(ctx, host('opencode'), opts()).record;
   const script = path.join(root, 'off.ts');
-  // The product passes a lock that is one row in the home's database; here a lock file with the same meaning.
   fs.writeFileSync(script, `import fs from 'node:fs'; import { disconnect, hostEnv } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)};
 const seen = new Set<string>();
 const lock = (t: string, fn: any) => { seen.add(t); const f = ${JSON.stringify(path.join(root, 'lock'))} + t; for (;;) { try { fs.writeFileSync(f, '', { flag: 'wx' }); break; } catch {} } try { return fn(); } finally { fs.rmSync(f); } };

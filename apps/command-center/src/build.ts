@@ -23,17 +23,11 @@ const HTML = `<!doctype html>
 </body>
 </html>`;
 
-/** The interface font, inside the stylesheet: the page works offline and asks nobody for it. SIL Open Font License 1.1. */
 export function fontCss(): string {
   const file = createRequire(import.meta.url).resolve('@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2');
   return `@font-face { font-family: "Instrument Sans Variable"; font-weight: 400 700; font-display: swap; src: url(data:font/woff2;base64,${fs.readFileSync(file).toString('base64')}) format("woff2"); }`;
 }
 
-/**
- * The Command Center's assets. In a built distribution they were prebuilt by `scripts/build.ts` into `web/` beside the
- * bundle (this module is then part of `cli.mjs`, so `here` is the distribution folder). In the repository they are
- * bundled in memory by esbuild, which is imported only on that path; nothing is written to disk.
- */
 export async function buildWebAssets(): Promise<{ html: string; js: string; css: string }> {
   const prebuilt = path.join(here, 'web');
   if (fs.existsSync(path.join(prebuilt, 'app.js'))) return { html: HTML, js: fs.readFileSync(path.join(prebuilt, 'app.js'), 'utf8'), css: fs.readFileSync(path.join(prebuilt, 'app.css'), 'utf8') };

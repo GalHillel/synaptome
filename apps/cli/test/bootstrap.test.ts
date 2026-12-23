@@ -28,7 +28,6 @@ const write = (dir: string, files: Record<string, string>) => {
   }
   return dir;
 };
-/** Every file of a project with its hash: the rollback must return exactly this. */
 const snapshot = (dir: string): Record<string, string> => {
   const out: Record<string, string> = {};
   const walk = (d: string) => {
@@ -97,7 +96,7 @@ describe('bootstrap: fixture projects (M7)', () => {
     for (const [name, skills] of Object.entries(expected)) {
       const { dir, plan, lock } = bootstrapped(name);
       for (const s of skills) expect(placed(dir), name).toContain(s);
-      expect(placed(dir), name).not.toContain('syn-react-tooling'); // executables never ride in a bundle
+      expect(placed(dir), name).not.toContain('syn-react-tooling');
       expect(lock.items.every((i: any) => /^[0-9a-f]{64}$/.test(i.contentHash) && i.approvedBy)).toBe(true);
       expect(plan.contextTokens, name).toBeLessThanOrEqual(1500);
       expect(fs.existsSync(path.join(dir, '.synaptome-bridge.json'))).toBe(true);
@@ -130,24 +129,35 @@ describe('bootstrap: fixture projects (M7)', () => {
     expect(placed(dir)).not.toContain('syn-vitest-testing');
   });
 
-  it('9: Ruflo owning the prompt hook: coexistence (observer hooks only, no second router), recorded in the lockfile', () => {
-    const settings = { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'npx ruflo@latest hooks route --task "$PROMPT"' }] }] } };
-    const dir = write(mk('synaptome-bs-ruflo-'), { ...PROJECTS.node, '.claude/settings.json': JSON.stringify(settings, null, 2) });
+  it('9: another orchestrator owns the prompt hook: observer hooks only, no second router, recorded in the lockfile', () => {
+    const settings = { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'npx conductor-kit@latest hooks route --task "$PROMPT"' }] }] } };
+    const dir = write(mk('synaptome-bs-other-'), { ...PROJECTS.node, '.claude/settings.json': JSON.stringify(settings, null, 2), '.mcp.json': JSON.stringify({ mcpServers: { conductor: { command: 'npx', args: ['-y', 'conductor-kit@latest', 'mcp'] } } }) });
     const before = fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8');
     const plan = planBootstrap(sys, dir);
     expect(plan.useHook).toBe(false);
     applyBootstrap(sys, deps, plan);
     const local = JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.local.json'), 'utf8'));
-    expect(local.hooks.UserPromptSubmit).toBeUndefined(); // no second router
-    expect(Object.keys(local.hooks).length).toBeGreaterThan(0); // observer hooks
-    expect(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8')).toBe(before); // Ruflo's file untouched
+    expect(local.hooks.UserPromptSubmit).toBeUndefined();
+    expect(Object.keys(local.hooks).length).toBeGreaterThan(0);
+    expect(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8')).toBe(before);
     expect(JSON.parse(fs.readFileSync(path.join(dir, LOCKFILE), 'utf8')).coexistence[0]).toMatch(/owns the prompt hook/);
+  });
+
+  it('9b: a prompt hook that only records the prompt does not stop Synaptome from adding its own', () => {
+    const settings = { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'node .claude/log-prompt.mjs' }] }] } };
+    const dir = write(mk('synaptome-bs-log-'), { ...PROJECTS.node, '.claude/settings.json': JSON.stringify(settings, null, 2) });
+    const plan = planBootstrap(sys, dir);
+    expect(plan.inventory.orchestrators).toEqual([]);
+    expect(plan.useHook).toBe(true);
+    applyBootstrap(sys, deps, plan);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.local.json'), 'utf8')).hooks.UserPromptSubmit).toHaveLength(1);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, LOCKFILE), 'utf8')).coexistence).toEqual([expect.stringMatching(/log-prompt\.mjs also acts on every prompt/)]);
   });
 
   it('10: an interrupted run (bridge written, nothing else) completes on the next run; a foreign lockfile stops everything unchanged', () => {
     const dir = write(mk('synaptome-bs-int-'), PROJECTS.node);
     const before = snapshot(dir);
-    bridgeInit(sys, dir, { hook: true, observe: true }); // the run stopped here
+    bridgeInit(sys, dir, { hook: true, observe: true });
     const r = applyBootstrap(sys, deps, planBootstrap(sys, dir));
     expect(r.placed.length).toBeGreaterThan(0);
     rollbackBootstrap(sys, dir);
@@ -184,14 +194,32 @@ describe('bootstrap: fixture projects (M7)', () => {
   });
 });
 
+describe('an orchestrator that exists only on this computer', () => {
+  const settings = { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'npx conductor-kit@latest hooks route --task "$PROMPT"' }] }] } };
+  const servers = { mcpServers: { conductor: { command: 'npx', args: ['-y', 'conductor-kit@latest', 'mcp'] } } };
+
+  it('gets no second router beside it from a lockfile that does not know it', async () => {
+    const a = write(mk('synaptome-bs-lock-a-'), PROJECTS.node);
+    applyBootstrap(sys, deps, planBootstrap(sys, a));
+    const b = write(mk('synaptome-bs-lock-b-'), { ...PROJECTS.node, '.claude/settings.json': JSON.stringify(settings), '.mcp.json': JSON.stringify(servers) });
+    const r = await bootstrapFromLock(sys, deps, b, path.join(a, LOCKFILE));
+    expect(JSON.parse(fs.readFileSync(path.join(b, '.claude/settings.local.json'), 'utf8')).hooks.UserPromptSubmit).toBeUndefined();
+    expect(r.notes.join(' ')).toMatch(/owns the prompt hook/);
+  });
+
+  it('is found in settings that start with a byte order mark', () => {
+    const dir = write(mk('synaptome-bs-bom-'), { ...PROJECTS.node, '.claude/settings.json': `\ufeff${JSON.stringify(settings)}`, '.mcp.json': `\ufeff${JSON.stringify(servers)}` });
+    expect(planBootstrap(sys, dir).useHook).toBe(false);
+  });
+});
+
 describe('lockfile portability', () => {
   it('never writes a path under the home folder: it becomes ~/…, and is expanded again where the lockfile is reproduced', () => {
     const local = path.join(os.homedir(), '.claude', 'skills', 'express-api');
     expect(portablePath(local)).toBe('~/.claude/skills/express-api');
     expect(localPath('~/.claude/skills/express-api')).toBe(local);
-    expect(portablePath('acme/skills:vitest')).toBe('acme/skills:vitest'); // not a path: unchanged
+    expect(portablePath('acme/skills:vitest')).toBe('acme/skills:vitest');
     expect(portablePath(null)).toBeNull();
-    // A capability indexed from a local folder (the local Claude Code inventory records its folder as the source).
     const dir = write(mk('synaptome-bs-portable-'), PROJECTS.node);
     const plan = planBootstrap(sys, dir);
     expect(plan.items.length).toBeGreaterThan(0);
@@ -225,26 +253,20 @@ describe('bootstrap --from-lock (M7)', () => {
     const a = write(mk('synaptome-bs-lock-a-'), PROJECTS.node);
     applyBootstrap(sys, depsA, planBootstrap(sys, a));
     expect(placed(a)).toContain('syn-vitest-unit-testing');
-    // A second profile: its own home, nothing in its registry.
     const sysB = openSystem(mk('synaptome-bs-home-b-'))!;
     try {
       const depsB: Deps = { connectors: new ConnectorRegistry().register(fx()), adapters: deps.adapters };
       createGrant(sysB, { preset: 'balanced', publishers: ['acme'], by: 'test' });
       const b = write(mk('synaptome-bs-lock-b-'), PROJECTS.node);
-      // The person reproducing the lockfile confirms the locked bundle once (home B's own policy decides otherwise).
-      // D-077 (review 2, H1): from a non-owner origin nothing outside policy is placed...
       const agent = await bootstrapFromLock(sysB, depsB, write(mk('synaptome-bs-lock-c-'), PROJECTS.node), path.join(a, LOCKFILE), { approve: true, origin: 'cli' });
       expect(agent.placed).toEqual([]);
-      // ...while the person at a terminal (owner channel) confirms the locked bundle once.
       const r = await bootstrapFromLock(sysB, depsB, b, path.join(a, LOCKFILE), { approve: true, origin: 'owner-cli' });
       const lockA = JSON.parse(fs.readFileSync(path.join(a, LOCKFILE), 'utf8'));
       const unitA = lockA.items.find((i: any) => i.name === 'vitest-unit-testing');
-      // Items seeded only in home A (no source recorded) cannot be reproduced and say so; the sourced one is.
       expect(r.problems.filter((p) => !/no source recorded/.test(p))).toEqual([]);
       expect(r.placed).toContain(unitA.capabilityId);
       const f = (d: string) => fs.readFileSync(path.join(d, '.claude', 'skills', 'syn-vitest-unit-testing', 'SKILL.md'), 'utf8');
       expect(f(b)).toBe(f(a));
-      // Different upstream content is refused.
       const tampered = { ...lockA, items: lockA.items.map((i: any) => (i.name === 'vitest-unit-testing' ? { ...i, contentHash: 'f'.repeat(64) } : i)) };
       const lockC = path.join(mk('synaptome-bs-lock-c-'), LOCKFILE);
       fs.writeFileSync(lockC, JSON.stringify(tampered));
@@ -276,11 +298,11 @@ describe('bootstrap inside the authorization boundary (D-079)', () => {
   it('#1: never copies a skill whose licence is not established, snapshot or not', () => {
     const dir = project();
     const r = run(dir);
-    expect(placed(dir)).toEqual(['syn-svelte-patterns']); // installed on this host, licence known: as before
+    expect(placed(dir)).toEqual(['syn-svelte-patterns']);
     expect(planBootstrap(sys, project()).items.filter((i) => i.status === 'approved').map((i) => i.name)).toEqual(['svelte-patterns']);
     expect(materializeSelection(sys, dir, ['local.svelte-unlicensed'])).toMatchObject({ placed: [], skipped: [{ reason: expect.stringMatching(/licence/) }] });
     const lock = JSON.parse(fs.readFileSync(r.lockfile, 'utf8'));
-    expect(lock.items[0].approvedBy).toBe('already installed on the host'); // not called an approval
+    expect(lock.items[0].approvedBy).toBe('already installed on the host');
   });
 
   it('#1: never places what the owner revoked, undid or rejected, whatever the mode or origin', () => {
@@ -362,7 +384,7 @@ describe('bootstrap inside the authorization boundary (D-079)', () => {
     lock.items[0].publisher = 'anthropics';
     const file = path.join(mk('synaptome-bs-claim-'), LOCKFILE);
     fs.writeFileSync(file, JSON.stringify(lock));
-    approveAs(); // the capability is approved here, by policy
+    approveAs();
     const b = project();
     const res = await bootstrapFromLock(sys, d, b, file, { origin: 'cli' });
     expect(res.claims).toEqual([{ capabilityId: 'local.svelte-patterns', approvedBy: 'the owner, trust me' }]);

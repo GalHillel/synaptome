@@ -1,28 +1,15 @@
 import { type Sys, nowIso } from '@synaptome/core';
 
-/* =====================================================================
- * Publisher identity, identity groups, lifecycle labels and the capability-vs-library classifier (plan NG M4.4).
- * Everything here is derived from what sources state; each result carries the basis it was derived from, and nothing
- * here grants trust or permission (that is the policy engine's job, M6).
- * ===================================================================== */
-
 export interface PublisherIdentity {
-  /** Stable key: github:<login>, domain:<host>, npm:@scope, name:<text>. */
   key: string;
   kind: 'github' | 'domain' | 'npm-scope' | 'name';
   display: string;
-  /** True only when a source verified the namespace (the MCP Registry authenticates its namespaces). */
   verified: boolean;
   basis: string;
 }
 
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
-/**
- * The publisher behind a candidate. MCP Registry names are namespaced: `io.github.<login>/…` is authenticated against
- * that GitHub account and reverse-DNS names (`com.example/…`) against the domain, so both count as verified. A GitHub
- * repository owner is the account that holds the code (authentic, but not a verified organisation identity).
- */
 export function publisherIdentity(c: { externalId: string; sourceId?: string; publisher?: string | null; repo?: string | null }): PublisherIdentity | null {
   if (c.sourceId === 'mcp-registry') {
     const ns = c.externalId.split('/')[0] ?? '';
@@ -39,15 +26,14 @@ export function publisherIdentity(c: { externalId: string; sourceId?: string; pu
     return { key: `github:${owner.toLowerCase()}`, kind: 'github', display: owner, verified: false, basis: `owner of github.com/${c.repo} (the account that holds the code; not a verified organisation identity)` };
   }
   const p = (c.publisher ?? '').trim();
-  if (/^@[\w.-]+$/.test(p) || /^@[\w.-]+\//.test(c.externalId)) {
-    const scope = (p.startsWith('@') ? p : c.externalId.split('/')[0]).toLowerCase();
+  if (c.sourceId === 'npm' && /^@[\w.-]+\//.test(c.externalId)) {
+    const scope = c.externalId.split('/')[0].toLowerCase();
     return { key: `npm:${scope}`, kind: 'npm-scope', display: scope, verified: false, basis: `npm scope ${scope}` };
   }
   if (p) return { key: `name:${p.toLowerCase()}`, kind: 'name', display: p, verified: false, basis: `publisher name stated by ${c.sourceId ?? 'the source'}` };
   return null;
 }
 
-/** Stores the identity on the candidate and keeps one row per publisher (first and last seen, verified if any source verified it). */
 export function recordIdentity(sys: Sys, candidateId: string, id: PublisherIdentity | null, now = nowIso()) {
   if (!id) return;
   sys.db.run('UPDATE candidates SET publisher_key=?, publisher_verified=?, publisher_basis=? WHERE id=?', id.key, id.verified ? 1 : 0, id.basis, candidateId);
@@ -60,7 +46,6 @@ export function recordIdentity(sys: Sys, candidateId: string, id: PublisherIdent
   );
 }
 
-/** Candidates stored before identities existed get theirs (bounded per call; runs at the start of each scan). */
 export function backfillIdentities(sys: Sys, limit = 20000): number {
   const rows = sys.db.all<any>('SELECT id, external_id, source_id, publisher, repo FROM candidates WHERE publisher_key IS NULL LIMIT ?', limit);
   if (!rows.length) return 0;
@@ -68,23 +53,17 @@ export function backfillIdentities(sys: Sys, limit = 20000): number {
     for (const r of rows) {
       const id = publisherIdentity({ externalId: r.external_id, sourceId: r.source_id, publisher: r.publisher, repo: r.repo });
       if (id) recordIdentity(sys, r.id, id);
-      else sys.db.run("UPDATE candidates SET publisher_key='' WHERE id=?", r.id); // nothing to derive; not retried
+      else sys.db.run("UPDATE candidates SET publisher_key='' WHERE id=?", r.id);
     }
   });
   return rows.length;
 }
-
-/* ---------- identity groups: one capability, every catalog that lists it ---------- */
 
 export interface IdentityGroup {
   canonical: { id: string; sourceId: string; name: string; firstSeenAt: string };
   references: { id: string; sourceId: string; name: string; firstSeenAt: string; basis: string }[];
 }
 
-/**
- * The canonical candidate (the first seen of the same unit) and every candidate from any source recorded as the same
- * unit (`duplicate_of`, decided by `sameUnit`). A capability listed in three catalogs is one group with three references.
- */
 export function identityGroup(sys: Sys, candidateId: string): IdentityGroup | null {
   let row = sys.db.get<any>('SELECT id, source_id, name, first_seen_at, duplicate_of FROM candidates WHERE id=?', candidateId);
   if (!row) return null;
@@ -101,18 +80,14 @@ export function identityGroup(sys: Sys, candidateId: string): IdentityGroup | nu
       try {
         basis = (JSON.parse(r.overlap ?? '[]') as { id: string; basis: string }[]).find((o) => o.id === row.id)?.basis ?? basis;
       } catch {
-        /* keep the default */
       }
       return { id: r.id, sourceId: r.source_id, name: r.name, firstSeenAt: r.first_seen_at, basis };
     }),
   };
 }
 
-/* ---------- lifecycle labels ---------- */
-
 export type LifecycleLabel = 'newly-published' | 'newly-discovered' | 'updated' | 'trending' | 'established' | 'deprecated' | 'deleted-upstream' | 'risky';
 
-/** Labels for a stored candidate at a given time, each with the fact it rests on. Missing facts give no label, never a guess. */
 export function lifecycleLabels(c: { firstSeenAt?: string | null; publishedAt?: string | null; pushedAt?: string | null; updateAvailable?: boolean | number | null; upstreamStatus?: string | null; stars?: number | null; signals?: Record<string, unknown> | null }, now = Date.now()): { label: LifecycleLabel; basis: string }[] {
   const out: { label: LifecycleLabel; basis: string }[] = [];
   const days = (iso?: string | null) => (iso && !Number.isNaN(Date.parse(iso)) ? (now - Date.parse(iso)) / 864e5 : NaN);
@@ -142,22 +117,11 @@ export function lifecycleLabels(c: { firstSeenAt?: string | null; publishedAt?: 
   return out;
 }
 
-/* ---------- capability or library ---------- */
-
-// Measured on the 77 crates.io packages with the keyword mcp-server (2026-11-17, hand-labelled): the first version
-// called 15 packages libraries (13 right) and missed 5 ("building blocks", "shared parts", "-kit", "-spec", "lib").
-/** Wording that makes a package a library even beside server words ("MCP server SDK", "building blocks for an MCP server"). */
 const LIBRARY_STRONG = /\b(sdk|building blocks|shared parts|companion crate|procedural macros|types generated|server (framework|library|sdk|toolkit))\b/;
-/** Wording that suggests a library unless the package describes itself as a server or tools. */
 const LIBRARY = /\b(library|libraries|lib|framework|bindings?|toolkit|macros?|derive|crate for building|for building|to build|implementation of the|types for|client library|protocol implementation)\b/;
 const SERVER = /\b(mcp server|mcp-server|server) (for|to|that|which|providing|exposing|giving|enabling|connecting|with)\b|\bmcp server\b(?!\s*(sdk|library|framework|kit|toolkit|types|core))|\btools? (for|to)\b|\bexposes?\b/;
 const LIB_NAME = /(^|[-_])(sdk|macros?|derive|types|core|codegen|lib|kit|spec)$/;
 
-/**
- * Plan §4: a package is a capability only when it is something an agent can use (a server, skill or plugin); a package
- * for building them is a signal, not a capability. Applied to package registries (npm, PyPI, crates.io), whose keyword
- * searches return both. Words in the package's own description decide, and the basis names them.
- */
 export function classifyPackage(d: { name: string; description?: string | null }): { classification: 'capability' | 'library'; basis: string } {
   const text = (d.description ?? '').toLowerCase();
   const libName = LIB_NAME.exec(d.name.toLowerCase());

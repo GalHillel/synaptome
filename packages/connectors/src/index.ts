@@ -5,7 +5,7 @@ import { createCollectiveBrainConnector } from './collective-brain';
 import { createDockerCatalogConnector } from './docker-catalog';
 import { createDslConnector, loadConnectorDocs, parseConnectorDoc } from './dsl';
 import { registerPromotedSources } from './loop-b-tools';
-import { createGitHubConnector } from './github';
+import { type GitHubConnector, createGitHubConnector } from './github';
 import type { FetchLike } from './github-api';
 import { createLocalClaudeConnector } from './local-host';
 import { createMarketplaceConnector } from './marketplace';
@@ -30,10 +30,20 @@ export * from './pypi-rss';
 export * from './repo-list';
 export * from './skills-sh';
 export * from './sources';
-export * from './yaml-lite';
 
-/** Composition root for discovery sources. Adding a source = one more register() call here. */
-export function buildConnectorRegistry(sys: Sys, opts: { fetchImpl?: FetchLike; claudeRoot?: string; token?: string | null } = {}): ConnectorRegistry {
+interface RegistryOptions { fetchImpl?: FetchLike; claudeRoot?: string; token?: string | null }
+
+export function buildConnectorRegistry(sys: Sys, opts: RegistryOptions = {}): ConnectorRegistry {
+  const { reg, github } = codedConnectors(sys, opts);
+  reg.problems.push(...registerConnectorDocs(reg, sys, { fetchImpl: opts.fetchImpl, github }).problems, ...registerPromotedSources(reg, sys, { fetchImpl: opts.fetchImpl, github }).problems);
+  return reg;
+}
+
+export function connectorDocsReport(sys: Sys): { loaded: string[]; problems: string[] } {
+  return registerConnectorDocs(codedConnectors(sys, { token: null }).reg, sys, {});
+}
+
+function codedConnectors(sys: Sys, opts: RegistryOptions): { reg: ConnectorRegistry; github: GitHubConnector } {
   const github = createGitHubConnector({ fetchImpl: opts.fetchImpl, token: opts.token, cacheDir: path.join(sys.paths.cache, 'github') });
   const curated = () => sys.settings().discovery.curatedLists;
   const reg = new ConnectorRegistry()
@@ -60,8 +70,10 @@ export function buildConnectorRegistry(sys: Sys, opts: { fetchImpl?: FetchLike; 
         repos: async () => {
           const repos: string[] = [];
           const notes: string[] = [];
+          const failed: string[] = [];
+          const lists = curated();
           let requests = 0;
-          for (const list of curated()) {
+          for (const list of lists) {
             try {
               requests++;
               const md = String(await github.client.get<string>(`/repos/${list}/readme`, { accept: 'application/vnd.github.raw+json' }));
@@ -69,9 +81,11 @@ export function buildConnectorRegistry(sys: Sys, opts: { fetchImpl?: FetchLike; 
               notes.push(`${list}: ${links.length} repository links`);
               repos.push(...links);
             } catch (e) {
-              notes.push(`${list}: ${(e as Error).message}`);
+              failed.push(`${list}: ${(e as Error).message}`);
             }
           }
+          if (failed.length && failed.length === lists.length) throw new Error(`no curated list could be read (${failed.join('; ')})`);
+          notes.push(...failed);
           return { repos, requests, notes };
         },
       }),
@@ -86,36 +100,17 @@ export function buildConnectorRegistry(sys: Sys, opts: { fetchImpl?: FetchLike; 
         github,
       }),
     )
-    .register(
-      createMarketplaceConnector({
-        id: 'ruflo-marketplace',
-        title: 'Ruflo plugin marketplace',
-        description: 'The ruvnet/ruflo Claude Code marketplace (orchestration plugins). Third-party; indexed as pinned candidates. Ruflo plugins can own hooks and routing, so they are assessed for conflicts with Synaptome before any use.',
-        official: false,
-        marketplaces: ['ruvnet/ruflo'],
-        github,
-      }),
-    )
     .register(createDockerCatalogConnector({ github }))
     .register(createCollectiveBrainConnector({ fetchImpl: opts.fetchImpl, github }))
     .register(createNpmConnector({ fetchImpl: opts.fetchImpl }))
-    // skills.sh: sitemap only (robots.txt allows it; /api/ and /search stay unused). Was blocked as a whole (D-045).
     .register(createSkillsShConnector({ fetchImpl: opts.fetchImpl, github, cacheDir: path.join(sys.paths.cache, 'skills-sh') }))
     .register(createBlockedConnector({ id: 'gitlab', kind: 'code-host', title: 'GitLab', description: 'Public GitLab projects. Registered but policy-blocked; no requests are made.', basis: 'gitlab.com/robots.txt disallows /api/v* for all user agents', checkedAt: '2026-11-12' }))
-    // PyPI: RSS feeds only (robots.txt allows /rss/; the JSON API and search stay unused). Was blocked as a whole.
     .register(createPypiRssConnector({ fetchImpl: opts.fetchImpl }));
-  registerConnectorDocs(reg, sys, { fetchImpl: opts.fetchImpl, github });
-  // Sources found by source discovery (Loop B) and promoted by the standing source policy or a person.
-  registerPromotedSources(reg, sys, { fetchImpl: opts.fetchImpl, github });
-  return reg;
+  return { reg, github };
 }
 
-/**
- * Repositories and hosts already covered by a registered source: references to them are not new sources. Covers the
- * coded connectors (listed here, with their manifests and APIs), connector documents and promoted sources.
- */
 export function knownSourceTargets(sys: Sys): { repos: Set<string>; hosts: Set<string> } {
-  const repos = new Set<string>([...OFFICIAL_SKILL_REPOS, ...sys.settings().discovery.curatedLists, 'anthropics/claude-plugins-official', 'anthropics/claude-code', 'anthropics/skills', 'ruvnet/ruflo', 'docker/mcp-registry'].map((r) => r.toLowerCase()));
+  const repos = new Set<string>([...OFFICIAL_SKILL_REPOS, ...sys.settings().discovery.curatedLists, 'anthropics/claude-plugins-official', 'anthropics/claude-code', 'anthropics/skills', 'docker/mcp-registry'].map((r) => r.toLowerCase()));
   const hosts = new Set<string>(['registry.modelcontextprotocol.io', 'www.skills.sh', 'skills.sh', 'pypi.org', 'collectivebrain.de', 'www.npmjs.com', 'registry.npmjs.org', 'gitlab.com']);
   for (const d of [...BUILTIN_CONNECTOR_DOCS, ...loadConnectorDocs(path.join(sys.paths.home, 'connectors')).docs] as any[]) if (d?.host) hosts.add(new URL(d.host).hostname);
   for (const r of sys.db.all<{ config: string }>("SELECT config FROM source_candidates WHERE status IN ('promoted', 'retired', 'rejected') AND config IS NOT NULL")) {
@@ -124,19 +119,14 @@ export function knownSourceTargets(sys: Sys): { repos: Set<string>; hosts: Set<s
       if (c.type === 'marketplace') repos.add(String(c.repo).toLowerCase());
       else if (c.doc?.host) hosts.add(new URL(c.doc.host).hostname);
     } catch {
-      /* skip */
     }
   }
   return { repos, hosts };
 }
 
-/**
- * Connectors defined as data (M4.2): the built-in documents, then documents placed in `<home>/connectors/`. A built-in
- * document that fails validation is a defect (thrown); a user document that fails, or reuses an id, is skipped and
- * reported. No document is trusted as official.
- */
-export function registerConnectorDocs(reg: ConnectorRegistry, sys: Sys, rt: { fetchImpl?: FetchLike; github?: ReturnType<typeof createGitHubConnector> }): { problems: string[] } {
+export function registerConnectorDocs(reg: ConnectorRegistry, sys: Sys, rt: { fetchImpl?: FetchLike; github?: GitHubConnector }): { loaded: string[]; problems: string[] } {
   const problems: string[] = [];
+  const loaded: string[] = [];
   const taken = new Set(reg.list().map((c) => c.id));
   const builtins = BUILTIN_CONNECTOR_DOCS.map((d) => {
     const r = parseConnectorDoc(d);
@@ -151,7 +141,8 @@ export function registerConnectorDocs(reg: ConnectorRegistry, sys: Sys, rt: { fe
       continue;
     }
     taken.add(doc.id);
+    if (user.docs.includes(doc)) loaded.push(doc.id);
     reg.register(createDslConnector(doc, { fetchImpl: rt.fetchImpl, github: rt.github, cacheDir: path.join(sys.paths.cache, 'connectors'), official: false }));
   }
-  return { problems };
+  return { loaded, problems };
 }

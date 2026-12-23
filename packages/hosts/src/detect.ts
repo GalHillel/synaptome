@@ -1,41 +1,43 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import path from 'node:path';
+import { findProgram as findOnPath, killProcessTree, launchCommand, treeKillable } from '@synaptome/core';
 import { type HostEnv, type HostManifest, resolveLocation } from './manifest';
 
-export interface Detection { present: boolean; program: string | null; folder: string | null; version: string | null }
+export interface Detection { present: boolean; program: string | null; folder: string | null }
 
-/** Looks a program up on PATH without running anything. */
-export function findProgram(name: string, env: HostEnv): string | null {
-  const vars = env.vars.PATH ?? env.vars.Path ?? process.env.PATH ?? process.env.Path ?? '';
-  const exts = env.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
-  for (const dir of vars.split(path.delimiter).filter(Boolean)) {
-    for (const ext of exts) {
-      const p = path.join(dir, name + ext);
-      try {
-        if (fs.statSync(p).isFile()) return p;
-      } catch {
-        /* not here */
-      }
-    }
-  }
-  return null;
+export const findProgram = (name: string, env: HostEnv): string | null => findOnPath(name, { searchPath: env.vars.PATH ?? env.vars.Path, platform: env.platform });
+
+export interface HostRun { status: number | null; timedOut: boolean; output: string }
+export function runHost(program: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<HostRun> {
+  const limit = opts.timeoutMs ?? 15_000;
+  const c = launchCommand(program, args);
+  return new Promise((resolve) => {
+    const child = spawn(c.file, c.args, { cwd: opts.cwd, env: { ...process.env, ...opts.env, NO_COLOR: '1', CI: '1' }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], ...c.options, ...treeKillable });
+    let output = '';
+    let timedOut = false;
+    const add = (d: string) => (output = (output + d).slice(0, 200_000));
+    const end = (status: number | null, note = '') => {
+      clearTimeout(timer);
+      resolve({ status, timedOut, output: output + note });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killProcessTree(child);
+      end(null, `\ntimed out after ${limit / 1000} s`);
+    }, limit);
+    child.stdout.setEncoding('utf8').on('data', add);
+    child.stderr.setEncoding('utf8').on('data', add);
+    child.on('error', (e) => end(null, e.message));
+    child.on('close', (code) => end(code));
+  });
 }
 
-/** Runs the host's own program with fixed arguments: no shell, no input, a time limit, output capped. */
-export function runHost(program: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): { status: number | null; output: string } {
-  // npm installs hosts as .cmd files on Windows, which only cmd.exe can start; the arguments come from a checked manifest.
-  const viaCmd = /\.(cmd|bat)$/i.test(program);
-  const r = viaCmd
-    ? spawnSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `""${program}" ${args.join(' ')}"`], { ...common(opts), windowsVerbatimArguments: true })
-    : spawnSync(program, args, common(opts));
-  return { status: r.status, output: `${r.stdout ?? ''}${r.stderr ?? ''}`.slice(0, 200_000) };
-}
-const common = (o: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }) => ({ cwd: o.cwd, env: { ...process.env, ...o.env, NO_COLOR: '1', CI: '1' }, encoding: 'utf8' as const, timeout: o.timeoutMs ?? 15_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'] });
-
-export function detectHost(m: HostManifest, env: HostEnv, opts: { version?: boolean } = {}): Detection {
+export function detectHost(m: HostManifest, env: HostEnv): Detection {
   const program = m.detect.programs.map((p) => findProgram(p, env)).find(Boolean) ?? null;
   const folder = [...m.detect.paths.map((p) => resolveLocation(m, p, env)), m.root ? resolveLocation(m, '{root}', env) : null].find((p) => p && fs.existsSync(p)) ?? null;
-  const version = opts.version && program ? (/\d+\.\d+(\.\d+)?([-.+][\w.]+)?/.exec(runHost(program, m.detect.versionArgs, { timeoutMs: 8000 }).output)?.[0] ?? null) : null;
-  return { present: !!(program || folder), program, folder, version };
+  return { present: !!(program || folder), program, folder };
+}
+export async function hostVersion(m: HostManifest, program: string): Promise<string | null> {
+  const run = await runHost(program, m.detect.versionArgs, { timeoutMs: 8000 });
+  return run.status === 0 ? (/\d+\.\d+(\.\d+)?([-.+][\w.]+)?/.exec(run.output)?.[0] ?? null) : null;
 }

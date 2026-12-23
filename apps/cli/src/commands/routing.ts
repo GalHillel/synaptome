@@ -1,21 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Command } from 'commander';
-import { LEGACY, PRODUCT, type Sys, assertMayChangeSetting, cliOrigin, collectHostEvents, deriveSignals, emit, env, getHostSession, learnedPriors, listHostSessions, openSystem, recordVerdict, resolveHome, setSetting, tempSystem } from '@synaptome/core';
+import { localTime, LEGACY, PRODUCT, type Sys, assertMayChangeSetting, cliOrigin, collectHostEvents, deriveSignals, emit, env, getCapability, getHostSession, learnedPriors, listHostSessions, openSystem, recordVerdict, resolveHome, setSetting, tempSystem } from '@synaptome/core';
 import { scan } from '@synaptome/discovery';
 import { serveStdio } from '@synaptome/mcp-server';
-import { ActivationError, BENCH_TASKS, activate, compareCapabilities, evidenceStrategy, overlappingPairs, supersede, explain, formatBenchmark, getDecision, lexicalGraphStrategy, listActivations, listDecisions, listGaps, planOnlyExecutor, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark } from '@synaptome/router';
-import { CliError, EXIT, action, kv, table } from '../ctx';
+import { ActivationError, BENCH_TASKS, activate, compareCapabilities, evidenceStrategy, overlappingPairs, supersede, explain, formatBenchmark, getDecision, nearMatches, listActivations, listDecisions, listGaps, planOnlyExecutor, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark } from '@synaptome/router';
+import { CliError, EXIT, action, kv, print, printJson, table, tell, whole } from '../ctx';
 import { depsFor } from './acquisition';
 import { skillsForProject } from '../materialize';
 
-import { bridgeAdopt, bridgeInit, bridgeRefresh, bridgeRemove, bridgeStatus, bridgeUpdate } from './bridge';
+import { OBSERVED_EVENTS, bridgeAdopt, bridgeInit, bridgeRefresh, bridgeRemove, bridgeStatus, bridgeUpdate } from './bridge';
 export { bridgeAdopt, bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate, bridgedProjects, launcherPath } from './bridge';
 
 export function registerRouting(program: Command) {
   program
     .command('sessions [sessionId]')
-    .description('Claude Code sessions Synaptome observed through its hooks: prompts routed, capabilities offered and actually loaded')
+    .description('Agent sessions Synaptome observed through its hooks: prompts routed, capabilities offered and actually loaded')
     .action(
       action((ctx, sessionId?: string) => {
         const c = collectHostEvents(ctx.sys);
@@ -24,10 +24,10 @@ export function registerRouting(program: Command) {
           if (!s) throw new CliError(`No observed session "${sessionId}"`, EXIT.notFound, 'list them with: synaptome sessions');
           ctx.out(s, () =>
             [
-              kv([['session', s.id], ['project', s.project ?? 'unknown'], ['state', `${s.state}${s.endReason ? ` (${s.endReason})` : ''}`], ['started', s.startedAt ?? 'not observed'], ['last seen', s.lastSeenAt], ['prompts', `${s.prompts} (${s.routed} routed)`], ['offered', `${s.offered} capabilities, ${s.tokensOffered} tokens`], ['loaded', String(s.loaded)]]),
+              kv([['session', s.id], ['project', s.project ?? 'unknown'], ['state', `${s.state}${s.endReason ? ` (${s.endReason})` : ''}`], ['started', localTime(s.startedAt) || 'not observed'], ['last seen', localTime(s.lastSeenAt)], ['prompts', `${s.prompts} (${s.routed} routed)`], ['offered', `${s.offered} capabilities, ${s.tokensOffered} tokens`], ['loaded', String(s.loaded)]]),
               '',
               'events (newest first; all OBSERVED: reported by the host through a hook):',
-              ...s.events.slice(0, 40).map((e) => `  ${e.ts.slice(11, 19)}  ${e.event.padEnd(14)} ${e.tool ?? ''}${e.subject ? `  ${e.subject}` : ''}${e.decisionId ? `  decision #${e.decisionId}` : ''}`),
+              ...s.events.slice(0, 40).map((e) => `  ${localTime(e.ts).slice(11)}  ${e.event.padEnd(14)} ${e.tool ?? ''}${e.subject ? `  ${e.subject}` : ''}${e.decisionId ? `  decision #${e.decisionId}` : ''}`),
             ].join('\n'),
           );
           return;
@@ -35,7 +35,7 @@ export function registerRouting(program: Command) {
         const rows = listHostSessions(ctx.sys);
         ctx.out({ collected: c, sessions: rows }, () =>
           rows.length
-            ? table(rows.map((s) => ({ session: s.id.slice(0, 8), state: s.state, project: s.project ? path.basename(s.project) : '', seen: s.lastSeenAt.slice(0, 16).replace('T', ' '), prompts: s.prompts, offered: s.offered, loaded: s.loaded, tokens: s.tokensOffered })), [{ key: 'session' }, { key: 'state' }, { key: 'project', max: 24 }, { key: 'seen' }, { key: 'prompts' }, { key: 'offered' }, { key: 'loaded' }, { key: 'tokens' }])
+            ? table(rows.map((s) => ({ session: s.id.slice(0, 8), state: s.state, project: s.project ? path.basename(s.project) : '', seen: localTime(s.lastSeenAt).slice(0, 16), prompts: s.prompts, offered: s.offered, loaded: s.loaded, tokens: s.tokensOffered })), [{ key: 'session' }, { key: 'state' }, { key: 'project', max: 24 }, { key: 'seen' }, { key: 'prompts' }, { key: 'offered' }, { key: 'loaded' }, { key: 'tokens' }])
             : 'no sessions observed yet (connect a project: synaptome bridge init <dir>, then use Claude Code there)',
         );
       }),
@@ -48,13 +48,12 @@ export function registerRouting(program: Command) {
     .option('--discover', 'run need-driven discovery for any capability gaps found')
     .action(
       action(async (ctx, task: string, opts: { explain?: boolean; discover?: boolean }) => {
-        // The same similarity gate as the prompt hook, when the semantic add-on is enabled.
         const { gateFor } = await import('../semantic');
         let gate: Awaited<ReturnType<typeof gateFor>> = null;
         try {
           gate = await gateFor(ctx.sys, task);
         } catch (e) {
-          if (!ctx.json) process.stderr.write(`meaning check skipped: ${(e as Error).message}\n`);
+          if (!ctx.json) tell(`meaning check skipped: ${(e as Error).message}`);
         }
         const d = routeTask(ctx.sys, task, { origin: 'cli', filter: gate?.filter });
         const trace = await planOnlyExecutor.execute(d);
@@ -63,9 +62,11 @@ export function registerRouting(program: Command) {
           const deps = depsFor(ctx.sys);
           for (const g of d.gaps.slice(0, 2)) for (const id of ['github', 'mcp-registry']) discovery.push(await scan(ctx.sys, deps.connectors.get(id), { mode: 'need', query: g.term, limit: 8, origin: 'router' }));
         }
-        ctx.out({ ...d, execution: trace, discovery }, () =>
+        const near = d.selected.length ? [] : nearMatches(ctx.sys, task);
+        ctx.out({ ...d, nearMatches: near, execution: trace, discovery }, () =>
           [
             opts.explain ? explain(d) : [`decision #${d.id}  ${d.analysis.complexity}  domains: ${d.analysis.domains.map((x) => x.id).join(', ') || 'none'}`, d.selected.length ? table(d.selected.map((s) => ({ role: s.role, capability: s.capabilityId, score: s.score, installed: s.installed ? 'yes' : '' })), [{ key: 'role' }, { key: 'capability', max: 50 }, { key: 'score' }, { key: 'installed' }]) : 'nothing selected', d.gaps.length ? `gaps: ${d.gaps.map((g) => `${g.domain}(${g.term})`).join(', ')}` : ''].filter(Boolean).join('\n'),
+            ...(near.length ? ['', 'nothing qualified; closest approved capabilities:', ...near.map((n) => `  ${n.capabilityId}: shares ${n.covers.join(', ')}`)] : []),
             ...(discovery.length ? ['', 'need-driven discovery:', ...(discovery as any[]).map((r) => `  ${r.sourceId} "${r.query}": ${r.status}, ${r.added} new candidate(s)`)] : []),
           ].join('\n'),
         );
@@ -80,7 +81,7 @@ export function registerRouting(program: Command) {
     .action(
       action((ctx, id: string, opts: { decision?: string; host: string }) => {
         try {
-          const a = activate(ctx.sys, { capabilityId: id, decisionId: opts.decision ? Number(opts.decision) : null, host: opts.host, reason: 'requested via CLI' });
+          const a = activate(ctx.sys, { capabilityId: id, decisionId: whole(opts.decision, '--decision') ?? null, host: opts.host, reason: 'requested via CLI' });
           ctx.out(a, () => `[${a.notice}]\nactivation ${a.activationId}\n\n${a.content}`);
         } catch (e) {
           if (e instanceof ActivationError) throw new CliError(e.message, e.code === 'not-found' ? EXIT.notFound : EXIT.blocked);
@@ -96,7 +97,9 @@ export function registerRouting(program: Command) {
     .action(
       action((ctx, decisionId: string, outcome: string, opts: { detail?: string }) => {
         if (!['success', 'partial', 'failed'].includes(outcome)) throw new CliError('outcome must be success, partial or failed', EXIT.usage);
-        const n = recordOutcome(ctx.sys, { decisionId: Number(decisionId), outcome: outcome as any, detail: opts.detail });
+        const id = whole(decisionId, 'the decision id');
+        if (!getDecision(ctx.sys, id)) throw new CliError(`No decision ${id}`, EXIT.notFound, 'list them with: synaptome decisions');
+        const n = recordOutcome(ctx.sys, { decisionId: id, outcome: outcome as any, detail: opts.detail });
         ctx.out({ ok: true, activationsUpdated: n }, () => `recorded ${outcome} on ${n} activation(s)`);
       }),
     );
@@ -107,63 +110,52 @@ export function registerRouting(program: Command) {
     .action(
       action((ctx, id?: string) => {
         if (id) {
-          const d = getDecision(ctx.sys, Number(id));
+          const d = getDecision(ctx.sys, whole(id, 'the decision id'));
           if (!d) throw new CliError(`No decision ${id}`, EXIT.notFound);
-          ctx.out(d, () => [`#${d.id} via ${d.origin} at ${d.createdAt}`, `task: ${d.task}`, '', explain(d as any), '', 'activations:', table(d.activations, [{ key: 'id' }, { key: 'capability_id', title: 'capability', max: 44 }, { key: 'host' }, { key: 'served_at', title: 'served', max: 20 }, { key: 'outcome' }, { key: 'outcome_detail', title: 'detail', max: 50 }])].join('\n'));
+          ctx.out(d, () => [`#${d.id} via ${d.origin} at ${localTime(d.createdAt)}`, `task: ${d.task}`, '', explain(d as any), '', 'activations:', table(d.activations.map((a: any) => ({ ...a, served_at: localTime(a.served_at) })), [{ key: 'id' }, { key: 'capability_id', title: 'capability', max: 44 }, { key: 'host' }, { key: 'served_at', title: 'served', max: 20 }, { key: 'outcome' }, { key: 'outcome_detail', title: 'detail', max: 50 }])].join('\n'));
           return;
         }
         const rows = listDecisions(ctx.sys);
-        ctx.out(rows, () => table(rows.map((d) => ({ id: d.id, when: d.createdAt.slice(0, 19).replace('T', ' '), origin: d.origin, size: d.analysis.complexity, selected: d.selected.length, gaps: d.gaps.length, task: d.task })), [{ key: 'id' }, { key: 'when' }, { key: 'origin' }, { key: 'size' }, { key: 'selected', title: 'sel' }, { key: 'gaps' }, { key: 'task', max: 70 }]));
+        ctx.out(rows, () => table(rows.map((d) => ({ id: d.id, when: localTime(d.createdAt), origin: d.origin, size: d.analysis.complexity, selected: d.selected.length, gaps: d.gaps.length, task: d.task })), [{ key: 'id' }, { key: 'when' }, { key: 'origin' }, { key: 'size' }, { key: 'selected', title: 'sel' }, { key: 'gaps' }, { key: 'task', max: 70 }]));
       }),
     );
 
   program
     .command('bench <suite>')
     .description('measure routing on the labelled benchmark (suite: routing). Runs in a throw-away home; your data is not touched')
-    .option('--strategy <id>', 'lexical-graph-v2 | lexical-graph-v1', 'lexical-graph-v2')
     .option('--failures', 'list every task the strategy got wrong')
     .option('--registry', 'also run the prompts that must select nothing against your own registry (read-only)')
-    .action((suite: string, opts: { strategy: string; failures?: boolean; registry?: boolean }, cmd: Command) => {
+    .action((suite: string, opts: { failures?: boolean; registry?: boolean }, cmd: Command) => {
       const g = cmd.optsWithGlobals();
       const json = !!g.json;
       let real: { prompts: number; capabilities: number; home: string; fired: { category: string; task: string; selected: string[] }[] } | null = null;
       if (opts.registry && suite === 'routing') {
-        // Read-only means it must not create a home either: refuse when there is no registry to measure.
         const ownHome = resolveHome(g.home);
-        if (!fs.existsSync(path.join(ownHome, PRODUCT.dbFile))) {
-          process.stderr.write(`error: no ${PRODUCT.name} registry at ${ownHome}\n  hint: pass --home <dir> to measure an existing registry\n`);
-          process.exitCode = EXIT.notFound;
-          return;
-        }
+        if (!fs.existsSync(path.join(ownHome, PRODUCT.dbFile))) throw new CliError(`no ${PRODUCT.name} registry at ${ownHome}`, EXIT.notFound, 'pass --home <dir> to measure an existing registry');
         const own = openSystem(ownHome);
         try {
-          const strategy = opts.strategy === 'lexical-graph-v1' ? lexicalGraphStrategy(own) : evidenceStrategy(own);
+          const strategy = evidenceStrategy(own);
           const prompts = BENCH_TASKS.filter((t) => !t.expect.length);
-          // strategy.route only reads; nothing is recorded in your registry.
           const fired = prompts.map((t) => ({ t, d: strategy.route(t.task) })).filter((x) => x.d.selected.length).map((x) => ({ category: x.t.category, task: x.t.task, selected: x.d.selected.map((s) => s.capabilityId) }));
           real = { prompts: prompts.length, capabilities: own.db.get<{ n: number }>('SELECT COUNT(*) n FROM capabilities')!.n, home: own.home, fired };
         } finally {
           own.close();
         }
       }
-      if (suite !== 'routing') {
-        process.stderr.write(`error: unknown benchmark "${suite}"\n  hint: available: routing\n`);
-        process.exitCode = EXIT.usage;
-        return;
-      }
+      if (suite !== 'routing') throw new CliError(`unknown benchmark "${suite}"`, EXIT.usage, 'available: routing');
       const sys = tempSystem();
       try {
         seedBenchmark(sys);
-        const strategy = opts.strategy === 'lexical-graph-v1' ? lexicalGraphStrategy(sys) : evidenceStrategy(sys);
+        const strategy = evidenceStrategy(sys);
         const r = runBenchmark(sys, strategy, { render: (d) => renderHostContext(sys, d).text, perCapability: (d) => renderHostContext(sys, d).perCapability });
-        if (json) return void process.stdout.write(JSON.stringify({ ...r, registry: real }, null, 2) + '\n');
+        if (json) return void printJson({ ...r, registry: real });
         const lines = [formatBenchmark(r)];
         if (real) {
           lines.push('', `your registry (${real.capabilities} capabilities at ${real.home}): ${real.fired.length}/${real.prompts} prompts that must select nothing selected something (${((real.fired.length / real.prompts) * 100).toFixed(1)}%)`, ...real.fired.map((f) => `  [${f.category}] ${f.task.slice(0, 64)} -> ${f.selected.join(', ')}`));
           if (real.capabilities < 50) lines.push(`  warning: only ${real.capabilities} capabilities; this number says little. Pass --home to measure a populated registry.`);
         }
         if (opts.failures) lines.push('', 'failures (* = held-out task):', ...r.failures.map((f) => `  ${f.id}${f.heldOut ? '*' : ' '} [${f.category}] ${f.task.slice(0, 70)}\n      wrong: ${f.wrong.join(', ') || '-'}   missing: ${f.missing.map((m) => m.join(' or ')).join('; ') || '-'}`));
-        process.stdout.write(lines.join('\n') + '\n');
+        print(lines.join('\n'));
       } finally {
         sys.dispose();
       }
@@ -197,7 +189,7 @@ export function registerRouting(program: Command) {
         if (capabilityId) {
           const rows = ctx.sys.db.all<any>('SELECT ts, kind, evidence, session_id, decision_id, detail FROM signals WHERE capability_id = ? ORDER BY id DESC LIMIT 50', capabilityId);
           const p = priors.get(capabilityId);
-          ctx.out({ capabilityId, learned: p ?? null, signals: rows }, () => [p ? p.reason : 'no verdicts or check results: ranking is not adjusted', '', rows.length ? table(rows.map((r) => ({ ...r, ts: String(r.ts).slice(0, 16).replace('T', ' ') })), [{ key: 'ts' }, { key: 'kind' }, { key: 'evidence' }, { key: 'decision_id', title: 'decision' }, { key: 'detail', max: 50 }]) : 'no signals recorded'].join('\n'));
+          ctx.out({ capabilityId, learned: p ?? null, signals: rows }, () => [p ? p.reason : 'no verdicts or check results: ranking is not adjusted', '', rows.length ? table(rows.map((r) => ({ ...r, ts: localTime(r.ts).slice(0, 16) })), [{ key: 'ts' }, { key: 'kind' }, { key: 'evidence' }, { key: 'decision_id', title: 'decision' }, { key: 'detail', max: 50 }]) : 'no signals recorded'].join('\n'));
           return;
         }
         const counts = ctx.sys.db.all<any>('SELECT kind, evidence, COUNT(*) n FROM signals GROUP BY kind, evidence ORDER BY n DESC');
@@ -238,7 +230,7 @@ export function registerRouting(program: Command) {
           return;
         }
         if (a) throw new CliError('compare needs two capability ids, or none to list overlapping pairs', EXIT.usage);
-        const pairs = overlappingPairs(ctx.sys, { limit: Number(opts.limit) || 20 });
+        const pairs = overlappingPairs(ctx.sys, { limit: whole(opts.limit, '--limit') });
         const rows = pairs.map((p) => {
           const c = compareCapabilities(ctx.sys, p.a, p.b);
           return { a: p.a, b: p.b, similarity: p.similarity, sameName: p.sameName, suggestion: c.suggestion?.command ?? '', why: c.suggestion ? `${c.suggestion.by} could replace ${c.suggestion.supersede}: ${c.suggestion.reasons.join('; ')}` : c.note.split(':')[0] };
@@ -253,6 +245,7 @@ export function registerRouting(program: Command) {
     .option('-r, --reason <text>', 'why (default: superseded by <newId>)')
     .action(
       action((ctx, oldId: string, opts: { by: string; reason?: string }) => {
+        for (const id of [oldId, opts.by]) if (!getCapability(ctx.sys, id)) throw new CliError(`No capability "${id}"`, EXIT.notFound, 'find ids with: synaptome skills search <text>');
         let t: ReturnType<typeof supersede>;
         try {
           t = supersede(ctx.sys, oldId, opts.by, { reason: opts.reason });
@@ -266,7 +259,7 @@ export function registerRouting(program: Command) {
   program.command('activations').description('which capability was served to which host for which decision').action(
     action((ctx) => {
       const rows = listActivations(ctx.sys);
-      ctx.out(rows, () => table(rows, [{ key: 'id' }, { key: 'decision_id', title: 'decision' }, { key: 'capability_id', title: 'capability', max: 44 }, { key: 'host' }, { key: 'served_at', title: 'served', max: 20 }, { key: 'outcome' }]));
+      ctx.out(rows, () => table(rows.map((r) => ({ ...r, served_at: localTime(r.served_at) })), [{ key: 'id' }, { key: 'decision_id', title: 'decision' }, { key: 'capability_id', title: 'capability', max: 44 }, { key: 'host' }, { key: 'served_at', title: 'served', max: 20 }, { key: 'outcome' }]));
     }),
   );
 
@@ -287,9 +280,8 @@ export function registerRouting(program: Command) {
       action(async (ctx, opts: { host?: string; skills: boolean; maxSkills: string }) =>
         serveStdio(ctx.sys, opts.host, {
           skills: opts.skills,
-          maxSkills: Math.max(1, Number(opts.maxSkills) || 20),
+          maxSkills: whole(opts.maxSkills, '--max-skills'),
           preferSkills: () => skillsForProject(ctx.sys, process.cwd()),
-          // The same similarity gate as the prompt hook, when the semantic add-on is enabled (loaded on first use).
           prepareGate: async (task) => (await (await import('../semantic')).gateFor(ctx.sys, task))?.filter ?? null,
         }),
       ),
@@ -301,7 +293,7 @@ export function registerRouting(program: Command) {
     .description('show whether the add-on is installed, the model is intact and capabilities are indexed')
     .action(
       action(async (ctx) => {
-        const { semanticStatus, enablePlan } = await import('../semantic');
+        const { semanticStatus, enablePlan } = await import('../semantic-setup');
         const s = semanticStatus(ctx.sys);
         ctx.out({ ...s, toInstall: enablePlan(ctx.sys) }, () => kv([['meaning check', s.enabled ? `on (similarity >= ${s.minSimilarity})` : 'off'], ['runtime', s.runtime], ['model', `${s.model}: ${s.modelOk ? 'present, checksums match' : s.modelProblems.join('; ')}`], ['indexed', `${s.indexed} of ${s.routable} capabilities`]]));
       }),
@@ -312,14 +304,14 @@ export function registerRouting(program: Command) {
     .option('--yes', 'confirm the downloads listed')
     .action(
       action(async (ctx, opts: { yes?: boolean }) => {
-        const { enablePlan, enableSemantic } = await import('../semantic');
+        const { enablePlan, enableSemantic } = await import('../semantic-setup');
         const { npmCliScript } = await import('./upgrade');
         const plan = enablePlan(ctx.sys);
         const downloads = [plan.runtime, plan.model].filter(Boolean) as string[];
         if (downloads.length && !opts.yes) {
           throw new CliError(`This downloads:\n${downloads.map((d) => `  - ${d}`).join('\n')}\nNothing is installed outside ${ctx.sys.home}; your Claude Code settings are not touched.`, EXIT.blocked, 'run again with --yes to confirm');
         }
-        const r = await enableSemantic(ctx.sys, npmCliScript(), (line) => !ctx.json && process.stderr.write(line + '\n'));
+        const r = await enableSemantic(ctx.sys, npmCliScript(), (line) => !ctx.json && tell(line));
         ctx.out(r, () => `meaning check on: ${r.indexed} of ${r.routable} capabilities indexed (${r.embedded} new); selections below similarity ${r.minSimilarity} are dropped`);
       }),
     );
@@ -328,7 +320,8 @@ export function registerRouting(program: Command) {
     .description('compute vectors for capabilities added or changed since the last index')
     .action(
       action(async (ctx) => {
-        const { indexEmbeddings, loadEmbedder } = await import('../semantic');
+        const { loadEmbedder } = await import('../semantic');
+        const { indexEmbeddings } = await import('../semantic-setup');
         const r = await indexEmbeddings(ctx.sys, await loadEmbedder(ctx.sys.home));
         ctx.out(r, () => `${r.embedded} capability vector(s) computed, ${r.unchanged} unchanged, ${r.total} routable`);
       }),
@@ -338,7 +331,7 @@ export function registerRouting(program: Command) {
     .description('turn the meaning check off (the add-on files stay; remove them from the data folder to reclaim space)')
     .action(
       action((ctx) => {
-        assertMayChangeSetting('routing.semanticGate.enabled', false, true, cliOrigin(ctx.json)); // D-077 (review 2, L6)
+        assertMayChangeSetting('routing.semanticGate.enabled', false, true, cliOrigin(ctx.json));
         setSetting(ctx.sys.db, 'routing.semanticGate.enabled', false);
         ctx.out({ ok: true, enabled: false }, () => 'meaning check off: routing uses word matching only');
       }),
@@ -358,7 +351,7 @@ export function registerRouting(program: Command) {
         const { dir, mcpPath, skillPath, createdMcp, hook, preplaced } = bridgeInit(ctx.sys, projectDir, { hook: opts.hook, observe: opts.observe, statusLine: !!opts.statusLine, materialize: !!opts.materialize, inline: !!opts.inline });
         const settingsPath = hook?.path;
         const createdSettings = hook?.created;
-        ctx.out({ ok: true, dir, mcpPath, skillPath, createdMcp, hook: opts.hook ? { settingsPath, createdSettings } : null, preplaced }, () => `bridge initialised in ${dir}\n${kv([['mcp config', `${mcpPath} (${createdMcp ? 'created' : 'added "synaptome" server'})`], ['bridge skill', skillPath], ['prompt hook', opts.hook ? `${settingsPath} (${createdSettings ? 'created' : 'added one UserPromptSubmit entry'})` : 'not installed (--no-hook)'], ...(preplaced ? [['task skills', preplaced.error ? `not placed: ${preplaced.error}` : preplaced.placed.length ? preplaced.placed.map((p) => p.skill).join(', ') : 'none yet (nothing in the project points to a capability you accepted)'] as [string, string]] : []), ['takes effect', 'in Claude Code sessions started in this folder after now'], ['undo', `synaptome bridge remove "${dir}"`]])}`);
+        ctx.out({ ok: true, dir, mcpPath, skillPath, createdMcp, hook: opts.hook ? { settingsPath, createdSettings } : null, preplaced }, () => `bridge initialised in ${dir}\n${kv([['mcp config', `${mcpPath} (${createdMcp ? 'created' : 'added "synaptome" server'})`], ['bridge skill', skillPath], ['prompt hook', opts.hook ? `${settingsPath} (${createdSettings ? 'created' : 'added one UserPromptSubmit entry'})` : 'not installed (--no-hook)'], ...(preplaced ? [['task skills', preplaced.error ? `not placed: ${preplaced.error}` : preplaced.placed.length ? preplaced.placed.map((p) => p.skill).join(', ') : 'none yet (nothing in the project points to a capability you accepted)'] as [string, string]] : []), ['observer hooks', opts.observe ? `${path.join(dir, '.claude', 'settings.local.json')} (${OBSERVED_EVENTS.length} events: session, skill use, permissions, subagents; leave out with --no-observe)` : 'not installed (--no-observe)'], ['takes effect', 'in Claude Code sessions started in this folder after now'], ['undo', `synaptome bridge remove "${dir}"`]])}`);
       }),
     );
   bridge
@@ -375,18 +368,12 @@ export function registerRouting(program: Command) {
         const beforeDecision = ctx.sys.db.get<{ m: number }>('SELECT COALESCE(MAX(id),0) m FROM route_decisions')!.m;
         const { spawnSync } = await import('node:child_process');
         if (!ctx.json) process.stderr.write('running one headless Claude Code prompt (this uses your Claude Code login)...\n');
-        // One fixed command line with no user-supplied parts; the task goes in on stdin. Headless sessions approve
-        // nothing on their own, so the project's MCP config is loaded explicitly and exactly two Synaptome tools are
-        // allowed: loading an offered capability and recording the outcome. No shell or file access is granted.
         const r = spawnSync(`claude -p --output-format json --no-session-persistence --mcp-config .mcp.json --allowedTools mcp__${PRODUCT.mcpName}__get_capability mcp__${PRODUCT.mcpName}__record_outcome`, { cwd: dir, input: opts.task, encoding: 'utf8', shell: true, timeout: 240000 });
         let reply: any = null;
         try {
           reply = JSON.parse((r.stdout ?? '').trim().split(/\r?\n/).pop() ?? '');
         } catch {
-          /* not JSON: reported below */
         }
-        // Two separate facts: did the hook route the prompt and offer something (routing), and did the model then load
-        // what was offered (consumption, recorded as an activation)? Offering alone is not an activation.
         const decisions = ctx.sys.db.all<any>("SELECT id, analysis FROM route_decisions WHERE id > ? AND origin = 'hook' ORDER BY id", beforeDecision).map((d) => ({ id: d.id as number, offered: (JSON.parse(d.analysis ?? '{}').metrics?.offered ?? []) as string[] }));
         const offered = decisions.flatMap((d) => d.offered);
         const served = ctx.sys.db.all<any>('SELECT a.id, a.capability_id, a.decision_id FROM activations a WHERE a.id > ? ORDER BY a.id', before);
@@ -425,7 +412,7 @@ export function registerRouting(program: Command) {
         ctx.out(s, () =>
           !s.connected
             ? `not connected: ${s.dir}`
-            : [kv([['project', s.dir], ['record', `format ${s.format}, ${s.status}`], ['home', s.home ?? 'unknown'], ['launcher', `${s.launcher ?? 'unknown'}${s.launcher && !s.launcherExists ? '  (missing)' : ''}`]]), ...s.parts.map((p) => `  ${p.state.padEnd(8)} ${p.name}`)].join('\n'),
+            : [kv([['project', s.dir], ['record', `format ${s.format}, ${s.status}`], ...(s.movedFrom ? [['moved', `from ${s.movedFrom}; run: ${PRODUCT.bin} bridge update "${s.dir}"`] as [string, string]] : []), ['home', s.home ?? 'unknown'], ['launcher', `${s.launcher ?? 'unknown'}${s.launcher && !s.launcherExists ? '  (missing)' : ''}`]]), ...s.parts.map((p) => `  ${p.state.padEnd(8)} ${p.name}`)].join('\n'),
         );
       }),
     );
@@ -436,6 +423,7 @@ export function registerRouting(program: Command) {
       action((ctx, projectDir: string) => {
         const r = bridgeRefresh(ctx.sys, projectDir);
         ctx.out({ ok: !r.error, ...r }, () => [`task skills in ${r.dir}`, ...(r.error ? [`  not placed: ${r.error}`] : r.placed.length ? r.placed.map((p) => `  placed   ${p.skill}  (${p.capabilityId})`) : ['  none (nothing in the project points to a capability you accepted)']), ...r.evidence.map((e) => `  seen     ${e}`)].join('\n'));
+        if (r.error) process.exitCode = EXIT.error;
       }),
     );
   bridge

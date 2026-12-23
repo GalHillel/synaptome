@@ -1,0 +1,56 @@
+import { execFile, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mixedTasks, tasks } from '../../../scripts/proof/mixed/index';
+import type { MixedTask } from '../../../scripts/proof/mixed/kit';
+
+const TYPES = ['understand', 'fix', 'build', 'operate', 'repeat', 'simple'] as const;
+const python = ['python3', 'python'].some((name) => spawnSync(name, ['-c', 'pass']).status === 0);
+let root: string;
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-mixed-'));
+});
+afterEach(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+
+function passes(task: MixedTask, name: string, files: Record<string, string>): Promise<boolean> {
+  const cwd = path.join(root, `${task.id}-${name}`);
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+    fs.writeFileSync(path.join(cwd, file), text);
+  }
+  return new Promise((resolve) => execFile(process.execPath, ['-e', task.check], { cwd }, (error) => resolve(!error)));
+}
+
+describe('the mixed workload', () => {
+  it('has twelve tasks of each type, in several languages', () => {
+    expect(new Set(tasks.map((t) => t.id)).size).toBe(72);
+    expect(mixedTasks).toHaveLength(60);
+    for (const type of TYPES) expect(tasks.filter((t) => t.type === type), type).toHaveLength(12);
+    expect(mixedTasks.filter((t) => /[\u0590-\u05ff]/.test(t.prompt)).length).toBeGreaterThanOrEqual(6);
+    expect(new Set(mixedTasks.map((t) => t.language)).size).toBeGreaterThanOrEqual(6);
+  });
+
+  it('never shows the agent how a task is checked or solved', () => {
+    for (const t of tasks) {
+      const seen = [t.prompt, ...Object.values(t.files)].join('\n');
+      expect(seen, t.id).not.toContain(t.check);
+      for (const [file, text] of Object.entries(t.solution)) if (text.length > 40 && text !== t.files[file]) expect(seen, `${t.id} ${file}`).not.toContain(text);
+    }
+  });
+
+  it.each(TYPES)('%s: the check refuses the untouched project and accepts a right one', async (type) => {
+    const wrong: string[] = [];
+    const left = tasks.filter((t) => t.type === type && (python || t.language !== 'python'));
+    const worker = async () => {
+      for (let t = left.shift(); t; t = left.shift()) {
+        if (await passes(t, 'untouched', t.files)) wrong.push(`${t.id} passes untouched`);
+        if (!(await passes(t, 'solved', { ...t.files, ...t.solution }))) wrong.push(`${t.id} refuses its solution`);
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    expect(wrong).toEqual([]);
+  });
+});

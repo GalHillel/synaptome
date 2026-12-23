@@ -21,7 +21,6 @@ describe('operations service maintenance (M8)', () => {
     expect(backupDatabase(sys, new Date('2026-11-12T18:00:00Z')).note).toMatch(/today's backup exists/);
     const kept = fs.readdirSync(sys.paths.backups).filter((f) => f.startsWith('synaptome-daily-')).sort();
     expect(kept).toEqual(['synaptome-daily-2026-11-11.db', 'synaptome-daily-2026-11-12.db']);
-    // A backup is a usable database (opened read-only here); it is never restored automatically.
     const { DatabaseSync } = require('node:sqlite');
     const copy = new DatabaseSync(path.join(sys.paths.backups, kept[1]), { readOnly: true });
     expect(copy.prepare('SELECT COUNT(*) n FROM schema_migrations').get().n).toBeGreaterThan(10);
@@ -38,7 +37,7 @@ describe('operations service maintenance (M8)', () => {
       fs.utimesSync(f, new Date(2026, 0, 1 + i), new Date(2026, 0, 1 + i));
     }
     const r = enforceCacheBudget(sys);
-    expect(r.removed).toBe(3); // 1.5 MB -> under 0.8 MB
+    expect(r.removed).toBe(3);
     expect(fs.readdirSync(dir).sort()).toEqual(['f3', 'f4']);
   });
 
@@ -50,14 +49,14 @@ describe('operations service maintenance (M8)', () => {
     ins('a', '2026-11-17T00:00:00Z', '2026-11-17T02:00:00Z');
     ins('b', '2026-11-16T00:00:00Z', '2026-11-16T10:00:00Z');
     ins('c', '2026-11-15T00:00:00Z', '2026-11-15T04:00:00Z');
-    ins('old', '2026-10-01T00:00:00Z', '2026-10-02T00:00:00Z'); // outside the window
+    ins('old', '2026-10-01T00:00:00Z', '2026-10-02T00:00:00Z');
     expect(freshnessReport(sys, 7, now)).toEqual([{ sourceId: 'reg', entries: 3, medianHours: 4, p90Hours: 10 }]);
   });
 
   it("adapts a source's incremental cadence to how often its scans find changes", () => {
     sys.db.run("INSERT INTO sources (id, kind, title, official, enabled, created_at) VALUES ('s','registry','s',0,1,'2026-01-01')");
     const run = (added: number) => sys.db.run("INSERT INTO scan_runs (source_id, mode, origin, started_at, status, added, updated) VALUES ('s','incremental','watch','2026-11-17T00:00:00Z','completed',?,0)", added);
-    expect(adaptiveCadence(sys, 's', 'daily').cadence).toBe('daily'); // no history: the default
+    expect(adaptiveCadence(sys, 's', 'daily').cadence).toBe('daily');
     for (let i = 0; i < 4; i++) run(0);
     expect(adaptiveCadence(sys, 's', 'daily')).toMatchObject({ cadence: 'weekly', why: 'none of the last 4 scans found changes' });
     for (let i = 0; i < 6; i++) run(3);
@@ -69,7 +68,7 @@ describe('operations service maintenance (M8)', () => {
     expect(jobs.map((j) => [j.id, j.cadence])).toEqual([['retention', 'daily'], ['backup', 'daily'], ['freshness', 'daily']]);
     for (const j of jobs) expect(typeof (await j.run())).toBe('string');
     const plan = serviceInstallPlan('C:\\homes\\h');
-    expect(plan.create).toMatch(/^schtasks \/Create \/TN "Synaptome Service" \/SC ONLOGON/);
+    expect(plan.create).toMatch(/^Register-ScheduledTask -TaskName 'Synaptome Service' /);
     expect(plan.note).toMatch(/needs the owner's approval/);
   });
 });

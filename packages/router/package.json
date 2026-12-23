@@ -8,7 +8,8 @@
   },
   "dependencies": {
     "@synaptome/core": "*",
-    "@synaptome/acquisition": "*"
+    "@synaptome/acquisition": "*",
+    "@synaptome/language": "*"
   },
   "sideEffects": false
 }

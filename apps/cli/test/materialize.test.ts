@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type Sys, capabilitySkillName, openSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
-import { materializeSelection, placedSkills, removeAllPlaced, skillNameFor } from '../src/materialize';
+import { type Sys, capabilitySkillName, deriveSignals, openSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
+import { materializeSelection, placedSkills, removeAllPlaced } from '../src/materialize';
 
 let home: string;
 let project: string;
@@ -26,12 +26,6 @@ afterEach(() => {
   fs.rmSync(project, { recursive: true, force: true });
 });
 
-describe('placed skill names', () => {
-  it('match the names learning signals resolve loads by (core capabilitySkillName)', () => {
-    for (const n of ['vitest-suite', 'React Patterns', 'API & SDK  Generator', '--x--', 'a'.repeat(80), 'Ünïcode Tools']) expect(skillNameFor(n)).toBe(capabilitySkillName(n));
-  });
-});
-
 describe('licence files travel with placed skills (M12)', () => {
   it('copies the licence and notice beside SKILL.md, names the licence, and removes them only while unchanged', () => {
     const MIT = 'MIT License\n\nCopyright (c) 2026 Acme Writers\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software';
@@ -42,7 +36,6 @@ describe('licence files travel with placed skills (M12)', () => {
     expect(fs.readdirSync(dir).sort()).toEqual(['LICENSE', 'NOTICE', 'SKILL.md']);
     expect(fs.readFileSync(path.join(dir, 'LICENSE'), 'utf8')).toBe(MIT);
     expect(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8')).toContain('> Licence: MIT LICENSE, NOTICE beside this file (keep it with any copy).');
-    // A person edits NOTICE: it stays; the unchanged files go.
     fs.appendFileSync(path.join(dir, 'NOTICE'), '\nmy note');
     expect(removeAllPlaced(project).removed).toEqual(['syn-notes-writer']);
     expect(fs.readdirSync(dir)).toEqual(['NOTICE']);
@@ -88,7 +81,6 @@ describe('materializeSelection', () => {
     expect(now).toHaveLength(12);
     expect(now.map((p) => p.skill)).not.toContain('syn-cap-00');
     expect(fs.existsSync(path.join(project, '.claude', 'skills', 'syn-cap-00'))).toBe(false);
-    // Offering again rewrites nothing and keeps the count.
     materializeSelection(sys, project, [ids[12]], new Date(Date.UTC(2026, 0, 2)));
     expect(placedSkills(project).every((p) => p.state === 'ok')).toBe(true);
     const r = removeAllPlaced(project);
@@ -97,12 +89,79 @@ describe('materializeSelection', () => {
   });
 
   it('names are valid skill names', () => {
-    expect(skillNameFor('My Cool_Skill!!')).toBe('syn-my-cool-skill');
-    expect(skillNameFor('x'.repeat(100))).toHaveLength(64);
+    expect(capabilitySkillName('My Cool_Skill!!')).toBe('syn-my-cool-skill');
+    expect(capabilitySkillName('x'.repeat(100))).toHaveLength(64);
+  });
+});
+
+describe('names and files of placed skills', () => {
+  const file = (skill: string, name = 'SKILL.md') => path.join(project, '.claude', 'skills', skill, name);
+
+  it('gives names in any script their own folder, and removes them again', () => {
+    const ids = ['סיכום ישיבות', '报告', 'отчёт'].map((n) => add(n, 'approved'));
+    const r = materializeSelection(sys, project, ids);
+    expect(new Set(r.placed.map((p) => p.skill)).size).toBe(3);
+    expect(placedSkills(project, home).map((p) => p.state)).toEqual(['ok', 'ok', 'ok']);
+    expect(removeAllPlaced(project).removed).toHaveLength(3);
+    expect(fs.readdirSync(path.join(project, '.claude', 'skills'))).toEqual([]);
+  });
+
+  it('two capabilities with one name get a file each, and a load of either is counted for the right one', () => {
+    const a = add('report writing', 'approved');
+    sys.db.run("UPDATE capabilities SET name = 'report writing' WHERE id = ?", add('other', 'approved'));
+    const r = materializeSelection(sys, project, [a, 'acme.other']);
+    expect(r.placed.map((p) => p.capabilityId)).toEqual([a, 'acme.other']);
+    const [first, second] = r.placed.map((p) => p.skill);
+    expect(first).toBe('syn-report-writing');
+    expect(second).toMatch(/^syn-report-writing-[0-9a-f]{10}$/);
+    expect(fs.readFileSync(file(first), 'utf8')).toContain('BODY-report writing');
+    expect(fs.readFileSync(file(second), 'utf8')).toContain('BODY-other');
+    expect(materializeSelection(sys, project, ['acme.other', a]).placed.map((p) => p.skill)).toEqual([second, first]);
+    sys.db.run("INSERT INTO host_events (session_id, ts, event, tool, subject) VALUES ('s', '2026-12-22T00:00:00.000Z', 'tool', 'Skill', ?)", second);
+    deriveSignals(sys);
+    expect(sys.db.all('SELECT capability_id, kind FROM signals')).toEqual([{ capability_id: 'acme.other', kind: 'loaded' }]);
+  });
+
+  it('a skill that is announced is there, also after its file was deleted', () => {
+    const id = add('report-writing', 'approved', [{ path: 'LICENSE', content: 'MIT License' }]);
+    materializeSelection(sys, project, [id]);
+    fs.rmSync(path.dirname(file('syn-report-writing')), { recursive: true });
+    expect(materializeSelection(sys, project, [id]).placed).toHaveLength(1);
+    expect(fs.existsSync(file('syn-report-writing'))).toBe(true);
+    expect(fs.existsSync(file('syn-report-writing', 'LICENSE'))).toBe(true);
+  });
+
+  it('leaves no licence behind when only SKILL.md was deleted', () => {
+    materializeSelection(sys, project, [add('report-writing', 'approved', [{ path: 'LICENSE', content: 'MIT License' }])]);
+    fs.rmSync(file('syn-report-writing'));
+    removeAllPlaced(project);
+    expect(fs.readdirSync(path.join(project, '.claude', 'skills'))).toEqual([]);
   });
 });
 
 describe('project profile (arm B)', () => {
+  it('finds the manifests of a project with a very large folder', async () => {
+    const { profileProject } = await import('../src/project-profile');
+    for (const d of ['assets', 'src']) fs.mkdirSync(path.join(project, d));
+    for (let i = 0; i < 3100; i++) fs.writeFileSync(path.join(project, 'assets', `${i}.txt`), '');
+    fs.writeFileSync(path.join(project, 'src', 'app.py'), '');
+    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ dependencies: { express: '4' } }));
+    expect(profileProject(project)).toMatchObject({ stack: ['Python', 'JavaScript', 'Node.js', 'Express'], hasCode: true });
+  });
+
+  it('reads a package.json with a byte order mark or in UTF-16, and one that holds no object as empty', async () => {
+    const { profileProject } = await import('../src/project-profile');
+    const text = JSON.stringify({ dependencies: { express: '4' } });
+    for (const bytes of [Buffer.from(`\ufeff${text}`), Buffer.from(`\ufeff${text}`, 'utf16le')]) {
+      fs.writeFileSync(path.join(project, 'package.json'), bytes);
+      expect(profileProject(project).stack).toEqual(['JavaScript', 'Node.js', 'Express']);
+    }
+    for (const other of ['null', '[]', '7', '{']) {
+      fs.writeFileSync(path.join(project, 'package.json'), other);
+      expect(profileProject(project).stack, other).toEqual(['JavaScript', 'Node.js']);
+    }
+  });
+
   it('reads stack and areas from files, with evidence, and stays empty without evidence', async () => {
     const { profileProject, profileQueries, nameFitsProfile } = await import('../src/project-profile');
     expect(profileProject(project)).toEqual({ stack: [], areas: [], hasCode: false, evidence: [] });
@@ -112,7 +171,7 @@ describe('project profile (arm B)', () => {
     fs.writeFileSync(path.join(project, 'src', 'app.ts'), '');
     fs.writeFileSync(path.join(project, 'Dockerfile'), 'FROM node');
     fs.mkdirSync(path.join(project, 'node_modules', 'x'), { recursive: true });
-    fs.writeFileSync(path.join(project, 'node_modules', 'x', 'main.py'), ''); // ignored
+    fs.writeFileSync(path.join(project, 'node_modules', 'x', 'main.py'), '');
     const p = profileProject(project);
     expect(p.stack).toEqual(['TypeScript', 'JavaScript', 'Node.js', 'Express', 'Vitest']);
     expect(p.areas).toEqual(['Docker']);
@@ -128,6 +187,19 @@ describe('project profile (arm B)', () => {
 });
 
 describe('extractCore (arm D)', () => {
+  const doc = (h: string[]) => ['# ' + h[0], 'One line.', '## ' + h[1], '- a', '- b', '- c', '## ' + h[2], '1. x', '2. y', '## ' + h[3], '```ts', ...Array.from({ length: 30 }, (_, i) => `code${i}`), '```'].join('\n');
+
+  it('picks the same parts of a document in any language', async () => {
+    const { extractCore } = await import('../src/inline');
+    for (const h of [['Writing', 'Best Practices', 'Workflow', 'Sample'], ['כתיבה', 'עקרונות', 'סדר העבודה', 'דוגמה'], ['Escritura', 'Buenas costumbres', 'Orden', 'Ejemplo'], ['写作', '要点', '流程', '示例']]) expect(extractCore(doc(h)).sections, h[0]).toEqual(h.slice(0, 3));
+  });
+
+  it('drops a section for its whole heading, not for a word in it', async () => {
+    const { extractCore } = await import('../src/inline');
+    const r = extractCore('## Rules\n- a\n\n## Managing cloud resources\nPick a region.\nTag it.\nName it.\nOwn it.\n\n## 5. Resources:\n- link\n\n## License\nMIT');
+    expect(r.sections).toEqual(['Rules', 'Managing cloud resources']);
+  });
+
   it('prefers core sections, cuts long examples and meta sections, stays within budget, keeps order', async () => {
     const { extractCore } = await import('../src/inline');
     const md = ['---', 'name: x', 'description: y', '---', '# Title', 'Intro line.', '## When to Use This Skill', '- meta', '## Setup', '```ts', ...Array.from({ length: 50 }, (_, i) => `code${i}`), '```', '## Best Practices', '- do A', '- avoid B', '## Common Pitfalls', '- never C', 'See [the guide](references/guide.md) and [docs](https://example.com).'].join('\n');

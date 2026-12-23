@@ -23,7 +23,7 @@ export const view: ViewDef = {
   async inspect(api, item) {
     if (item.raw.kind === 'inst') {
       const i = item.raw.inst;
-      return [[strong(i.name ?? i.capabilityId)], P(i.id, 'dim'), BLANK, [mark(i.status)], BLANK, KV('host', i.host), KV('scope', i.scope, i.scope === 'real' ? 'warn' : 'fg'), KV('target', i.targetPath), KV('verified', i.verifyDetail), KV('installed', i.createdAt), KV('previous', i.previousId ?? 'none'), BLANK, ...(await capabilityLines(api, i.capabilityId)).slice(3)];
+      return [[strong(i.name ?? i.capabilityId)], P(i.id, 'dim'), BLANK, [mark(i.status)], BLANK, KV('host', i.host), KV('scope', i.scope, i.scope === 'real' ? 'warn' : 'fg'), KV('target', i.targetPath), KV('verified', i.verifyDetail), KV('installed', when(i.createdAt)), KV('previous', i.previousId ?? 'none'), BLANK, ...(await capabilityLines(api, i.capabilityId)).slice(3)];
     }
     return capabilityLines(api, item.raw.cap.id);
   },

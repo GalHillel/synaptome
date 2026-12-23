@@ -1,0 +1,87 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { startMockModel } from '../../../scripts/proof/mock-model';
+import { crowdedSkills, inContainer, runTasks } from '../../../scripts/proof/run';
+import { tasks as trial } from '../../../scripts/proof/trial-tasks';
+
+const task = { id: 'write', files: { 'a/in.txt': '4' }, prompt: 'double it', check: "if(require('fs').readFileSync('out.txt','utf8')!=='8')process.exit(1)" };
+const agent = (script: string) => [process.execPath, '-e', script];
+const ASK = "const s=JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);fetch(s.provider.local.options.baseURL+'/chat/completions',{method:'POST',body:JSON.stringify({messages:[{role:'user',content:process.argv.at(-1)}]})}).then(r=>r.json()).then(()=>require('fs').writeFileSync('out.txt',String(2*require('fs').readFileSync('a/in.txt','utf8'))))";
+let folder = '';
+let mock: Awaited<ReturnType<typeof startMockModel>>;
+beforeEach(async () => {
+  folder = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-run-'));
+  mock = await startMockModel();
+});
+afterEach(async () => {
+  await mock.close();
+  fs.rmSync(folder, { recursive: true, force: true });
+});
+const options = (command: string[], more = {}) => ({ tasks: [task], folder, server: `http://127.0.0.1:${mock.port}`, model: 'm', context: 65536, minutes: 1, arm: 'plain', crowd: 0, command, ...more });
+
+describe('proof run', () => {
+  it('gives the agent the task, checks the result and does not run a finished task again', async () => {
+    const [first] = await runTasks(options(agent(ASK)));
+    expect(first).toMatchObject({ task: 'write', arm: 'plain', solved: true, ended: 'finished' });
+    const asked = mock.requests.filter((r) => r.protocol);
+    expect(asked).toHaveLength(1);
+    expect(first).toMatchObject({ turns: 1, unmetered: undefined });
+    expect(Object.values(first.sources!).reduce((a, b) => a + b, 0)).toBe(first.total);
+    expect(first.total).toBeGreaterThan(0);
+    expect(asked[0].body.messages[0].content).toBe('double it');
+    expect(await runTasks(options(agent('process.exit(1)')))).toEqual([first]);
+  });
+
+  it('lets a request through that names a skill in the temporary account of the agent', async () => {
+    const script = `const s=JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);const skill=process.env.XDG_CONFIG_HOME+'/opencode/skills/helper-0000/SKILL.md';fetch(s.provider.local.options.baseURL+'/chat/completions',{method:'POST',body:JSON.stringify({messages:[{role:'user',content:require('fs').existsSync(skill)?'/tmp/r/x/'+skill.split(/[\\\\/]/).slice(-6).join('/'):'missing'}]})}).then(r=>process.exit(r.status===200?0:9))`;
+    const [r] = await runTasks(options(agent(script), { crowd: 1, arm: 'crowded' }));
+    expect(r).toMatchObject({ ended: 'finished', turns: 1 });
+    expect(mock.requests.filter((x) => x.protocol)[0].body.messages[0].content).toMatch(/account\/.config\/opencode\/skills\/helper-0000\/SKILL.md$/);
+  });
+
+  it('records a wrong result, a failed agent and an agent that is missing as not solved', async () => {
+    expect((await runTasks(options(agent("require('fs').writeFileSync('out.txt','9')"))))[0]).toMatchObject({ solved: false, ended: 'finished', turns: 0, unmetered: 'the agent sent nothing to the model' });
+    expect((await runTasks(options(agent('process.exit(3)'), { arm: 'failed' })))[0]).toMatchObject({ solved: false, ended: 'exit 3' });
+    expect((await runTasks(options([path.join(folder, 'no-such-agent')], { arm: 'missing' })))[0]).toMatchObject({ solved: false, ended: expect.stringContaining('ENOENT') });
+  });
+
+  it('stops an agent at the time limit', async () => {
+    expect((await runTasks(options(agent('setInterval(()=>{},1000)'), { minutes: 0.02 })))[0]).toMatchObject({ solved: false, ended: 'time limit' });
+  });
+
+  it('starts again with a clean folder after a run that was cut off', async () => {
+    fs.mkdirSync(path.join(folder, 'write-plain', 'project'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'write-plain', 'project', 'out.txt'), '8');
+    expect((await runTasks(options(agent(''))))[0].solved).toBe(false);
+  });
+
+  it('refuses to start an agent on the computer of a person', () => {
+    const env = { ...process.env, GITHUB_ACTIONS: '', PROOF_CONTAINER: '' };
+    const r = spawnSync(process.execPath, [path.resolve('scripts/proof/run.ts'), '--folder', folder, '--model', 'm'], { encoding: 'utf8', env });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('throw-away machine');
+  });
+
+  it('has checks that refuse the untouched files of every trial task', () => {
+    for (const t of trial) {
+      const project = path.join(folder, t.id);
+      for (const [file, text] of Object.entries(t.files)) { fs.mkdirSync(path.dirname(path.join(project, file)), { recursive: true }); fs.writeFileSync(path.join(project, file), text); }
+      expect(spawnSync(process.execPath, ['-e', t.check], { cwd: project }).status, t.id).not.toBe(0);
+    }
+    crowdedSkills(path.join(folder, 'skills'), 12);
+    expect(fs.readdirSync(path.join(folder, 'skills'))).toHaveLength(12);
+  });
+});
+
+it('an agent in a container gets its project and its account, and nothing else of the computer', () => {
+  const command = inContainer({ image: 'agent', network: 'closed', address: '10.0.0.1' }, 'one', '/runs/a/project', '/runs/a/account', { HOME: '/account', SETTINGS: 'long text' }, ['opencode', 'run', 'do it']);
+  const values = (flag: string) => command.flatMap((part, i) => (part === flag ? [command[i + 1]] : []));
+  expect(values('-v')).toEqual(['/runs/a/project:/work', '/runs/a/account:/account']);
+  expect(values('--network')).toEqual(['closed']);
+  expect(values('-e')).toEqual(['HOME', 'SETTINGS']);
+  expect(command.join(' ')).not.toMatch(/long text|docker\.sock|privileged/);
+  expect(command.slice(command.indexOf('agent'))).toEqual(['agent', 'opencode', 'run', 'do it']);
+});

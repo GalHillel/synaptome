@@ -4,7 +4,6 @@ import path from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { getCapability, openSystem, snapshotProvider, upsertCapability, writeSnapshot } from '../src/index';
 
-// Found by a real host session in a container: a home at another path routed a task and then could not serve anything.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-move-'));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -22,7 +21,7 @@ it.each([['moved', true], ['copied', false], ['from before locations were noted'
   const moved = openSystem(b);
   expect(getCapability(moved, 'h.x')!.snapshotPath!.startsWith(b)).toBe(true);
   expect(snapshotProvider(moved).read('h.x')!.files[0].content).toBe('x');
-  expect(moved.db.get<any>('SELECT target_path p FROM installations')!.p).toBe(`${a}-elsewhere`); // not inside the home
+  expect(moved.db.get<any>('SELECT target_path p FROM installations')!.p).toBe(`${a}-elsewhere`);
   moved.close();
   if (!move) {
     const original = openSystem(a);

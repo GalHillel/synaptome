@@ -1,18 +1,9 @@
-import { type Sys, TRUST, emit, tokenize, transitionCapability } from '@synaptome/core';
-
-/* =====================================================================
- * Comparison of overlapping capabilities and supersede suggestions (plan NG M10). Overlap is found from the
- * capabilities themselves (same domain and similar purpose, or the same name from different publishers); a
- * comparison puts side by side what is known about each; a suggestion is made only when one side is clearly better
- * and worse on nothing, and only a person applies it (`supersede`).
- * ===================================================================== */
+import { type Sys, TRUST, emit, pj, tokenize, transitionCapability } from '@synaptome/core';
 
 const OUT = new Set(['blocked', 'rejected', 'deprecated']);
-const normName = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, '');
-// Variants of one skill for different languages or runtimes complement each other (azure-cosmos-py, azure-cosmos-rust).
+const normName = (n: string) => n.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 const LANG: Record<string, string> = { py: 'python', python: 'python', ts: 'typescript', typescript: 'typescript', js: 'javascript', javascript: 'javascript', node: 'javascript', nodejs: 'javascript', java: 'java', dotnet: 'dotnet', net: 'dotnet', csharp: 'dotnet', cs: 'dotnet', rust: 'rust', rs: 'rust', go: 'go', golang: 'go', ruby: 'ruby', rb: 'ruby', php: 'php', kotlin: 'kotlin', kt: 'kotlin', swift: 'swift', cpp: 'cpp', scala: 'scala', elixir: 'elixir', dart: 'dart' };
 const languages = (name: string) => [...new Set(name.toLowerCase().split(/[^a-z0-9#+]+/).map((t) => LANG[t]).filter(Boolean))].sort().join(',');
-/** Different target languages named: these are variants, not substitutes. */
 const languageVariants = (x: string, y: string) => {
   const lx = languages(x);
   const ly = languages(y);
@@ -31,7 +22,6 @@ export interface OverlapPair {
   sameName: boolean;
 }
 
-/** Pairs of live capabilities that serve the same purpose: same domain and similar name and description, or the same name. */
 export function overlappingPairs(sys: Sys, opts: { minSimilarity?: number; limit?: number } = {}): OverlapPair[] {
   const min = opts.minSimilarity ?? 0.5;
   const caps = sys.db
@@ -46,11 +36,9 @@ export function overlappingPairs(sys: Sys, opts: { minSimilarity?: number; limit
     const prev = pairs.get(`${a}\n${b}`);
     if (!prev || prev.similarity < similarity) pairs.set(`${a}\n${b}`, { a, b, similarity: Number(similarity.toFixed(3)), sameName: sameName || !!prev?.sameName });
   };
-  // The same name from different publishers, whatever the domain.
   const byName = new Map<string, typeof caps>();
   for (const c of caps) if (c.n) byName.set(c.n, [...(byName.get(c.n) ?? []), c]);
   for (const group of byName.values()) for (let i = 0; i < group.length; i++) for (let j = i + 1; j < group.length; j++) add(group[i], group[j], jaccard(group[i].toks, group[j].toks), true);
-  // Similar purpose within a domain.
   for (const group of byDomain.values())
     for (let i = 0; i < group.length; i++)
       for (let j = i + 1; j < group.length; j++) {
@@ -77,7 +65,7 @@ export interface ComparisonSide {
   quality: number | null;
   contextTokens: number | null;
   upstream: { status: string; publishedAt: string | null } | null;
-  evaluations: { runs: number; passed: number; last: string | null };
+  evaluations: { runs: number; passed: number; blocked: number; last: string | null };
   signals: { offered: number; loaded: number; good: number; bad: number };
 }
 
@@ -86,18 +74,23 @@ export interface Comparison {
   b: ComparisonSide;
   similarity: number;
   sameName: boolean;
-  /** Routing decisions that selected both. */
   coSelected: number;
   differences: string[];
   suggestion: { supersede: string; by: string; reasons: string[]; command: string } | null;
   note: string;
 }
 
+function passed(summary: { passed?: number; total?: number; positiveRate?: number; negativeRate?: number; lift?: number | null }): boolean {
+  if (summary.total != null) return summary.passed === summary.total;
+  if (summary.positiveRate != null) return summary.positiveRate >= 0.8 && summary.negativeRate === 1;
+  return (summary.lift ?? 0) > 0;
+}
+
 function side(sys: Sys, id: string): ComparisonSide {
   const c = sys.db.get<any>('SELECT id, name, publisher, status, trust, tier, quality, context_cost, candidate_id FROM capabilities WHERE id = ?', id);
   if (!c) throw new Error(`unknown capability ${id}`);
   const cand = c.candidate_id ? sys.db.get<{ upstream_status: string; published_at: string | null }>('SELECT upstream_status, published_at FROM candidates WHERE id = ?', c.candidate_id) : null;
-  const ev = sys.db.get<{ runs: number; passed: number; last: string | null }>("SELECT COUNT(*) runs, SUM(status = 'passed') passed, MAX(created_at) last FROM eval_runs WHERE subject_id = ?", id)!;
+  const runs = sys.db.all<{ status: string; summary: string; created_at: string }>('SELECT status, summary, created_at FROM eval_runs WHERE subject_id = ? ORDER BY id', id);
   const sg = sys.db.get<{ offered: number; loaded: number; good: number; bad: number }>(
     "SELECT SUM(kind='offered') offered, SUM(kind='loaded') loaded, SUM(kind='good' AND evidence IN ('user-verdict','test-result')) good, SUM(kind='bad' AND evidence IN ('user-verdict','test-result')) bad FROM signals WHERE capability_id = ?",
     id,
@@ -112,7 +105,7 @@ function side(sys: Sys, id: string): ComparisonSide {
     quality: c.quality,
     contextTokens: c.context_cost,
     upstream: cand ? { status: cand.upstream_status, publishedAt: cand.published_at } : null,
-    evaluations: { runs: ev.runs, passed: ev.passed ?? 0, last: ev.last },
+    evaluations: { runs: runs.length, passed: runs.filter((r) => r.status === 'completed' && passed(pj(r.summary, {}))).length, blocked: runs.filter((r) => r.status === 'blocked').length, last: runs.at(-1)?.created_at ?? null },
     signals: { offered: sg.offered ?? 0, loaded: sg.loaded ?? 0, good: sg.good ?? 0, bad: sg.bad ?? 0 },
   };
 }
@@ -120,7 +113,6 @@ function side(sys: Sys, id: string): ComparisonSide {
 const rate = (s: ComparisonSide['signals']) => (s.good + 1) / (s.good + s.bad + 2);
 const enoughVerdicts = (s: ComparisonSide['signals']) => s.good + s.bad >= 3;
 
-/** Why `w` should replace `l`, or null when `w` is not clearly better or is worse on something. */
 function dominance(w: ComparisonSide, l: ComparisonSide): string[] | null {
   if (OUT.has(l.status) || OUT.has(w.status)) return null;
   const worse = trustRank(w.trust) > trustRank(l.trust) || tierRank(w.tier) > tierRank(l.tier) || (enoughVerdicts(w.signals) && enoughVerdicts(l.signals) && rate(w.signals) < rate(l.signals)) || (w.upstream && w.upstream.status !== 'active');
@@ -133,7 +125,6 @@ function dominance(w: ComparisonSide, l: ComparisonSide): string[] | null {
   return reasons.length ? reasons : null;
 }
 
-/** Puts two capabilities side by side and says whether one should replace the other. Recorded in `comparisons`. */
 export function compareCapabilities(sys: Sys, x: string, y: string): Comparison {
   const [ida, idb] = x < y ? [x, y] : [y, x];
   const a = side(sys, ida);
@@ -141,7 +132,7 @@ export function compareCapabilities(sys: Sys, x: string, y: string): Comparison 
   const ca = sys.db.get<{ name: string; description: string }>('SELECT name, description FROM capabilities WHERE id = ?', ida)!;
   const cb = sys.db.get<{ name: string; description: string }>('SELECT name, description FROM capabilities WHERE id = ?', idb)!;
   const similarity = Number(jaccard(new Set(tokenize(`${ca.name} ${ca.description}`)), new Set(tokenize(`${cb.name} ${cb.description}`))).toFixed(3));
-  const sameName = normName(ca.name) === normName(cb.name);
+  const sameName = normName(ca.name) !== '' && normName(ca.name) === normName(cb.name);
   const coSelected = sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM route_decisions WHERE selected LIKE ? AND selected LIKE ?', `%"${ida}"%`, `%"${idb}"%`)!.n;
   const differences: string[] = [];
   const diff = (label: string, va: unknown, vb: unknown) => va !== vb && differences.push(`${label}: ${va ?? '—'} / ${vb ?? '—'}`);
@@ -155,7 +146,6 @@ export function compareCapabilities(sys: Sys, x: string, y: string): Comparison 
   diff('evaluations passed', `${a.evaluations.passed}/${a.evaluations.runs}`, `${b.evaluations.passed}/${b.evaluations.runs}`);
   diff('verdicts good/bad', `${a.signals.good}/${a.signals.bad}`, `${b.signals.good}/${b.signals.bad}`);
   diff('loaded', a.signals.loaded, b.signals.loaded);
-  // A shared name with little shared description is often a different skill under a common name: compared, never suggested.
   const variants = languageVariants(ca.name, cb.name);
   const overlap = !variants && ((sameName && similarity >= 0.25) || similarity >= 0.5);
   const aWins = overlap ? dominance(a, b) : null;
@@ -175,12 +165,11 @@ export function compareCapabilities(sys: Sys, x: string, y: string): Comparison 
   return record;
 }
 
-/** A person's decision: `oldId` leaves routing (deprecated, kept on record) because `newId` replaces it. */
 export function supersede(sys: Sys, oldId: string, newId: string, opts: { reason?: string; by?: string } = {}) {
   if (oldId === newId) throw new Error('a capability cannot supersede itself');
   const n = sys.db.get<{ status: string }>('SELECT status FROM capabilities WHERE id = ?', newId);
   if (!n) throw new Error(`unknown capability ${newId}`);
-  if (OUT.has(n.status)) throw new Error(`${newId} is ${n.status}; it cannot replace another capability`);
+  if (n.status !== 'approved') throw new Error(`${newId} is ${n.status}; approve it before it replaces another capability`);
   const t = transitionCapability(sys, oldId, 'deprecated', { reason: opts.reason?.trim() || `superseded by ${newId}`, by: opts.by ?? 'person', payload: { supersededBy: newId } });
   emit(sys.db, 'capability.superseded', oldId, { by: newId });
   return t;

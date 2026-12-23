@@ -1,8 +1,5 @@
 import { Button, DataTable, Empty, KV, Loaded, Mark, PageHeader, ago, useApp, useQuery, when } from './lib';
 
-/* =====================================================================
- * Get started — a checklist computed from the system's real state, with the next action for each step.
- * ===================================================================== */
 export function GetStarted() {
   const { go, run } = useApp();
   const o = useQuery('system.overview');
@@ -10,7 +7,6 @@ export function GetStarted() {
   const providers = useQuery('providers.list');
   const hosts = useQuery('hosts.list');
   const ready = o.data && diag.data && providers.data && hosts.data;
-  // The checks take longer than the overview: wait on whichever is missing, never show an empty page.
   if (!ready) return <><PageHeader title="Get started" /><Loaded q={[o, diag, providers, hosts].find((q) => q.data === undefined)! as any} rows={6}>{() => null}</Loaded></>;
   const ov: any = o.data;
   const failing = (diag.data as any[]).filter((d) => d.status === 'fail');
@@ -41,10 +37,8 @@ export function GetStarted() {
   );
 }
 
-/** What the scan history says (not the connectivity probe): a source that answers a probe may never have been scanned. */
 const scanText = (s: any): string => (s.scanState === 'never-scanned' ? 'never scanned' : s.scanState === 'failed-only' ? `failed (${s.scans} attempt${s.scans === 1 ? '' : 's'})` : s.scanState === 'partial-only' ? `partial only, ${ago(s.lastPartialAt)}` : `complete, ${ago(s.lastCompleteAt)}`);
 
-/** One line on `synaptome discover watch`: running since when, or stopped since when and why, and what is due next. */
 const watchText = (st: any): string => {
   const next = (st.jobs ?? []).filter((j: any) => j.nextDue).sort((a: any, b: any) => Date.parse(a.nextDue) - Date.parse(b.nextDue))[0];
   const head =
@@ -55,9 +49,6 @@ const watchText = (st: any): string => {
   return next ? `${head}. Next: ${next.mode} scan of ${next.sourceId}, ${next.due ? 'due now' : `due ${ago(next.nextDue)}`}.` : `${head}.`;
 };
 
-/* =====================================================================
- * Sources — where capabilities come from: health, access terms, budgets and every recent check.
- * ===================================================================== */
 export function Sources() {
   const { open, selection, run } = useApp();
   const q = useQuery('sources.list');
@@ -92,7 +83,6 @@ export function Sources() {
   );
 }
 
-/** Plan §3 sync fields (M3.3): last run, where the next scan continues, rate limit, next scan, observed update rate. */
 export function syncItems(sync: any): [string, string][] {
   if (!sync) return [];
   const r = sync.lastRun;
@@ -140,9 +130,6 @@ export function SourceInspector({ id }: { id: string }) {
   );
 }
 
-/* =====================================================================
- * Notifications — things that need a person, newest first.
- * ===================================================================== */
 export function Notifications() {
   const { run } = useApp();
   const q = useQuery('notifications.list', { all: true, limit: 100 });
@@ -168,10 +155,6 @@ export function Notifications() {
   );
 }
 
-/* =====================================================================
- * Integrations — model providers (where task text can go) and host adapters (where capabilities are installed).
- * ===================================================================== */
-/** The version panel (M9) as rows: what is running where, and what is stale. */
 export function versionRows(v: any): { k: string; v: string; warn?: boolean }[] {
   const rows: { k: string; v: string; warn?: boolean }[] = [
     { k: 'This copy', v: `${v.running.version} (${v.running.where})` },
@@ -232,9 +215,6 @@ export function Integrations() {
   );
 }
 
-/* =====================================================================
- * Agents — the specialists a team is made of.
- * ===================================================================== */
 export function Agents() {
   const q = useQuery('agents.list', {}, { live: false });
   return (
@@ -257,9 +237,6 @@ export function Agents() {
   );
 }
 
-/* =====================================================================
- * Evaluation Lab — eval sets (with their split and authors) and every evaluation run.
- * ===================================================================== */
 export function EvalLab() {
   const { open, selection } = useApp();
   const sets = useQuery('evalsets.list');
@@ -330,10 +307,6 @@ export function EvalSetInspector({ id }: { id: string }) {
   );
 }
 
-/* =====================================================================
- * Sessions (M3) — Claude Code sessions in connected projects, as their hooks reported them. Offered and loaded are
- * separate facts; events are OBSERVED (reported by the host); the state is derived from timestamps.
- * ===================================================================== */
 const sessionMark = (state: string) => <Mark s={state === 'active' ? 'ok' : state === 'stale' ? 'warn' : 'waiting'} label={state} />;
 
 export function Sessions() {
@@ -392,10 +365,6 @@ export function SessionInspector({ id }: { id: string }) {
   );
 }
 
-/* =====================================================================
- * Host integration (M3) — a read-only map of what acts on Claude Code here: hooks, MCP servers, plugins, skills and
- * the status line, by scope, with findings. Synaptome never edits these files; each finding names its fix.
- * ===================================================================== */
 export function HostIntegration() {
   const q = useQuery('host.report', {}, { live: false });
   return (
@@ -426,9 +395,6 @@ export function HostIntegration() {
   );
 }
 
-/* =====================================================================
- * Standing grants (M6) — what may be approved without asking, and every automatic decision with its undo.
- * ===================================================================== */
 export function Policy() {
   const { run, confirm } = useApp();
   const grants = useQuery('policy.grants');

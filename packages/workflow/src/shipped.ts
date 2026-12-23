@@ -3,7 +3,6 @@ import path from 'node:path';
 import type { Sys } from '@synaptome/core';
 import { type WorkflowDefinition, validateWorkflow } from './definition';
 
-/** Workflows that ship with Synaptome. They only call the same API the CLI and dashboard use. */
 export const SHIPPED_WORKFLOWS: unknown[] = [
   {
     id: 'capability.acquire',
@@ -17,15 +16,16 @@ export const SHIPPED_WORKFLOWS: unknown[] = [
     permissions: ['network', 'write', 'configuration'],
     steps: [
       { id: 'discover', title: 'Search GitHub for the need', kind: 'api-call', permissions: ['network'], retry: { max: 2, backoffMs: 2000 }, with: { command: 'scan.run', args: { mode: 'need', query: '${inputs.need}', sources: ['github'], limit: '${inputs.limit}' } }, output: { required: ['reports'] } },
-      { id: 'audit', title: 'Quarantine, audit and gate the best match', kind: 'api-call', needs: ['discover'], permissions: ['network'], timeoutMs: 600_000, with: { command: 'candidates.evaluate', args: { id: '${steps.discover.output.reports.0.candidateIds.0}' } }, output: { required: ['state'] } },
-      // Only when the gate asked for a person: the run waits here for that person's decision (permission "configuration").
-      { id: 'approve', title: 'A person approves the capability', kind: 'api-call', needs: ['audit'], permissions: ['configuration'], when: { path: 'steps.audit.output.gate.decision', equals: 'needs-approval' }, with: { command: 'capabilities.approve', args: { id: '${steps.audit.output.capabilityId}' } } },
+      { id: 'found', title: 'Stop when nothing was found', kind: 'noop', needs: ['discover'], when: { path: 'steps.discover.output.reports.0.candidateIds.0', exists: false }, with: { fail: 'nothing was found for "${inputs.need}" ${steps.discover.output.reports.0.error}', retryable: false } },
+      { id: 'audit', title: 'Quarantine, audit and gate the best match', kind: 'api-call', needs: ['discover', 'found'], ifNeedsSkipped: 'run', permissions: ['network'], timeoutMs: 600_000, with: { command: 'candidates.evaluate', args: { id: '${steps.discover.output.reports.0.candidateIds.0}' } }, output: { required: ['state'] } },
+      { id: 'approve', title: 'A person approves the capability', kind: 'api-call', needs: ['audit'], permissions: ['configuration'], when: { path: 'steps.audit.output.gate.decision', equals: 'needs-approval' }, with: { command: 'capabilities.approve', args: { id: '${steps.audit.output.capabilityId}', contentHash: '${steps.audit.output.contentHash}' } } },
       { id: 'stage', title: 'Install into the sandbox host', kind: 'api-call', needs: ['audit', 'approve'], ifNeedsSkipped: 'run', permissions: ['write'], when: { path: 'steps.audit.output.state', equals: 'registered' }, continueOnError: true, with: { command: 'capabilities.install', args: { id: '${steps.audit.output.capabilityId}', host: 'claude-code' } } },
-      { id: 'verify', title: 'Read the capability and its installations back', kind: 'api-call', needs: ['stage'], ifNeedsSkipped: 'run', with: { command: 'capabilities.get', args: { id: '${steps.audit.output.capabilityId}' } }, output: { required: ['capability'] } },
+      { id: 'verify', title: 'Read the capability and its installations back', kind: 'api-call', needs: ['stage'], ifNeedsSkipped: 'run', when: { path: 'steps.audit.output.capabilityId', exists: true }, with: { command: 'capabilities.get', args: { id: '${steps.audit.output.capabilityId}' } }, output: { required: ['capability'] } },
       {
-        id: 'report', title: 'Report', kind: 'noop', needs: ['verify'],
+        id: 'report', title: 'Report', kind: 'noop', needs: ['verify'], ifNeedsSkipped: 'run',
         with: { value: { need: '${inputs.need}', candidate: '${steps.discover.output.reports.0.candidateIds.0}', capability: '${steps.audit.output.capabilityId}', tier: '${steps.audit.output.tier}', gate: '${steps.audit.output.gate.decision}', approval: '${steps.approve.status}', stage: '${steps.stage.status}', installation: '${steps.stage.output.id}', verified: '${steps.stage.output.verifyDetail}', status: '${steps.verify.output.capability.status}' } },
       },
+      { id: 'result', title: 'Fail the run when the installation failed', kind: 'noop', needs: ['report'], when: { path: 'steps.stage.status', equals: 'failed' }, with: { fail: 'the installation failed: ${steps.stage.error}', retryable: false } },
     ],
   },
   {
@@ -49,7 +49,7 @@ SHIPPED_WORKFLOWS.push({
   id: 'team.build',
   version: '1',
   title: 'Build a small change with a specialist team',
-  description: 'Research, architecture and implementation, then review and tests in parallel, one repair round when the review asks for changes, and a final test run. Works only in a git repository you name, so every change stays reviewable (git diff) and reversible. Running tests waits for your approval.',
+  description: 'Research, architecture and implementation, then review and tests in parallel. When either asks for changes: one repair round, and both again. The run succeeds only when the last review and the last tests pass. Works only in a git repository you name in which everything is committed, so every change stays reviewable (git diff) and reversible. Running tests waits for your approval.',
   inputs: {
     task: { type: 'string', description: 'what to build or change' },
     workdir: { type: 'string', description: 'a git repository to work in' },
@@ -60,16 +60,17 @@ SHIPPED_WORKFLOWS.push({
   steps: [
     { id: 'research', title: 'Research', kind: 'agent', permissions: ['api'], timeoutMs: 900_000, retry: { max: 1, backoffMs: 5000 }, with: { agent: 'researcher', ...teamCtx({}) } },
     { id: 'design', title: 'Architecture', kind: 'agent', needs: ['research'], permissions: ['api'], timeoutMs: 900_000, retry: { max: 1, backoffMs: 5000 }, with: { agent: 'architect', ...teamCtx({}), context: { research: '${steps.research.output.text}' } } },
-    // Steps that edit files never re-run on their own after a crash: they would apply changes twice (audit W5).
     { id: 'implement', title: 'Implementation', kind: 'agent', needs: ['design'], permissions: ['api', 'write'], timeoutMs: 1_200_000, onInterrupt: 'fail', with: { agent: 'implementer', ...teamCtx({}), context: { plan: '${steps.design.output.text}' } } },
     { id: 'review', title: 'Review', kind: 'agent', needs: ['implement'], permissions: ['api'], timeoutMs: 900_000, retry: { max: 1, backoffMs: 5000 }, with: { agent: 'reviewer', ...teamCtx({}), context: { plan: '${steps.design.output.summary}', implementation: '${steps.implement.output.summary}' } } },
-    { id: 'test', title: 'Testing', kind: 'agent', needs: ['implement'], permissions: ['api', 'write', 'shell'], timeoutMs: 900_000, onInterrupt: 'fail', with: { agent: 'tester', ...teamCtx({}), context: { plan: '${steps.design.output.summary}', implementation: '${steps.implement.output.summary}' } } },
-    { id: 'fix', title: 'Repair round', kind: 'agent', needs: ['review', 'test'], permissions: ['api', 'write'], when: { path: 'steps.review.output.verdict', equals: 'changes' }, timeoutMs: 1_200_000, onInterrupt: 'fail', with: { agent: 'implementer', ...teamCtx({}), context: { review: '${steps.review.output.text}', tests: '${steps.test.output.summary}' } } },
-    { id: 'retest', title: 'Final tests', kind: 'agent', needs: ['fix'], permissions: ['api', 'write', 'shell'], timeoutMs: 900_000, onInterrupt: 'fail', with: { agent: 'tester', ...teamCtx({}), context: { repair: '${steps.fix.output.summary}' } } },
+    { id: 'test', title: 'Testing', kind: 'agent', needs: ['implement'], permissions: ['api', 'write', 'shell'], timeoutMs: 900_000, retry: { max: 1, backoffMs: 5000 }, onInterrupt: 'fail', with: { agent: 'tester', ...teamCtx({}), context: { plan: '${steps.design.output.summary}', implementation: '${steps.implement.output.summary}' } } },
+    { id: 'fix', title: 'Repair round', kind: 'agent', needs: ['review', 'test'], permissions: ['api', 'write'], when: { any: [{ path: 'steps.review.output.verdict', notEquals: 'pass' }, { path: 'steps.test.output.verdict', notEquals: 'pass' }] }, timeoutMs: 1_200_000, onInterrupt: 'fail', with: { agent: 'implementer', ...teamCtx({}), context: { review: '${steps.review.output.text}', tests: '${steps.test.output.text}' } } },
+    { id: 'rereview', title: 'Second review', kind: 'agent', needs: ['fix'], permissions: ['api'], timeoutMs: 900_000, retry: { max: 1, backoffMs: 5000 }, with: { agent: 'reviewer', ...teamCtx({}), context: { plan: '${steps.design.output.summary}', review: '${steps.review.output.text}', repair: '${steps.fix.output.summary}' } } },
+    { id: 'retest', title: 'Final tests', kind: 'agent', needs: ['fix'], permissions: ['api', 'write', 'shell'], timeoutMs: 900_000, retry: { max: 1, backoffMs: 5000 }, onInterrupt: 'fail', with: { agent: 'tester', ...teamCtx({}), context: { repair: '${steps.fix.output.summary}' } } },
     {
-      id: 'report', title: 'Report', kind: 'noop', needs: ['retest'], ifNeedsSkipped: 'run',
-      with: { value: { task: '${inputs.task}', research: '${steps.research.output.summary}', design: '${steps.design.output.summary}', implementation: '${steps.implement.output.summary}', changes: '${steps.implement.output.changes}', review: '${steps.review.output.verdict}', reviewSummary: '${steps.review.output.summary}', tests: '${steps.test.output.verdict}', testSummary: '${steps.test.output.summary}', repair: '${steps.fix.status}', finalTests: '${steps.retest.output.verdict}' } },
+      id: 'report', title: 'Report', kind: 'noop', needs: ['rereview', 'retest'], ifNeedsSkipped: 'run',
+      with: { value: { task: '${inputs.task}', research: '${steps.research.output.summary}', design: '${steps.design.output.summary}', implementation: '${steps.implement.output.summary}', changes: '${steps.retest.output.changes ?? steps.test.output.changes}', review: '${steps.review.output.verdict}', reviewSummary: '${steps.review.output.summary}', tests: '${steps.test.output.verdict}', testSummary: '${steps.test.output.summary}', repair: '${steps.fix.status}', finalReview: '${steps.rereview.output.verdict ?? steps.review.output.verdict}', finalTests: '${steps.retest.output.verdict ?? steps.test.output.verdict}' } },
     },
+    { id: 'result', title: 'Fail the run when the last review or the last tests did not pass', kind: 'noop', needs: ['report'], when: { any: [{ path: 'steps.report.output.finalReview', notEquals: 'pass' }, { path: 'steps.report.output.finalTests', notEquals: 'pass' }] }, with: { fail: 'the last review said "${steps.report.output.finalReview}" and the last tests said "${steps.report.output.finalTests}"', retryable: false } },
   ],
 });
 
@@ -79,7 +80,6 @@ export interface WorkflowEntry {
   file?: string;
 }
 
-/** Shipped workflows plus the owner's own from <home>/workflows/*.json. Invalid files are reported, never run. */
 export function loadWorkflows(sys: Sys): { workflows: WorkflowEntry[]; problems: { file: string; errors: string[] }[] } {
   const workflows: WorkflowEntry[] = [];
   const problems: { file: string; errors: string[] }[] = [];
@@ -94,7 +94,7 @@ export function loadWorkflows(sys: Sys): { workflows: WorkflowEntry[]; problems:
       const file = path.join(dir, name);
       let raw: unknown;
       try {
-        raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
       } catch (e: any) {
         problems.push({ file, errors: [`not valid JSON: ${e.message}`] });
         continue;

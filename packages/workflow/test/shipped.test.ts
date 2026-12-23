@@ -10,7 +10,6 @@ beforeEach(() => {
 });
 afterEach(() => sys.dispose());
 
-/** A stand-in for the Synaptome API that records every call. */
 function fakeApi(decision: 'auto-promote' | 'needs-approval') {
   const calls: { name: string; args: any }[] = [];
   const handlers: Record<string, (a: any) => unknown> = {
@@ -47,7 +46,7 @@ describe('shipped workflows', () => {
     expect(r.steps.find((s) => s.id === 'approve')!.status).toBe('skipped');
     expect(calls.map((c) => c.name)).toEqual(['scan.run', 'candidates.evaluate', 'capabilities.install', 'capabilities.get']);
     expect(calls[0].args).toMatchObject({ mode: 'need', query: 'release notes', limit: 5, sources: ['github'] });
-    expect(calls[2].args).toEqual({ id: 'acme.notes', host: 'claude-code' }); // sandbox: no "real"
+    expect(calls[2].args).toEqual({ id: 'acme.notes', host: 'claude-code' });
     expect(getRun(sys, id)!.steps.find((s) => s.id === 'report')!.output).toMatchObject({ capability: 'acme.notes', gate: 'auto-promote', approval: 'skipped', stage: 'succeeded', installation: 'i-1' });
   });
 
@@ -85,7 +84,7 @@ describe('shipped workflows', () => {
   it("loads the owner's own workflows from the home and reports invalid ones instead of running them", () => {
     const dir = path.join(sys.home, 'workflows');
     fs.mkdirSync(dir);
-    fs.writeFileSync(path.join(dir, 'mine.json'), JSON.stringify({ id: 'my.flow', title: 'Mine', steps: [{ id: 'a', kind: 'noop' }] }));
+    fs.writeFileSync(path.join(dir, 'mine.json'), '\uFEFF' + JSON.stringify({ id: 'my.flow', title: 'Mine', steps: [{ id: 'a', kind: 'noop' }] }));
     fs.writeFileSync(path.join(dir, 'broken.json'), JSON.stringify({ id: 'my.broken', title: 'Broken', steps: [{ id: 'a', kind: 'noop', needs: ['a'] }] }));
     fs.writeFileSync(path.join(dir, 'clash.json'), JSON.stringify({ id: 'capability.acquire', title: 'Clash', steps: [{ id: 'a', kind: 'noop' }] }));
     const l = loadWorkflows(sys);

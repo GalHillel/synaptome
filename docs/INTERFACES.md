@@ -1,113 +1,167 @@
-# Interfaces: Terminal Workbench, Web Command Center, CLI
+# Interfaces
 
-All three call `createApi(sys).call(name, args)` in `packages/service`. There is one definition of each query and
-action; no interface has private state.
+The Terminal Workbench, the Web Command Center and the command line call the same function,
+`createApi(sys).call(name, args)` in `packages/service`. Each query and action is defined once. An action taken in one
+interface shows up in the others through the events table.
 
 ## Terminal Workbench
 
-Start: `synaptome` or `synaptome tui [--theme dark|light|auto]`.
+Start: `synaptome` or `synaptome tui`, with `--theme dark`, `light` or `auto`.
 
-### Framework choice
-
-| | Ink (chosen) | Textual | Bubble Tea | Ratatui |
-|---|---|---|---|---|
-| Language | TypeScript/React | Python | Go | Rust |
-| Fit with the core | in-process, shared types, no IPC | needs a process and API boundary | same | same |
-| Toolchain on the target machine | present (Node 24) | Python present | Go absent | Rust absent |
-| Windows Terminal / PowerShell | works | works | works | works |
-| Widgets | few; built here | richest | good via Bubbles | good |
-| Mouse | none | yes | yes | yes |
-| Packaging | needs Node | needs Python | single binary | single binary |
-
-Ink was chosen because it shares the core in-process and adds no toolchain. Its costs are accepted and stated:
-no mouse support, and rendering is done by this project (a fixed grid of cells) rather than by a widget library.
-If a single-binary distribution or mouse interaction becomes a requirement, Bubble Tea or Ratatui over the
-service's HTTP API is the route; the API boundary already exists.
-
-### Layout
+It is written with Ink, runs in the process of the command line and shares its types. It draws the screen itself as a grid
+of exactly the size of the terminal, so no line wraps.
 
 | Width | Layout |
 |---|---|
-| ≥ 132 columns | navigation · list · inspector |
-| 78–131 | navigation · list; Enter or `i` opens the inspector in the list pane |
-| < 78 | one pane; the view name sits in the title line |
+| 132 columns or more | navigation, list, inspector |
+| 78 to 131 | navigation and list; Enter or `i` opens the inspector in place of the list |
+| under 78 | one pane; the title line names the view |
 
-Every line is fitted to the terminal width using display width (wide and combining characters included).
-Optional columns give way first. The screen is redrawn on resize.
+Views: Overview, Discover, Skills, Queue, Security, Routing, Forge, Workflows, Logs, Hosts, Sessions, Autonomy, Host
+integration, Grants, Network, Sources, Notifications, Integrations, Agents, Evaluation Lab, Settings, Get started.
 
-### Views
+Keys: `↑ ↓ j k` move, `PgUp PgDn g G` jump, `← → h l Tab` and `1` to `9` switch the view, `Enter` or `a` lists the
+actions, `i` opens the inspector, `[ ]` scrolls it, `Space` marks a row, `/` filters, `:` or `Ctrl+K` opens the palette,
+`o` shows the last result in full, `r` refreshes, `t` changes the theme, `?` shows the help, `q` or `Ctrl+C` quits.
 
-Overview · Discover · Skills · Queue · Security · Routing · Forge · Logs · Settings.
-
-### Keys
-
-`↑ ↓ j k` move · `PgUp PgDn g G` · `← → h l Tab 1-9` switch view · `Enter` actions (wide) or inspector ·
-`i` inspector · `[ ]` scroll inspector · `a` actions · `Space` mark several · `/` filter · `:` or `Ctrl+K`
-palette · `r` refresh · `t` theme · `?` help · `q` or `Ctrl+C` quit.
-
-Actions that change something show their consequences and ask `y`/`n`. Actions that need a value (a reason, a
-query, a repository) prompt for it.
-
-### Robustness
-
-- Runs in the alternate screen; the scrollback is untouched. On exit or on an uncaught error the alternate screen
-  is left, the cursor restored, and a plain message printed.
-- Without a TTY it prints a hint and exits with code 2; non-interactive commands keep working.
-- `NO_COLOR` is honoured. Status is always glyph plus word. Outside Windows Terminal on Windows, ASCII glyphs are
-  used.
-- `auto` theme keeps the terminal's background; `dark` and `light` paint their own.
-- Keys arriving faster than a render (paste, key repeat) are handled from synchronously readable state.
-
-### Verified
-
-Tests (`apps/terminal-workbench/test`): width never exceeded at 140, 96 and 60 columns; keyboard navigation,
-filter, inspector, real install action, confirmation and cancel, palette, help, theme, load-failure message.
-Live in a PowerShell terminal panel: launches with real data, shows a CLI event in the status line as it happens,
-picks up a theme changed in the web UI, exits to a clean prompt on Ctrl+C.
-
-Not verified: Windows Terminal itself (the live run used the desktop app's terminal panel), Command Prompt, macOS
-and Linux terminals. Mouse is unsupported.
+- An action that changes something shows what it will do. `y` counts only after the last line was on the screen.
+- Without a terminal it prints a hint and ends with exit code 2.
+- `NO_COLOR` is respected. A state is always a mark and a word, never a colour alone.
+- The mouse is off by default; the setting `ui.mouse` turns on presses and the wheel.
+- On an error or on exit it leaves the alternate screen and restores the cursor.
 
 ## Web Command Center
 
-Start: `synaptome dashboard [--port 4319] [--no-open]`. Loopback only, per-session token, origin and host checks,
-strict Content-Security-Policy.
+Start: `synaptome dashboard`, with `--port 4319` and `--no-open`. It listens on this machine only. Every request needs the
+token of this start, and the origin and host are checked.
 
-Views: Overview · Capability Library · Discovery · Installation Queue · Security · Routing Explorer · Skill Forge ·
-Activity · Settings. Inspectors for capabilities (summary, score evidence, findings, gate checks, history,
-content), candidates, routing decisions and forge candidates.
+| Place | Pages |
+|---|---|
+| Home | Home, Get started |
+| Agents | Agents, Sessions, Claude Code map |
+| Library | Capabilities, Graph |
+| Discovery | Candidates, Sources |
+| Review | Queue, Security |
+| Routing | Routing |
+| Studio | Skill Forge, Evaluations |
+| Teamwork | Workflows, Specialists |
+| Autonomy | Decisions, Standing grants |
+| Activity | Events, Notifications |
+| Settings | Settings, Model providers |
 
-Interaction: global search (`/`), command palette (`Ctrl+K`) that also searches capabilities, `1–9` views, `j k`
-and Enter in tables, `Esc`, `t` theme, `?` help. Confirm dialogs list consequences and require a reason where the
-policy does. Live updates through a resumable event stream; an offline banner when the service stops.
+Keys: `/` searches, `Ctrl+K` opens the palette, `0` to `9` open the first ten places, `t` changes the theme, `Esc` closes,
+`?` shows the help. A real installation is not offered here; it needs the command line.
 
-Responsive: secondary columns hide when the workspace is narrow (container query), the inspector becomes an
-overlay below 1180 px, navigation collapses below 760 px. `prefers-reduced-motion` disables the few transitions.
+## Command line
 
-All figures are read from the database. Real installs are deliberately not offered here; they need the CLI.
+Every command takes `--json`, `--home <folder>` and `--help`.
 
-### Verified
+| Exit code | Meaning |
+|---|---|
+| 0 | done |
+| 1 | an error, or a part of the command failed |
+| 2 | the command line is wrong |
+| 3 | refused by a policy |
+| 4 | the named thing does not exist |
+| 5 | something it needs is not available |
 
-In the browser pane: Overview, Library and Queue render with live data in dark and light themes with no console
-errors; the palette found a capability and opened its inspector; a rejection made in the queue appeared in the CLI
-event log with origin `web`. Server tests cover the token, foreign-origin refusal and event-stream resume.
+### Set up and maintain
 
-Not verified: Discovery, Security, Routing, Forge, Activity and Settings pages were not each exercised by hand in
-this pass; a screen-reader pass and a contrast audit were not done.
+| Command | Parts | What it does |
+|---|---|---|
+| `init` | | sets up the data folder and shows what is on this machine |
+| `demo` | | plays the life of a capability in a folder of its own |
+| `status` | | what the registry, discovery and routing hold |
+| `doctor` | | runs the diagnostics |
+| `repair` | | finds drift, and fixes what is safe with `--fix` |
+| `events` | | the append-only event log |
+| `config` | `get` `set` | reads and changes settings |
+| `privacy` | `report` `purge` | what is kept and what leaves the machine; removes your history |
+| `versions` | | every version in use |
+| `self-update` | `check` `stage` `apply` `rollback` `history` `launchers` | updates Synaptome from the registry |
+| `upgrade` | | installs another version, or goes back to the one before |
+| `migrate` | | copies a data folder of the earlier product name |
+| `uninstall` | | removes one installation, or everything with `--everything` |
 
-## CLI
+### Agent hosts
 
-Global: `--json`, `--home <dir>`. Exit codes: 0 ok · 1 error · 2 usage · 3 blocked by policy · 4 not found ·
-5 unavailable.
+| Command | Parts | What it does |
+|---|---|---|
+| `hosts` | `list` `show` `connect` `disconnect` `status` `check` `repair` `matrix` `add` `template` | finds and connects agents |
+| `bridge` | `init` `verify` `remove` `status` `refresh` `update` `adopt` | the connection of one project to Claude Code |
+| `bootstrap` | | gives a project a few approved skills that fit it, and a lockfile |
+| `desktop` | `bundle` | builds an extension file for Claude Desktop |
+| `sessions` | | sessions seen through the hooks |
+| `mcp` | | the MCP server on standard input and output |
+| `hook` | | what a host calls on a prompt or an event |
 
-```
-status  doctor  events  config get|set
-sources [--check]  scan [-m broad|incremental|need] [-q text] [--repo o/n] [-s source…]  candidates  candidate <id>  scans  schedule
-evaluate <id>|--next n  skills list|search|facets  inspect <id> [--content]  approve  reject
-install <id> [--host h] [--real --yes] [--dry-run]  installs  installation <id>  rollback <id>  uninstall <id>
-inventory  audit  update check|inspect|apply
-route "<task>" [--explain] [--discover]  activate <id>  outcome <decision> <result>  decisions [id]  activations  gaps
-mcp  bridge init|remove <dir>  hook user-prompt
-forge list|new|show|author|check|export-evals|eval|decide|revise  eval [subject]
-dashboard  tui
-```
+### Find and check capabilities
+
+| Command | Parts | What it does |
+|---|---|---|
+| `sources` | `discover` `candidates` | the sources, and new ones that were found |
+| `source` | `show` `enable` `disable` `check-doc` `trail` `promote` `reject` `retire` `docs` `budget` | manages one source |
+| `scan` | | looks for capabilities |
+| `scans` | | the history of scans |
+| `candidates` | | what was found, in order |
+| `candidate` | | one of them in full |
+| `publishers` | | who publishes them |
+| `discover` | `watch` | keeps looking, in the foreground |
+| `scheduler` | `status` `run` | runs the checks that are due |
+| `schedule` | | shows or registers an hourly task |
+| `service` | `run` `status` `logs` `pause` `resume` `install` | discovery, maintenance and the local API in one process |
+| `notifications` | | what needs a look |
+| `evaluate` | | fetches a candidate, audits, scores and tests it |
+
+### Decide and install
+
+| Command | Parts | What it does |
+|---|---|---|
+| `skills` | `search` `list` `facets` | browses the registry |
+| `inspect` | | everything known about one capability |
+| `review` | | the review of a skill that is already on this machine |
+| `approve` | | approves the content that was shown |
+| `revoke` | | withdraws an approval |
+| `reject` | | rejects a capability |
+| `install` | | installs into a sandbox, or for real with `--real --yes` |
+| `installs` | | the queue and the history |
+| `installation` | | one installation |
+| `rollback` | | undoes an installation |
+| `downgrade` | | installs an earlier verified version |
+| `update` | `check` `inspect` `apply` | updates of capabilities |
+| `inventory` | | indexes the skills you already have, read only |
+| `audit` | | the security overview |
+| `policy` | `show` `presets` `grant` `grants` `revoke` `ledger` `undo` `stages` `suspend-check` `test` `set-rules` | rules, grants and decisions |
+| `autonomy` | `status` `set` `stop` `resume` `reanchor` `run` `task` `install` `verify` `log` | the autonomous policy engine |
+
+### Route
+
+| Command | Parts | What it does |
+|---|---|---|
+| `route` | | selects capabilities for a task |
+| `activate` | | gives the text of one capability |
+| `outcome` | | records how a task went |
+| `decisions` | | the history of routing |
+| `activations` | | what was given to which host |
+| `gaps` | | tasks that nothing fitted |
+| `feedback` | | your verdict on a capability |
+| `signals` | | what routing learned, and from what |
+| `compare` | | capabilities for the same purpose, side by side |
+| `supersede` | | replaces one capability with another |
+| `semantic` | `status` `enable` `reindex` `disable` | an optional check by meaning |
+| `bench` | | measures routing on the labelled tasks |
+
+### Create and work together
+
+| Command | Parts | What it does |
+|---|---|---|
+| `forge` | `list` `new` `show` `author` `check` `export-evals` `eval` `revise` `heldout` `deprecate` `rollback` `decide` | turns a gap into a tested skill |
+| `evalset` | `show` `add` `import` `remove` | the cases a skill is tested with |
+| `eval` | | recorded evaluations |
+| `workflow` | `list` `show` `validate` `run` `runs` `status` `reset-effect` `approve` `cancel` `resume` `history` | runs workflows |
+| `agents` | `list` `show` | the specialists |
+| `team` | `run` | gives a task to a team |
+| `trace` | | every model call of a run |
+| `providers` | `list` `test` `select` | the model providers |
+| `dashboard` | | starts the Web Command Center |
+| `tui` | | opens the Terminal Workbench |

@@ -4,28 +4,29 @@ import { type ConnectorRegistry, type LoopBTools, type SourceConfig, promotedSou
 import { type RobotsPolicy, createDslConnector, parseConnectorDoc, parseRobots } from './dsl';
 import type { FetchLike, GitHubClient } from './github-api';
 import { createMarketplaceConnector } from './marketplace';
+import { RefusedAddress, type Resolve, publicFetch } from './network';
 
+type Answer = Awaited<ReturnType<LoopBTools['httpGet']>>;
 type GitHubConnector = DiscoveryConnector & { client: GitHubClient };
 
-/**
- * What Loop B may do to the outside world (plan NG M5): read GitHub through the authenticated client, and GET https
- * pages only after the host's robots.txt allows the path (one robots read per host, at least one second between
- * requests to a host, 2 MB per response). It builds connectors for configurations it found, never trusted as official.
- */
-export function loopBTools(sys: Sys, rt: { github: GitHubConnector; fetchImpl?: FetchLike; sleep?: (ms: number) => Promise<void> }): LoopBTools {
-  const f = rt.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+export function loopBTools(sys: Sys, rt: { github: GitHubConnector; fetchImpl?: FetchLike; resolve?: Resolve; sleep?: (ms: number) => Promise<void> }): LoopBTools {
+  const f = publicFetch(rt.fetchImpl, rt.resolve);
   const sleep = rt.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-  const robots = new Map<string, RobotsPolicy | 'unreadable'>();
+  const robots = new Map<string, RobotsPolicy>();
   const lastAt = new Map<string, number>();
   const polite = async (origin: string) => {
     const wait = (lastAt.get(origin) ?? 0) + 1000 - Date.now();
     if (wait > 0) await sleep(wait);
     lastAt.set(origin, Date.now());
   };
-  const get = async (url: string) => {
-    const res = await f(url, { headers: { 'User-Agent': PRODUCT.userAgent, Accept: 'text/html, application/json, application/xml;q=0.9, */*;q=0.5' } });
-    const body = (await res.text()).slice(0, 2_000_000);
-    return { status: res.status, body, contentType: res.headers.get('content-type') ?? '' };
+  const get = async (url: string): Promise<Answer> => {
+    try {
+      const res = await f(url, { headers: { 'User-Agent': PRODUCT.userAgent, Accept: 'text/html, application/json, application/xml;q=0.9, */*;q=0.5' } });
+      return { status: res.status, body: (await res.text()).slice(0, 2_000_000), contentType: res.headers.get('content-type') ?? '' };
+    } catch (e) {
+      if (e instanceof RefusedAddress) return { refused: e.message };
+      return { status: 599, body: e instanceof Error ? (e.cause instanceof Error ? e.cause.message : e.message) : String(e), contentType: '' };
+    }
   };
   const connectorFor = (id: string, cfg: SourceConfig): DiscoveryConnector => {
     if (cfg.type === 'marketplace') {
@@ -40,30 +41,28 @@ export function loopBTools(sys: Sys, rt: { github: GitHubConnector; fetchImpl?: 
     }
     const r = parseConnectorDoc({ ...(cfg.doc as object), id });
     if (!r.ok) throw new Error(`connector document for ${id} is not valid: ${r.errors.join('; ')}`);
-    return createDslConnector(r.doc, { fetchImpl: f, github: rt.github, cacheDir: path.join(sys.paths.cache, 'connectors'), official: false, sleep: rt.sleep });
+    return createDslConnector(r.doc, { fetch: f, github: rt.github, cacheDir: path.join(sys.paths.cache, 'connectors'), official: false, sleep: rt.sleep });
   };
   return {
     githubGet: (p, accept) => rt.github.client.get(p, accept ? { accept } : {}),
     async httpGet(url) {
       const u = new URL(url);
-      if (u.protocol !== 'https:') return null;
       let policy = robots.get(u.origin);
       if (!policy) {
         await polite(u.origin);
-        const r = await get(`${u.origin}/robots.txt`).catch(() => ({ status: 599, body: '', contentType: '' }));
-        // RFC 9309: a missing robots.txt allows everything; an unreadable one (5xx, network) means nothing is requested.
-        policy = r.status >= 400 && r.status < 500 ? { source: 'robots.txt missing', allowed: () => true } : r.status === 200 ? parseRobots(r.body) : 'unreadable';
+        const r = await get(`${u.origin}/robots.txt`);
+        if ('refused' in r || (r.status !== 200 && !(r.status >= 400 && r.status < 500 && r.status !== 429))) return r;
+        policy = r.status === 200 ? parseRobots(r.body) : { source: 'robots.txt missing', allowed: () => true };
         robots.set(u.origin, policy);
       }
-      if (policy === 'unreadable' || !policy.allowed(u.pathname + u.search)) return null;
+      if (!policy.allowed(u.pathname + u.search)) return { refused: `robots.txt disallows ${u.pathname}` };
       await polite(u.origin);
-      return get(url).catch((e) => ({ status: 599, body: String(e?.message ?? e), contentType: '' }));
+      return get(url);
     },
     connectorFor,
   };
 }
 
-/** Sources found by Loop B and promoted (by the standing source policy or a person), at their current version. */
 export function registerPromotedSources(reg: ConnectorRegistry, sys: Sys, rt: { github: GitHubConnector; fetchImpl?: FetchLike }): { problems: string[] } {
   const problems: string[] = [];
   const taken = new Set(reg.list().map((c) => c.id));

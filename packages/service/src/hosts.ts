@@ -1,14 +1,14 @@
+import fs from 'node:fs';
 import path from 'node:path';
-import { PRODUCT, type Sys, emit, env } from '@synaptome/core';
+import { stripVTControlCharacters } from 'node:util';
+import { PRODUCT, type Sys, emit, env, samePlace } from '@synaptome/core';
 import { withHostLock } from '@synaptome/acquisition';
-import { type ConnectContext, type ConnectOptions, FEATURES, type HostManifest, type HostScope, type PartKind, connect, connectionId, connectionState, detectHost, disconnect, findProgram, featureStatus, hostEnv, listConnections, loadHosts, planConnection, recoverConnections, runHost } from '@synaptome/hosts';
-
-/** What every interface needs to know and do about agent hosts; the engine itself is in @synaptome/hosts. */
+import { type ConnectContext, type ConnectOptions, type ConnectionRecord, FEATURES, type HostManifest, type HostScope, type PartKind, connect, connectionId, connectionState, damagedConnections, detectHost, disconnect, findProgram, featureStatus, hostEnv, hostVersion, isOutdated, listConnections, loadHosts, planConnection, recoverConnections, renewConnections, runHost } from '@synaptome/hosts';
 
 export const launcherPath = () => env('LAUNCHER') ?? path.join(env('ROOT') ?? process.cwd(), 'apps', 'cli', 'bin', 'synaptome.mjs');
 export const cliFor = (bin: string, home: string) => `node "${bin.replace(/\\/g, '/')}" --home "${home.replace(/\\/g, '/')}"`;
 
-export interface HostTarget { host: string; scope?: HostScope; project?: string; parts?: Partial<Record<PartKind, boolean>>; observe?: boolean; /** An entry without paths of this machine, for a project that is shared: npx runs the published package. */ portable?: boolean }
+export interface HostTarget { host: string; scope?: HostScope; project?: string; parts?: Partial<Record<PartKind, boolean>>; observe?: boolean; portable?: boolean }
 
 const context = (sys: Sys, project?: string): ConnectContext => ({ home: sys.home, env: hostEnv(project), lock: (t, fn) => withHostLock(sys, t, fn) });
 export function hostManifest(sys: Sys, id: string): HostManifest {
@@ -43,11 +43,49 @@ export function disconnectHost(sys: Sys, id: string) {
 export const connectionOf = (t: HostTarget) => connectionId(t.host, t.scope ?? 'project', projectOf(t) ?? null);
 export const recoverHosts = (sys: Sys) => recoverConnections(context(sys));
 
-export function listHostConnections(sys: Sys) {
-  return listConnections(sys.home).map((r) => ({ id: r.id, host: r.host, scope: r.scope, project: r.project, status: r.status, at: r.at, parts: connectionState(sys.home, r) }));
+function launchOf(sys: Sys, r: ConnectionRecord) {
+  const { server, cli, launcher } = options(sys, { host: r.host, portable: !r.launcher });
+  return { server, cli, launcher };
 }
 
-/** Last time a host's own MCP client really connected, as Synaptome's server saw it. */
+function outdated(sys: Sys, r: ConnectionRecord, hosts: HostManifest[]): string | null {
+  const m = hosts.find((h) => h.id === r.host);
+  if (!m || !isOutdated(m, r, launchOf(sys, r), hostEnv(r.project ?? undefined))) return null;
+  if (r.launcher && !fs.existsSync(r.launcher)) return `it starts ${r.launcher}, which no longer exists`;
+  if (r.launcher && !samePlace(r.launcher, launcherPath())) return `it starts another copy (${r.launcher})`;
+  return 'its files were written by another version';
+}
+
+export function renewHosts(sys: Sys, ids: string[]): { id: string; error: string | null }[] {
+  const { hosts } = loadHosts(sys.home);
+  const renewals = listConnections(sys.home).flatMap((r) => {
+    const manifest = ids.includes(r.id) ? hosts.find((h) => h.id === r.host) : undefined;
+    return manifest ? [{ id: r.id, manifest, env: hostEnv(r.project ?? undefined), launch: launchOf(sys, r) }] : [];
+  });
+  const renew = (some: typeof renewals) => {
+    renewConnections(context(sys), some);
+    for (const x of some) emit(sys.db, 'host.renewed', x.manifest.id, { connection: x.id });
+  };
+  try {
+    renew(renewals);
+    return renewals.map((x) => ({ id: x.id, error: null }));
+  } catch {
+    return renewals.map((x) => {
+      try {
+        renew([x]);
+        return { id: x.id, error: null };
+      } catch (e) {
+        return { id: x.id, error: (e as Error).message };
+      }
+    });
+  }
+}
+
+export function listHostConnections(sys: Sys) {
+  const { hosts } = loadHosts(sys.home);
+  return listConnections(sys.home).map((r) => ({ id: r.id, host: r.host, scope: r.scope, project: r.project, status: r.status, at: r.at, parts: connectionState(sys.home, r), outdated: outdated(sys, r, hosts) })).filter((c) => c.status !== 'left' || c.parts.some((p) => p.state !== 'missing'));
+}
+
 export function hostSightings(sys: Sys): Record<string, { at: string; client: string | null; clientVersion: string | null; protocol: string; times: number }> {
   const out: ReturnType<typeof hostSightings> = {};
   for (const r of sys.db.all<{ subject: string; payload: string; created_at: string; n: number }>("SELECT subject, payload, MAX(ts) created_at, COUNT(*) n FROM events WHERE type='mcp.connected' GROUP BY subject")) {
@@ -57,7 +95,7 @@ export function hostSightings(sys: Sys): Record<string, { at: string; client: st
   return out;
 }
 
-export function listHosts(sys: Sys, opts: { version?: boolean; /** Ask only this host's program for its version. */ only?: string } = {}) {
+export function listHosts(sys: Sys) {
   const c = loadHosts(sys.home);
   const e = hostEnv();
   const seen = hostSightings(sys);
@@ -65,18 +103,53 @@ export function listHosts(sys: Sys, opts: { version?: boolean; /** Ask only this
   return {
     hosts: c.hosts.map((m) => ({
       id: m.id, title: m.title, vendor: m.vendor, kind: m.kind, lifecycle: m.lifecycle, note: m.note ?? null, docs: m.docs, checked: m.checked, custom: c.custom.has(m.id),
-      detected: detectHost(m, e, { version: !!opts.version && !c.custom.has(m.id) && (!opts.only || opts.only === m.id) }),
+      detected: detectHost(m, e),
       features: FEATURES.map((f) => featureStatus(m, f, c.evidence)),
       scopes: (['project', 'user'] as const).filter((s) => m.lifecycle !== 'discontinued' && (m.mcp?.[s] || m.skills?.[s] || m.instructions?.[s])),
-      connections: connections.filter((x) => x.host === m.id),
+      connections: connections.filter((x) => x.host === m.id && x.status !== 'left'),
+      leftovers: connections.filter((x) => x.host === m.id && x.status === 'left'),
       lastSeen: seen[m.id] ?? null,
     })),
-    problems: c.problems,
+    problems: [...c.problems, ...damagedConnections(sys.home).map((d) => ({ file: d.file, message: 'this connection record is damaged; connect the host again to take over what it had written' }))],
   };
 }
 
-/** Asks the host's own program what it loaded. Runs only the read-only commands its manifest names. */
-export function checkHost(sys: Sys, t: HostTarget & { /** The person agreed to run this host's program (hosts they added themselves). */ mayRun?: boolean }) {
+const NAMED = /(^|[^\w-])synaptome(?![\w-])/i;
+const PATHS = /[^\s"'`=(,]*[\\/][^\s"'`),]*/g;
+const FAILED = /[✗✘×]|\b(fail(ed|ure|s)?|error|not connected|disconnected|disabled|timed out|refused|unreachable|unavailable)\b/i;
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+function lineShows(line: string): boolean {
+  const text = line.replace(PATHS, ' ');
+  const at = text.search(NAMED);
+  return at >= 0 && !/[✗✘×]|\berror:/i.test(text.slice(0, at)) && !FAILED.test(text.slice(at));
+}
+
+const works = (entry: unknown) =>
+  !isObject(entry) || !(entry.enabled === false || entry.connected === false || entry.disabled === true || (entry.error != null && entry.error !== false && entry.error !== '') || ['status', 'state', 'health'].some((k) => typeof entry[k] === 'string' && FAILED.test(entry[k])));
+
+function valueShows(v: unknown): boolean {
+  if (typeof v === 'string') return v.split('\n').some(lineShows);
+  if (Array.isArray(v)) return v.some(valueShows);
+  if (!isObject(v)) return false;
+  if (['name', 'id'].some((k) => typeof v[k] === 'string' && NAMED.test(v[k]))) return works(v);
+  return Object.entries(v).some(([k, inner]) => (NAMED.test(k) ? works(inner) : isObject(inner) || Array.isArray(inner) || k === 'text' || k === 'content' ? valueShows(inner) : false));
+}
+
+export function showsSynaptome(r: { status: number | null; output: string }): boolean {
+  if (r.status !== 0) return false;
+  const output = stripVTControlCharacters(r.output);
+  const from = output.search(/[[{]/);
+  if (from >= 0) {
+    try {
+      return valueShows(JSON.parse(output.slice(from, Math.max(output.lastIndexOf(']'), output.lastIndexOf('}')) + 1)));
+    } catch {
+    }
+  }
+  return output.split('\n').some(lineShows);
+}
+
+export async function checkHost(sys: Sys, t: HostTarget & { mayRun?: boolean }) {
   const m = hostManifest(sys, t.host);
   const e = hostEnv(projectOf(t));
   const program = m.detect.programs.map((p) => findProgram(p, e)).find(Boolean);
@@ -84,12 +157,13 @@ export function checkHost(sys: Sys, t: HostTarget & { /** The person agreed to r
   const commands = [m.detect.versionArgs, m.inspect?.mcp, m.inspect?.skills].filter(Boolean).map((a) => `${program} ${a!.join(' ')}`);
   if (loadHosts(sys.home).custom.has(m.id) && !t.mayRun) return { host: m.id, program, version: null, checks: [], commands, note: `${m.title} is a host you added. Checking it runs: ${commands.join(' ; ')}` };
   const before = sys.db.get<{ id: number }>('SELECT COALESCE(MAX(id),0) id FROM events')!.id;
-  const checks = (['mcp', 'skills'] as const).flatMap((what) => {
+  const checks: { what: string; command: string; sees: boolean; status: number | null; output: string }[] = [];
+  for (const what of ['mcp', 'skills'] as const) {
     const args = m.inspect?.[what];
-    if (!args) return [];
-    const r = runHost(program, args, { cwd: projectOf(t), env: m.inspect?.env, timeoutMs: 45_000 });
-    return [{ what, command: `${path.basename(program).replace(/\.(cmd|exe|bat)$/i, '')} ${args.join(' ')}`, sees: /\bsynaptome\b/i.test(r.output), status: r.status, output: r.output.slice(0, 4000) }];
-  });
-  const handshake = sys.db.get<{ payload: string }>("SELECT payload FROM events WHERE id > ? AND type='mcp.connected' ORDER BY id DESC LIMIT 1", before);
-  return { host: m.id, program, version: detectHost(m, e, { version: true }).version, checks, handshake: handshake ? JSON.parse(handshake.payload) : null, note: m.inspect ? null : `${m.title} has no command that shows what it loaded without a model; open it and look there` };
+    if (!args) continue;
+    const r = await runHost(program, args, { cwd: projectOf(t), env: m.inspect?.env, timeoutMs: 45_000 });
+    checks.push({ what, command: `${path.basename(program).replace(/\.(cmd|exe|bat)$/i, '')} ${args.join(' ')}`, sees: showsSynaptome(r), status: r.status, output: r.output.slice(0, 4000) });
+  }
+  const handshake = sys.db.get<{ payload: string }>("SELECT payload FROM events WHERE id > ? AND type='mcp.connected' AND subject=? ORDER BY id DESC LIMIT 1", before, m.id);
+  return { host: m.id, program, version: await hostVersion(m, program), checks, handshake: handshake ? JSON.parse(handshake.payload) : null, note: m.inspect ? null : `${m.title} has no command that shows what it loaded without a model; open it and look there` };
 }

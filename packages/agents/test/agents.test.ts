@@ -5,8 +5,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type ModelProvider, openSystem, setSetting, tempSystem } from '@synaptome/core';
 import { buildProviders } from '@synaptome/providers';
-import { approveStep, cancelRun, defaultRunners, findWorkflow, getRun, runWorkflow, startRun } from '@synaptome/workflow';
-import { BudgetRefused, abandon, agentRunner, committed, parseContract, readBoard, release, reservations, reserve, trace } from '../src/index';
+import { BudgetRefused, abandon, approveStep, cancelRun, committed, defaultRunners, findWorkflow, getRun, release, reservations, reserve, runWorkflow, startRun } from '@synaptome/workflow';
+import { agentRunner, parseContract, readBoard, trace } from '../src/index';
 
 let sys: ReturnType<typeof tempSystem>;
 let repo: string;
@@ -25,7 +25,6 @@ afterEach(() => {
 });
 
 interface Call { role: string; prompt: string; cwd?: string; args?: string[]; at: number }
-/** A deterministic stand-in for headless Claude Code: answers by role, with the json contract, after a delay. */
 function fakeClaude(opts: { review?: ('pass' | 'changes')[]; failFirst?: string; delayMs?: number } = {}) {
   const calls: Call[] = [];
   const reviews = [...(opts.review ?? ['pass'])];
@@ -54,7 +53,6 @@ function fakeClaude(opts: { review?: ('pass' | 'changes')[]; failFirst?: string;
 
 const team = () => findWorkflow(sys, 'team.build')!.def;
 const runnersWith = (p: ModelProvider) => defaultRunners({ agent: agentRunner({ providers: buildProviders(sys, { env: {}, claude: p }) }) });
-/** Runs until done, approving every test step as it comes up (the operator's decision in these tests). */
 async function runApproving(id: string, p: ModelProvider) {
   for (let i = 0; i < 6; i++) {
     const r = await runWorkflow(sys, id, { runners: runnersWith(p) });
@@ -65,43 +63,51 @@ async function runApproving(id: string, p: ModelProvider) {
 }
 
 describe('agent team on the workflow engine', () => {
+  it('does not work in a folder that git ignores, where no change could be reviewed or undone', async () => {
+    const inside = path.join(repo, 'scratch');
+    fs.mkdirSync(inside);
+    fs.writeFileSync(path.join(repo, '.git', 'info', 'exclude'), 'scratch/\n');
+    fs.writeFileSync(path.join(inside, 'mine.txt'), 'the only copy');
+    const { provider, calls } = fakeClaude();
+    const id = startRun(sys, team(), { task: 'add a feature', workdir: inside });
+    expect((await runWorkflow(sys, id, { runners: runnersWith(provider) })).status).toBe('failed');
+    expect(getRun(sys, id)!.steps[0].error).toMatch(/git ignores workdir/);
+    expect(calls).toEqual([]);
+  });
+
   it('hands work from agent to agent, shares notes, waits before running tests, and leaves a full trace', async () => {
     const { provider, calls } = fakeClaude();
     const id = startRun(sys, team(), { task: 'add a feature', workdir: repo });
     const first = await runWorkflow(sys, id, { runners: runnersWith(provider) });
-    expect(first.status).toBe('waiting'); // the tester needs "shell": a person approves before tests run
+    expect(first.status).toBe('waiting');
     expect(getRun(sys, id)!.steps.find((s) => s.id === 'test')!.status).toBe('waiting');
     const r = await runApproving(id, provider);
     expect(r.status).toBe('succeeded');
     expect(calls.map((c) => c.role)).toEqual(['researcher', 'architect', 'implementer', 'reviewer', 'tester']);
-    // hand-offs: the architect sees the research, the implementer sees the plan; notes reach later agents
     expect(calls[1].prompt).toContain('### From research\nresearcher did its part.');
     expect(calls[2].prompt).toContain('### From plan\narchitect did its part.');
     expect(calls[3].prompt).toContain('- entry (from design): feature.js');
     expect(readBoard(sys, id)).toEqual({ entry: { value: 'feature.js', by: 'design' } });
-    // tool scopes follow the role: readers read, the implementer edits, the tester may run tests
     expect(calls[0].args).not.toContain('Edit');
     expect(calls[2].args).toEqual(expect.arrayContaining(['Edit', 'Write', 'acceptEdits']));
     expect(calls[4].args).toEqual(expect.arrayContaining(['Bash(npm test:*)']));
     expect(calls.every((c) => c.cwd === path.resolve(repo))).toBe(true);
     const t = trace(sys, id)!;
     expect(t.calls).toHaveLength(5);
-    expect(t.totals).toMatchObject({ tokens: 5500, calls: 5, usd: null }); // no price configured: cost unknown, not zero
+    expect(t.totals).toMatchObject({ tokens: 5500, calls: 5, usd: null });
     const report = getRun(sys, id)!.steps.find((s) => s.id === 'report')!.output as any;
     expect(report).toMatchObject({ review: 'pass', tests: 'pass', repair: 'skipped', implementation: 'implementer summary' });
     expect(report.changes.status).toEqual(['?? feature.js']);
   });
 
   it('runs review and tests in parallel after implementation', async () => {
-    // With the default settings the test step waits for approval, which serialises it; here the owner has chosen
-    // not to require approval for "shell", so the two branches run side by side.
     setSetting(sys.db, 'workflow.approvalRequiredFor', []);
     const { provider, calls } = fakeClaude({ delayMs: 300 });
     const id = startRun(sys, team(), { task: 'x', workdir: repo });
     expect((await runWorkflow(sys, id, { runners: runnersWith(provider) })).status).toBe('succeeded');
     const review = calls.find((c) => c.role === 'reviewer')!;
     const test = calls.find((c) => c.role === 'tester')!;
-    expect(test.at).toBeLessThan(review.at + 300); // the tester started before the reviewer's 300 ms call had finished
+    expect(test.at).toBeLessThan(review.at + 300);
   });
 
   it('a review that asks for changes triggers one repair round and a final test run', async () => {
@@ -109,7 +115,7 @@ describe('agent team on the workflow engine', () => {
     const id = startRun(sys, team(), { task: 'x', workdir: repo });
     const r = await runApproving(id, provider);
     expect(r.status).toBe('succeeded');
-    expect(calls.map((c) => c.role)).toEqual(['researcher', 'architect', 'implementer', 'reviewer', 'tester', 'implementer', 'tester']);
+    expect(calls.map((c) => c.role)).toEqual(['researcher', 'architect', 'implementer', 'reviewer', 'tester', 'implementer', 'reviewer', 'tester']);
     expect(calls[5].prompt).toContain('### From review');
     expect(getRun(sys, id)!.steps.find((s) => s.id === 'report')!.output as any).toMatchObject({ review: 'changes', repair: 'succeeded', finalTests: 'pass' });
   });
@@ -123,9 +129,6 @@ describe('agent team on the workflow engine', () => {
   });
 
   it('starts a call only when its worst case fits the budget (W6: never spends past the limit)', async () => {
-    // Each agentic call reserves 6000 tokens; the fake reports 1100. Budget 7000: research fits (0 + 6000), the next
-    // call would not (1100 actual + 6000 reserved > 7000), so it is refused before it starts. The old check let both
-    // run and stopped only after 2200 of 2000 were spent.
     setSetting(sys.db, 'workflow.agenticCallTokens', 6000);
     const { provider, calls } = fakeClaude();
     const id = startRun(sys, { ...team(), budget: { tokens: 7000 } }, { task: 'x', workdir: repo });
@@ -141,7 +144,6 @@ describe('agent team on the workflow engine', () => {
     const { provider } = fakeClaude();
     const id = startRun(sys, { ...team(), budget: { usd: 1 } }, { task: 'x', workdir: repo });
     await runWorkflow(sys, id, { runners: runnersWith(provider) });
-    // Strict: with no price configured the very first call is refused (an unknown cost never fits a USD budget).
     expect(getRun(sys, id)!.steps.find((s) => s.id === 'research')!.error).toMatch(/USD budget is set but the cost is unknown/);
   });
 
@@ -161,8 +163,8 @@ describe('agent team on the workflow engine', () => {
       const id = startRun(sys, team(), { task: 'x', workdir: plain });
       const r = await runWorkflow(sys, id, { runners: runnersWith(provider) });
       expect(r.status).toBe('failed');
-      expect(getRun(sys, id)!.steps.find((s) => s.id === 'implement')!.error).toMatch(/is not a git repository/);
-      expect(calls.map((c) => c.role)).toEqual(['researcher', 'architect']); // readers may read; nobody edited
+      expect(getRun(sys, id)!.steps.find((s) => s.id === 'research')!.error).toMatch(/is not a git repository/);
+      expect(calls).toEqual([]);
     } finally {
       fs.rmSync(plain, { recursive: true, force: true });
     }
@@ -184,10 +186,9 @@ describe('budget reservations (W6)', () => {
   it('parallel steps cannot together exceed the token budget: only calls whose worst case fits are started', async () => {
     setSetting(sys.db, 'workflow.agenticCallTokens', 5000);
     setSetting(sys.db, 'workflow.maxParallel', 6);
-    const { provider, calls } = fakeClaude({ delayMs: 300 }); // overlapping calls
+    const { provider, calls } = fakeClaude({ delayMs: 300 });
     const id = startRun(sys, parallelDef(6, { tokens: 11_000 }), { workdir: repo });
     await runWorkflow(sys, id, { runners: runnersWith(provider) });
-    // 11000 / 5000 = 2 worst cases at a time: with all six starting together, exactly two may start.
     expect(calls).toHaveLength(2);
     const steps = getRun(sys, id)!.steps;
     expect(steps.filter((s) => s.status === 'succeeded')).toHaveLength(2);
@@ -199,11 +200,11 @@ describe('budget reservations (W6)', () => {
   it('a USD budget with prices: reservations use the price, actual cost replaces them, nothing passes the limit', async () => {
     setSetting(sys.db, 'workflow.agenticCallTokens', 5000);
     setSetting(sys.db, 'workflow.maxParallel', 6);
-    setSetting(sys.db, 'providers.prices', { 'claude-code-headless': { input: 10, output: 10 } }); // $10 per million: 5000 tokens = $0.05
+    setSetting(sys.db, 'providers.prices', { 'claude-code-headless': { input: 10, output: 10 } });
     const { provider, calls } = fakeClaude({ delayMs: 300 });
     const id = startRun(sys, parallelDef(5, { usd: 0.12 }), { workdir: repo });
     await runWorkflow(sys, id, { runners: runnersWith(provider) });
-    expect(calls).toHaveLength(2); // 2 x $0.05 reserved fit in $0.12, a third would not
+    expect(calls).toHaveLength(2);
     const t = trace(sys, id)!;
     expect(t.totals.usd).toBeCloseTo((2 * 1100 * 10) / 1e6, 9);
     expect(t.totals.usd!).toBeLessThanOrEqual(0.12);
@@ -215,7 +216,7 @@ describe('budget reservations (W6)', () => {
     const other = openSystem(sys.home);
     try {
       const results = await Promise.allSettled([sys, other, sys, other].map((s, i) => Promise.resolve().then(() => reserve(s, id, 's' + i, { tokens: 4000, usd: null }))));
-      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(2); // 2 x 4000 <= 10000 < 3 x 4000
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
       expect(results.filter((r) => r.status === 'rejected').every((r: any) => r.reason instanceof BudgetRefused)).toBe(true);
       expect(committed(sys, id).tokens).toBe(8000);
     } finally {
@@ -227,7 +228,7 @@ describe('budget reservations (W6)', () => {
     const id = startRun(sys, parallelDef(1, { tokens: 10_000 }), { workdir: repo });
     const { spawn } = await import('node:child_process');
     const child = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), 'reserve-child.ts');
-    const startAt = Date.now() + 2500; // after all six have loaded
+    const startAt = Date.now() + 2500;
     const results = await Promise.all(
       Array.from({ length: 6 }, () =>
         new Promise<string>((resolve) => {
@@ -239,7 +240,7 @@ describe('budget reservations (W6)', () => {
         }),
       ),
     );
-    expect(results.filter((r) => r === 'ok')).toHaveLength(2); // 2 x 4000 <= 10000 < 3 x 4000
+    expect(results.filter((r) => r === 'ok')).toHaveLength(2);
     expect(results.filter((r) => r === 'refused')).toHaveLength(4);
     expect(committed(sys, id).tokens).toBe(8000);
   }, 60_000);
@@ -258,9 +259,9 @@ describe('budget reservations (W6)', () => {
     const id = startRun(sys, parallelDef(1, { tokens: 10_000 }), { workdir: repo });
     const now = new Date().toISOString();
     sys.db.run("INSERT INTO budget_reservations (run_id, step_id, holder, est_tokens, est_usd, status, created_at, updated_at) VALUES (?, 's0', '2147483646:0', 6000, NULL, 'held', ?, ?)", id, now, now);
-    expect(() => reserve(sys, id, 's0', { tokens: 5000, usd: null })).toThrow(BudgetRefused); // 6000 + 5000 > 10000
+    expect(() => reserve(sys, id, 's0', { tokens: 5000, usd: null })).toThrow(BudgetRefused);
     expect(reservations(sys, id)[0]).toMatchObject({ status: 'abandoned', reason: expect.stringMatching(/process ended/) });
-    expect(reserve(sys, id, 's0', { tokens: 4000, usd: null })).not.toBeNull(); // 6000 + 4000 fits
+    expect(reserve(sys, id, 's0', { tokens: 4000, usd: null })).not.toBeNull();
   });
 
   it('cancelling a run mid-call abandons the reservation of the call that was running', async () => {

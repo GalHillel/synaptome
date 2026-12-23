@@ -1,13 +1,12 @@
 import { Box, Text, useInput, useStdout } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import stringWidth from 'string-width';
-import { collectHostEvents, watchEvents } from '@synaptome/core';
+import { collectHostEvents, localTime, watchEvents } from '@synaptome/core';
 import type { Api } from '@synaptome/service';
 import { ABOUT, type Action, BLANK, GLOBAL_ACTIONS, GLYPH, H, type Item, type Line, P, type Seg, type Tone, VIEWS } from './model';
 import { clip, fitLine, pad, wrapLine } from './text';
 import { NO_COLOR, THEMES } from './theme';
 
-/** State whose latest value is also available synchronously (before the next render). */
 function useSync<T>(initial: T) {
   const [value, setValue] = useState(initial);
   const ref = useRef(initial);
@@ -18,28 +17,27 @@ function useSync<T>(initial: T) {
   return [value, set, ref] as const;
 }
 
-/* ---------- app ---------- */
-
 const NO_ROWS: Item[] = [];
+const NOT_DRAWN = -1;
+const fieldsOf = (a: Action) => (a.input ? [a.input].flat() : []);
+interface Pending {
+  action: Action;
+  values: string[];
+  confirm: string[];
+}
 type Mode = 'browse' | 'filter' | 'palette' | 'actions' | 'input' | 'confirm' | 'help' | 'output';
 export interface WorkbenchProps {
   api: Api;
   theme?: string;
   size?: { columns: number; rows: number };
   onQuit?: () => void;
-  /** How often to look for events committed by other processes (ms); 0 turns live updates off (tests). */
   pollMs?: number;
-  /** Mouse reports are on (the caller enabled SGR mouse mode): click to select, click again to open, wheel to scroll. */
   mouse?: boolean;
-  /** The view to open first (by id); Overview when absent. */
   initialView?: string;
-  /** Called once, when the first view has loaded its rows (the first frame with data). */
   onReady?: () => void;
-  /** Called after each render with the frame's text, one string per terminal row (diagnostics and the terminal matrix). */
   onFrame?: (lines: string[]) => void;
 }
 
-/** SGR mouse reports, as Ink delivers them (the leading ESC removed): `[<button;column;row` then M (press) or m (release). */
 const MOUSE_RE = /\x1b?\[<(\d+);(\d+);(\d+)([Mm])/g;
 export function parseMouse(input: string): { button: number; x: number; y: number; press: boolean }[] | null {
   if (!input.includes('[<')) return null;
@@ -60,35 +58,32 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
   const HGT = Math.max(12, dims.rows);
 
   const [theme, setTheme] = useState(themeProp && THEMES[themeProp] ? themeProp : 'auto');
+  const savedTheme = useRef(api.sys.settings().ui.theme);
   const pal = THEMES[theme];
-  // The view index is read synchronously by key handlers, so two quick Tabs move two views.
   const [vi, setVi, viRef] = useSync(Math.max(0, VIEWS.findIndex((v) => v.id === initialView)));
   const view = VIEWS[vi];
   const [filters, setFilters] = useState<Record<string, string>>({});
   const filter = filters[view.id] ?? '';
-  // Rows remember which view they were loaded for, so rows of the previous view are never selected, inspected or
-  // acted on while the next view loads (ids can repeat across views: a source id appears in Overview and Sources).
   const [loaded, setLoaded] = useState<{ view: string; rows: Item[] }>({ view: '', rows: [] });
   const items = loaded.view === view.id ? loaded.rows : NO_ROWS;
   const [fetching, setLoading] = useState(true);
   const [error, setError] = useState('');
-  // Until this view's own rows have arrived it is loading, never empty: "no critical findings" must not flash by.
   const loading = fetching || (loaded.view !== view.id && !error);
   const [sel, setSel] = useState(0);
   const [marked, setMarked] = useState<Set<string>>(new Set());
   const [inspector, setInspector] = useState<Line[]>([]);
   const [showInspector, setShowInspector] = useState(false);
   const [inspScroll, setInspScroll] = useState(0);
-  // Keys can arrive faster than React re-renders (paste, key repeat), so interaction state is also
-  // readable synchronously through refs; the key handler never acts on a stale value.
   const [mode, setMode, modeRef] = useSync<Mode>('browse');
   const [text, setText, textRef] = useSync('');
   const [menu, setMenu, menuRef] = useSync<Action[]>([]);
   const [menuSel, setMenuSel, menuSelRef] = useSync(0);
-  const [pending, setPending, pendingRef] = useSync<{ action: Action; input: string } | null>(null);
+  const [pending, setPending, pendingRef] = useSync<Pending | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: Tone } | null>(null);
-  const [busy, setBusy] = useState('');
+  const [busy, setBusy] = useState<string[]>([]);
   const [output, setOutput] = useState<string[]>([]);
+  const scrollMax = useRef(0);
+  const scrollLeft = useRef(0);
   const [rev, setRev] = useState(0);
   const [ticker, setTicker] = useState('');
   const lastEvent = useRef<number | null>(null);
@@ -96,7 +91,6 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
   const selectable = useMemo(() => items.map((it, i) => (it.section ? -1 : i)).filter((i) => i >= 0), [items]);
   const current: Item | null = items[sel] && !items[sel].section ? items[sel] : null;
 
-  // Load the active view; keep the selection on the same item when data refreshes.
   const selId = useRef<string | null>(null);
   selId.current = current?.id ?? selId.current;
   const readyFired = useRef(false);
@@ -107,8 +101,6 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
       .load(api, filter)
       .then((rows) => {
         if (dead) return;
-        // Ink re-renders after each state update here (no batching in promise callbacks), and each render records the
-        // selected id; so the selection is decided before the rows change, never from a render that mixed the two.
         const want = view.takeFocus?.(api) ?? selId.current;
         const keep = rows.findIndex((r) => !r.section && r.id === want);
         setSel(keep >= 0 ? keep : Math.max(0, rows.findIndex((r) => !r.section)));
@@ -124,7 +116,6 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
     return () => {
       dead = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vi, filter, rev]);
 
   useEffect(() => {
@@ -137,29 +128,27 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
       dead = true;
       clearTimeout(t);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?.id, vi, rev]);
   useEffect(() => setInspScroll(0), [current?.id, vi]);
+  useEffect(() => {
+    const now = api.sys.settings().ui.theme;
+    if (now !== savedTheme.current && THEMES[now]) setTheme(now);
+    savedTheme.current = now;
+  }, [rev]);
 
-  // Live events from the shared append-only log (the same one the Web UI streams): this process's events arrive at
-  // once, other processes' within `pollMs` (an idle check is one SQLite pragma read). A burst of events, such as a
-  // scan, reloads the view at most once per 150 ms; the ticker always shows the newest event.
   useEffect(() => {
     if (!pollMs) return;
     let reload: ReturnType<typeof setTimeout> | null = null;
     const stop = watchEvents(api.sys.db, (rows) => {
       const e = rows[rows.length - 1];
       lastEvent.current = e.id;
-      setTicker(`${e.ts.slice(11, 19)} ${e.type} ${e.subject ?? ''} via ${e.origin ?? '?'}`);
+      setTicker(`${localTime(e.ts).slice(11)} ${e.type} ${e.subject ?? ''} via ${e.origin ?? '?'}`);
       if (!reload) reload = setTimeout(() => ((reload = null), setRev((r) => r + 1)), 150);
     }, { intervalMs: pollMs });
-    // Host hooks write to a spool, not the database; collecting it every second puts a real session's events into the
-    // log above (M3: a session action visible within about 2 s). Cheap when idle: one directory check.
     const collector = setInterval(() => {
       try {
         collectHostEvents(api.sys);
       } catch {
-        /* busy database or a file another process holds: next time */
       }
     }, 1000);
     return () => {
@@ -175,8 +164,6 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Three panes need room; a default 120-column terminal gets navigation + a full-width list,
-  // with the inspector one key away.
   const layout = W >= 132 ? 'wide' : W >= 78 ? 'medium' : 'narrow';
   const navW = layout === 'wide' ? 19 : layout === 'medium' ? 16 : 0;
   const inspW = layout === 'wide' ? Math.min(52, Math.floor(W * 0.36)) : 0;
@@ -198,24 +185,49 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
     selId.current = null;
   };
 
-  const execute = async (action: Action, input: string) => {
+  const showOutput = () => (setInspScroll(0), setMode('output'));
+  const failure = (action: Action, e: any) => {
+    setOutput([`${action.label}: failed`, '', String(e?.message ?? e), ...(e?.hint ? ['', String(e.hint)] : [])]);
+    setToast({ text: `${e?.message ?? e}${e?.hint ? `; ${e.hint}` : ''}`, tone: 'danger' });
+  };
+  const execute = async (action: Action, values: string[]) => {
     setMode('browse');
-    setBusy(action.label);
+    setPending(null);
+    setMarked(new Set());
+    setBusy((b) => [...b, action.label]);
     try {
-      const msg = await action.run(api, input);
-      if (msg.startsWith('\n')) {
-        setOutput(msg.slice(1).split(/\r?\n/));
-        setInspScroll(0);
-        setMode('output');
-      } else setToast({ text: msg, tone: 'ok' });
-      setMarked(new Set());
+      const msg = await action.run(api, values[0] ?? '', values);
+      const long = msg.startsWith('\n');
+      setOutput(long ? msg.slice(1).split(/\r?\n/) : [action.label, '', ...msg.split(' | ')]);
+      if (!long) setToast({ text: msg, tone: 'ok' });
+      else if (modeRef.current === 'browse') showOutput();
+      else setToast({ text: `${action.label}: done. Press o in a list to read it`, tone: 'ok' });
       setRev((r) => r + 1);
     } catch (e: any) {
-      setToast({ text: `${e?.message ?? e}${e?.hint ? ` — ${e.hint}` : ''}`, tone: 'danger' });
+      failure(action, e);
     } finally {
-      setBusy('');
-      setPending(null);
+      setBusy((b) => b.filter((_, i) => i !== b.indexOf(action.label)));
     }
+  };
+  const ask = async (action: Action, values: string[]) => {
+    if (!action.confirm) return execute(action, values);
+    let confirm: string[];
+    if (typeof action.confirm === 'function') {
+      setMode('browse');
+      setBusy((b) => [...b, action.label]);
+      try {
+        confirm = await action.confirm(api);
+      } catch (e) {
+        return failure(action, e);
+      } finally {
+        setBusy((b) => b.filter((_, i) => i !== b.indexOf(action.label)));
+      }
+      if (modeRef.current !== 'browse') return setToast({ text: `${action.label}: not started, because another dialog was opened`, tone: 'warn' });
+    } else confirm = action.confirm;
+    setInspScroll(0);
+    scrollLeft.current = NOT_DRAWN;
+    setPending({ action, values, confirm });
+    setMode('confirm');
   };
   const begin = (action: Action) => {
     if (action.go) {
@@ -224,11 +236,10 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
       if (i >= 0) switchView(i);
       return;
     }
-    setPending({ action, input: '' });
     setText('');
-    if (action.input) setMode('input');
-    else if (action.confirm) setMode('confirm');
-    else void execute(action, '');
+    if (!fieldsOf(action).length) return void ask(action, []);
+    setPending({ action, values: [], confirm: [] });
+    setMode('input');
   };
   const openMenu = (list: Action[]) => {
     if (!list.length) return setToast({ text: 'No actions for this item', tone: 'mid' });
@@ -245,15 +256,13 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
       ...['dark', 'light', 'auto'].map((t) => ({ label: `Theme: ${t}`, hint: 'appearance', run: async (a: Api) => (setTheme(t), await a.call('settings.set', { key: 'ui.theme', value: t }), `theme ${t}`) })),
       { label: 'Quit', hint: 'q', run: async () => (onQuit?.(), 'bye') },
     ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [onQuit],
   );
   const filteredMenu = mode === 'palette' ? paletteActions.filter((a) => !text || `${a.label} ${a.hint ?? ''}`.toLowerCase().includes(text.toLowerCase())) : menu;
 
-  // Mouse: only presses and the wheel are reported (no motion). A report is never treated as typed text.
   const onMouse = (events: NonNullable<ReturnType<typeof parseMouse>>) => {
     for (const e of events) {
-      if (!e.press || e.button & 32) continue; // releases and motion
+      if (!e.press || e.button & 32) continue;
       const wheel = e.button & 64 ? (e.button & 1 ? 1 : -1) : 0;
       const left = (e.button & 3) === 0 && !wheel;
       const bodyRow = e.y - 2;
@@ -286,11 +295,17 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
       const i = start + bodyRow - 2;
       if (!left || bodyRow < 2 || !items[i] || items[i].section) continue;
       if (i === sel) {
-        // A second click on the selected row does what Enter does.
         if (layout === 'wide') openMenu(view.actions(current, items.filter((it) => marked.has(it.id))));
         else setShowInspector(true);
       } else setSel(i);
     }
+  };
+
+  const scroll = (by: number) => setInspScroll((s) => Math.max(0, Math.min(scrollMax.current, s + by)));
+  const scrolled = (input: string, key: { downArrow: boolean; upArrow: boolean; pageDown: boolean; pageUp: boolean }) => {
+    const by = key.downArrow || input === 'j' ? 1 : key.upArrow || input === 'k' ? -1 : key.pageDown ? bodyH - 2 : key.pageUp ? 2 - bodyH : 0;
+    if (by) scroll(by);
+    return by !== 0;
   };
 
   useInput((input, key) => {
@@ -317,10 +332,12 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
           return a ? begin(a) : undefined;
         }
         if (mode === 'input' && pending) {
-          if (pending.action.input?.required && !text.trim()) return setToast({ text: 'A value is required', tone: 'warn' });
-          const next = { action: pending.action, input: text.trim() };
-          setPending(next);
-          return pending.action.confirm ? setMode('confirm') : void execute(next.action, next.input);
+          const fields = fieldsOf(pending.action);
+          if (fields[pending.values.length].required && !text.trim()) return setToast({ text: 'A value is required', tone: 'warn' });
+          const values = [...pending.values, text.trim()];
+          if (values.length === fields.length) return void ask(pending.action, values);
+          setText('');
+          return setPending({ ...pending, values });
         }
         return;
       }
@@ -334,8 +351,12 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
       return;
     }
     if (mode === 'confirm') {
-      if (input === 'y' || input === 'Y') return pending && void execute(pending.action, pending.input);
+      if (scrolled(input, key)) return;
       if (input === 'n' || input === 'N' || key.escape || key.return) return (setPending(null), setMode('browse'));
+      if ((input !== 'y' && input !== 'Y') || !pending) return;
+      if (scrollLeft.current === NOT_DRAWN) return;
+      if (scrollLeft.current) return setToast({ text: `Read the other ${scrollLeft.current} line(s) first: j or PgDn`, tone: 'warn' });
+      return void execute(pending.action, pending.values);
       return;
     }
     if (mode === 'actions') {
@@ -346,20 +367,15 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
       return;
     }
     if (mode === 'help' || mode === 'output') {
-      if (key.downArrow || input === 'j') return setInspScroll((s) => s + 1);
-      if (key.upArrow || input === 'k') return setInspScroll((s) => Math.max(0, s - 1));
-      if (key.pageDown) return setInspScroll((s) => s + bodyH - 2);
-      if (key.pageUp) return setInspScroll((s) => Math.max(0, s - bodyH + 2));
+      if (scrolled(input, key)) return;
       if (key.escape || key.return || input === 'q' || input === '?') return (setInspScroll(0), setMode('browse'));
       return;
     }
-    // browse
     if (input === 'q') return onQuit?.();
     if (input === '?') return (setInspScroll(0), setMode('help'));
     if (input === '/') return setMode('filter');
     if (input === ':' || (key.ctrl && input === 'k') || (key.ctrl && input === 'p')) return (setText(''), setMenuSel(0), setMode('palette'));
     if (input === 't') {
-      // Saved as the shared ui.theme setting, so the next start (and the Web Command Center's default) follows it.
       const next = ({ auto: 'dark', dark: 'light', light: 'auto' } as Record<string, string>)[theme] ?? 'auto';
       setTheme(next);
       void api.call('settings.set', { key: 'ui.theme', value: next }).catch(() => setToast({ text: 'theme changed for this session only (could not save it)', tone: 'warn' }));
@@ -370,10 +386,7 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
     if (key.tab) return switchView(viRef.current + (key.shift ? -1 : 1));
     if (showInspector && layout !== 'wide') {
       if (key.escape || input === 'i' || key.leftArrow || input === 'h') return setShowInspector(false);
-      if (key.downArrow || input === 'j') return setInspScroll((s) => s + 1);
-      if (key.upArrow || input === 'k') return setInspScroll((s) => Math.max(0, s - 1));
-      if (key.pageDown) return setInspScroll((s) => s + bodyH - 2);
-      if (key.pageUp) return setInspScroll((s) => Math.max(0, s - bodyH + 2));
+      if (scrolled(input, key)) return;
       if (input === 'a') return openMenu(view.actions(current, items.filter((i) => marked.has(i.id))));
       return;
     }
@@ -385,8 +398,9 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
     if (input === 'G') return move(99999);
     if (key.leftArrow || input === 'h') return switchView(viRef.current - 1);
     if (key.rightArrow || input === 'l') return switchView(viRef.current + 1);
-    if (input === ']') return setInspScroll((s) => s + 5);
-    if (input === '[') return setInspScroll((s) => Math.max(0, s - 5));
+    if (input === ']') return scroll(5);
+    if (input === '[') return scroll(-5);
+    if (input === 'o') return output.length ? showOutput() : setToast({ text: 'No action has finished yet', tone: 'mid' });
     if (input === ' ' && current) return setMarked((m) => (m.has(current.id) ? new Set([...m].filter((x) => x !== current.id)) : new Set([...m, current.id])));
     if (input === 'a') return openMenu(view.actions(current, items.filter((i) => marked.has(i.id))));
     if (input === 'i') return layout === 'wide' ? undefined : setShowInspector(true);
@@ -394,14 +408,11 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
     if (key.escape && filter) return setFilters((f) => ({ ...f, [view.id]: '' }));
   });
 
-  /* ---------- drawing: the whole screen is a grid of exactly W x HGT cells ---------- */
-
   const rule = (w: number): Line => [{ t: GLYPH.rule.repeat(w), c: 'dim' }];
   const listW = W - navW - (navW ? 1 : 0) - (inspW ? inspW + 1 : 0);
 
   function listPane(w: number, h: number): Line[] {
     const out: Line[] = [];
-    // Choose columns that fit: optional ones give way first.
     let cols = view.columns.map((c, i) => ({ ...c, i }));
     const fixed = () => cols.reduce((n, c) => n + c.width + 1, 2);
     while (fixed() > w - 14 && cols.some((c) => c.optional)) cols.splice(cols.map((c) => !!c.optional).lastIndexOf(true), 1);
@@ -436,6 +447,7 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
   function inspectorPane(w: number, h: number, lines: Line[], heading: string): Line[] {
     const wrapped = lines.flatMap((l) => wrapLine(l, w - 1));
     const max = Math.max(0, wrapped.length - (h - 1));
+    scrollMax.current = max;
     const at = Math.min(inspScroll, max);
     const more = wrapped.length > h - 1 ? `  ${at + 1}-${Math.min(wrapped.length, at + h - 1)}/${wrapped.length}` : '';
     return [fitLine([{ t: heading, c: 'dim' }, { t: more, c: 'dim' }], w), ...wrapped.slice(at, at + h - 1).map((l) => fitLine(l, w))];
@@ -446,7 +458,7 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
       const now = view.actions(current, items.filter((i) => marked.has(i.id)));
       const about: Line[] = [H(view.title), ...wrapLine([{ t: ABOUT[view.id] ?? '', c: 'mid' }], w), BLANK, ...(now.length ? [P(`a  on the selected item: ${now.map((x) => x.label).slice(0, 6).join(', ')}${now.length > 6 ? ', …' : ''}`, 'mid')] : [P('a  no actions for the selected item', 'dim')]), BLANK];
       const mouseLines: Line[] = mouse ? [BLANK, H('Mouse'), P('click a row to select it, click it again to open it, click a view name to switch, wheel to scroll; Shift+drag selects text', 'mid')] : [];
-      return inspectorPane(w, h, [...about, ...[H('Keyboard'), BLANK, ...[['up/down  j k', 'move'], ['PgUp PgDn  g G', 'page, top, bottom'], ['left/right  h l  Tab  1-9', `switch view (${VIEWS.length} views; : opens any by name)`], ['Enter', layout === 'wide' ? 'actions for the selected item' : 'open the inspector'], ['i  /  Esc', 'inspector (narrow layouts) / back'], ['[  ]', 'scroll the inspector'], ['a', 'actions for the selection'], ['Space', 'mark several items for one action'], ['/', `filter: ${view.filterHint}`], [':  or Ctrl+K', 'command palette'], ['r', 'refresh'], ['t', 'theme: auto, dark, light'], ['?', 'this help'], ['q  or Ctrl+C', 'quit']].map(([k, v]) => [{ t: pad(k, 28), b: true }, { t: v, c: 'mid' as Tone }] as Line), ...mouseLines, BLANK, P('Esc closes this help.', 'dim')]], 'Help   j/k scroll   Esc close');
+      return inspectorPane(w, h, [...about, ...[H('Keyboard'), BLANK, ...[['up/down  j k', 'move'], ['PgUp PgDn  g G', 'page, top, bottom'], ['left/right  h l  Tab  1-9', `switch view (${VIEWS.length} views; : opens any by name)`], ['Enter', layout === 'wide' ? 'actions for the selected item' : 'open the inspector'], ['i  /  Esc', 'inspector (narrow layouts) / back'], ['[  ]', 'scroll the inspector'], ['a', 'actions for the selection'], ['Space', 'mark several items for one action'], ['/', `filter: ${view.filterHint}`], [':  or Ctrl+K', 'command palette'], ['o', 'the last result or error in full'], ['r', 'refresh'], ['t', 'theme: auto, dark, light'], ['?', 'this help'], ['q  or Ctrl+C', 'quit']].map(([k, v]) => [{ t: pad(k, 28), b: true }, { t: v, c: 'mid' as Tone }] as Line), ...mouseLines, BLANK, P('Esc closes this help.', 'dim')]], 'Help   j/k scroll   Esc close');
     }
     if (mode === 'palette' || mode === 'actions') {
       const head: Line[] = mode === 'palette' ? [[{ t: 'Command ', c: 'accent', b: true }, { t: `${text}▏` }], rule(w)] : [[{ t: `Actions${current ? ` for ${typeof current.cells[0] === 'string' ? current.cells[0] : (current.cells.find((c) => typeof c !== 'string' && c.b) as Seg | undefined)?.t ?? ''}` : ''}`, c: 'accent', b: true }], rule(w)];
@@ -456,20 +468,31 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
       const body = list.length ? list.slice(start, start + rows).map((a, k) => { const on = start + k === menuSel; return fitLine([{ t: on ? `${GLYPH.sel} ` : '  ', c: 'accent', b: true }, { t: pad(a.label, Math.min(44, w - 4)), b: on }, { t: ` ${a.hint ?? ''}`, c: 'dim' }], w).map((s) => ({ ...s, sel: on }) as Seg); }) : [fitLine([{ t: `  No command matches "${text}".`, c: 'mid' }], w)];
       return [...head.map((l) => fitLine(l, w)), ...body, fitLine([{ t: 'Enter run   Esc close', c: 'dim' }], w)].slice(0, h);
     }
-    if (mode === 'input' && pending) return ([H(pending.action.label), BLANK, ...wrapLine([{ t: pending.action.input!.label, c: 'mid' }], w), BLANK, [{ t: '> ', c: 'accent', b: true }, { t: `${text}▏` }], BLANK, P('Enter continue   Esc cancel', 'dim')] as Line[]).map((l) => fitLine(l, w)).slice(0, h);
-    if (mode === 'confirm' && pending) return ([H(`Confirm: ${pending.action.label}`), BLANK, P('What this does', 'dim'), ...(pending.action.confirm ?? []).flatMap((c) => wrapLine([{ t: `- ${c}`, c: /REAL|Failed|fail|unknown|Remove/.test(c) ? 'warn' : 'fg' }], w)), ...(pending.input ? [BLANK, P(`Note: ${pending.input}`, 'mid')] : []), BLANK, [{ t: 'y', c: 'accent', b: true }, { t: ' confirm     ' }, { t: 'n', c: 'accent', b: true }, { t: ' or Esc cancel' }]] as Line[]).map((l) => fitLine(l, w)).slice(0, h);
+    if (mode === 'input' && pending) return ([H(pending.action.label), BLANK, ...wrapLine([{ t: `${fieldsOf(pending.action)[pending.values.length].label}${fieldsOf(pending.action).length > 1 ? `  (${pending.values.length + 1} of ${fieldsOf(pending.action).length})` : ''}`, c: 'mid' }], w), BLANK, [{ t: '> ', c: 'accent', b: true }, { t: `${text}▏` }], BLANK, P('Enter continue   Esc cancel', 'dim')] as Line[]).map((l) => fitLine(l, w)).slice(0, h);
+    if (mode === 'confirm' && pending) {
+      const what = [...pending.confirm.flatMap((c) => wrapLine([{ t: `- ${c}`, c: /REAL|Failed|fail|unknown|Remove/.test(c) ? 'warn' : 'fg' }], w)), ...pending.values.filter(Boolean).flatMap((v) => wrapLine([{ t: `You wrote: ${v}`, c: 'mid' }], w))];
+      const room = Math.max(1, h - 5);
+      scrollMax.current = Math.max(0, what.length - room);
+      const at = Math.min(inspScroll, scrollMax.current);
+      const left = scrollMax.current - at;
+      scrollLeft.current = left;
+      const keys: Line = left ? [{ t: `${left} more line(s): `, c: 'warn' }, { t: 'j', c: 'accent', b: true }, { t: ' or PgDn     ' }] : [{ t: 'y', c: 'accent', b: true }, { t: ' confirm     ' }];
+      return ([H(`Confirm: ${pending.action.label}`), BLANK, P('What this does', 'dim'), ...what.slice(at, at + room), BLANK, [...keys, { t: 'n', c: 'accent', b: true }, { t: ' or Esc cancel' }]] as Line[]).map((l) => fitLine(l, w));
+    }
     if (mode === 'output') return inspectorPane(w, h, output.map((l) => P(l)), 'Output (shown as data)   Esc close');
     return null;
   }
 
   const screen: Line[] = [];
-  const health = toast ? { t: clip(toast.text, Math.max(10, W - 34)), c: toast.tone } : busy ? { t: `working: ${busy}…`, c: 'accent' as Tone } : { t: '', c: 'dim' as Tone };
+  const cut = '   o: all of it';
+  const health = toast ? { t: stringWidth(toast.text) > W - 1 ? `${clip(toast.text, W - 1 - cut.length)}${cut}` : toast.text, c: toast.tone } : busy.length ? { t: `working: ${busy.join(', ')}…`, c: 'accent' as Tone } : { t: '', c: 'dim' as Tone };
   screen.push(fitLine([{ t: ' Synaptome', c: 'accent', b: true }, { t: `  Terminal Workbench  `, c: 'dim' }, ...(layout === 'narrow' ? [{ t: `‹ ${vi + 1} ${view.title} ›`.replace('‹', '<').replace('›', '>'), c: 'accent' as Tone, b: true }] : []), { t: ' '.repeat(Math.max(1, W - 47 - (layout === 'narrow' ? view.title.length + 6 : 0))) }, { t: `theme ${theme}`, c: 'dim' }], W));
   screen.push(fitLine(rule(W), W));
   const over = overlay(listW + (layout === 'wide' ? 0 : 0), bodyH);
+  const scrollOver = scrollMax.current;
   const main = over ?? (showInspector && layout !== 'wide' ? inspectorPane(listW, bodyH, inspector.length ? inspector : [P('Nothing selected.', 'mid')], 'Inspector   Esc back   a actions') : listPane(listW, bodyH));
   const side = inspW ? inspectorPane(inspW, bodyH, inspector.length ? inspector : [P(current ? 'Loading…' : 'Select an item to inspect it.', 'mid')], 'Inspector') : [];
-  // The view list scrolls with the current view when the terminal is too short to show every view.
+  if (over) scrollMax.current = scrollOver;
   const navRows = bodyH - 1;
   const navStart = VIEWS.length <= navRows ? 0 : Math.max(0, Math.min(vi - Math.floor(navRows / 2), VIEWS.length - navRows));
   for (let r = 0; r < bodyH; r++) {
@@ -492,7 +515,7 @@ export function Workbench({ api, theme: themeProp, size, onQuit, pollMs = 250, m
 
   const frameText = screen.slice(0, HGT).map((l) => l.map((s) => s.t).join(''));
   useEffect(() => {
-    onFrame?.(frameText); // a block body: whatever the callback returns must not become this effect's cleanup
+    onFrame?.(frameText);
   });
   const color = (c?: Tone) => (NO_COLOR ? undefined : pal[c ?? 'fg'] || undefined);
   return (

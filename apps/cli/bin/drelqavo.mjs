@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Deprecated launcher kept for one release so that configuration written under the previous product name
-// (project hooks, MCP entries, scripts) keeps resolving. It forwards to the Synaptome launcher unchanged.
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 

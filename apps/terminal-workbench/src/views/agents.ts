@@ -2,7 +2,6 @@ import { type ViewDef, mark, dim, mid, strong, H, P, KV, BLANK } from '../kit';
 
 const workspaceMark = (w: string) => mark(w === 'read' ? 'ok' : w === 'none' ? 'pending' : 'warn', w);
 
-/** Agents: the specialists a team is made of. They run as steps of a workflow; start a team from Workflows. */
 export const view: ViewDef = {
   id: 'agents', title: 'Agents', filterHint: 'filter by name or role', empty: 'No specialist agents are defined.',
   columns: [{ title: 'Agent', width: 18 }, { title: 'Workspace', width: 17 }, { title: 'Role', width: 0 }],

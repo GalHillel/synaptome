@@ -1,23 +1,13 @@
 import { type DiscoveryConnector, type SourceTerms, type Sys, emit, getSettings, j, notify, pj, setSetting } from '@synaptome/core';
 
-/**
- * Source management: health history, failure backoff, request budgets and access terms.
- * Every function takes the current time explicitly (default: now) so behaviour over time is testable.
- */
-
 export interface SourceBudget {
-  /** Scans per UTC day. */
   scansPerDay?: number;
-  /** HTTP requests per UTC day, counted from what connectors report. */
   requestsPerDay?: number;
-  /** Upper bound on candidates requested in one scan. */
   maxPerScan?: number;
 }
 
-/** First retry after 5 minutes, doubling per consecutive failure, never more than a day. */
 export const BACKOFF_BASE_MS = 5 * 60_000;
 export const BACKOFF_MAX_MS = 24 * 3_600_000;
-/** Consecutive failures after which a person is told. */
 export const FAILURE_NOTICE_AT = 3;
 
 const dayStart = (now: Date) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
@@ -27,16 +17,16 @@ export function backoffDelayMs(failures: number): number {
   return Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (failures - 1));
 }
 
-/** Records one health check or scan outcome; maintains the failure count, backoff and notifications. */
-export function recordSourceOutcome(sys: Sys, sourceId: string, o: { ok: boolean; detail?: string; latencyMs?: number; requests?: number; now?: Date }) {
+export function recordSourceOutcome(sys: Sys, sourceId: string, o: { ok: boolean; detail?: string; latencyMs?: number; requests?: number; now?: Date; affectsBackoff?: boolean }) {
   const now = o.now ?? new Date();
   const at = now.toISOString();
   sys.db.run('INSERT INTO source_checks (source_id, at, ok, detail, latency_ms, requests) VALUES (?,?,?,?,?,?)', sourceId, at, o.ok, o.detail ?? null, o.latencyMs ?? null, o.requests ?? 0);
+  if (o.affectsBackoff === false) return;
   if (o.ok) {
     const prev = sys.db.get<{ failures: number }>('SELECT failures FROM sources WHERE id = ?', sourceId)?.failures ?? 0;
     sys.db.run('UPDATE sources SET failures = 0, backoff_until = NULL, last_ok_at = ? WHERE id = ?', at, sourceId);
     if (prev >= FAILURE_NOTICE_AT) emit(sys.db, 'source.recovered', sourceId, { after: prev });
-    return { failures: 0, backoffUntil: null as string | null };
+    return;
   }
   const failures = (sys.db.get<{ failures: number }>('SELECT failures FROM sources WHERE id = ?', sourceId)?.failures ?? 0) + 1;
   const backoffUntil = new Date(now.getTime() + backoffDelayMs(failures)).toISOString();
@@ -44,7 +34,6 @@ export function recordSourceOutcome(sys: Sys, sourceId: string, o: { ok: boolean
   if (failures >= FAILURE_NOTICE_AT) {
     notify(sys, { level: 'warning', kind: 'source.failing', subject: sourceId, title: `${sourceId} has failed ${failures} times in a row`, body: `Last error: ${o.detail ?? 'unknown'}. Synaptome retries after ${backoffUntil}.`, dedupeKey: `source-failing:${sourceId}` });
   }
-  return { failures, backoffUntil };
 }
 
 export interface SourceGate {
@@ -57,7 +46,6 @@ export interface SourceGate {
   today: { scans: number; requests: number };
 }
 
-/** Whether a scan may run now, and if not, why. Disabled sources are handled by the caller. */
 export function sourceGate(sys: Sys, c: Pick<DiscoveryConnector, 'id' | 'terms'>, now = new Date()): SourceGate {
   const row = sys.db.get<any>('SELECT failures, backoff_until, budget, terms FROM sources WHERE id = ?', c.id) ?? {};
   const terms: SourceTerms | null = c.terms ?? pj(row.terms, null);
@@ -75,6 +63,10 @@ export function sourceGate(sys: Sys, c: Pick<DiscoveryConnector, 'id' | 'terms'>
   return { ...base, ok: true };
 }
 
+const LIMITS = ['scansPerDay', 'requestsPerDay', 'maxPerScan'] as const;
+export const loosensBudget = (current: SourceBudget, next: SourceBudget) => LIMITS.some((k) => current[k] != null && (next[k] == null || next[k]! > current[k]!));
+export const sourceBudget = (sys: Sys, sourceId: string): SourceBudget => pj(sys.db.get<{ budget: string | null }>('SELECT budget FROM sources WHERE id = ?', sourceId)?.budget, {}) ?? {};
+
 export function setSourceBudget(sys: Sys, sourceId: string, budget: SourceBudget) {
   for (const [k, v] of Object.entries(budget)) if (v != null && (!Number.isInteger(v) || v < 0)) throw new Error(`Budget ${k} must be a whole number of 0 or more`);
   if (!sys.db.get('SELECT 1 FROM sources WHERE id = ?', sourceId)) throw new Error(`Unknown source "${sourceId}"`);
@@ -84,18 +76,21 @@ export function setSourceBudget(sys: Sys, sourceId: string, budget: SourceBudget
   return clean;
 }
 
-/** Enables or disables a source. Stored in settings, so every interface sees the same state. */
+export function listDisabled(sys: Sys, sourceId: string, off: boolean) {
+  const disabled = new Set(getSettings(sys.db).discovery.disabledSources);
+  if (disabled.has(sourceId) === off) return;
+  if (off) disabled.add(sourceId);
+  else disabled.delete(sourceId);
+  setSetting(sys.db, 'discovery.disabledSources', [...disabled]);
+}
+
 export function setSourceEnabled(sys: Sys, sourceId: string, enabled: boolean) {
   if (!sys.db.get('SELECT 1 FROM sources WHERE id = ?', sourceId)) throw new Error(`Unknown source "${sourceId}"`);
-  const disabled = new Set(getSettings(sys.db).discovery.disabledSources);
-  if (enabled) disabled.delete(sourceId);
-  else disabled.add(sourceId);
-  setSetting(sys.db, 'discovery.disabledSources', [...disabled]);
+  listDisabled(sys, sourceId, !enabled);
   sys.db.run('UPDATE sources SET enabled = ? WHERE id = ?', enabled, sourceId);
   emit(sys.db, enabled ? 'source.enabled' : 'source.disabled', sourceId, {});
 }
 
-/** Recent outcomes for one source, newest first. */
 export function sourceChecks(sys: Sys, sourceId: string, limit = 20) {
   return sys.db.all<any>('SELECT * FROM source_checks WHERE source_id = ? ORDER BY id DESC LIMIT ?', sourceId, limit).map((r) => ({ at: r.at, ok: !!r.ok, detail: r.detail, latencyMs: r.latency_ms, requests: r.requests }));
 }

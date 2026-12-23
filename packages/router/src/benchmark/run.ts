@@ -2,7 +2,6 @@ import { type RouteDecision, type RoutingStrategy, type Sys, estimateTokens, ups
 import { BENCH_CAPABILITIES } from './registry';
 import { BENCH_TASKS, type BenchCategory, type BenchTask, isHeldOut } from './tasks';
 
-/** Seeds the fixture registry into a (temporary) system as approved, audited skills. */
 export function seedBenchmark(sys: Sys): number {
   for (const cap of BENCH_CAPABILITIES) {
     const body = `---\nname: ${cap.name}\ndescription: ${cap.description}\n---\n# ${cap.name}\n\n${cap.description}\n\n## Guidance\n\n${'Detailed guidance for this capability. '.repeat(120)}\n`;
@@ -19,19 +18,15 @@ export function seedBenchmark(sys: Sys): number {
 
 export interface BenchMetrics {
   tasks: number;
-  /** Capabilities selected across all tasks, and how many of them were acceptable for their task. */
   selected: number;
   correct: number;
   precision: number;
-  /** Distinct needs across tasks that expect something, and how many were met. */
   needs: number;
   needsMet: number;
   recall: number;
-  /** Tasks that must select nothing, and how many selected something anyway. */
   mustBeEmpty: number;
   falseActivations: number;
   falseActivationRate: number;
-  /** Tasks where a capability named in `forbid` was selected. */
   forbidViolations: number;
 }
 
@@ -96,18 +91,13 @@ function metrics(rows: Row[]): BenchMetrics {
   return { tasks: rows.length, selected, correct, precision: pct(correct, selected), needs, needsMet, recall: pct(needsMet, needs), mustBeEmpty, falseActivations, falseActivationRate: mustBeEmpty ? Number((falseActivations / mustBeEmpty).toFixed(4)) : 0, forbidViolations };
 }
 
-/**
- * Runs every benchmark task through a strategy without persisting decisions.
- * `render` returns what the prompt hook would inject for a decision, so context overhead is measured on the
- * same output a host would receive; `perCapability` returns the injected text attributable to one capability.
- */
 export function runBenchmark(
   sys: Sys,
   strategy: RoutingStrategy,
   opts: { render?: (d: RouteDecision) => string; perCapability?: (d: RouteDecision) => string[]; tasks?: BenchTask[] } = {},
 ): BenchResult {
   const tasks = opts.tasks ?? BENCH_TASKS;
-  strategy.route('warm up the statement cache'); // first call pays one-off preparation costs
+  strategy.route('warm up the statement cache');
   const rows: Row[] = tasks.map((task) => {
     const t0 = performance.now();
     const d = strategy.route(task.task);

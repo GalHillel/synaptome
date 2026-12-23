@@ -77,7 +77,6 @@ describe('policy rules', () => {
 
   it('can never loosen the gate: allow-auto on a package that fails a check still needs approval', async () => {
     await evaluateWith([]);
-    // make the licence check fail
     sys.db.run("UPDATE capabilities SET record = json_set(record, '$.license.compatible', 'unknown') WHERE id = 'acme.release-notes'");
     setSetting(sys.db, 'policy.rules', [{ id: 'everything', when: { kind: 'skill' }, effect: 'allow-auto' }]);
     const g = promotionPolicy(sys, deps).evaluate('acme.release-notes', 'claude-code');
@@ -99,17 +98,28 @@ describe('policy rules', () => {
 
 describe('isolation for dynamic tests', () => {
   const fakeRun = (ok: Record<string, string>) => ((cmd: string) => ({ status: ok[cmd] ? 0 : 1, stdout: ok[cmd] ?? '' })) as any;
+  const find = (name: string) => `/programs/${name}`;
+  const found = (...ids: string[]) => () => ({ present: ids.map((id) => ({ id, detail: `${id} 27` })), checkedAt: '' }) as any;
 
   it('finds Windows Sandbox, Docker and Podman without running anything untrusted', () => {
-    expect(probeIsolation({ run: fakeRun({}), exists: () => false }).available).toEqual([]);
-    const some = probeIsolation({ run: fakeRun({ docker: '27.1.0' }), exists: () => true });
-    expect(some.available.map((a) => a.id)).toEqual(process.platform === 'win32' ? ['windows-sandbox', 'docker'] : ['docker']);
+    expect(probeIsolation({ run: fakeRun({}), exists: () => false, find }).present).toEqual([]);
+    const some = probeIsolation({ run: fakeRun({ '/programs/docker': '27.1.0' }), exists: () => true, find });
+    expect(some.present.map((a) => a.id)).toEqual(process.platform === 'win32' ? ['windows-sandbox', 'docker'] : ['docker']);
   });
 
-  it('never passes for executable content until a dynamic test has run in isolation, and is blocked without isolation', () => {
-    expect(dynamicTestCheck(false, { available: [], dynamicTestsImplemented: false, checkedAt: '' }).result).toBe('pass');
-    expect(dynamicTestCheck(true, { available: [], dynamicTestsImplemented: false, checkedAt: '' })).toMatchObject({ result: 'unknown', evidence: expect.stringMatching(/^BLOCKED/) });
-    expect(dynamicTestCheck(true, { available: [{ id: 'docker', detail: 'docker 27' }], dynamicTestsImplemented: false, checkedAt: '' })).toMatchObject({ result: 'unknown', evidence: expect.stringMatching(/not run: isolation is available \(docker\)/) });
-    expect(dynamicTestCheck(true, { available: [{ id: 'docker', detail: 'docker 27' }], dynamicTestsImplemented: true, checkedAt: '' }).result).toBe('unknown');
+  it('starts only the program that PATH names, by its full path, and nothing when PATH has none', () => {
+    const started: string[] = [];
+    const run = ((cmd: string) => (started.push(cmd), { status: 1, stdout: '' })) as any;
+    probeIsolation({ run, exists: () => false, find: () => null });
+    expect(started).toEqual([]);
+    probeIsolation({ run, exists: () => false, find });
+    expect(started).toEqual(['/programs/docker', '/programs/podman']);
+  });
+
+  it('never passes for executable content, whatever isolation the machine has, and does not look for it otherwise', () => {
+    let probed = 0;
+    expect(dynamicTestCheck(false, () => (probed++, { present: [], checkedAt: '' }) as any).result).toBe('pass');
+    expect(probed).toBe(0);
+    for (const probe of [found(), found('docker'), found('docker', 'windows-sandbox')]) expect(dynamicTestCheck(true, probe).result).toBe('unknown');
   });
 });

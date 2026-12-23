@@ -2,10 +2,6 @@ import { type ViewDef, type Line, mark, dim, mid, strong, when, H, P, KV, BLANK,
 
 const providerMark = (p: any) => mark(p.status === 'VERIFIED' ? 'VERIFIED' : p.status === 'FAILED' ? 'fail' : 'UNSUPPORTED', p.status.toLowerCase());
 
-/**
- * Integrations: model providers (where task text can go) and host adapters (where capabilities are installed).
- * A provider is VERIFIED only by a recorded live call; credentials are read from the environment and never stored.
- */
 export const view: ViewDef = {
   id: 'integrations', title: 'Integrations', filterHint: 'filter providers and hosts', empty: 'No providers or host adapters.',
   columns: [{ title: 'Provider / host', width: 0 }, { title: 'Status', width: 18 }, { title: 'Where', width: 22, optional: true }, { title: 'Detail', width: 30, optional: true }],
@@ -15,7 +11,6 @@ export const view: ViewDef = {
     const keep = (s: string) => !q || s.toLowerCase().includes(q);
     const p = providers.filter((x: any) => keep(`${x.id} ${x.title}`));
     const a = adapters.filter((x: any) => keep(`${x.id} ${x.title}`));
-    // The version panel (M9): what runs where, and what is stale.
     const v: any = versions;
     const vrows = !v || v.unavailable
       ? []

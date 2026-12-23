@@ -98,8 +98,9 @@ describe('connector documents: runtime (M4.2)', () => {
     const c = createDslConnector(doc(jsonDoc()), { fetchImpl: impl, sleep: noSleep });
     const r = await c.search({ mode: 'full', limit: Infinity });
     expect(r.drafts.map((d) => [d.externalId, d.upstreamStatus])).toEqual([['fx:1', 'active'], ['fx:2', 'deprecated'], ['fx:3', 'deleted']]);
-    expect(r.drafts[0]).toMatchObject({ kind: 'mcp-server', name: 'alpha', description: 'Alpha server', repo: 'acme/alpha', publisher: 'acme', upstreamVersion: '1.0', licenseSpdx: 'MIT', signals: { stars: 5, connectorDoc: 'fixture@1', role: 'capabilities' } });
-    expect(r.drafts[1].repo).toBe('acme/beta');
+    expect(r.drafts[0]).toMatchObject({ kind: 'mcp-server', name: 'alpha', description: 'Alpha server', publisher: 'acme', upstreamVersion: '1.0', licenseSpdx: 'MIT', signals: { statedRepo: 'acme/alpha', stars: 5, connectorDoc: 'fixture@1', role: 'capabilities' } });
+    expect(r.drafts[1].signals!.statedRepo).toBe('acme/beta');
+    expect(r.drafts.some((d) => d.repo)).toBe(false);
     expect(r.stoppedEarly).toBeUndefined();
     expect(calls[0]).toBe('https://src.example/robots.txt');
     expect(calls.slice(1).every((u) => u.startsWith('https://src.example/api/items?tag=mcp&page='))).toBe(true);
@@ -137,7 +138,7 @@ describe('connector documents: runtime (M4.2)', () => {
     calls.length = 0;
     const inc = await c.search({ mode: 'incremental', limit: 15, cursor: first.cursor });
     expect(inc.drafts.map((d) => d.name)).toEqual(['new']);
-    expect(calls.filter((u) => /page=3/.test(u))).toEqual([]); // stopped at the page of older entries
+    expect(calls.filter((u) => /page=3/.test(u))).toEqual([]);
   });
 
   it('need scans pass the words to the declared search parameter', async () => {
@@ -169,7 +170,7 @@ describe('connector documents: runtime (M4.2)', () => {
     const r = await c.search({ mode: 'full', limit: Infinity });
     expect(r.drafts).toHaveLength(3);
     expect(waits).toContain(2000);
-    expect(waits.filter((w) => w === 250).length).toBeGreaterThan(0); // the declared spacing
+    expect(waits.filter((w) => w === 250).length).toBeGreaterThan(0);
   });
 
   it('sitemaps: follows only matching sub-sitemaps on its own host, captures path segments, and tracks removals', async () => {

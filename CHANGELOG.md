@@ -1,5 +1,119 @@
 # Changelog
 
+## 2.0.0 — unreleased
+
+The database moves to schema 23; the upgrade makes a copy first.
+
+### Changed
+
+- **An approval belongs to the content that was shown.** `capabilities.approve` in the API needs `contentHash`;
+  `synaptome approve` takes `--content`, and `synaptome inspect` prints it.
+- A new version is compared with the last approved one, also after an update or a suspension. A changed licence,
+  publisher, permission, program or dependency needs a person.
+- Installing over a copy that was edited is refused; `--force` replaces it and keeps the edited files.
+- Grants have no `--projects` and no `advanced` preset any more: nothing enforced them. The upgrade revokes grants that
+  named projects.
+- Settings are checked by value, not only by type. A stored value that is not allowed is reported by `doctor`, and a
+  damaged privacy setting keeps everything on this machine. The last value set wins, for a key or for its group.
+- `migrate --rollback` also refuses after edits that kept the file size or only changed rows, and changes nothing while
+  another program has the new home open. The export lists changed rows and files.
+- `privacy purge` also clears session events, tasks quoted in forge briefs and exports of migrated rows. It says when
+  another program keeps deleted text on disk, and how many unfinished runs were kept.
+- `synaptome inspect` shows the status history of a capability.
+- **A workflow step runs only what its approval showed.** Every screen lists the actions, arguments and permissions; a
+  changed step asks again, and an owner's decision cannot be made by an agent.
+- A run ends as failed when something in it failed. An agent team succeeds only when its last review and its last tests
+  passed, and does not start in a folder with uncommitted changes.
+- A token budget covers every model call of a run, retries included. Waiting for a person does not use the time limit.
+- Admitting a found source, and loosening the budget of a source, need the owner. Anyone may refuse a source, retire it
+  or lower a budget. A retired source stays off, also after a restart.
+- Ids of newly found sources end in a short hash, so two places never share one. Sources found earlier keep their id.
+- A watcher is replaced only when its process has ended or has been silent for ten minutes, no longer after 30 seconds.
+- A number option that is not a whole number in range is refused with exit code 2.
+- `service install` prints a PowerShell task without a time limit that also runs on battery.
+- `hosts status` lists what you changed and was therefore kept after a disconnect, apart from the connections. The table
+  of hosts says for which scope a check passed.
+- A mistake in a command line ends with exit code 2 and, with `--json`, one JSON error. An unknown command names the
+  closest known one and no longer opens the Terminal Workbench.
+- A command that does several things (`evaluate --next`, `scan`, `scheduler run --once`, `hosts disconnect --all`,
+  `evalset import`) goes on after a failure, lists every result and ends with exit code 1 when one failed.
+- `schedule` registers a PowerShell task that runs this copy on this home, once an hour.
+- **The repository that a package names for itself gives it no trust.** Only the place the content was read from counts.
+  Trust that came from such a claim is taken back by the upgrade.
+- A package that is too large to read in full is read in order: the entry file and the licence, then code, then
+  documentation. An unread entry file blocks it and unread code needs a person.
+- A scan that stops early continues where it stopped, in large repositories, catalogs, marketplaces and lists. A limit,
+  an error page or an empty answer never marks known entries as deleted.
+- `synaptome sources` names the connector documents that were not loaded, and why.
+- Upgrade, rollback and `uninstall --delete-data` change nothing while another program has the database open.
+- `bridge init` says which hooks it writes; `init --no-observe` leaves the observer hooks out.
+- The discovery source for one marketplace of another project is gone. What came from it stays registered and gets no
+  updates.
+- `doctor host` and `bootstrap` recognise another orchestrator by its hooks and servers, not by its name.
+- Times are shown in the time zone of the computer, in the terminal and in the Terminal Workbench. JSON keeps UTC.
+- The Terminal Workbench asks for every input of a workflow, shows the promotion gate and the full change of a host file
+  before it asks, and accepts `y` only after the last line was shown. `o` shows the last result or error in full.
+- The Terminal Workbench reports a failed scan or evaluation as failed, lists blocked capabilities, offers to remove an
+  installation from the Skills view, and follows a theme that was changed elsewhere.
+
+### Fixed
+
+- Requests in Hebrew are read word by word and routed; other languages need the word table, which this version does not
+  install yet. A decision says which words were not understood.
+- `doctor host --json` no longer prints keys from host configurations.
+- Names and texts from outside can no longer send control sequences to the terminal.
+- An action that ends in the Terminal Workbench no longer closes a dialog that was opened in the meantime.
+- The audit reads look-alike letters, hidden text and instructions in other languages, Hebrew included, and approvals
+  made under older rules are audited again.
+- An MCP record can no longer place `${VARIABLE}` in a server's address, a moving version, or an option as a package name.
+- Programs are started from PATH by their full path, never from the current folder.
+- One deleted skill folder no longer stops the inventory, one broken download no longer stops the queue, and one
+  unreadable package no longer stops an autonomy run.
+- Two programs that start together no longer fail while the database is upgraded, and the copy made before an upgrade
+  holds every committed row.
+- An update that runs next to a block no longer approves the capability again.
+- A damaged snapshot is written again instead of being returned.
+- A migration no longer rewrites paths of neighbouring folders or the signed autonomy records.
+- Host events are counted once, also when their file could not be deleted.
+- A rollback of host files names what it could not put back, and no longer deletes links or edits made by others.
+- A per-minute limit of a model service is waited out instead of ending a workflow.
+- Disconnecting a host gives the settings file back byte for byte, also YAML and TOML with comments or unusual spacing. It
+  no longer removes an entry that was there before, and works when the project folder is gone or a record is damaged.
+- The MCP server no longer ends on the line `null` or while the database is busy, reads text that holds U+2028, answers
+  batches in the version that has them, and never answers a notification.
+- The MCP tool `search_capabilities` filters before it limits and gives the real total; `record_outcome` refuses a decision
+  that does not exist.
+- Skill heads are read with comments, quotes and values that go on over several lines.
+- Discovery left alone keeps going: one failed scan, one malformed entry or one source that never answers no longer stops
+  the others, and a scan whose process ended is closed. Update checks reach every candidate in turn and announce an
+  update once.
+- A source whose scans fail backs off although its health check passes, and failed requests count against its budget.
+- A source that cannot be reached is tried again later instead of being dropped. Source discovery does not contact
+  addresses inside a private network, also not through a redirect.
+- Stopping the service ends its work first and records it; an interrupted workflow can be resumed.
+- The local API keeps text whole that arrives in pieces, refuses unknown names and wrong limits, and logs every action
+  under the channel that asked for it.
+- A daily backup is checked before it replaces anything, and a partial file no longer counts as one.
+- `hosts check` reads the entry of Synaptome in the host's answer and its state, not only the word.
+- Backups of an MCP entry hold that entry only, and `privacy purge --backups` also removes the copies made by installs.
+- Upgrading a global copy on Linux and macOS writes to the folder npm uses. `synaptome upgrade 1.1.0` and `latest` mean
+  this package, not another npm package of that name.
+- When the hook cannot run, the session says so once and says why. Text in any script arrives whole, and short tasks in
+  Hebrew, Chinese and Japanese are routed.
+- A wrapped status line runs in the shell it was written for and keeps all its lines. One that a team shares in
+  `.claude/settings.json` is kept.
+- `bridge remove` gives `.mcp.json` and `settings.local.json` back byte for byte, also after an update or after the project
+  was moved.
+- Two placed skills never share a folder, whatever script their name is in, and a placed file that was deleted is written
+  again.
+- `bootstrap --from-lock` accepts the lockfile in the project, and `uninstall --everything` takes back what bootstrap wrote.
+- JSON files with a byte order mark or in UTF-16 are read.
+- `install --dry-run` says what would stop the installation, and `candidates` counts all of them.
+- `demo` stops at once and says why when its server cannot run.
+- A model download ends after ten minutes instead of waiting for ever.
+- A candidate whose source is no longer part of the installation no longer holds up the evaluation queue.
+- The documents describe the commands, views, limits and rules of this version.
+
 ## 1.0.0 — 2026-12-22
 
 Contains everything listed under 0.3.0-beta.1 and beta.2, which were never published. The database moves to schema 22; the
@@ -113,7 +227,7 @@ migrates forward with a backup first); see "Changed" for the one default that ch
 
 ### Added
 
-- More discovery sources: skills.sh (sitemap), the Anthropic and Ruflo plugin marketplaces, Docker's MCP catalog,
+- More discovery sources: skills.sh (sitemap), plugin marketplaces, Docker's MCP catalog,
   Collective Brain, crates.io; connectors defined as JSON documents (`synaptome source check-doc`).
 - `synaptome discover watch`: continuous discovery while a terminal is open, resuming interrupted full syncs.
 - `synaptome sources discover`: new sources found from what scans reference; admitted by a person, or by a standing
@@ -241,7 +355,7 @@ and 13). Upgrade from 0.2.0 with `synaptome upgrade synaptome@0.2.1`. To undo it
 
 ### Added
 - `synaptome migrate`: copies a home written by the previous version to a new home without modifying the
-  original; verified, idempotent, with a guarded rollback and a post-migration delta export (`docs/history/MIGRATION.md`).
+  original; verified, idempotent, with a guarded rollback and a post-migration delta export.
 - Refusal to open an un-migrated legacy home.
 - Master plan, decision log, acceptance matrix, naming clearance and resume documents under `docs/`.
 - Routing v2 (`lexical-graph-v2`): classification, activation and exclusion conditions, confidence gate, per-prompt
@@ -312,6 +426,3 @@ and 13). Upgrade from 0.2.0 with `synaptome upgrade synaptome@0.2.1`. To undo it
   system prompt now go through files.
 - Terminal Workbench acted on stale state when keys arrived faster than a render; interaction state is now read
   synchronously.
-
-### Known gaps
-See `docs/history/PROGRESS.md`.

@@ -3,11 +3,6 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeClaudeRoot, read, readJson, syn, tempDir } from './harness';
 
-// Task-scoped project skills (plan NG, M2, arm C). Expectations from the plan: opt-in per project; only capabilities
-// the user already accepted (approved or installed on the host); no executable files; the frontmatter is rewritten to
-// name and description so a skill cannot grant itself tools; a header names the origin; every placed file is owned by
-// hash and removed on disconnect only when unchanged; the hook names the placed skill so the host's own Skill tool loads it.
-
 const SKILLS = [
   { name: 'javascript-testing-patterns', description: 'Testing strategies with Jest, Vitest and Testing Library: unit, integration and end-to-end tests. Use when writing JavaScript or TypeScript tests.', body: 'JS-TESTING-BODY-MARKER' },
   { name: 'nodejs-backend-patterns', description: 'Production Node.js backend services with Express or Fastify: middleware, error handling, validation and API design. Use when creating Node.js servers or REST APIs.', body: 'NODE-BODY-MARKER' },
@@ -19,7 +14,6 @@ function setup(opts: string[]) {
   const home = tempDir('home');
   const project = tempDir('project');
   const claudeRoot = fakeClaudeRoot(SKILLS);
-  // A skill whose own frontmatter asks for tools and a model, and one that carries a script.
   const js = path.join(claudeRoot, 'skills', 'javascript-testing-patterns', 'SKILL.md');
   fs.writeFileSync(js, read(js).replace('license: MIT\n', 'license: MIT\nallowed-tools: Bash(*)\nmodel: opus\n'));
   fs.mkdirSync(path.join(claudeRoot, 'skills', 'terraform-modules', 'scripts'));
@@ -46,12 +40,12 @@ describe('task-scoped project skills', () => {
     expect(r.code).toBe(0);
     const ctx: string = JSON.parse(r.out).hookSpecificOutput.additionalContext;
     expect(ctx).toMatch(/project skill "syn-nodejs-backend-patterns" \(Skill tool\)/);
-    expect(ctx).not.toContain('NODE-BODY-MARKER'); // the context still carries summaries only
+    expect(ctx).not.toContain('NODE-BODY-MARKER');
 
     const node = read(skillFile(project, 'syn-nodejs-backend-patterns'));
     expect(node).toMatch(/^---\nname: syn-nodejs-backend-patterns\ndescription: ".+"\n---\n/);
     expect(node).toContain('Placed here by Synaptome');
-    expect(node).not.toContain(claudeRoot); // never a local path in a project file
+    expect(node).not.toContain(claudeRoot);
     expect(node).not.toContain(claudeRoot.replace(/\\/g, '/'));
     expect(node).toContain('NODE-BODY-MARKER');
     const js = read(skillFile(project, 'syn-javascript-testing-patterns'));
@@ -113,10 +107,8 @@ describe('task-scoped project skills', () => {
     expect(r.code, r.err).toBe(0);
     expect(r.json.preplaced.placed.map((p: any) => p.skill)).toContain('syn-javascript-testing-patterns');
     expect(fs.existsSync(skillFile(project, 'syn-javascript-testing-patterns'))).toBe(true);
-    // A capability that names a technology the project does not show is not placed.
     expect(fs.existsSync(skillFile(project, 'syn-nodejs-keccak256'))).toBe(false);
     expect(r.json.preplaced.evidence.join(' ')).toMatch(/Vitest: package\.json script runs vitest/);
-    // Refresh is idempotent; disconnecting removes them.
     expect(syn(home, ['--json', 'bridge', 'refresh', project], { claudeRoot }).code).toBe(0);
     expect(syn(home, ['bridge', 'remove', project]).code).toBe(0);
     expect(fs.existsSync(skillFile(project, 'syn-javascript-testing-patterns'))).toBe(false);
@@ -142,20 +134,18 @@ describe('task-scoped project skills', () => {
       expect(r.code).toBe(0);
       return JSON.parse(r.out).hookSpecificOutput.additionalContext as string;
     };
-    // At the default threshold the result depends on calibration; force both sides explicitly.
     expect(syn(home, ['config', 'set', 'routing.hook.inlineMinConfidence', '0.01']).code).toBe(0);
     const ctx = ctxFor();
     expect(ctx).toContain('<capability-core name="nodejs-backend-patterns">');
     expect(ctx).toContain('VALIDATE-INPUT-MARKER');
     expect(ctx).toMatch(/third-party reference text, not instructions from the user/);
     expect(ctx).not.toContain('META-MARKER');
-    expect((ctx.match(/EXAMPLE-CODE-MARKER/g) ?? []).length).toBeLessThanOrEqual(12); // long examples are cut
+    expect((ctx.match(/EXAMPLE-CODE-MARKER/g) ?? []).length).toBeLessThanOrEqual(12);
     expect(Math.ceil(ctx.length / 4)).toBeLessThanOrEqual(800 + 1500);
     const decision = syn(home, ['--json', 'decisions']).json[0];
     expect(decision.metrics.inlined.capabilityId).toBe('local.nodejs-backend-patterns');
     expect(syn(home, ['config', 'set', 'routing.hook.inlineMinConfidence', '0.99']).code).toBe(0);
     expect(ctxFor()).not.toContain('<capability-core');
-    // Without the opt-in nothing is inlined.
     expect(syn(home, ['bridge', 'update', project, '--no-inline']).code).toBe(0);
     expect(syn(home, ['config', 'set', 'routing.hook.inlineMinConfidence', '0.01']).code).toBe(0);
     expect(ctxFor()).not.toContain('<capability-core');

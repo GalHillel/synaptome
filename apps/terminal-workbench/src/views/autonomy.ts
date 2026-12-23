@@ -1,6 +1,6 @@
+import { localTime } from '@synaptome/core';
 import { type ViewDef, P, KV, BLANK, H, dim, strong, when } from '../kit';
 
-/** D-075: the policy engine's decisions with their reasons; stop from here; the profile is changed in a terminal. */
 export const view: ViewDef = {
   id: 'autonomy', title: 'Autonomy', filterHint: 'filter by capability, action or decision', empty: 'No autonomous decisions yet. The owner sets a profile with: synaptome autonomy set --mode autonomous ...',
   columns: [{ title: 'When', width: 17 }, { title: 'Action', width: 10 }, { title: 'Decision', width: 11 }, { title: 'Capability', width: 0 }],
@@ -8,7 +8,7 @@ export const view: ViewDef = {
     const q = f.toLowerCase();
     return (await api.call('autonomy.log', { limit: 200 }))
       .filter((r: any) => !q || `${r.capabilityId ?? ''} ${r.action} ${r.decision}`.toLowerCase().includes(q))
-      .map((r: any) => ({ id: String(r.id), raw: r, cells: [dim(r.at.slice(0, 16).replace('T', ' ')), r.action, r.decision === 'ALLOW' ? { t: 'ALLOW', c: 'ok' as const } : r.decision === 'DENY' || r.decision === 'ROLLBACK' ? { t: r.decision, c: 'danger' as const } : { t: r.decision, c: 'warn' as const }, strong(r.capabilityId ?? '-')] }));
+      .map((r: any) => ({ id: String(r.id), raw: r, cells: [dim(localTime(r.at).slice(0, 16)), r.action, r.decision === 'ALLOW' ? { t: 'ALLOW', c: 'ok' as const } : r.decision === 'DENY' || r.decision === 'ROLLBACK' ? { t: r.decision, c: 'danger' as const } : { t: r.decision, c: 'warn' as const }, strong(r.capabilityId ?? '-')] }));
   },
   async inspect(api, item) {
     const r = item.raw;

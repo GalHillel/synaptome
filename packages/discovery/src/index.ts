@@ -1,23 +1,21 @@
 import {
-  type CandidateDraft, type CandidateRow, type DiscoveryConnector, type Settings, type Sys,
-  emit, getCandidate, j, jaccard, mapCandidate, notify, nowIso, pj, shortHash, tokenize,
+  type CandidateDraft, type CandidateRow, type DiscoveryConnector, KINDS, type Settings, type Sys,
+  emit, getCandidate, j, jaccard, linkedRepo, mapCandidate, notify, nowIso, pj, processAlive, shortHash, tokenize,
 } from '@synaptome/core';
 import { backfillIdentities, classifyPackage, publisherIdentity, recordIdentity } from './identity';
 import { type SourceRef, recordRefs, refsOf } from './loop-b';
+import { type RequestScope, checkStallMs, scanStallMs, whileAnswering, withRequests } from './requests';
 import { recordSourceOutcome, sourceGate } from './sources';
 
 export * from './identity';
+export { countAnswer, countRequest, withRequests } from './requests';
 export * from './sources';
 export * from './scheduler';
 export * from './watch';
 export * from './loop-b';
 
-/* =====================================================================
- * Connector registry. The engine only knows the DiscoveryConnector
- * contract; concrete connectors are supplied by the composition root.
- * ===================================================================== */
-
 export class ConnectorRegistry {
+  readonly problems: string[] = [];
   private map = new Map<string, DiscoveryConnector>();
   register(c: DiscoveryConnector): this {
     if (this.map.has(c.id)) throw new Error(`Connector already registered: ${c.id}`);
@@ -34,7 +32,6 @@ export class ConnectorRegistry {
   }
 }
 
-/** Mirrors registered connectors into the `sources` table (state survives restarts). */
 export function syncSources(sys: Sys, reg: ConnectorRegistry) {
   const disabled = new Set(sys.settings().discovery.disabledSources);
   for (const c of reg.list()) {
@@ -59,23 +56,15 @@ export interface SourceInfo {
   lastScanAt: string | null;
   lastOkAt: string | null;
   candidates: number;
-  /**
-   * What has actually been fetched, kept apart from the connectivity probe (plan NG, M1; audit S1): a source whose
-   * health check passed but which has never completed a scan is "never-scanned", not working.
-   */
   scanState: 'never-scanned' | 'failed-only' | 'partial-only' | 'complete';
-  /** Whether the source's terms allow automated access ("blocked" sources are never contacted). */
   access: 'allowed' | 'blocked';
-  /** Why access is blocked (the robots.txt or terms clause), when it is. */
   accessBasis: string | null;
   scans: number;
   lastAttemptAt: string | null;
   lastCompleteAt: string | null;
   lastPartialAt: string | null;
   lastError: string | null;
-  /** When a full sync (the whole source, start to end) last completed; null if none ever did. */
   lastFullSyncAt: string | null;
-  /** Whether the source can be walked completely at all. */
   supportsFullSync: boolean;
 }
 export function listSources(sys: Sys, reg: ConnectorRegistry): SourceInfo[] {
@@ -94,7 +83,6 @@ export function listSources(sys: Sys, reg: ConnectorRegistry): SourceInfo[] {
   });
 }
 
-/** A source's scan record, from the scan history (not from the health probe). */
 export function scanStateOf(sys: Sys, sourceId: string) {
   const s = sys.db.get<any>(
     `SELECT COUNT(*) scans, MAX(started_at) lastAttemptAt,
@@ -103,23 +91,22 @@ export function scanStateOf(sys: Sys, sourceId: string) {
        FROM scan_runs WHERE source_id=? AND status != 'skipped'`,
     sourceId,
   )!;
-  // Only an error since the last completed scan is current; an older one is history.
   const lastError = sys.db.get<{ error: string | null }>("SELECT error FROM scan_runs WHERE source_id=? AND error IS NOT NULL AND id > COALESCE((SELECT MAX(id) FROM scan_runs WHERE source_id=? AND status='completed'), 0) ORDER BY id DESC LIMIT 1", sourceId, sourceId)?.error ?? null;
   const scanState: SourceInfo['scanState'] = s.lastCompleteAt ? 'complete' : s.lastPartialAt ? 'partial-only' : s.scans ? 'failed-only' : 'never-scanned';
   const lastFullSyncAt = sys.db.get<{ t: string | null }>("SELECT MAX(finished_at) t FROM scan_runs WHERE source_id=? AND mode='full' AND status='completed'", sourceId)?.t ?? null;
   return { scanState, scans: Number(s.scans), lastAttemptAt: s.lastAttemptAt ?? null, lastCompleteAt: s.lastCompleteAt ?? null, lastPartialAt: s.lastPartialAt ?? null, lastError, lastFullSyncAt };
 }
 
-export async function checkSourceHealth(sys: Sys, c: DiscoveryConnector, opts: { now?: Date } = {}) {
-  // A source whose terms disallow automated access is never contacted, not even for a health check.
+export async function checkSourceHealth(sys: Sys, c: DiscoveryConnector, opts: { now?: Date; beforeScan?: boolean; stop?: AbortSignal } = {}) {
   if (c.terms && !c.terms.allowed) {
     sys.db.run("UPDATE sources SET health='blocked', health_detail=?, terms=? WHERE id=?", `not queried: ${c.terms.basis}`, j(c.terms), c.id);
     return { id: c.id, ok: false, authenticated: false, detail: `not queried: ${c.terms.basis}`, health: 'blocked' };
   }
   let h: Awaited<ReturnType<DiscoveryConnector['health']>>;
   const t0 = performance.now();
+  const scope: RequestScope = { count: 0 };
   try {
-    h = await c.health();
+    h = await whileAnswering(c.id, ({ signal }) => withRequests(Object.assign(scope, { signal }), () => c.health()), { stallMs: checkStallMs(), stop: opts.stop });
   } catch (e: any) {
     h = { ok: false, detail: e?.message ?? String(e), authenticated: false };
   }
@@ -127,17 +114,31 @@ export async function checkSourceHealth(sys: Sys, c: DiscoveryConnector, opts: {
   const prev = sys.db.get<{ health: string }>('SELECT health FROM sources WHERE id=?', c.id)?.health;
   const health = h.ok ? 'healthy' : 'unavailable';
   sys.db.run('UPDATE sources SET health=?, health_detail=?, rate=?, terms=? WHERE id=?', health, h.detail, j(h.rate), c.terms ? j(c.terms) : null, c.id);
-  recordSourceOutcome(sys, c.id, { ok: h.ok, detail: `health: ${h.detail}`, latencyMs, requests: 1, now: opts.now });
+  recordSourceOutcome(sys, c.id, { ok: h.ok, detail: `health: ${h.detail}`, latencyMs, requests: scope.count || 1, now: opts.now, affectsBackoff: h.ok ? !opts.beforeScan : !opts.stop?.aborted });
   if (prev !== health) emit(sys.db, 'source.health', c.id, { health, detail: h.detail });
   return { id: c.id, ...h, health, latencyMs };
 }
 
-/* =====================================================================
- * Ranking. A transparent triage order for the evaluation queue — NOT a
- * quality score. Quality is only assigned after audit (acquisition).
- * ===================================================================== */
+export async function checkAllSources(sys: Sys, reg: ConnectorRegistry, opts: { now?: Date } = {}) {
+  syncSources(sys, reg);
+  const checked: Awaited<ReturnType<typeof checkSourceHealth>>[] = [];
+  const skipped: { id: string; reason: string }[] = [];
+  for (const c of reg.list()) {
+    const reason = whyClosed(sys, c, opts.now);
+    if (reason) skipped.push({ id: c.id, reason });
+    else checked.push(await checkSourceHealth(sys, c, opts));
+  }
+  return { checked, skipped };
+}
 
-export function rankDraft(d: CandidateDraft, ctx: { official: boolean; settings: Settings; query?: string }): { rank: number; reasons: string[] } {
+function whyClosed(sys: Sys, c: DiscoveryConnector, now?: Date): string | null {
+  if (!sys.db.get<{ enabled: number }>('SELECT enabled FROM sources WHERE id=?', c.id)?.enabled) return 'source disabled in settings';
+  const gate = sourceGate(sys, c, now);
+  return gate.ok ? null : gate.reason!;
+}
+
+const QUERY_REASON = /^\+?(-?\d+) (matches \d+\/\d+ query terms)$/;
+export function rankDraft(d: CandidateDraft, ctx: { official: boolean; settings: Settings; query?: string; earlier?: string[] }): { rank: number; reasons: string[] } {
   let rank = 30;
   const reasons: string[] = [];
   const add = (n: number, why: string) => {
@@ -155,7 +156,6 @@ export function rankDraft(d: CandidateDraft, ctx: { official: boolean; settings:
 
   const pop = Number(d.stars ?? 0);
   if (pop > 0) add(Math.min(14, Math.round(Math.log10(pop + 1) * 3.5)), `popularity signal ${pop} (weak evidence)`);
-  // Position in a popularity-ordered listing (skills.sh) and package downloads (crates.io, npm): weak evidence too.
   const pos = Number(d.signals?.listingRank);
   const of = Number(d.signals?.listingTotal);
   if (Number.isFinite(pos) && pos > 0 && Number.isFinite(of) && of > 0) {
@@ -174,12 +174,16 @@ export function rankDraft(d: CandidateDraft, ctx: { official: boolean; settings:
   if ((d.description ?? '').trim().length >= 40) add(5, 'has a substantive description');
   else add(-4, 'thin or missing description');
 
+  const matches = (ctx.earlier ?? []).flatMap((r) => QUERY_REASON.exec(r) ?? []).slice(1, 3);
+  let match = matches.length ? { points: Number(matches[0]), why: matches[1] } : null;
   if (ctx.query) {
     const q = tokenize(ctx.query);
     const hay = tokenize(`${d.name} ${d.description} ${(d.topics ?? []).join(' ')}`);
     const hit = q.filter((t) => hay.some((h) => h.startsWith(t) || t.startsWith(h))).length;
-    if (q.length) add(Math.round((hit / q.length) * 14), `matches ${hit}/${q.length} query terms`);
+    const points = Math.round((hit / q.length) * 14);
+    if (q.length && points >= (match?.points ?? 0)) match = { points, why: `matches ${hit}/${q.length} query terms` };
   }
+  if (match) add(match.points, match.why);
   const pref = ctx.settings.discovery;
   const topics = (d.topics ?? []).map((t) => t.toLowerCase());
   if (pref.excludedCategories.some((c) => topics.includes(c.toLowerCase()))) add(-40, 'excluded category');
@@ -187,19 +191,10 @@ export function rankDraft(d: CandidateDraft, ctx: { official: boolean; settings:
   return { rank: Math.max(0, Math.min(100, rank)), reasons };
 }
 
-/* ---------- duplicate and overlap detection (flags only; never merges) ---------- */
-
-type OverlapSelf = { id: string; name: string; description: string; kind: string; repo?: string | null; path?: string | null; sourceId: string };
+type OverlapSelf = { id: string; name: string; description: string; kind: string; repo?: string | null; signals?: Record<string, unknown> | null; path?: string | null; sourceId: string };
 type OverlapHit = { id: string; name: string; similarity: number; basis: string };
 const OVERLAP_T = 0.5;
 const unitName = (s: string) => s.toLowerCase().trim().replace(/[\s_]+/g, '-');
-/**
- * Whether two candidates of the same kind and repository are the same unit (a duplicate). Paths are compared when both
- * are known (a GitHub unit's path; '' is the repository root). A source that lists units without a path (a registry
- * entry, a skills.sh listing) is the same unit as the root unit, or as a unit whose name or last folder equals its
- * name. Two path-less entries are the same unit only with the same name: one repository can hold many servers or
- * skills (plan NG, M4: comparing a missing path as '' made 17,700 of 19,999 skills.sh listings "duplicates").
- */
 export function sameUnit(a: { name: string; path?: string | null }, b: { name: string; path?: string | null }): boolean {
   const ka = a.path != null;
   const kb = b.path != null;
@@ -210,6 +205,11 @@ export function sameUnit(a: { name: string; path?: string | null }, b: { name: s
   if (kb) return named(b, a);
   return unitName(a.name) === unitName(b.name);
 }
+const repoKeyOf = (c: { kind: string; repo?: string | null; signals?: Record<string, unknown> | null }) => {
+  const repo = linkedRepo(c);
+  return repo ? `${c.kind}\n${repo.toLowerCase()}` : null;
+};
+const isOriginal = (r: { claimed: boolean }, earlier: boolean, self: { repo?: string | null }) => (self.repo ? earlier && !r.claimed : earlier || !r.claimed);
 const allTokens = (name: string, description: string) => tokenize(`${name.replace(/[-_]/g, ' ')} ${description}`);
 const nameTokens = (name: string) => tokenize(name.replace(/[-_/]/g, ' '));
 const tokenHash = (t: string) => {
@@ -217,24 +217,13 @@ const tokenHash = (t: string) => {
   for (let i = 0; i < t.length; i++) (h ^= t.charCodeAt(i)), (h = Math.imul(h, 16777619));
   return h >>> 0;
 };
-/**
- * Prefix of a token set under a fixed total order: two sets with Jaccard >= t always share a token in their prefixes
- * (any fixed order is correct; rarest-first keeps common words out of prefixes, so few candidates need comparing).
- */
 function overlapPrefix(tokens: string[], t: number, freq: Map<string, number>): string[] {
   const u = [...new Set(tokens)].sort((a, b) => (freq.get(a) ?? 0) - (freq.get(b) ?? 0) || tokenHash(a) - tokenHash(b) || (a < b ? -1 : a > b ? 1 : 0));
   return u.slice(0, u.length - Math.ceil(t * u.length) + 1);
 }
 const NAME_T = 0.99;
-interface OverlapDoc { id: string; name: string; kind: string; path: string | null; repoKey: string | null; sourceId: string; seq: number; all: string[]; names: string[] }
+interface OverlapDoc { id: string; name: string; kind: string; path: string | null; repoKey: string | null; claimed: boolean; sourceId: string; seq: number; all: string[]; names: string[] }
 
-/**
- * Candidates indexed once per scan, so each new entry is compared only with those that can match (plan NG, M4: a
- * full sync of the MCP Registry inserted 3,469 entries in its first minute and 467 in its tenth, because every insert
- * re-read and re-tokenised every candidate). Exact: the same repository and path (a map), name similarity >= 0.99 and
- * name-and-description similarity >= 0.5 (prefix filtering at each threshold) find every pair the exhaustive
- * comparison finds; a pair outside all three can match nothing.
- */
 export class OverlapIndex {
   private docs = new Map<string, OverlapDoc>();
   private byRepo = new Map<string, Set<string>>();
@@ -242,9 +231,7 @@ export class OverlapIndex {
   private byPrefix = new Map<string, Set<string>>();
   private loadedKinds = new Set<string>();
   private seq = 0;
-  /** Document frequency of each token, frozen at first use so every prefix is taken under the same order. */
   private freq: Map<string, number> | null = null;
-  /** `corpus`: entries about to be added (a scan's drafts), counted into the frequencies with what is stored. */
   constructor(private sys: Sys, private corpus: { name: string; description?: string | null }[] = []) {}
   private order(): Map<string, number> {
     if (this.freq) return this.freq;
@@ -262,12 +249,18 @@ export class OverlapIndex {
   private load(kind: string) {
     if (this.loadedKinds.has(kind)) return;
     this.loadedKinds.add(kind);
-    for (const r of this.sys.db.all<any>('SELECT id, name, description, kind, repo, path, source_id FROM candidates WHERE kind = ? ORDER BY rowid', kind)) this.add({ id: r.id, name: r.name, description: r.description, kind: r.kind, repo: r.repo, path: r.path, sourceId: r.source_id });
+    for (const r of this.sys.db.all<any>("SELECT id, name, description, kind, repo, json_extract(signals, '$.statedRepo') stated, path, source_id FROM candidates WHERE kind = ? ORDER BY rowid", kind)) this.add({ id: r.id, name: r.name, description: r.description, kind: r.kind, repo: r.repo, signals: { statedRepo: r.stated }, path: r.path, sourceId: r.source_id });
   }
-  add(c: OverlapSelf) {
+  replace(c: OverlapSelf) {
+    this.load(c.kind);
+    const old = this.docs.get(c.id);
+    this.docs.delete(c.id);
+    this.add(c, old?.seq);
+  }
+  add(c: OverlapSelf, seq = this.seq++) {
     if (this.docs.has(c.id)) return;
     const names = [...new Set(nameTokens(c.name))];
-    const doc: OverlapDoc = { id: c.id, name: c.name, kind: c.kind, path: c.path ?? null, sourceId: c.sourceId, seq: this.seq++, all: allTokens(c.name, c.description), names, repoKey: c.repo ? `${c.kind}\n${c.repo.toLowerCase()}` : null };
+    const doc: OverlapDoc = { id: c.id, name: c.name, kind: c.kind, path: c.path ?? null, sourceId: c.sourceId, seq, all: allTokens(c.name, c.description), names, repoKey: repoKeyOf(c), claimed: !c.repo };
     this.docs.set(c.id, doc);
     if (doc.repoKey) this.put(this.byRepo, doc.repoKey, c.id);
     for (const t of overlapPrefix(names, NAME_T, this.order())) this.put(this.byName, `${c.kind}\n${t}`, c.id);
@@ -279,15 +272,17 @@ export class OverlapIndex {
     const nameToks = nameTokens(self.name);
     const pool = new Set<string>();
     const take = (s?: Set<string>) => s?.forEach((id) => pool.add(id));
-    if (self.repo) take(this.byRepo.get(`${self.kind}\n${self.repo.toLowerCase()}`));
+    const repoKey = repoKeyOf(self);
+    if (repoKey) take(this.byRepo.get(repoKey));
     for (const t of overlapPrefix(nameToks, NAME_T, this.order())) take(this.byName.get(`${self.kind}\n${t}`));
     for (const t of overlapPrefix(mine, OVERLAP_T, this.order())) take(this.byPrefix.get(`${self.kind}\n${t}`));
     pool.delete(self.id);
+    const own = this.docs.get(self.id)?.seq ?? Number.POSITIVE_INFINITY;
     const out: OverlapHit[] = [];
     let duplicateOf: string | null = null;
     for (const r of [...pool].map((id) => this.docs.get(id)!).sort((a, b) => a.seq - b.seq)) {
-      if (r.repoKey && self.repo && r.repoKey === `${self.kind}\n${self.repo.toLowerCase()}` && sameUnit(self, r)) {
-        duplicateOf ??= r.id;
+      if (repoKey && r.repoKey === repoKey && sameUnit(self, r)) {
+        if (isOriginal(r, r.seq < own, self)) duplicateOf ??= r.id;
         out.push({ id: r.id, name: r.name, similarity: 1, basis: `same repository and path via ${r.sourceId}` });
         continue;
       }
@@ -301,21 +296,21 @@ export class OverlapIndex {
   }
 }
 
-/** Duplicates and overlap of one candidate. Pass the scan's index to avoid re-reading every candidate per call. */
 export function findOverlap(sys: Sys, self: OverlapSelf, index?: OverlapIndex) {
   return (index ?? new OverlapIndex(sys)).find(self);
 }
 
-/** The original exhaustive comparison, kept as the reference the indexed version is tested against. */
 export function findOverlapExhaustive(sys: Sys, self: OverlapSelf) {
   const out: { id: string; name: string; similarity: number; basis: string }[] = [];
   let duplicateOf: string | null = null;
   const mine = tokenize(`${self.name.replace(/[-_]/g, ' ')} ${self.description}`);
   const nameToks = tokenize(self.name.replace(/[-_/]/g, ' '));
-  const rows = sys.db.all<any>('SELECT id, name, description, kind, repo, path, source_id, first_seen_at FROM candidates WHERE id != ? AND kind = ?', self.id, self.kind);
+  const repoKey = repoKeyOf(self);
+  const rows = sys.db.all<any>("SELECT id, name, description, kind, repo, json_extract(signals, '$.statedRepo') stated, path, source_id, rowid AS seq FROM candidates WHERE id != ? AND kind = ? ORDER BY rowid", self.id, self.kind);
+  const own = sys.db.get<{ seq: number }>('SELECT rowid AS seq FROM candidates WHERE id = ?', self.id)?.seq ?? Number.POSITIVE_INFINITY;
   for (const r of rows) {
-    if (self.repo && r.repo && self.repo.toLowerCase() === String(r.repo).toLowerCase() && sameUnit(self, r)) {
-      duplicateOf ??= r.id;
+    if (repoKey && repoKey === repoKeyOf({ ...r, signals: { statedRepo: r.stated } }) && sameUnit(self, r)) {
+      if (isOriginal({ claimed: !r.repo }, r.seq < own, self)) duplicateOf ??= r.id;
       out.push({ id: r.id, name: r.name, similarity: 1, basis: `same repository and path via ${r.source_id}` });
       continue;
     }
@@ -328,20 +323,13 @@ export function findOverlapExhaustive(sys: Sys, self: OverlapSelf) {
   return { duplicateOf, overlap: out.slice(0, 8) };
 }
 
-/* =====================================================================
- * Scan engine
- * ===================================================================== */
-
 export interface ScanOptions {
   mode: 'broad' | 'incremental' | 'need' | 'full';
   query?: string;
   limit?: number;
   origin?: string;
-  /** Run even while the source is backing off after failures (terms and budgets still apply). */
   force?: boolean;
-  /** Current time, for tests. */
   now?: Date;
-  /** Stops a connector that checks it between pages (graceful shutdown); what was stored stays stored. */
   signal?: AbortSignal;
 }
 export interface ScanReport {
@@ -362,13 +350,53 @@ export interface ScanReport {
 
 const candidateId = (sourceId: string, externalId: string) => `c-${shortHash(`${sourceId}\n${externalId}`, 12)}`;
 
+const TEXT_FIELDS = ['description', 'url', 'repo', 'ref', 'path', 'publisher', 'licenseSpdx', 'licenseEvidence', 'pushedAt', 'upstreamVersion', 'publishedAt'] as const;
+function wellFormed(d: any): d is CandidateDraft {
+  if (!d || typeof d !== 'object' || typeof d.externalId !== 'string' || !d.externalId || typeof d.name !== 'string' || !d.name || !KINDS.includes(d.kind)) return false;
+  if (TEXT_FIELDS.some((k) => d[k] != null && typeof d[k] !== 'string')) return false;
+  return (d.stars == null || Number.isFinite(d.stars)) && (d.topics == null || (Array.isArray(d.topics) && d.topics.every((t: unknown) => typeof t === 'string')));
+}
+
+const DAY_MS = 86_400_000;
+export function closeInterruptedScans(sys: Sys, now = new Date(), endingPid?: number): number {
+  const orphans = sys.db
+    .all<{ id: number; pid: number | null; origin: string; started_at: string }>("SELECT id, pid, origin, started_at FROM scan_runs WHERE status='running'")
+    .filter((r) => r.origin === 'watch' || now.getTime() - Date.parse(r.started_at) > DAY_MS || (r.pid != null && (r.pid === endingPid || !processAlive(r.pid))));
+  for (const r of orphans) sys.db.run("UPDATE scan_runs SET status='failed', finished_at=?, error='interrupted: its process ended during this scan; a full sync resumes from its checkpoint' WHERE id=? AND status='running'", now.toISOString(), r.id);
+  return orphans.length;
+}
+
+const same = (a?: string | null, b?: string | null) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
+const differs = (a?: string | null, b?: string | null) => !!a && !!b && !same(a, b);
+interface Upstream { ref?: string | null; version?: string | null; repo?: string | null; publisher?: string | null }
+
+function pendingUpdate(sys: Sys, row: any, up: Upstream, newer: boolean): { signals: Record<string, unknown>; moved: boolean; news: boolean } {
+  const signals = pj<Record<string, any>>(row.signals, {});
+  const before = linkedRepo({ repo: row.repo, signals });
+  const moved = differs(up.publisher, row.publisher) || differs(up.repo, before);
+  const to = { publisher: up.publisher ?? row.publisher, repo: up.repo ?? before };
+  const knownMove = moved && same(signals.publisherChange?.to?.repo, to.repo) && same(signals.publisherChange?.to?.publisher, to.publisher);
+  if (moved && !knownMove) {
+    signals.publisherChange = { from: { publisher: row.publisher, repo: before }, to, detectedAt: nowIso() };
+    notify(sys, {
+      level: 'warning', kind: 'capability.publisher-change', subject: row.capability_id ?? row.id, dedupeKey: `publisher-change:${row.id}:${up.repo ?? up.publisher}`,
+      title: `Publisher changed: ${row.name}`,
+      body: `${before ?? row.publisher} is now ${up.repo ?? up.publisher}. The next version needs a person's approval before it is installed.`,
+    });
+  }
+  const seen = { version: signals.upstreamVersionSeen, ref: signals.upstreamRef };
+  const known = !!row.update_available && (up.version && seen.version ? up.version === seen.version : up.ref && seen.ref ? up.ref === seen.ref : !up.version && !up.ref);
+  if (newer || moved) Object.assign(signals, { upstreamRef: up.ref || (known ? seen.ref ?? '' : ''), upstreamVersionSeen: up.version || (known ? seen.version ?? '' : '') });
+  return { signals, moved, news: (newer && !known) || (moved && !knownMove) };
+}
+
 export async function scan(sys: Sys, c: DiscoveryConnector, opts: ScanOptions): Promise<ScanReport> {
   const settings = sys.settings();
   const src = sys.db.get<any>('SELECT * FROM sources WHERE id=?', c.id);
   if (!src) throw new Error(`Source ${c.id} is not registered; call syncSources first`);
   const started = opts.now ? opts.now.toISOString() : nowIso();
   const scanId = Number(
-    sys.db.run('INSERT INTO scan_runs (source_id, mode, query, origin, started_at, status) VALUES (?,?,?,?,?,?)', c.id, opts.mode, opts.query ?? null, opts.origin ?? 'cli', started, 'running').lastInsertRowid,
+    sys.db.run('INSERT INTO scan_runs (source_id, mode, query, origin, started_at, status, pid) VALUES (?,?,?,?,?,?,?)', c.id, opts.mode, opts.query ?? null, opts.origin ?? 'cli', started, 'running', process.pid).lastInsertRowid,
   );
   const report: ScanReport = { scanId, sourceId: c.id, mode: opts.mode, query: opts.query ?? null, status: 'completed', found: 0, added: 0, updated: 0, unchanged: 0, queued: 0, notes: [], candidateIds: [] };
   const finish = (status: ScanReport['status'], error?: string, rate?: unknown) => {
@@ -387,7 +415,6 @@ export async function scan(sys: Sys, c: DiscoveryConnector, opts: ScanOptions): 
     report.notes.push('this source cannot be walked completely; use broad and incremental scans');
     return finish('skipped');
   }
-  // Terms, backoff and budgets are checked before any request is made.
   const gate = sourceGate(sys, c, opts.now);
   const backingOffOnly = !gate.ok && gate.reason?.startsWith('backing off');
   if (!gate.ok && !(backingOffOnly && opts.force)) {
@@ -396,26 +423,22 @@ export async function scan(sys: Sys, c: DiscoveryConnector, opts: ScanOptions): 
   }
   emit(sys.db, 'scan.started', c.id, { scanId, mode: opts.mode, query: opts.query }, opts.origin);
 
-  // Candidates stored before publisher identities existed get theirs (bounded; plan NG M4.4).
   backfillIdentities(sys);
-  const health = await checkSourceHealth(sys, c, { now: opts.now });
+  const health = await checkSourceHealth(sys, c, { now: opts.now, beforeScan: true, stop: opts.signal });
   if (!health.ok) return finish('failed', `source unavailable: ${health.detail}`);
 
   const cap = gate.budget.maxPerScan;
-  // A full sync is bounded by the connector's request budget and the source's own cap, not by the per-query default.
   const limit = opts.mode === 'full' ? (cap ?? Number.POSITIVE_INFINITY) : Math.min(opts.limit ?? settings.discovery.maxPerQuery, cap ?? Number.POSITIVE_INFINITY);
-  if (cap != null && (opts.limit ?? settings.discovery.maxPerQuery) > cap) report.notes.push(`limited to ${cap} item(s) by the source budget`);
+  const budget = opts.mode === 'incremental' ? undefined : cap;
+  if (budget != null && (opts.limit ?? settings.discovery.maxPerQuery) > budget) report.notes.push(`limited to ${cap} item(s) by the source budget`);
   let withdrawnUnseen = 0;
+  let malformed = 0;
   const refs: { ref: SourceRef; candidateId: string }[] = [];
   let overlapIndex: OverlapIndex | null = null;
   let pages = 0;
-  /**
-   * Stores drafts in transactions of 500 (a full sync of a large registry is thousands of rows; one commit per row would
-   * dominate its time). Each transaction is all-or-nothing. A page handed over with a checkpoint cursor is stored in the
-   * same transaction as that cursor, so a scan killed mid-walk resumes after the last stored page, with nothing
-   * duplicated (rows are keyed by source and id) and nothing lost (the walk restarts after what was committed).
-   */
-  const store = (drafts: CandidateDraft[], checkpoint?: unknown) => {
+  const store = (received: CandidateDraft[], checkpoint?: unknown) => {
+    const drafts = received.filter(wellFormed);
+    malformed += received.length - drafts.length;
     overlapIndex ??= new OverlapIndex(sys, drafts);
     report.found += drafts.length;
     for (let i = 0; i < Math.max(drafts.length, checkpoint !== undefined ? 1 : 0); i += 500) {
@@ -426,25 +449,40 @@ export async function scan(sys: Sys, c: DiscoveryConnector, opts: ScanOptions): 
       });
     }
   };
-  let result;
+  let result: Awaited<ReturnType<DiscoveryConnector['search']>>;
   const t0 = performance.now();
+  const scope: RequestScope = { count: 0 };
   try {
-    result = await c.search({ mode: opts.mode, query: opts.query, limit, cursor: pj(src.cursor, undefined), signal: opts.signal, onPage: (pg) => (pages++, store(pg.drafts, pg.cursor)) });
+    result = await whileAnswering(
+      c.id,
+      ({ signal, progress }) =>
+        withRequests(Object.assign(scope, { signal }), () =>
+          c.search({
+            mode: opts.mode, query: opts.query, limit, budget, cursor: pj(src.cursor, undefined), signal: opts.signal ? AbortSignal.any([opts.signal, signal]) : signal,
+            onPage: (pg) => {
+              if (signal.aborted) throw new Error(`this scan of ${c.id} has ended`);
+              progress();
+              store(pg.drafts, pg.cursor);
+              pages++;
+            },
+          }),
+        ),
+      { stallMs: scanStallMs(), stop: opts.signal },
+    );
+    store(result.drafts);
   } catch (e: any) {
-    sys.db.run("UPDATE sources SET health='degraded', health_detail=? WHERE id=?", e?.message ?? String(e), c.id);
-    recordSourceOutcome(sys, c.id, { ok: false, detail: `scan: ${e?.message ?? String(e)}`, latencyMs: Math.round(performance.now() - t0), now: opts.now });
+    if (!opts.signal?.aborted) sys.db.run("UPDATE sources SET health='degraded', health_detail=? WHERE id=?", e?.message ?? String(e), c.id);
+    recordSourceOutcome(sys, c.id, { ok: false, detail: `scan: ${e?.message ?? String(e)}`, latencyMs: Math.round(performance.now() - t0), requests: scope.count, now: opts.now, affectsBackoff: !opts.signal?.aborted });
     if (pages) report.notes.push(`${pages} page(s) were stored with their checkpoint before the failure; the next scan of this mode resumes after them`);
     return finish('failed', e?.message ?? String(e));
   }
   report.notes.push(...(result.notes ?? []));
-  store(result.drafts);
-  recordSourceOutcome(sys, c.id, { ok: true, detail: `scan: ${report.found} item(s)`, latencyMs: Math.round(performance.now() - t0), requests: result.requests ?? 0, now: opts.now });
+  if (malformed) report.notes.push(`${malformed} malformed entries left out`);
+  recordSourceOutcome(sys, c.id, { ok: true, detail: `scan: ${report.found} item(s)`, latencyMs: Math.round(performance.now() - t0), requests: Math.max(scope.count, result.requests ?? 0), now: opts.now });
   if (withdrawnUnseen) report.notes.push(`${withdrawnUnseen} withdrawn upstream, not added`);
-  // References to repositories and hosts feed source discovery (Loop B); aggregated, one row per target and source.
   if (refs.length) recordRefs(sys, c.id, refs);
   if (result.cursor !== undefined) sys.db.run('UPDATE sources SET cursor=? WHERE id=?', j(result.cursor), c.id);
   if (result.rate) sys.db.run('UPDATE sources SET rate=? WHERE id=?', j(result.rate), c.id);
-  // A search that stopped early (e.g. at a rate limit, or when asked to stop) kept what it found, but is not complete.
   return finish(result.stoppedEarly ? 'partial' : 'completed', result.stoppedEarly, result.rate);
 
   function storeOne(d: CandidateDraft) {
@@ -452,7 +490,6 @@ export async function scan(sys: Sys, c: DiscoveryConnector, opts: ScanOptions): 
     const now = nowIso();
     const existing = sys.db.get<any>('SELECT * FROM candidates WHERE id=?', id);
     const upstream = d.upstreamStatus ?? 'active';
-    // An entry withdrawn upstream before Synaptome ever saw it is not worth adding.
     if (!existing && upstream !== 'active') {
       withdrawnUnseen++;
       return;
@@ -468,52 +505,89 @@ export async function scan(sys: Sys, c: DiscoveryConnector, opts: ScanOptions): 
         j(d.raw ?? null), 'discovered', rank, j(reasons), now, now, scanId, scanId,
       );
       sys.db.run('UPDATE candidates SET upstream_status=?, upstream_status_at=?, published_at=? WHERE id=?', upstream, now, d.publishedAt ?? null, id);
-      const self = { id, name: d.name, description: d.description ?? '', kind: d.kind, repo: d.repo, path: d.path, sourceId: c.id };
+      const self = { id, name: d.name, description: d.description ?? '', kind: d.kind, repo: d.repo, signals: d.signals, path: d.path, sourceId: c.id };
       const { duplicateOf, overlap } = findOverlap(sys, self, overlapIndex!);
       overlapIndex!.add(self);
       const finalRank = duplicateOf ? Math.max(0, rank - 30) : rank;
-      // Host inventories describe what is already installed; they are indexed, never queued for acquisition.
       const cls = c.kind === 'package-registry' ? classifyPackage(d) : null;
       const action = c.kind === 'host-inventory' ? 'inventory' : recommend({ rank: finalRank, duplicateOf, licenseSpdx: d.licenseSpdx, settings, classification: cls?.classification });
       recordIdentity(sys, id, publisherIdentity({ externalId: d.externalId, sourceId: c.id, publisher: d.publisher, repo: d.repo }), now);
       if (cls) sys.db.run(`UPDATE candidates SET classification=?, rank_reasons=json_insert(rank_reasons, '$[#]', ?) WHERE id=?`, cls.classification, `${cls.classification}: ${cls.basis}`, id);
       const state = action === 'evaluate' ? 'queued' : 'discovered';
-      sys.db.run('UPDATE candidates SET duplicate_of=?, overlap=?, rank=?, rank_reasons=?, recommended_action=?, state=? WHERE id=?', duplicateOf, j(overlap), finalRank, j(duplicateOf ? [...reasons, '-30 duplicate of an already discovered candidate'] : reasons), action, state, id);
+      sys.db.run('UPDATE candidates SET duplicate_of=?, overlap=?, rank=?, rank_reasons=?, recommended_action=?, state=? WHERE id=?', duplicateOf, j(overlap), finalRank, j(duplicateOf ? [...reasons, DUPLICATE_REASON] : reasons), action, state, id);
       if (state === 'queued') report.queued++;
       report.added++;
       emit(sys.db, 'candidate.discovered', id, { name: d.name, kind: d.kind, source: c.id, rank: finalRank, action }, opts.origin);
     } else {
-      // Prefer the content-addressed upstream version (e.g. a git tree sha); fall back to the ref.
-      const changed = d.upstreamVersion && existing.upstream_version ? d.upstreamVersion !== existing.upstream_version : !!(d.ref && existing.ref && d.ref !== existing.ref);
-      // A changed upstream never overwrites what was audited: it only raises update_available.
-      const audited = ['audited', 'registered', 'blocked', 'rejected', 'quarantined'].includes(existing.state);
-      sys.db.run(
-        `UPDATE candidates SET last_seen_at=?, last_scan_id=?, stars=?, pushed_at=?, signals=?, description=CASE WHEN description='' THEN ? ELSE description END,
-           update_available=CASE WHEN ? THEN 1 ELSE update_available END, ref=CASE WHEN ? THEN ref ELSE COALESCE(?, ref) END,
-           upstream_version=CASE WHEN ? THEN upstream_version ELSE COALESCE(?, upstream_version) END WHERE id=?`,
-        now, scanId, d.stars ?? existing.stars, d.pushedAt ?? existing.pushed_at, j({ ...pj(existing.signals, {}), ...(d.signals ?? {}), ...(changed && audited ? { upstreamRef: d.ref ?? '', upstreamVersionSeen: d.upstreamVersion ?? '' } : {}) }),
-        d.description ?? '', changed && audited, audited, d.ref ?? null, audited, d.upstreamVersion ?? null, id,
-      );
-      if (changed) {
+      const evaluated = !['discovered', 'queued'].includes(existing.state);
+      const newer = d.upstreamVersion && existing.upstream_version ? d.upstreamVersion !== existing.upstream_version : !!(d.ref && existing.ref && d.ref !== existing.ref);
+      if (upstream !== existing.upstream_status) markUpstreamStatus(sys, existing, upstream, now, opts.origin);
+      const news = evaluated ? refreshEvaluated(existing, d, newer, now) : (refreshUnevaluated(existing, d, now), newer);
+      if (news) {
         report.updated++;
         emit(sys.db, 'candidate.update-detected', id, { name: existing.name, from: existing.ref ?? existing.upstream_version, to: d.ref ?? d.upstreamVersion }, opts.origin);
       } else report.unchanged++;
-      if (d.publishedAt && !existing.published_at) sys.db.run('UPDATE candidates SET published_at=? WHERE id=?', d.publishedAt, id);
-      if (upstream !== (existing.upstream_status ?? 'active')) markUpstreamStatus(sys, existing, upstream, now, opts.origin);
     }
     report.candidateIds.push(id);
     for (const ref of refsOf(d)) refs.push({ ref, candidateId: id });
   }
+
+  function refreshEvaluated(row: any, d: CandidateDraft, newer: boolean, now: string): boolean {
+    const { signals, moved, news } = pendingUpdate(sys, row, { ref: d.ref, version: d.upstreamVersion, repo: linkedRepo(d), publisher: d.publisher }, newer);
+    sys.db.run(
+      `UPDATE candidates SET last_seen_at=?, last_scan_id=?, stars=COALESCE(?, stars), pushed_at=COALESCE(?, pushed_at), published_at=COALESCE(published_at, ?), signals=?,
+         description=CASE WHEN description='' THEN ? ELSE description END, update_available=CASE WHEN ? THEN 1 ELSE update_available END WHERE id=?`,
+      now, scanId, d.stars ?? null, d.pushedAt ?? null, d.publishedAt ?? null, j({ ...signals, ...(d.signals ?? {}) }), d.description ?? '', newer || moved, row.id,
+    );
+    return news;
+  }
+
+  function refreshUnevaluated(row: any, d: CandidateDraft, now: string) {
+    const linkedBefore = linkedRepo({ repo: row.repo, signals: pj(row.signals, {}) });
+    const elsewhere = differs(linkedRepo(d), linkedBefore);
+    const kept = (stated: unknown, before: unknown) => stated ?? (elsewhere ? null : before) ?? null;
+    const next: CandidateDraft = {
+      externalId: d.externalId, kind: d.kind, name: d.name, description: d.description || row.description, url: d.url ?? row.url ?? undefined, repo: d.repo ?? row.repo ?? undefined,
+      ref: kept(d.ref, row.ref) as string, path: kept(d.path, row.path) as string, publisher: kept(d.publisher, row.publisher) as string,
+      licenseSpdx: kept(d.licenseSpdx, row.license_spdx) as string, licenseEvidence: kept(d.licenseEvidence, row.license_evidence) as string,
+      stars: kept(d.stars, row.stars) as number, pushedAt: d.pushedAt ?? row.pushed_at ?? undefined, publishedAt: d.publishedAt ?? row.published_at ?? undefined, topics: d.topics ?? pj(row.topics, []),
+      upstreamVersion: kept(d.upstreamVersion, row.upstream_version) as string, signals: { ...pj(row.signals, {}), ...(d.signals ?? {}) }, raw: d.raw ?? pj(row.raw, null),
+    };
+    let duplicateOf: string | null = row.duplicate_of;
+    let overlap: string = row.overlap;
+    if (next.name !== row.name || next.description !== row.description || next.kind !== row.kind || !same(linkedRepo(next), linkedBefore) || (next.path ?? null) !== row.path) {
+      const self = { id: row.id, name: next.name, description: next.description, kind: next.kind, repo: next.repo, signals: next.signals, path: next.path, sourceId: c.id };
+      overlapIndex!.replace(self);
+      const found = findOverlap(sys, self, overlapIndex!);
+      duplicateOf = found.duplicateOf;
+      overlap = j(found.overlap);
+    }
+    const cls = c.kind === 'package-registry' ? classifyPackage(next) : null;
+    const { rank, reasons } = rankDraft(next, { official: c.official, settings, query: opts.query, earlier: pj(row.rank_reasons, []) });
+    const finalRank = duplicateOf ? Math.max(0, rank - 30) : rank;
+    const upstream = d.upstreamStatus ?? 'active';
+    const action = upstream !== 'active' ? `upstream-${upstream}` : c.kind === 'host-inventory' ? 'inventory' : recommend({ rank: finalRank, duplicateOf, licenseSpdx: next.licenseSpdx, settings, classification: cls?.classification });
+    const state = action === 'evaluate' ? 'queued' : 'discovered';
+    const why = [...reasons, ...(duplicateOf ? [DUPLICATE_REASON] : []), ...(cls ? [`${cls.classification}: ${cls.basis}`] : [])];
+    sys.db.run(
+      `UPDATE candidates SET last_seen_at=?, last_scan_id=?, kind=?, name=?, description=?, url=?, repo=?, ref=?, path=?, publisher=?, license_spdx=?, license_evidence=?, stars=?, pushed_at=?, published_at=?,
+         topics=?, upstream_version=?, signals=?, raw=?, classification=?, duplicate_of=?, overlap=?, rank=?, rank_reasons=?, recommended_action=?, state=? WHERE id=?`,
+      now, scanId, next.kind, next.name, next.description, next.url ?? null, next.repo ?? null, next.ref, next.path, next.publisher, next.licenseSpdx, next.licenseEvidence, next.stars, next.pushedAt ?? null, next.publishedAt ?? null,
+      j(next.topics), next.upstreamVersion, j(next.signals), j(next.raw), cls?.classification ?? row.classification, duplicateOf, overlap, finalRank, j(why), action, state, row.id,
+    );
+    recordIdentity(sys, row.id, publisherIdentity({ externalId: d.externalId, sourceId: c.id, publisher: next.publisher, repo: next.repo }), now);
+    if (state === 'queued' && row.state !== 'queued') report.queued++;
+  }
 }
 
-/**
- * A known entry changed status upstream. Withdrawn (deprecated, deleted): it leaves the evaluation queue, says why, and
- * a capability already acquired from it raises one notification (a person decides; nothing is removed). Back to active:
- * only the status is updated.
- */
+const DUPLICATE_REASON = '-30 duplicate of an already discovered candidate';
+
 function markUpstreamStatus(sys: Sys, existing: any, status: 'active' | 'deprecated' | 'deleted', now: string, origin?: string) {
   sys.db.run('UPDATE candidates SET upstream_status=?, upstream_status_at=? WHERE id=?', status, now, existing.id);
-  if (status === 'active') return;
+  if (status === 'active') {
+    sys.db.run("UPDATE candidates SET recommended_action=CASE WHEN state IN ('quarantined', 'audited') AND capability_id IS NULL THEN 'retry' END WHERE id=? AND recommended_action LIKE 'upstream-%'", existing.id);
+    return;
+  }
   sys.db.run("UPDATE candidates SET recommended_action=?, state=CASE WHEN state='queued' THEN 'discovered' ELSE state END WHERE id=?", `upstream-${status}`, existing.id);
   emit(sys.db, 'candidate.upstream-withdrawn', existing.id, { name: existing.name, status, capability: existing.capability_id ?? null }, origin);
   if (existing.capability_id) {
@@ -527,14 +601,12 @@ function markUpstreamStatus(sys: Sys, existing: any, status: 'active' | 'depreca
 
 export function recommend(x: { rank: number; duplicateOf: string | null; licenseSpdx?: string | null; settings: Settings; classification?: string | null }): string {
   if (x.duplicateOf) return 'skip-duplicate';
-  // A package for building capabilities is a signal, not something to acquire (plan §4).
   if (x.classification === 'library') return 'library-signal';
   if (x.licenseSpdx && x.licenseSpdx !== 'NOASSERTION' && !x.settings.policy.allowedLicenses.includes(x.licenseSpdx)) return 'review-license';
   if (x.rank >= 50) return 'evaluate';
   return 'low-priority';
 }
 
-/** Runs one mode across every enabled source, sequentially (keeps API budgets predictable). */
 export async function scanAll(sys: Sys, reg: ConnectorRegistry, opts: ScanOptions & { sources?: string[] }): Promise<ScanReport[]> {
   syncSources(sys, reg);
   const out: ScanReport[] = [];
@@ -545,44 +617,41 @@ export async function scanAll(sys: Sys, reg: ConnectorRegistry, opts: ScanOption
   return out;
 }
 
-/** Update detection for candidates that were already acquired, via the connector's checkUpdate. */
-export async function checkUpdates(sys: Sys, reg: ConnectorRegistry, limit = 25): Promise<{ id: string; name: string; changed: boolean; detail: string }[]> {
-  const rows = sys.db.all<any>("SELECT * FROM candidates WHERE state IN ('registered','audited') ORDER BY last_seen_at ASC LIMIT ?", limit);
-  const out: { id: string; name: string; changed: boolean; detail: string }[] = [];
+export async function checkUpdates(sys: Sys, reg: ConnectorRegistry, limit = 25, opts: { signal?: AbortSignal; now?: Date } = {}): Promise<{ id: string; name: string; ok: boolean; changed: boolean; detail: string }[]> {
+  const open = reg.list().filter((c) => c.checkUpdate && !whyClosed(sys, c, opts.now));
+  const rows = sys.db.all<any>(
+    "SELECT * FROM candidates WHERE state IN ('registered','audited') AND source_id IN (SELECT value FROM json_each(?)) ORDER BY COALESCE(checked_at, ''), last_seen_at, id LIMIT ?",
+    j(open.map((c) => c.id)), limit,
+  );
+  const out: Awaited<ReturnType<typeof checkUpdates>> = [];
   for (const r of rows) {
+    if (opts.signal?.aborted) break;
+    const c = reg.get(r.source_id);
+    if (whyClosed(sys, c, opts.now)) continue;
     const cand = mapCandidate(r);
-    let c: DiscoveryConnector;
+    const scope: RequestScope = { count: 0 };
+    const t0 = performance.now();
+    const done = (detail: string, ok: boolean, changed = false) => {
+      recordSourceOutcome(sys, c.id, { ok, detail: `update check: ${detail}`, latencyMs: Math.round(performance.now() - t0), requests: scope.count, now: opts.now, affectsBackoff: false });
+      out.push({ id: cand.id, name: cand.name, ok, changed, detail });
+    };
+    sys.db.run('UPDATE candidates SET checked_at=? WHERE id=?', nowIso(), cand.id);
     try {
-      c = reg.get(cand.sourceId);
-    } catch {
-      continue;
-    }
-    if (!c.checkUpdate) {
-      out.push({ id: cand.id, name: cand.name, changed: false, detail: 'source does not support update checks' });
-      continue;
-    }
-    try {
-      const u = await c.checkUpdate({ externalId: cand.externalId, repo: cand.repo, ref: cand.ref, path: cand.path, upstreamVersion: cand.upstreamVersion, raw: cand.raw });
-      // A new owner is a supply-chain event in its own right, even when the content did not change.
-      const differs = (a?: string | null, b?: string | null) => !!a && !!b && a.toLowerCase() !== b.toLowerCase();
-      const moved = differs(u.publisher, cand.publisher) || differs(u.repo, cand.repo);
-      const publisherChange = moved ? { from: { publisher: cand.publisher, repo: cand.repo }, to: { publisher: u.publisher ?? cand.publisher, repo: u.repo ?? cand.repo }, detectedAt: nowIso() } : cand.signals.publisherChange;
+      const u = await whileAnswering(
+        c.id,
+        ({ signal }) => withRequests(Object.assign(scope, { signal }), () => c.checkUpdate!({ externalId: cand.externalId, repo: cand.repo, ref: cand.ref, path: cand.path, upstreamVersion: cand.upstreamVersion, raw: cand.raw })),
+        { stallMs: checkStallMs(), stop: opts.signal },
+      );
+      const { signals, moved, news } = pendingUpdate(sys, r, u, u.changed);
+      const status = u.upstreamStatus;
+      const statusChanged = !!status && status !== r.upstream_status;
       const changed = u.changed || moved;
-      sys.db.run('UPDATE candidates SET update_available=?, signals=?, last_seen_at=? WHERE id=?', changed, j({ ...cand.signals, upstreamRef: u.ref ?? '', upstreamVersionSeen: u.version ?? '', ...(publisherChange ? { publisherChange } : {}) }), nowIso(), cand.id);
-      if (changed) emit(sys.db, 'candidate.update-detected', cand.id, { name: cand.name, from: cand.ref ?? cand.upstreamVersion, to: u.ref ?? u.version, publisherChange: moved ? publisherChange : null });
-      if (moved) {
-        notify(sys, {
-          level: 'warning',
-          kind: 'capability.publisher-change',
-          subject: cand.capabilityId ?? cand.id,
-          title: `Publisher changed: ${cand.name}`,
-          body: `${cand.repo ?? cand.publisher} is now ${u.repo ?? u.publisher}. The next version needs a person's approval before it is installed.`,
-          dedupeKey: `publisher-change:${cand.id}:${u.repo ?? u.publisher}`,
-        });
-      }
-      out.push({ id: cand.id, name: cand.name, changed, detail: moved ? `publisher changed: ${cand.repo ?? cand.publisher} -> ${u.repo ?? u.publisher}` : u.detail ?? (u.changed ? `upstream moved to ${u.ref ?? u.version}` : 'up to date') });
+      sys.db.run('UPDATE candidates SET update_available=?, signals=?, last_seen_at=? WHERE id=?', changed, j(signals), nowIso(), cand.id);
+      if (statusChanged) markUpstreamStatus(sys, r, status, nowIso());
+      if (news) emit(sys.db, 'candidate.update-detected', cand.id, { name: cand.name, from: cand.ref ?? cand.upstreamVersion, to: u.ref ?? u.version, publisherChange: moved ? signals.publisherChange : null });
+      done(moved ? `publisher changed: ${linkedRepo(cand) ?? cand.publisher} -> ${u.repo ?? u.publisher}` : u.detail ?? (u.changed ? `upstream moved to ${u.ref ?? u.version}` : 'up to date'), true, changed || statusChanged);
     } catch (e: any) {
-      out.push({ id: cand.id, name: cand.name, changed: false, detail: `check failed: ${e?.message ?? e}` });
+      done(`check failed: ${e?.message ?? e}`, false);
     }
   }
   return out;
@@ -598,20 +667,3 @@ export function scanHistory(sys: Sys, limit = 30) {
 
 export { getCandidate };
 
-/* ---------- scheduling (visible OS tasks; never registered silently) ---------- */
-
-/**
- * What would be registered with the operating system if the owner chooses to: one hourly task that runs the
- * scheduler once. The scheduler then decides what is due from `discovery.schedule`, so cadence, terms, backoff and
- * budgets apply exactly as when it runs in the foreground. Nothing is registered without explicit confirmation.
- */
-export function schedulePlan(binCommand: string, _settings: Settings) {
-  const t = { name: 'Synaptome Scheduler', schedule: 'hourly', args: 'scheduler run --once' };
-  return [
-    {
-      ...t,
-      windows: { create: `schtasks /Create /TN "${t.name}" /SC HOURLY /TR "${binCommand} ${t.args}" /F`, remove: `schtasks /Delete /TN "${t.name}" /F`, query: `schtasks /Query /TN "${t.name}"` },
-      cron: `0 * * * * ${binCommand} ${t.args}`,
-    },
-  ];
-}

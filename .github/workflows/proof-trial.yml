@@ -1,0 +1,92 @@
+name: proof-trial
+
+on:
+  push:
+    branches: [v2-proof]
+    paths: [scripts/proof/trial-request.json]
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      request: ${{ steps.read.outputs.request }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: read
+        run: echo "request=$(jq -c . scripts/proof/trial-request.json)" >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: plan
+    name: ${{ matrix.job.only }}-${{ matrix.job.arm }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.request).jobs }}
+    env:
+      RUNTIME_URL: ${{ fromJSON(needs.plan.outputs.request).runtime.url }}
+      RUNTIME_SHA256: ${{ fromJSON(needs.plan.outputs.request).runtime.sha256 }}
+      MODEL_URL: ${{ fromJSON(needs.plan.outputs.request).model.url }}
+      MODEL_SHA256: ${{ fromJSON(needs.plan.outputs.request).model.sha256 }}
+      MODEL_NAME: ${{ fromJSON(needs.plan.outputs.request).model.name }}
+      AGENT: ${{ fromJSON(needs.plan.outputs.request).agent }}
+      CONTEXT: ${{ fromJSON(needs.plan.outputs.request).context }}
+      ONLY: ${{ matrix.job.only }}
+      ARM: ${{ matrix.job.arm }}
+      CROWD: ${{ matrix.job.crowd }}
+      MINUTES: ${{ matrix.job.minutes }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Build the image of the agent
+        run: |
+          docker build --build-arg AGENT="$AGENT" -t proof-agent - < scripts/proof/agent.Dockerfile
+          docker network create --internal proof
+          echo "ADDRESS=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' proof)" >> "$GITHUB_ENV"
+      - name: Check that the agent reaches nothing but this computer
+        run: |
+          if docker run --rm --network proof proof-agent curl -sS --max-time 10 -o /dev/null https://github.com; then exit 1; fi
+          node -e "require('http').createServer((_, r) => r.end('ok')).listen(8099, process.env.ADDRESS)" &
+          sleep 2
+          docker run --rm --network proof proof-agent curl -fsS --max-time 10 "http://$ADDRESS:8099"
+          kill %1
+      - name: Get the pinned runtime and model
+        run: |
+          mkdir -p "$RUNNER_TEMP/model/bin" "$RUNNER_TEMP/results"
+          cd "$RUNNER_TEMP/model"
+          curl -fsSL --retry 3 -o runtime.tar.gz "$RUNTIME_URL"
+          echo "$RUNTIME_SHA256  runtime.tar.gz" | sha256sum -c
+          curl -fsSL --retry 3 -o model.gguf "$MODEL_URL"
+          echo "$MODEL_SHA256  model.gguf" | sha256sum -c
+          tar -xzf runtime.tar.gz -C bin --strip-components=1
+      - name: Run the tasks
+        run: |
+          results="$RUNNER_TEMP/results"
+          "$RUNNER_TEMP/model/bin/llama-server" -m "$RUNNER_TEMP/model/model.gguf" --alias "$MODEL_NAME" -c "$CONTEXT" -np 1 -t 4 --jinja --host 127.0.0.1 --port 8080 > "$results/server.log" 2>&1 &
+          server=$!
+          for i in $(seq 120); do curl -fs http://127.0.0.1:8080/health > /dev/null && break; sleep 2; done
+          node scripts/proof/run.ts --folder "$results" --model "$MODEL_NAME" --context "$CONTEXT" --only "$ONLY" --arm "$ARM" --crowd "$CROWD" --minutes "$MINUTES" --image proof-agent --network proof --address "$ADDRESS"
+          grep -E 'VmHWM|VmRSS' "/proc/$server/status" | tee "$results/memory.txt"
+          grep -E 'prompt eval time|eval time' "$results/server.log" | tail -40 > "$results/speed.txt" || true
+          kill "$server"
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ matrix.job.only }}-${{ matrix.job.arm }}
+          path: |
+            ${{ runner.temp }}/results/
+            !${{ runner.temp }}/results/*/account/
+          retention-days: 7

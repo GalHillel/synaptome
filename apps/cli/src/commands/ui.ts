@@ -1,12 +1,17 @@
 import { spawn } from 'node:child_process';
 import type { Command } from 'commander';
-import { PRODUCT, openSystem, setOrigin } from '@synaptome/core';
-import { freshnessReport, maintenanceJobs, serviceInstallPlan, startServer } from '@synaptome/service';
+import { localTime, PRODUCT, openSystem, setOrigin } from '@synaptome/core';
+import { refreshAudits } from '@synaptome/acquisition';
+import { type GateFor, freshnessReport, maintenanceJobs, serviceInstallPlan, startServer } from '@synaptome/service';
 import { buildConnectorRegistry } from '@synaptome/connectors';
-import { WatchBusyError, runWatch, setWatchPaused, watchStatus } from '@synaptome/discovery';
-import { watchPeriodicJobs } from './discovery';
+import { claimWatch, releaseWatch, runWatch, setWatchPaused, watchStatus } from '@synaptome/discovery';
+import { knownSource, watchPeriodicJobs } from './discovery';
 import { cachedVersionPanel, selfUpdateJob } from '../versions';
-import { CliError, EXIT, action } from '../ctx';
+import { CliError, EXIT, action, print, whole } from '../ctx';
+
+const gateFor: GateFor = async (sys, task) => (await import('../semantic')).gateFor(sys, task);
+
+const portInUse = (port: string) => new CliError(`Port ${port} is already in use`, EXIT.unavailable, 'another dashboard or service may be running; use --port <n> for a second one');
 
 export function registerUi(program: Command) {
   program
@@ -18,23 +23,19 @@ export function registerUi(program: Command) {
       const g = cmd.optsWithGlobals();
       setOrigin('web');
       const sys = openSystem(g.home);
-      const { buildWebAssets } = await import('@synaptome/command-center/build');
+      refreshAudits(sys);
       let server;
       try {
-        server = await startServer(sys, { port: Number(opts.port), assets: buildWebAssets, versions: cachedVersionPanel(sys) });
+        const { buildWebAssets } = await import('@synaptome/command-center/build');
+        server = await startServer(sys, { port: whole(opts.port, '--port', { min: 0, max: 65535 }), assets: buildWebAssets, versions: cachedVersionPanel(sys), gateFor });
       } catch (e: any) {
         sys.close();
-        const inUse = e?.code === 'EADDRINUSE';
-        const msg = inUse ? `Port ${opts.port} is already in use` : e?.message ?? String(e);
-        if (g.json) process.stdout.write(JSON.stringify({ ok: false, error: { message: msg } }) + '\n');
-        else process.stderr.write(`error: ${msg}\n${inUse ? '  hint: another dashboard may be running; use --port <n> for a second one\n' : ''}`);
-        process.exitCode = inUse ? EXIT.unavailable : EXIT.error;
-        return;
+        throw e?.code === 'EADDRINUSE' ? portInUse(opts.port) : e;
       }
       if (g.json) process.stdout.write(JSON.stringify({ ok: true, url: server.url, port: server.port, home: sys.home }) + '\n');
       else process.stdout.write(`${PRODUCT.name} Command Center\n  ${server.url}\n  home ${sys.home}\n  loopback only; press Ctrl+C to stop\n`);
       if (opts.open && !g.json && process.stdout.isTTY) {
-        const [bin, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', server.url]] : process.platform === 'darwin' ? ['open', [server.url]] : ['xdg-open', [server.url]];
+        const [bin, args] = process.platform === 'win32' ? [process.env.ComSpec ?? 'C:\\Windows\\System32\\cmd.exe', ['/c', 'start', '', server.url]] : process.platform === 'darwin' ? ['open', [server.url]] : ['xdg-open', [server.url]];
         spawn(bin, args as string[], { stdio: 'ignore', detached: true }).on('error', () => undefined).unref();
       }
       const stop = async () => {
@@ -55,11 +56,19 @@ export function registerUi(program: Command) {
     .option('--tick <seconds>', 'seconds between passes (default: setting discovery.watchTickSeconds)')
     .action(
       action(async (ctx, opts: { port: string; web: boolean; tick?: string }) => {
+        const tick = whole(opts.tick, '--tick', { min: 5 });
+        const tickMs = tick && tick * 1000;
+        const port = whole(opts.port, '--port', { min: 0, max: 65535 });
         const reg = buildConnectorRegistry(ctx.sys);
+        const claim = claimWatch(ctx.sys);
+        if (!claim.ok) throw new CliError(claim.reason, EXIT.blocked, 'one service or watcher per home: synaptome service status');
         let server: Awaited<ReturnType<typeof startServer>> | null = null;
         if (opts.web) {
           const { buildWebAssets } = await import('@synaptome/command-center/build');
-          server = await startServer(ctx.sys, { port: Number(opts.port), assets: buildWebAssets, versions: cachedVersionPanel(ctx.sys) });
+          server = await startServer(ctx.sys, { port, assets: buildWebAssets, versions: cachedVersionPanel(ctx.sys), gateFor }).catch((e) => {
+            releaseWatch(ctx.sys, claim.owner, `could not start: ${e.message}`);
+            throw e?.code === 'EADDRINUSE' ? portInUse(opts.port) : e;
+          });
         }
         const stop = new AbortController();
         const onSignal = () => {
@@ -69,24 +78,23 @@ export function registerUi(program: Command) {
         };
         process.on('SIGINT', onSignal);
         process.on('SIGTERM', onSignal);
-        const say = (line: string) => !ctx.json && process.stdout.write(`${new Date().toISOString().slice(11, 19)}  ${line}\n`);
+        const say = (line: string) => !ctx.json && print(`${localTime(new Date().toISOString()).slice(11)}  ${line}`);
         if (server) say(`local API and Web Command Center at ${server.url} (loopback only)`);
         try {
           await runWatch(ctx.sys, reg, {
             signal: stop.signal,
-            tickMs: opts.tick ? Math.max(5, Number(opts.tick)) * 1000 : undefined,
+            claim,
+            tickMs,
             periodic: [...watchPeriodicJobs(ctx.sys, reg), ...maintenanceJobs(ctx.sys), selfUpdateJob(ctx.sys)],
             onEvent: (e) => {
               if (e.type === 'started') say(`service running (process ${process.pid}); Ctrl+C to stop`);
               if (e.type === 'job') say(`${e.sourceId} ${e.mode}: ${e.report.status}, ${e.report.added} new, ${e.report.updated} updated${e.report.error ? ` (${e.report.error})` : ''}`);
               if (e.type === 'periodic') say(`${e.id}: ${e.detail}`);
+              if (e.type === 'problem') say(`problem in ${e.what}: ${e.detail}`);
               if (e.type === 'paused') say('paused (synaptome service resume)');
               if (e.type === 'stopped') say(`stopped: ${e.reason}`);
             },
           });
-        } catch (e) {
-          if (e instanceof WatchBusyError) throw new CliError(e.message, EXIT.blocked, 'one service or watcher per home: synaptome service status');
-          throw e;
         } finally {
           process.off('SIGINT', onSignal);
           process.off('SIGTERM', onSignal);
@@ -109,7 +117,7 @@ export function registerUi(program: Command) {
           }
         };
         const fresh = freshnessReport(ctx.sys);
-        const when = (s?: string | null) => (s ? s.slice(0, 16).replace('T', ' ') : '');
+        const when = (s?: string | null) => (s ? localTime(s).slice(0, 16) : '');
         ctx.out({ ...st, maintenance: jobs, freshness: fresh }, () =>
           [
             st.state === 'running' ? `service: RUNNING since ${when(st.since)} (process ${st.pid}, heartbeat ${st.heartbeatAgeSeconds} s ago)${st.paused ? ', PAUSED' : ''}` : st.state === 'never-run' ? 'service: never run in this home (synaptome service run)' : `service: ${st.state === 'stopped' ? 'STOPPED' : 'NOT RESPONDING'} since ${when(st.since)} (${st.stopReason ?? 'no reason recorded'})`,
@@ -132,8 +140,8 @@ export function registerUi(program: Command) {
     .option('-n, --limit <n>', 'entries', '30')
     .action(
       action((ctx, opts: { limit: string }) => {
-        const rows = ctx.sys.db.all<any>("SELECT ts, type, subject, payload FROM events WHERE type LIKE 'watch.%' OR type = 'scheduler.job' OR (type LIKE 'scan.%' AND origin = 'watch') OR type = 'service.freshness' ORDER BY id DESC LIMIT ?", Number(opts.limit));
-        ctx.out(rows, () => (rows.length ? rows.map((r) => `${String(r.ts).slice(0, 19).replace('T', ' ')}  ${String(r.type).padEnd(16)} ${String(r.subject).padEnd(22)} ${String(r.payload ?? '').slice(0, 100)}`).join('\n') : 'nothing recorded yet'));
+        const rows = ctx.sys.db.all<any>("SELECT ts, type, subject, payload FROM events WHERE type LIKE 'watch.%' OR type = 'scheduler.job' OR (type LIKE 'scan.%' AND origin = 'watch') OR type = 'service.freshness' ORDER BY id DESC LIMIT ?", whole(opts.limit, '--limit'));
+        ctx.out(rows, () => (rows.length ? rows.map((r) => `${localTime(r.ts)}  ${String(r.type).padEnd(16)} ${String(r.subject).padEnd(22)} ${String(r.payload ?? '').slice(0, 100)}`).join('\n') : 'nothing recorded yet'));
       }),
     );
   for (const [verb, paused] of [['pause', true], ['resume', false]] as const) {
@@ -142,6 +150,7 @@ export function registerUi(program: Command) {
       .description(`${verb} the running service, or one source (effective at its next pass)`)
       .action(
         action((ctx, sourceId?: string) => {
+          if (sourceId) knownSource(ctx.sys, sourceId);
           setWatchPaused(ctx.sys, paused, sourceId);
           ctx.out({ ok: true, paused, source: sourceId ?? null }, () => `${sourceId ?? 'service'} ${paused ? 'paused' : 'resumed'}`);
         }),
@@ -165,21 +174,10 @@ export function registerUi(program: Command) {
     .option('--no-mouse', 'keyboard only, even if the ui.mouse setting is on')
     .action(async (opts: { theme?: string; mouse?: boolean }, cmd: Command) => {
       const g = cmd.optsWithGlobals();
-      if (!process.stdout.isTTY || !process.stdin.isTTY) {
-        const msg = 'The Terminal Workbench needs an interactive terminal';
-        if (g.json) process.stdout.write(JSON.stringify({ ok: false, error: { code: EXIT.usage, message: msg, hint: 'use non-interactive commands, e.g. synaptome status --json' } }) + '\n');
-        else process.stderr.write(`error: ${msg}\n  hint: for scripts use the non-interactive commands, e.g. synaptome status --json (see synaptome --help)\n`);
-        process.exitCode = EXIT.usage;
-        return;
-      }
-      if (opts.theme && !['dark', 'light', 'auto'].includes(opts.theme)) {
-        process.stderr.write(`error: unknown theme "${opts.theme}"\n  hint: use dark, light or auto\n`);
-        process.exitCode = EXIT.usage;
-        return;
-      }
+      if (!process.stdout.isTTY || !process.stdin.isTTY) throw new CliError('The Terminal Workbench needs an interactive terminal', EXIT.usage, 'for scripts use the non-interactive commands, e.g. synaptome status --json (see synaptome --help)');
+      if (opts.theme && !['dark', 'light', 'auto'].includes(opts.theme)) throw new CliError(`unknown theme "${opts.theme}"`, EXIT.usage, 'use dark, light or auto');
       const { runWorkbench } = await import('@synaptome/terminal-workbench');
-      await runWorkbench({ home: g.home, theme: opts.theme, mouse: opts.mouse, versions: (s) => cachedVersionPanel(s) });
-      // The terminal is already restored; do not let a lingering stdin handle keep the shell waiting.
+      await runWorkbench({ home: g.home, theme: opts.theme, mouse: opts.mouse, versions: (s) => cachedVersionPanel(s), gateFor });
       process.exit(process.exitCode ?? 0);
     });
 }

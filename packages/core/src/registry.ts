@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { type Sys, emit, j, nowIso, pj, sha256, slug } from './db';
+import { type Sys, emit, j, likeText, nowIso, pj, sha256, slug } from './db';
 import { PRODUCT } from './identity';
-import { LifecycleError, canTransition, recordTransition, transitionCapability } from './lifecycle';
+import { renameWithRetry, storageProblem } from './paths';
+import { LifecycleError, canTransition, recordTransition } from './lifecycle';
+import { splitWords } from './text';
 import { CapabilityRecord, type CapabilityProvider, type CapabilityStatus, type FetchedFile } from './schema';
-
-/* ---------- text helpers shared with the router ---------- */
 
 export const STOPWORDS = new Set(
   'a an and are as at be but by can do for from has have how i if in into is it its me my need needs of on or our should so some that the their them then there these this to up us use using want we what when which who will with would you your please make create build add write help new get set also just very via per about across after before during whether'.split(
@@ -14,20 +14,20 @@ export const STOPWORDS = new Set(
 );
 export function tokenize(text: string): string[] {
   const out: string[] = [];
-  for (const raw of text.toLowerCase().split(/[^a-z0-9+#.]+/)) {
+  for (const raw of splitWords(text.normalize('NFKC')).join(' ').toLowerCase().split(/[^\p{L}\p{M}\p{N}+#.]+/u)) {
     const t = raw.replace(/^[.]+|[.]+$/g, '');
     if (t.length < 2 || STOPWORDS.has(t)) continue;
     out.push(t);
   }
   return [...new Set(out)];
 }
+const MAX_SEARCH_WORDS = 200;
 export function ftsQuery(text: string): string {
   return tokenize(text)
-    .map((t) => `"${t.replace(/"/g, '')}"*`)
+    .slice(0, MAX_SEARCH_WORDS)
+    .map((t) => `"${t}"${/[+#]$/.test(t) ? '' : '*'}`)
     .join(' OR ');
 }
-
-/* ---------- immutable snapshot store ---------- */
 
 export function safeRel(p: string): string {
   const n = p.replace(/\\/g, '/').replace(/^\.\//, '');
@@ -41,7 +41,6 @@ export function hashFiles(files: FetchedFile[]): string {
     .join('\n');
   return sha256(lines);
 }
-/** Whitespace/case-insensitive hash used for near-duplicate detection. */
 export function normalizedHash(files: FetchedFile[]): string {
   const text = files
     .filter((f) => /\.(md|mdx|txt|json|ya?ml|toml)$/i.test(f.path))
@@ -73,21 +72,36 @@ export function readTree(dir: string): FetchedFile[] {
   return out.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-/** Writes a snapshot once; an existing snapshot with the same hash is never rewritten. */
 export function writeSnapshot(sys: Sys, capabilityId: string, files: FetchedFile[]): { contentHash: string; snapshotPath: string } {
+  const unstorable = storageProblem(files.map((f) => f.path));
+  if (unstorable) throw new Error(`Cannot store ${capabilityId}: ${unstorable}`);
   const contentHash = hashFiles(files);
   const snapshotPath = path.join(sys.paths.store, slug(capabilityId), contentHash.slice(0, 16));
-  if (!fs.existsSync(path.join(snapshotPath, PRODUCT.manifestFile))) {
-    writeTree(snapshotPath, files);
+  if (snapshotHolds(snapshotPath, contentHash)) return { contentHash, snapshotPath };
+  const staged = `${snapshotPath}.${process.pid}-${Date.now()}.tmp`;
+  try {
+    writeTree(staged, files);
     fs.writeFileSync(
-      path.join(snapshotPath, PRODUCT.manifestFile),
+      path.join(staged, PRODUCT.manifestFile),
       JSON.stringify({ capabilityId, contentHash, createdAt: nowIso(), files: files.map((f) => ({ path: safeRel(f.path), sha256: sha256(f.content), size: f.size })) }, null, 2),
     );
+    if (fs.existsSync(snapshotPath)) fs.rmSync(snapshotPath, { recursive: true, force: true, maxRetries: 5 });
+    renameWithRetry(staged, snapshotPath);
+  } catch (e) {
+    fs.rmSync(staged, { recursive: true, force: true });
+    if (!snapshotHolds(snapshotPath, contentHash)) throw e;
   }
   return { contentHash, snapshotPath };
 }
+function snapshotHolds(dir: string, contentHash: string): boolean {
+  if (!fs.existsSync(path.join(dir, PRODUCT.manifestFile))) return false;
+  try {
+    return hashFiles(readTree(dir)) === contentHash;
+  } catch {
+    return false;
+  }
+}
 
-/** CapabilityProvider backed by the snapshot store; verifies integrity on every read. */
 export function snapshotProvider(sys: Sys): CapabilityProvider {
   return {
     id: 'snapshot-store',
@@ -101,8 +115,6 @@ export function snapshotProvider(sys: Sys): CapabilityProvider {
     },
   };
 }
-
-/* ---------- capabilities ---------- */
 
 export interface CapabilityRow {
   id: string;
@@ -167,26 +179,21 @@ export interface UpsertExtras {
   snapshotPath?: string | null;
   contentHash?: string | null;
   version?: string | null;
-  /** Searchable body text (entry file content); never served from the index. */
   body?: string;
-  /** Why the status is set or changed; recorded in the lifecycle history. */
   reason?: string;
-  /** Who set it (cli, web, policy, forge, …). */
   by?: string;
 }
 
-/** Words indexed with a capability's tags: its tags, domain, kind, supported tasks and its own trigger statements. */
 const ftsTags = (rec: CapabilityRecord) => [...rec.tags, rec.domain, rec.category, rec.kind, ...rec.supportedTasks, ...rec.activation.filter((l) => !/^\s*(requires|never)\s*:/i.test(l))].join(' ');
 
 export function upsertCapability(sys: Sys, input: unknown, extras: UpsertExtras = {}): CapabilityRow {
   const rec = CapabilityRecord.parse(input);
   const now = nowIso();
-  const existing = sys.db.get<any>('SELECT * FROM capabilities WHERE id=?', rec.id);
-  // A status change through an upsert obeys the same lifecycle as any other.
-  if (existing && extras.status && extras.status !== existing.status && !canTransition(existing.status, extras.status)) {
-    throw new LifecycleError(`${rec.id} cannot go from ${existing.status} to ${extras.status}`, 'not-allowed');
-  }
   sys.db.tx(() => {
+    const existing = sys.db.get<any>('SELECT * FROM capabilities WHERE id=?', rec.id);
+    if (existing && extras.status && extras.status !== existing.status && !canTransition(existing.status, extras.status)) {
+      throw new LifecycleError(`${rec.id} cannot go from ${existing.status} to ${extras.status}`, 'not-allowed');
+    }
     if (existing) {
       sys.db.run(
         `UPDATE capabilities SET schema_version=?, name=?, description=?, kind=?, domain=?, category=?, tags=?, publisher=?, origin=?, status=?, trust=?, tier=?,
@@ -205,7 +212,6 @@ export function upsertCapability(sys: Sys, input: unknown, extras: UpsertExtras 
         extras.contentHash ?? null, extras.snapshotPath ?? null, extras.candidateId ?? null, j(rec), now, now,
       );
     }
-    // The search row shares the capability's rowid (schema 9): found directly, never by scanning the index.
     const rowid = sys.db.get<{ r: number }>('SELECT rowid r FROM capabilities WHERE id=?', rec.id)!.r;
     if (extras.body !== undefined || !existing || !sys.db.get('SELECT 1 FROM capabilities_fts WHERE rowid=?', rowid)) {
       sys.db.run('DELETE FROM capabilities_fts WHERE rowid=?', rowid);
@@ -220,29 +226,16 @@ export function upsertCapability(sys: Sys, input: unknown, extras: UpsertExtras 
     if (!existing) recordTransition(sys, rec.id, null, statusNow, extras.reason ?? 'registered', extras.by ?? 'registry');
     else if (statusNow !== existing.status) recordTransition(sys, rec.id, existing.status, statusNow, extras.reason ?? 'status set by a registry update', extras.by ?? 'registry');
     if (extras.snapshotPath && extras.contentHash) {
-      sys.db.run('INSERT OR IGNORE INTO capability_versions (capability_id, content_hash, version, snapshot_path, ref, created_at) VALUES (?,?,?,?,?,?)', rec.id, extras.contentHash, extras.version ?? null, extras.snapshotPath, rec.commit || null, now);
+      sys.db.run('INSERT OR IGNORE INTO capability_versions (capability_id, content_hash, version, snapshot_path, ref, publisher, created_at) VALUES (?,?,?,?,?,?,?)', rec.id, extras.contentHash, extras.version ?? null, extras.snapshotPath, rec.commit || null, rec.publisher, now);
     }
+    emit(sys.db, existing ? 'capability.updated' : 'capability.registered', rec.id, { name: rec.name, kind: rec.kind });
   });
-  emit(sys.db, existing ? 'capability.updated' : 'capability.registered', rec.id, { name: rec.name, kind: rec.kind });
   return getCapability(sys, rec.id)!;
 }
 
 export function getCapability(sys: Sys, id: string): CapabilityRow | null {
   const r = sys.db.get<any>(`SELECT c.*, ${INSTALLED_SQL} AS installed FROM capabilities c WHERE c.id = ?`, id);
   return r ? mapCap(r) : null;
-}
-
-/** Updates fields inside the JSON record and the mirrored columns. */
-export function patchCapability(sys: Sys, id: string, patch: (rec: CapabilityRecord) => void, extras: UpsertExtras = {}): CapabilityRow {
-  const cur = getCapability(sys, id);
-  if (!cur) throw new Error(`Unknown capability: ${id}`);
-  const rec = structuredClone(cur.record);
-  patch(rec);
-  return upsertCapability(sys, rec, extras);
-}
-
-export function setCapabilityStatus(sys: Sys, id: string, status: CapabilityStatus, why: string) {
-  transitionCapability(sys, id, status, { reason: why, by: 'registry' });
 }
 
 export interface CapabilityFilter {
@@ -255,6 +248,7 @@ export interface CapabilityFilter {
   origin?: string;
   host?: string;
   installed?: boolean;
+  offerable?: boolean;
   minQuality?: number;
   sort?: 'relevance' | 'quality' | 'name' | 'updated';
   limit?: number;
@@ -268,8 +262,7 @@ export function listCapabilities(sys: Sys, f: CapabilityFilter = {}): { total: n
   let scoreSel = 'NULL AS score';
   const q = f.q ? ftsQuery(f.q) : '';
   if (q) {
-    // Joined on id, not rowid: with a rowid join SQLite scans capabilities and probes the index per row (925 ms at 10k).
-    from = 'capabilities_fts f JOIN capabilities c ON c.id = f.id';
+    from = 'capabilities_fts f CROSS JOIN capabilities c ON c.rowid = f.rowid';
     where.push('capabilities_fts MATCH ?');
     params.push(q);
     scoreSel = '-bm25(capabilities_fts, 0.0, 8.0, 4.0, 6.0, 1.0) AS score';
@@ -282,6 +275,7 @@ export function listCapabilities(sys: Sys, f: CapabilityFilter = {}): { total: n
       params.push(v);
     }
   }
+  if (f.offerable) where.push("(c.status = 'approved' OR (c.origin = 'host-inventory' AND c.status NOT IN ('blocked', 'rejected', 'deprecated') AND c.tier IS NOT 'C'))");
   if (f.minQuality != null) {
     where.push('c.quality >= ?');
     params.push(f.minQuality);
@@ -294,14 +288,10 @@ export function listCapabilities(sys: Sys, f: CapabilityFilter = {}): { total: n
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const sort = f.sort ?? (q ? 'relevance' : 'name');
   const order = { relevance: q ? 'score DESC' : 'c.name', quality: 'c.quality IS NULL, c.quality DESC, c.name', name: 'c.name COLLATE NOCASE', updated: 'c.updated_at DESC' }[sort];
-  // A plain search by relevance (no column filter) is answered by the full-text index alone: joining every match to
-  // the capabilities table cost 35-50 ms per query at 50k for the count and as much again for the ranking (M12, D-063).
   const ftsOnly = !!q && where.length === 1 && sort === 'relevance';
   const total = ftsOnly
     ? sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM capabilities_fts WHERE capabilities_fts MATCH ?', q)?.n ?? 0
     : sys.db.get<{ n: number }>(`SELECT COUNT(*) n FROM ${from} ${w}`, ...params)?.n ?? 0;
-  // Two steps: choose the page using only filter and sort columns (index-friendly), then load full rows and installed
-  // hosts for that page alone. Loading every column for every candidate row before sorting made deep pages slow.
   const page = ftsOnly
     ? sys.db.all<{ id: string; score: number | null }>('SELECT id, -bm25(capabilities_fts, 0.0, 8.0, 4.0, 6.0, 1.0) AS score FROM capabilities_fts WHERE capabilities_fts MATCH ? ORDER BY score DESC LIMIT ? OFFSET ?', q, f.limit ?? 50, f.offset ?? 0)
     : sys.db.all<{ id: string; score: number | null }>(`SELECT c.id, ${scoreSel} FROM ${from} ${w} ORDER BY ${order} LIMIT ? OFFSET ?`, ...params, f.limit ?? 50, f.offset ?? 0);
@@ -315,16 +305,9 @@ export function facets(sys: Sys) {
   return { kind: g('kind'), domain: g('domain'), status: g('status'), trust: g('trust'), tier: g('tier'), origin: g('origin') };
 }
 
-/* ---------- relations (capability graph) ---------- */
-
 export function relate(sys: Sys, src: string, rel: string, dst: string, weight = 1, evidence = '') {
   sys.db.run('INSERT INTO relations (src, rel, dst, weight, evidence, created_at) VALUES (?,?,?,?,?,?) ON CONFLICT(src, rel, dst) DO UPDATE SET weight=excluded.weight, evidence=excluded.evidence', src, rel, dst, weight, evidence, nowIso());
 }
-export function relationsOf(sys: Sys, id: string) {
-  return sys.db.all<{ src: string; rel: string; dst: string; weight: number; evidence: string }>('SELECT src, rel, dst, weight, evidence FROM relations WHERE src=? OR dst=? ORDER BY rel', id, id);
-}
-
-/* ---------- candidates ---------- */
 
 export interface CandidateRow {
   id: string;
@@ -349,6 +332,7 @@ export interface CandidateRow {
   state: string;
   rank: number;
   rankReasons: string[];
+  attempts: number;
   recommendedAction: string | null;
   files: { path: string; size: number; sha256: string }[];
   contentHash: string | null;
@@ -362,11 +346,9 @@ export interface CandidateRow {
   lastSeenAt: string;
   upstreamStatus: string;
   publishedAt: string | null;
-  /** Publisher identity (M4.4): key, whether a source verified it, and on what basis. */
   publisherKey: string | null;
   publisherVerified: boolean;
   publisherBasis: string | null;
-  /** Package registries only: capability, or library (a signal, not acquired). */
   classification: string | null;
 }
 
@@ -375,7 +357,7 @@ export function mapCandidate(r: any): CandidateRow {
     id: r.id, sourceId: r.source_id, externalId: r.external_id, kind: r.kind, name: r.name, description: r.description, url: r.url, repo: r.repo, ref: r.ref,
     path: r.path, publisher: r.publisher, licenseSpdx: r.license_spdx, licenseEvidence: r.license_evidence, stars: r.stars, pushedAt: r.pushed_at,
     topics: pj(r.topics, []), upstreamVersion: r.upstream_version, signals: pj(r.signals, {}), raw: pj(r.raw, null), state: r.state, rank: r.rank,
-    rankReasons: pj(r.rank_reasons, []), recommendedAction: r.recommended_action, files: pj(r.files, []), contentHash: r.content_hash, normHash: r.norm_hash,
+    rankReasons: pj(r.rank_reasons, []), recommendedAction: r.recommended_action, files: pj(r.files, []), attempts: Number(r.attempts ?? 0), contentHash: r.content_hash, normHash: r.norm_hash,
     quarantinePath: r.quarantine_path, duplicateOf: r.duplicate_of, overlap: pj(r.overlap, []), capabilityId: r.capability_id,
     updateAvailable: !!r.update_available, firstSeenAt: r.first_seen_at, lastSeenAt: r.last_seen_at,
     upstreamStatus: r.upstream_status ?? 'active', publishedAt: r.published_at ?? null, publisherKey: r.publisher_key || null, publisherVerified: !!r.publisher_verified,
@@ -386,7 +368,7 @@ export function getCandidate(sys: Sys, id: string): CandidateRow | null {
   const r = sys.db.get<any>('SELECT * FROM candidates WHERE id=?', id);
   return r ? mapCandidate(r) : null;
 }
-export function listCandidates(sys: Sys, f: { state?: string; source?: string; kind?: string; q?: string; limit?: number; offset?: number; sort?: 'rank' | 'recent' | 'name' } = {}): { total: number; items: CandidateRow[] } {
+export function listCandidates(sys: Sys, f: { state?: string; source?: string; exceptSource?: string; kind?: string; q?: string; limit?: number; offset?: number; sort?: 'rank' | 'recent' | 'name' } = {}): { total: number; items: CandidateRow[] } {
   const where: string[] = [];
   const params: unknown[] = [];
   if (f.state) {
@@ -397,13 +379,17 @@ export function listCandidates(sys: Sys, f: { state?: string; source?: string; k
     where.push('source_id = ?');
     params.push(f.source);
   }
+  if (f.exceptSource) {
+    where.push('source_id != ?');
+    params.push(f.exceptSource);
+  }
   if (f.kind) {
     where.push('kind = ?');
     params.push(f.kind);
   }
   if (f.q) {
-    where.push('(name LIKE ? OR description LIKE ? OR repo LIKE ?)');
-    const like = `%${f.q}%`;
+    where.push("(name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR repo LIKE ? ESCAPE '\\')");
+    const like = `%${likeText(f.q)}%`;
     params.push(like, like, like);
   }
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
@@ -413,15 +399,12 @@ export function listCandidates(sys: Sys, f: { state?: string; source?: string; k
   return { total, items: rows.map(mapCandidate) };
 }
 
-/* ---------- overview counters (all real, straight from the DB) ---------- */
-
 export function overview(sys: Sys) {
   const n = (sql: string, ...p: unknown[]) => sys.db.get<{ n: number }>(sql, ...p)?.n ?? 0;
   const group = (sql: string) => Object.fromEntries(sys.db.all<{ k: string; n: number }>(sql).map((r) => [r.k, r.n]));
   return {
     capabilities: { total: n('SELECT COUNT(*) n FROM capabilities'), byStatus: group('SELECT status k, COUNT(*) n FROM capabilities GROUP BY status'), byKind: group('SELECT kind k, COUNT(*) n FROM capabilities GROUP BY kind'), byOrigin: group('SELECT origin k, COUNT(*) n FROM capabilities GROUP BY origin') },
     candidates: { total: n('SELECT COUNT(*) n FROM candidates'), byState: group('SELECT state k, COUNT(*) n FROM candidates GROUP BY state'), updates: n('SELECT COUNT(*) n FROM candidates WHERE update_available=1') },
-    // last_complete_at comes from the scan history, never from the connectivity probe (M3, truthful state).
     sources: sys.db.all<any>("SELECT id, title, kind, official, enabled, health, health_detail, last_scan_at, (SELECT MAX(finished_at) FROM scan_runs r WHERE r.source_id = sources.id AND r.status = 'completed') AS last_complete_at FROM sources ORDER BY id"),
     lastScan: sys.db.get<any>('SELECT id, source_id, mode, query, status, found, added, updated, started_at, finished_at FROM scan_runs ORDER BY id DESC LIMIT 1') ?? null,
     scans: n('SELECT COUNT(*) n FROM scan_runs'),
@@ -431,7 +414,6 @@ export function overview(sys: Sys) {
     routing: { decisions: n('SELECT COUNT(*) n FROM route_decisions'), activations: n('SELECT COUNT(*) n FROM activations'), openGaps: n("SELECT COUNT(*) n FROM gaps WHERE status='open'") },
     forge: { candidates: n('SELECT COUNT(*) n FROM forge_candidates'), evalRuns: n('SELECT COUNT(*) n FROM eval_runs') },
     events: n('SELECT COUNT(*) n FROM events'),
-    /** When the skills already installed on this machine were last indexed (null: never), and what was found. */
     inventory: (() => {
       const e = sys.db.get<{ ts: string; payload: string | null }>("SELECT ts, payload FROM events WHERE type = 'inventory.indexed' ORDER BY id DESC LIMIT 1");
       if (!e) return null;

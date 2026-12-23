@@ -1,3 +1,4 @@
+import { localTime } from '@synaptome/core';
 import type { Api } from '@synaptome/service';
 import { type ViewDef, type Action, type Line, mark, dim, mid, strong, H, P, KV, BLANK, section } from '../kit';
 
@@ -8,11 +9,11 @@ export const view: ViewDef = {
     const [runs, defs] = await Promise.all([api.call('workflows.runs', { limit: 60 }), api.call('workflows.list')]);
     const q = f.toLowerCase();
     const keep = (s: string) => !q || s.toLowerCase().includes(q);
-    const r = runs.filter((x: any) => keep(`${x.id} ${x.workflowId}`));
+    const r = await Promise.all(runs.filter((x: any) => keep(`${x.id} ${x.workflowId}`)).map(async (x: any) => ({ ...x, waiting: x.status === 'waiting' ? (await api.call('workflows.run', { id: x.id })).steps.filter((s: any) => s.status === 'waiting') : [] })));
     const d = defs.workflows.filter((w: any) => keep(`${w.id} ${w.title}`));
     return [
       section('Runs', r.length),
-      ...r.map((x: any) => ({ id: x.id, raw: { type: 'run', ...x }, cells: [strong(`${x.workflowId}  ${x.id}`), mark(x.status), mid(x.createdAt.slice(0, 16).replace('T', ' ')), mid(x.error ?? '')] })),
+      ...r.map((x: any) => ({ id: x.id, raw: { type: 'run', ...x }, cells: [strong(`${x.workflowId}  ${x.id}`), mark(x.status), mid(localTime(x.createdAt).slice(0, 16)), mid(x.error ?? '')] })),
       section('Workflows', d.length),
       ...d.map((w: any) => ({ id: `wf:${w.id}`, raw: { type: 'workflow', ...w }, cells: [strong(w.title), dim(`${w.steps.length} steps`), mid(w.id), dim(w.permissions.join(', '))] })),
     ];
@@ -28,10 +29,11 @@ export const view: ViewDef = {
       ? [BLANK, H('Agent calls'), KV('tokens', `${t.totals.tokens}${t.budget?.tokens ? ` of ${t.budget.tokens}` : ''}`), KV('cost', t.totals.usd === null ? 'unknown (no price configured)' : `$${t.totals.usd.toFixed(4)}`), ...t.calls.map((c: any) => [mark(c.ok ? 'succeeded' : 'failed'), { t: `  ${c.agent.padEnd(12)} ${String((c.inputTokens ?? 0) + (c.outputTokens ?? 0)).padStart(8)} tok  ${Math.round((c.ms ?? 0) / 1000)} s  ${c.provider}`, c: 'mid' }] as Line), ...(Object.keys(t.board).length ? [BLANK, H('Team notes'), ...Object.entries(t.board).map(([k, x]: any) => P(`${k}: ${x.value}`, 'mid'))] : [])]
       : [];
     return [
-      [strong(v.title)], P(v.id, 'dim'), BLANK, [mark(v.status)], ...(v.error ? [P(v.error, v.status === 'failed' ? 'warn' : 'mid')] : []), KV('inputs', JSON.stringify(v.inputs)), KV('granted', v.granted.join(', ') || 'none'), KV('started', `${v.createdAt.slice(0, 19).replace('T', ' ')} by ${v.startedBy}`), BLANK, H('Steps'),
+      [strong(v.title)], P(v.id, 'dim'), BLANK, [mark(v.status)], ...(v.error ? [P(v.error, v.status === 'failed' ? 'warn' : 'mid')] : []), KV('inputs', JSON.stringify(v.inputs)), KV('granted', v.granted.join(', ') || 'none'), KV('started', `${localTime(v.createdAt)} by ${v.startedBy}`), BLANK, H('Steps'),
       ...v.steps.flatMap((s: any) => [
         [mark(s.status), { t: `  ${s.id}`, b: true }, { t: s.attempts > 1 ? `  (${s.attempts} attempts)` : '', c: 'dim' }] as Line,
         ...(s.error ? [P(`    ${s.error}`, s.status === 'waiting' ? 'warn' : 'dim')] : []),
+        ...(s.asks ? s.asks.split('\n').map((l: string) => P(`    ${l}`, 'warn')) : []),
         ...(s.approval ? [P(`    ${s.approval.approved ? 'approved' : 'rejected'} by ${s.approval.by}${s.approval.note ? `: ${s.approval.note}` : ''}`, 'dim')] : []),
         ...(s.status === 'succeeded' && s.output != null ? [P(`    ${JSON.stringify(s.output).slice(0, 160)}`, 'dim')] : []),
       ]),
@@ -43,15 +45,14 @@ export const view: ViewDef = {
     if (item.raw.type === 'workflow') {
       const w = item.raw;
       const required = Object.entries(w.inputs).filter(([, v]: any) => v.required && v.default === undefined) as [string, any][];
-      if (required.length > 1) return [];
-      const [name, spec] = required[0] ?? [];
-      return [{ label: `Start ${w.title}`, hint: `may use: ${w.permissions.join(', ') || 'nothing'}`, confirm: ['Sensitive steps wait for your approval'], ...(name ? { input: { label: `${name} (${spec.description || spec.type})`, required: true } } : {}), run: async (api, input) => `started ${(await api.call('workflows.start', { workflow: w.id, inputs: name ? { [name]: spec.type === 'number' ? Number(input) : input } : {} })).runId}` }];
+      return [{ label: `Start ${w.title}`, hint: `may use: ${w.permissions.join(', ') || 'nothing'}`, confirm: ['Sensitive steps wait for your approval'], input: required.map(([name, spec]) => ({ label: `${name} (${spec.description || spec.type})`, required: true })), run: async (api, _input, all = []) => `started ${(await api.call('workflows.start', { workflow: w.id, inputs: Object.fromEntries(required.map(([name, spec], i) => [name, spec.type === 'number' ? Number(all[i]) : all[i]])) })).runId}` }];
     }
     const a: Action[] = [];
     const st = item.raw.status;
-    if (st === 'waiting') {
-      a.push({ label: 'Approve the waiting step', hint: 'the run continues', run: async (api) => { const v = await api.call('workflows.run', { id: item.id }); const s = v.steps.find((x: any) => x.status === 'waiting'); if (!s) return 'nothing is waiting'; await api.call('workflows.approve', { id: item.id, step: s.id, approve: true }); return `approved ${s.id}`; } });
-      a.push({ label: 'Reject the waiting step', input: { label: 'Reason', required: true }, confirm: ['The step fails; what depends on it is skipped'], run: async (api, note) => { const v = await api.call('workflows.run', { id: item.id }); const s = v.steps.find((x: any) => x.status === 'waiting'); if (!s) return 'nothing is waiting'; await api.call('workflows.approve', { id: item.id, step: s.id, approve: false, note }); return `rejected ${s.id}`; } });
+    for (const w of item.raw.waiting) {
+      const decide = (approve: boolean) => async (api: Api, note?: string) => (await api.call('workflows.approve', { id: item.id, step: w.id, approve, note }), `${approve ? 'approved' : 'rejected'} ${w.id}`);
+      a.push({ label: `Approve "${w.title}"`, hint: 'the run continues', confirm: [w.error, ...(w.asks ? w.asks.split('\n') : [])], run: decide(true) });
+      a.push({ label: `Reject "${w.title}"`, input: { label: 'Reason', required: true }, confirm: ['The step fails; what depends on it is skipped'], run: decide(false) });
     }
     if (['queued', 'running'].includes(st)) a.push({ label: 'Resume this run', hint: 'completed steps are not repeated', run: async (api) => (await api.call('workflows.resume', { id: item.id }), 'resumed') });
     if (['queued', 'running', 'waiting'].includes(st)) a.push({ label: 'Cancel this run', confirm: ['A running step is stopped; the rest never start'], run: async (api) => `run ${(await api.call('workflows.cancel', { id: item.id })).status}` });

@@ -2,12 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Sys } from './db';
 import { emit } from './db';
-import { spoolDir } from './host-events';
-
-/* =====================================================================
- * Privacy (plan NG M12): what the home keeps about the person's work, and a purge that removes it for real.
- * Capabilities, audits, policy decisions and verdicts are not history of the person's work and are never purged here.
- * ===================================================================== */
+import { SESSION_EVENTS, spoolDir } from './host-events';
 
 export type HistoryKind = 'routing' | 'sessions' | 'workflows';
 
@@ -19,19 +14,20 @@ interface Category {
   retention: (sys: Sys) => string;
 }
 
+
 const CATEGORIES: Category[] = [
   {
     kind: 'routing',
     title: 'Routed tasks',
-    holds: 'the text of every task routed by the hook, the CLI or the MCP server (to review decisions), the capabilities served, and gap samples',
+    holds: 'the text of every task routed by the hook, the CLI or the MCP server (to review decisions), the capabilities served, gap samples, and the tasks quoted in forge briefs',
     tables: [{ table: 'route_decisions', ts: 'created_at' }, { table: 'activations', ts: 'served_at' }, { table: 'gaps', ts: 'last_seen_at', where: 'sample_task IS NOT NULL' }],
     retention: () => 'kept until purged',
   },
   {
     kind: 'sessions',
-    title: 'Claude Code sessions',
+    title: 'Agent sessions',
     holds: 'session ids and project folders; event names, tool names and the skill or capability loaded (never prompts, tool inputs, file contents or commands)',
-    tables: [{ table: 'host_sessions', ts: 'last_seen_at' }, { table: 'host_events', ts: 'ts' }, { table: 'signals', ts: 'ts', where: "evidence = 'host-event'" }],
+    tables: [{ table: 'host_sessions', ts: 'last_seen_at' }, { table: 'host_events', ts: 'ts' }, { table: 'signals', ts: 'ts', where: "evidence = 'host-event'" }, { table: 'events', ts: 'ts', where: SESSION_EVENTS }],
     retention: (sys) => `events older than ${sys.settings().service.retentionDays} days removed by the service's daily retention job; sessions kept until purged`,
   },
   {
@@ -51,10 +47,10 @@ export interface PrivacyReport {
   categories: { kind: HistoryKind; title: string; holds: string; retention: string; rows: number; oldest: string | null }[];
   spoolFiles: number;
   backups: { files: number; note: string };
+  autonomyLog: { rows: number; withTaskText: number; note: string };
   leaves: string[];
 }
 
-/** What the home keeps about the person's work, how much, since when, and for how long. */
 export function privacyReport(sys: Sys): PrivacyReport {
   const categories = CATEGORIES.map((c) => {
     let rows = 0;
@@ -69,11 +65,12 @@ export function privacyReport(sys: Sys): PrivacyReport {
   });
   const spool = spoolDir(sys.home);
   const backupsDir = sys.paths.backups;
-  const backups = fs.existsSync(backupsDir) ? fs.readdirSync(backupsDir).filter((f) => f.endsWith('.db')).length : 0;
+  const backups = backupsIn(backupsDir).length;
   return {
     categories,
     spoolFiles: fs.existsSync(spool) ? fs.readdirSync(spool).length : 0,
-    backups: { files: backups, note: 'database copies (daily and before upgrades) hold everything above as it was when they were made' },
+    backups: { files: backups, note: 'database copies (daily and before upgrades) and exports of migrated rows hold everything above as it was when they were made; copies of host files replaced by an install are kept for its rollback' },
+    autonomyLog: { ...sys.db.get<{ rows: number; withTaskText: number }>("SELECT COUNT(*) rows, COUNT(json_extract(evidence, '$.task')) withTaskText FROM autonomy_log")!, note: 'every automatic decision, in a chain that shows later changes, so a purge leaves it; entries written before 2.0 can hold the first 300 characters of a task' },
     leaves: [
       'discovery: search terms and page cursors to each enabled source; never task text (gap searches use taxonomy keywords)',
       'self-update and version panel: a request for the public npm package document',
@@ -83,17 +80,39 @@ export function privacyReport(sys: Sys): PrivacyReport {
   };
 }
 
+function backupsIn(dir: string): string[] {
+  const list = (d: string) => (fs.existsSync(d) ? fs.readdirSync(d).map((f) => path.join(d, f)) : []);
+  return [...list(dir).filter((f) => f.endsWith('.db') || /^post-migration-delta-.*\.json$/.test(path.basename(f))), ...list(path.join(dir, 'installs')).filter((f) => !f.endsWith('.sha256'))];
+}
+
 export interface PurgeResult {
   removed: Record<string, number>;
   spoolFiles: number;
   backups: number;
+  briefs: number;
+  unfinishedRuns: number;
+  overwritten: boolean;
 }
 
-/**
- * Removes the person's history: routed tasks, sessions and/or workflow runs, all or those before a date. Deleted text
- * is overwritten in the database file (secure_delete) and the write-ahead log is emptied, so it does not linger in
- * free pages. Backups are removed only when asked (they are the person's recovery copies).
- */
+const NO_TASKS = ['- (none recorded; the gap was entered manually)', '- (removed with the routing history)'];
+
+function withoutPurgedTasks(sys: Sys): number {
+  let changed = 0;
+  for (const name of fs.existsSync(sys.paths.forge) ? fs.readdirSync(sys.paths.forge) : []) {
+    const file = path.join(sys.paths.forge, name, 'BRIEF.md');
+    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    const next = text.replace(/(## Tasks that hit this gap\n)([\s\S]*?)(?=\n\n## Existing alternatives|$)/, (_all, heading: string, body: string) => {
+      const kept = body.split(/\n(?=- )/).filter((entry) => NO_TASKS.includes(entry.trim()) || sys.db.get('SELECT 1 FROM route_decisions WHERE task = ?', entry.slice(2)));
+      return heading + (kept.length ? kept.join('\n') : NO_TASKS[1]);
+    });
+    if (next === text) continue;
+    fs.writeFileSync(file, next);
+    changed++;
+  }
+  return changed;
+}
+
 export function purgeHistory(sys: Sys, o: { kinds: HistoryKind[]; before?: string; backups?: boolean }): PurgeResult {
   if (!o.kinds.length) throw new Error('nothing to purge: name routing, sessions and/or workflows');
   if (o.before && Number.isNaN(Date.parse(o.before))) throw new Error(`not a date: ${o.before}`);
@@ -103,6 +122,8 @@ export function purgeHistory(sys: Sys, o: { kinds: HistoryKind[]; before?: strin
     const cond = [before ? `${ts} < ?` : '', extra].filter(Boolean).join(' AND ');
     removed[table] = (removed[table] ?? 0) + Number(sys.db.run(`DELETE FROM ${table}${cond ? ` WHERE ${cond}` : ''}`, ...(before ? [before] : [])).changes);
   };
+  let unfinishedRuns = 0;
+  let overwritten = false;
   sys.db.raw.exec('PRAGMA secure_delete = ON');
   try {
     sys.db.tx(() => {
@@ -115,6 +136,8 @@ export function purgeHistory(sys: Sys, o: { kinds: HistoryKind[]; before?: strin
         del('host_events', 'ts');
         del('signals', 'ts', "evidence = 'host-event'");
         del('host_sessions', 'last_seen_at');
+        del('events', 'ts', SESSION_EVENTS);
+        sys.db.run(`UPDATE signals SET session_id = NULL WHERE session_id IS NOT NULL${before ? ' AND ts < ?' : ''}`, ...(before ? [before] : []));
       }
       if (o.kinds.includes('workflows')) {
         const runs = sys.db.all<{ id: string }>(`SELECT id FROM workflow_runs WHERE status IN ('succeeded','failed','cancelled')${before ? ' AND updated_at < ?' : ''}`, ...(before ? [before] : [])).map((r) => r.id);
@@ -127,12 +150,14 @@ export function purgeHistory(sys: Sys, o: { kinds: HistoryKind[]; before?: strin
         let n = 0;
         for (const id of runs) n += Number(sys.db.run('DELETE FROM workflow_runs WHERE id = ?', id).changes);
         removed.workflow_runs = n;
+        unfinishedRuns = sys.db.get<{ n: number }>(`SELECT COUNT(*) n FROM workflow_runs${before ? ' WHERE updated_at < ?' : ''}`, ...(before ? [before] : []))!.n;
       }
     });
-    sys.db.raw.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    overwritten = sys.db.checkpoint();
   } finally {
     sys.db.raw.exec('PRAGMA secure_delete = OFF');
   }
+  const briefs = o.kinds.includes('routing') ? withoutPurgedTasks(sys) : 0;
   let spoolFiles = 0;
   if (o.kinds.includes('sessions') && !before) {
     const dir = spoolDir(sys.home);
@@ -142,11 +167,11 @@ export function purgeHistory(sys: Sys, o: { kinds: HistoryKind[]; before?: strin
     }
   }
   let backups = 0;
-  if (o.backups && fs.existsSync(sys.paths.backups)) for (const f of fs.readdirSync(sys.paths.backups).filter((x) => x.endsWith('.db'))) {
-    fs.rmSync(path.join(sys.paths.backups, f), { force: true });
+  if (o.backups) for (const f of backupsIn(sys.paths.backups)) {
+    fs.rmSync(f, { recursive: true, force: true });
+    fs.rmSync(`${f}.sha256`, { force: true });
     backups++;
   }
-  // The record says what was removed, never what it contained.
-  emit(sys.db, 'privacy.purged', o.kinds.join(','), { before, removed, spoolFiles, backups });
-  return { removed, spoolFiles, backups };
+  emit(sys.db, 'privacy.purged', o.kinds.join(','), { before, removed, spoolFiles, backups, briefs, unfinishedRuns });
+  return { removed, spoolFiles, backups, briefs, unfinishedRuns, overwritten };
 }

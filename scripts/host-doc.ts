@@ -1,4 +1,3 @@
-/** Writes the compatibility matrix into docs/HOSTS.md from the recorded evidence. `npx tsx scripts/host-doc.ts` */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

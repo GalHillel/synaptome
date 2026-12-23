@@ -1,13 +1,3 @@
-# Terminal matrix for the Terminal Workbench (Phase 9 S5).
-#
-# Opens the workbench in real terminal windows - Windows Terminal, Windows PowerShell in the classic console host and
-# cmd in the classic console host - at each width, against a home folder (read only use), and records for each run:
-#   - the size the workbench saw, whether it used Unicode glyphs, the widest line it drew;
-#   - time from process start to the first painted frame and to the first frame with data (startup report);
-#   - that it quit through the normal path and restored the terminal, and that no process of the run is left.
-# A screenshot of only the window it opened is saved per run (PrintWindow on that window; nothing else on screen is
-# captured). Usage:
-#   powershell -NoProfile -File scripts/tui-matrix.ps1 [-Home .synaptome-dev] [-Out .tmp/tui-matrix]
 param(
   [string]$DataHome = '.synaptome-dev',
   [string]$Out = '.tmp/tui-matrix',
@@ -15,15 +5,13 @@ param(
   [string[]]$Hosts = @('wt', 'powershell', 'cmd'),
   [int]$Rows = 30,
   [int]$ExitAfterMs = 2500,
-  # The launcher to run: the development launcher (TypeScript through tsx) or a built bundle.
   [string]$Launcher = 'apps\cli\bin\synaptome.mjs',
-  # For screenshots: a Claude root to use instead of the real one, and a PATH holding only Node and Windows, so no
-  # program location under the user folder appears on screen.
   [string]$ClaudeRoot = '',
   [switch]$MinimalPath
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'batch-file.ps1')
 $bin = Join-Path $root $Launcher
 $dataHome = if ([IO.Path]::IsPathRooted($DataHome)) { (Resolve-Path $DataHome).Path } else { (Resolve-Path (Join-Path $root $DataHome)).Path }
 $outDir = Join-Path $root $Out
@@ -76,14 +64,13 @@ foreach ($h in $Hosts) {
     switch ($h) {
       'wt' {
         $cmdFile = Join-Path $outDir "$id.cmd"
-        # WT_SESSION is set by Windows Terminal itself; the line above only clears an inherited value.
-        $extra = $(if ($ClaudeRoot) { "set SYNAPTOME_CLAUDE_ROOT=$ClaudeRoot`r`n" }) + $(if ($MinimalPath) { "set PATH=$(Split-Path -Parent $node);$env:SystemRoot\System32`r`n" })
-        Set-Content -Encoding ascii $cmdFile "@echo off`r`nset SYNAPTOME_TUI_REPORT=$report`r`nset SYNAPTOME_TUI_EXIT_AFTER_MS=$ExitAfterMs`r`n$extra$run`r`n"
+        $extra = @($(if ($ClaudeRoot) { "set SYNAPTOME_CLAUDE_ROOT=$ClaudeRoot" }); $(if ($MinimalPath) { "set PATH=$(Split-Path -Parent $node);$env:SystemRoot\System32" })) | Where-Object { $_ }
+        Write-BatchFile $cmdFile (@("set SYNAPTOME_TUI_REPORT=$report", "set SYNAPTOME_TUI_EXIT_AFTER_MS=$ExitAfterMs") + $extra + @($run))
         Start-Process wt.exe -ArgumentList @('-w', 'new', '--size', "$w,$Rows", 'new-tab', '--title', $title, '--suppressApplicationTitle', 'cmd', '/c', $cmdFile) | Out-Null
       }
       'cmd' {
         $cmdFile = Join-Path $outDir "$id.cmd"
-        Set-Content -Encoding ascii $cmdFile "@echo off`r`ntitle $title`r`nmode con: cols=$w lines=$Rows`r`n$envs`r`n$run`r`n"
+        Write-BatchFile $cmdFile @("title $title", "mode con: cols=$w lines=$Rows", $envs, $run)
         Start-Process conhost.exe -ArgumentList @('cmd.exe', '/c', $cmdFile) | Out-Null
       }
       'powershell' {
@@ -114,3 +101,5 @@ foreach ($h in $Hosts) {
   }
 }
 $results | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 (Join-Path $outDir 'matrix.json')
+$failed = @($results | Where-Object { -not (Test-TerminalRow $_) })
+if ($failed) { Write-Host "$($failed.Count) of $($results.Count) terminals failed"; exit 1 }

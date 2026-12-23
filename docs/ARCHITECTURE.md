@@ -32,12 +32,12 @@ decision as it happened.
   served on loopback with a per-start token sent as a header (never in a URL). `main.tsx` holds the shell (navigation,
   palette, shortcuts, theme, event stream); screens live in `views.tsx`, `screens.tsx` and `graph.tsx`; `lib.tsx`
   holds the API client, the live-event stream (exponential backoff, stops with a reload banner after a stale-token
-  401) and shared components. 17 screens.
+  401) and shared components. Its pages are listed in `docs/INTERFACES.md`.
 - **Design tokens** (`packages/ui-tokens`): the only definition of colours, spacing and type; emitted as CSS variables
   for the web and as a palette for the terminal workbench (D-026).
 - **Terminal Workbench** (`apps/terminal-workbench`): Ink, in-process with the core. `workbench.tsx` draws the whole
   screen as a grid of exactly width x height cells (three panes when wide, two when medium, one when narrow); each of the
-  17 views is a module in `views/` with `load`, `inspect` and `actions` over `api.call`; `kit.ts` holds shared marks and
+  views is a module in `views/` with `load`, `inspect` and `actions` over `api.call`; `kit.ts` holds shared marks and
   actions; `theme.ts` takes its palette from `packages/ui-tokens`. Live updates come from `watchEvents`. Mouse is
   opt-in (SGR reports, presses and wheel only). `SYNAPTOME_TUI_REPORT` makes it write a startup report, used by
   `scripts/tui-matrix.ps1` to run it in real terminals (D-027).
@@ -51,19 +51,26 @@ compatibility levels are computed from records in `evidence/`, never typed in. `
 into a host through the same manifests. Records Synaptome leaves in a project are sealed with a key of its data folder, so a
 record that arrives with a repository is not believed (D-079, D-081). See `docs/HOSTS.md`.
 
+## Languages
+
+`packages/language` turns a request into English words before the router sees it (D-084). Hebrew comes from
+`data/lexicon.json`. Other languages come from three files that `scripts/language-pack.ts` writes from a pinned model:
+the hashed word pieces, their vectors and the vectors of the English words in `data/english.txt`.
+`SYNAPTOME_LANGUAGE_PACK` names the folder; by default it is `language/` beside the program.
+
 ## Distribution and lifecycle
 
 `npm run build` (`scripts/build.ts`, esbuild) writes `dist/`: `synaptome.mjs` (launcher: Node ≥ 24 check, warning
 filter, records its own path as `SYNAPTOME_LAUNCHER`), `cli.mjs` (every workspace package and dependency in one ES
-module), `web/` (prebuilt Command Center, served by the dashboard when present; in the repository the dashboard
+module), `hook/` (the small part that a host starts on every prompt), `web/` (prebuilt Command Center, served by the dashboard when present; in the repository the dashboard
 bundles in memory instead), `package.json` (no dependencies) and `build-info.json` (bundled npm packages and sizes). The
 development launcher (`apps/cli/bin/synaptome.mjs`, TypeScript through tsx) stays for work in the repository.
 
 The program and the data folder have separate lifecycles (D-028): `init` (set up and verify; `install.json`),
-`repair [--fix]` (`checkInstallations`, `restoreMissingInstall`, project bridge checks), `upgrade <spec>` and
+`repair [--fix]` (`checkInstallations`, `restoreMissingInstall`, project bridge checks, and the renewal of what an earlier version wrote into projects and hosts), `upgrade <spec>` and
 `upgrade --rollback` (`<home>/versions/`, `<home>/backups/`, `<home>/upgrades.json`; an older version refuses a newer
 database), `uninstall --everything` (rollbacks newest first, `bridgeRemove` for every project recorded by
-`bridge.initialised` events, data kept unless `--delete-data`). Commands live in `apps/cli/src/commands/setup.ts` and
+`bridge.initialised` events, every host connection and the scheduled task removed, data kept unless `--delete-data`). Commands live in `apps/cli/src/commands/setup.ts` and
 `upgrade.ts`. The update center (D-057) adds `versions` and `self-update check|stage|apply|rollback|history|launchers`
 (`apps/cli/src/versions.ts`, `commands/update.ts`): the package is downloaded and verified against the registry's
 published integrity before `upgrade` installs it, the installed version must be the one published, and a restore that
@@ -82,8 +89,8 @@ stderr. Nothing derives identity from the repository folder name.
 
 - `synaptome.db` — one SQLite file. Versioned migrations (`MIGRATIONS` in `packages/core/src/db.ts`); the file is
   copied to `backups/` before a pending migration is applied to an existing database.
-- Full-text search: FTS5 with BM25 over name, description, tags and body. No vector store: lexical retrieval has
-  not yet been shown to be the limiting factor (see `docs/INTELLIGENCE_KERNEL.md` for its known weaknesses).
+- Full-text search: FTS5 with BM25 over name, description, tags and body. The optional check by meaning keeps its vectors
+  in the same file. Known weaknesses: `docs/INTELLIGENCE_KERNEL.md`.
 - Graph: `relations(src, rel, dst, weight, evidence)`. No graph database.
 - `store/<capability>/<hash16>/` — immutable snapshots with a manifest of per-file hashes. Reads re-hash and refuse
   on mismatch.
@@ -94,7 +101,7 @@ Default home: `%LOCALAPPDATA%\synaptome` (or `~/.synaptome`); override with `SYN
 
 A home written under the previous product name is never opened in place. `openSystem` refuses it and
 `synaptome migrate` copies it to a new home as one verified, staged operation with a guarded rollback
-(`docs/history/MIGRATION.md`, `packages/core/src/migrate.ts`).
+(`packages/core/src/migrate.ts`).
 
 ## Extension interfaces
 
@@ -102,10 +109,10 @@ Defined in `packages/core/src/schema.ts`. Each has a real implementation and tes
 
 | Interface | Implementations | Proof it is pluggable |
 |---|---|---|
-| `DiscoveryConnector` | GitHub, MCP registry, local Claude inventory, skills.sh (policy-blocked) | `discovery.test.ts` defines a connector inside the test file and scans with it |
+| `DiscoveryConnector` | one module or JSON document for each source in `packages/connectors` | `discovery.test.ts` defines a connector inside the test file and scans with it |
 | `CapabilityProvider` | snapshot store | integrity test in `core.test.ts` |
 | `HostAdapter` (+ `TargetOps`) | one adapter made from each host manifest, and Claude Code's own (skills as directories; agents and commands as one file with a sidecar record; MCP servers as one entry in a project `.mcp.json` with a sidecar ledger), all hosts in `packages/hosts` | `acquisition.test.ts` installs through both; `install-matrix.test.ts` and `adapter-kinds.test.ts` run the lifecycle through every target shape; a test swaps in a broken adapter |
-| `RoutingStrategy` | `lexical-graph-v1` | `routeTask` accepts any strategy; the forge passes a configured one |
+| `RoutingStrategy` | `lexical-graph-v2` | `routeTask` accepts any strategy; the forge passes a configured one |
 | `PermissionPolicy` | tiered promotion gate | used by acquisition and by the forge |
 | `EvaluationRunner` | model runner, imported-transcript runner | `forge.test.ts` |
 | `ModelProvider` | `packages/providers`: headless Claude Code (VERIFIED by live call), Anthropic API, OpenAI-compatible (OpenAI, Ollama, other local servers), Gemini (contract-tested; UNVERIFIED until a live call with credentials) | `providers.test.ts` drives each protocol through a fake transport |
@@ -131,14 +138,12 @@ observed are in `docs/INTELLIGENCE_KERNEL.md`.
 
 ## Decisions
 
-| Decision | Why | Revisit when |
-|---|---|---|
-| TypeScript on Node 24 everywhere | one language across core, TUI and web; `node:sqlite` built in; no Go/Rust toolchain on the target machine | a hot path needs native speed |
-| Run TypeScript through `tsx`, no build step | faster iteration; one launcher | packaging for distribution |
-| Ink for the TUI | shares the core in-process; see `docs/INTERFACES.md` for the comparison | mouse support becomes a requirement |
-| Web bundle built in memory by esbuild at `dashboard` start | no artefacts to keep in sync | start-up time matters |
-| Deterministic router first | explainable, testable, free; model assistance is optional | recorded outcomes show lexical retrieval is the bottleneck |
-| Events table instead of a message bus | one writer model, trivially resumable | multiple machines |
+The reasons for these and later choices are in [DECISIONS.md](DECISIONS.md).
 
-Deviation from the approved plan: the web app is bundled at start-up by esbuild rather than built with Vite. Same
-React code, one fewer toolchain.
+| Decision | Why |
+|---|---|
+| TypeScript on Node.js 24 everywhere | one language for the core, the terminal and the browser; SQLite is built into Node.js |
+| Ink for the Terminal Workbench | runs in the process of the core |
+| A router without a model | explainable, testable and free; near matches let the host's own model choose |
+| An events table, no message bus | one machine, and a reader can continue where it stopped |
+| One package without dependencies | everything is bundled at build time, so one command installs it |

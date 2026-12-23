@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { LifecycleError, MIGRATIONS, PRODUCT, TRANSITIONS, canTransition, capabilityHistory, getCapability, listCapabilities, openSystem, recentEvents, setCapabilityStatus, tempSystem, transitionCapability, upsertCapability } from '../src';
+import { LifecycleError, MIGRATIONS, PRODUCT, TRANSITIONS, canTransition, capabilityHistory, getCapability, listCapabilities, openSystem, recentEvents, tempSystem, transitionCapability, upsertCapability } from '../src';
 
 let sys: ReturnType<typeof tempSystem>;
 const add = (id: string, extra: Record<string, unknown> = {}, status?: 'registered' | 'approved') =>
@@ -37,7 +37,6 @@ describe('capability lifecycle', () => {
     expect(() => transitionCapability(sys, 't.two', 'approved', { reason: 'try anyway', by: 'user' })).toThrow(LifecycleError);
     expect(getCapability(sys, 't.two')!.status).toBe('rejected');
     expect(capabilityHistory(sys, 't.two')).toHaveLength(2);
-    // the only way back is to be registered again, and from there through the gate
     for (const from of ['rejected', 'blocked', 'deprecated'] as const) {
       expect(canTransition(from, 'approved')).toBe(false);
       expect(TRANSITIONS[from]).toEqual(['registered']);
@@ -52,9 +51,9 @@ describe('capability lifecycle', () => {
     expect(capabilityHistory(sys, 't.three')).toHaveLength(1);
   });
 
-  it('applies the same rules to status changes made through an upsert and to setCapabilityStatus', () => {
+  it('applies the same rules to status changes made through an upsert', () => {
     add('t.four');
-    setCapabilityStatus(sys, 't.four', 'blocked', 'critical audit finding');
+    transitionCapability(sys, 't.four', 'blocked', { reason: 'critical audit finding', by: 'registry' });
     expect(() => add('t.four', {}, 'approved')).toThrow(LifecycleError);
     expect(getCapability(sys, 't.four')!.status).toBe('blocked');
     add('t.four', { description: 'fixed' }, 'registered');
@@ -63,7 +62,6 @@ describe('capability lifecycle', () => {
 
   it('writes the status change and its record atomically', () => {
     add('t.five');
-    // A failing extra assignment aborts the whole transition: no status change, no history row, no event.
     expect(() => transitionCapability(sys, 't.five', 'approved', { reason: 'x', by: 'user', extraSql: 'no_such_column = 1' })).toThrow();
     expect(getCapability(sys, 't.five')!.status).toBe('registered');
     expect(capabilityHistory(sys, 't.five')).toHaveLength(1);
@@ -90,7 +88,6 @@ describe('schema v2', () => {
   it('upgrades a version-1 database in place: backup first, history seeded, new tables, trigger statements searchable', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-v1-'));
     try {
-      // Build a version-1 database by hand, the way a milestone-1 installation left it.
       const dbFile = path.join(home, PRODUCT.dbFile);
       const raw = new DatabaseSync(dbFile);
       raw.exec('PRAGMA journal_mode=WAL;');
@@ -109,18 +106,15 @@ describe('schema v2', () => {
         expect(capabilityHistory(s, 'legacy.comms')).toEqual([expect.objectContaining({ from: null, to: 'approved', by: 'migration' })]);
         for (const t of ['dependencies', 'notifications', 'source_checks', 'capability_transitions']) expect(s.db.get('SELECT name FROM sqlite_master WHERE name = ?', t)).toBeTruthy();
         expect(s.db.all('PRAGMA table_info(sources)').map((c: any) => c.name)).toEqual(expect.arrayContaining(['failures', 'backoff_until', 'budget', 'terms']));
-        // the trigger statement is now searchable; the structured condition line is not indexed as words
         expect(listCapabilities(s, { q: 'leadership' }).items.map((c) => c.id)).toEqual(['legacy.comms']);
         const tags = s.db.get<{ tags: string }>('SELECT tags FROM capabilities_fts WHERE id = ?', 'legacy.comms')!.tags;
         expect(tags).toContain('3P updates');
         expect(tags).not.toContain('requires:');
-        // and the lifecycle works on the upgraded data
         transitionCapability(s, 'legacy.comms', 'deprecated', { reason: 'superseded', by: 'test' });
         expect(capabilityHistory(s, 'legacy.comms')).toHaveLength(2);
       } finally {
         s.close();
       }
-      // opening again applies nothing new
       const again = openSystem(home);
       expect(again.db.get<{ n: number }>('SELECT COUNT(*) n FROM schema_migrations')!.n).toBe(MIGRATIONS.length);
       again.close();

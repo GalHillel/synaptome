@@ -1,3 +1,4 @@
+import { localTime } from '@synaptome/core';
 import type { Command } from 'commander';
 import { buildProviders, checkProvider, providerStatus, selectProvider } from '@synaptome/providers';
 import { CliError, EXIT, action, table } from '../ctx';
@@ -10,7 +11,7 @@ export function registerProviders(program: Command) {
       const rows = providerStatus(ctx.sys, buildProviders(ctx.sys));
       ctx.out(rows, () =>
         [
-          table(rows.map((r) => ({ id: r.id, status: r.status, where: r.location === 'local' ? 'this machine' : 'leaves machine', billing: r.billing, model: r.model ?? '(not set)', use: !r.enabled ? 'switched off' : !r.allowedByPrivacy ? 'blocked by privacy' : 'allowed', last: r.lastCheck ? `${r.lastCheck.at.slice(0, 16).replace('T', ' ')} ${r.lastCheck.detail}` : '' })), [{ key: 'id' }, { key: 'status' }, { key: 'where' }, { key: 'billing' }, { key: 'model', max: 22 }, { key: 'use' }, { key: 'last', max: 60 }]),
+          table(rows.map((r) => ({ id: r.id, status: r.status, where: r.location === 'local' ? 'this machine' : 'leaves machine', billing: r.billing, model: r.model ?? '(not set)', use: !r.enabled ? 'switched off' : !r.allowedByPrivacy ? 'blocked by privacy' : 'allowed', last: r.lastCheck ? `${localTime(r.lastCheck.at).slice(0, 16)} ${r.lastCheck.detail}` : '' })), [{ key: 'id' }, { key: 'status' }, { key: 'where' }, { key: 'billing' }, { key: 'model', max: 22 }, { key: 'use' }, { key: 'last', max: 60 }]),
           '',
           'Credentials are read from the environment when a call is made; Synaptome never stores them.',
           'Verify one with: synaptome providers test <id>',

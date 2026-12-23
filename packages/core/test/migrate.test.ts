@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LEGACY, MIGRATION_MARKER, MigrationError, PRODUCT, emit, env, exportPostMigrationDelta, isLegacyHome, migrateHome, openSystem, postMigrationDelta, resolveHome, rollbackMigration, writeSnapshot } from '../src';
 
 const roots: string[] = [];
@@ -12,7 +12,6 @@ afterEach(() => {
 });
 
 const sha = (p: string) => createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-/** `strict` also reports empty write-ahead-log sidecars; the source is always checked strictly. */
 function tree(dir: string, strict = true): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (d: string) => {
@@ -26,7 +25,6 @@ function tree(dir: string, strict = true): Record<string, string> {
   return out;
 }
 
-/** Builds a home exactly as the previous product version left it: legacy database, manifest and marker names. */
 function legacyHome(): { root: string; from: string; to: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-migrate-'));
   roots.push(root);
@@ -41,7 +39,6 @@ function legacyHome(): { root: string; from: string; to: string } {
   emit(sys.db, 'test.second', null, { n: 2 });
   sys.db.run('INSERT INTO forge_candidates (id, gap, name, state, path, record, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)', 'f-1', 'gap', 'forged', 'draft', path.join(from, 'forge', 'f-1'), JSON.stringify({ workspace: path.join(from, 'forge', 'f-1') }), 'now', 'now');
   sys.close();
-  // Rename to the names the previous version used.
   fs.renameSync(path.join(from, PRODUCT.dbFile), path.join(from, LEGACY.dbFile));
   fs.renameSync(path.join(snap.snapshotPath, PRODUCT.manifestFile), path.join(snap.snapshotPath, LEGACY.manifestFile));
   const installed = path.join(from, 'sandbox-hosts', 'claude-code', 'skills', 'example-skill');
@@ -101,19 +98,17 @@ describe('home migration', () => {
     expect(r.status).toBe('migrated');
     expect(r.integrity).toBe('ok');
     expect(r.source.untouched).toBe(true);
-    expect(tree(from)).toEqual(before); // every source file byte-identical
+    expect(tree(from)).toEqual(before);
     expect(r.tables.events).toBe(2);
-    expect(count(to, 'events')).toBe(2); // (the source is not opened here: even a read-only connection would create sidecar files in it)
+    expect(count(to, 'events')).toBe(2);
     expect(r.snapshotsVerified).toBe(1);
     expect(r.renamedFiles).toBe(2);
 
-    // legacy file names are gone from the copy; ownership marker now names the product
     const copied = Object.keys(tree(to));
     expect(copied.some((f) => f.endsWith(LEGACY.manifestFile) || f.endsWith(LEGACY.markerFile) || f === LEGACY.dbFile)).toBe(false);
     const marker = JSON.parse(fs.readFileSync(path.join(to, 'sandbox-hosts', 'claude-code', 'skills', 'example-skill', PRODUCT.markerFile), 'utf8'));
     expect(marker).toMatchObject({ managedBy: PRODUCT.managedBy, capabilityId: 'acme.example-skill' });
 
-    // absolute paths now point into the new home; recorded history keeps what it recorded
     const sys = openSystem(to);
     try {
       const row = sys.db.get<{ path: string; record: string }>('SELECT path, record FROM forge_candidates WHERE id = ?', 'f-1')!;
@@ -122,7 +117,7 @@ describe('home migration', () => {
       const ev = sys.db.get<{ payload: string }>("SELECT payload FROM events WHERE type = 'test.created'")!;
       expect(JSON.parse(ev.payload).at).toBe(path.join(from, 'store'));
       expect(r.rewrittenPathValues).toBeGreaterThanOrEqual(2);
-      emit(sys.db, 'after.migration', null, {}); // the migrated home accepts writes
+      emit(sys.db, 'after.migration', null, {});
     } finally {
       sys.close();
     }
@@ -133,7 +128,7 @@ describe('home migration', () => {
     const { from, to } = legacyHome();
     await migrateHome({ from, to });
     const after = tree(to);
-    const again = await migrateHome({ from, to });
+    const again = await migrateHome({ from: process.platform === 'win32' ? from.toUpperCase() : from, to });
     expect(again.status).toBe('already-migrated');
     expect(tree(to)).toEqual(after);
   });
@@ -159,12 +154,10 @@ describe('home migration', () => {
 
       const r = await migrateHome({ from, to });
       expect(r.status).toBe('migrated');
-      expect(count(to, 'events')).toBe(52); // rows that existed only in the WAL are in the copy
-      // the migration did not checkpoint or rewrite the source
+      expect(count(to, 'events')).toBe(52);
       expect(sha(path.join(from, LEGACY.dbFile))).toBe(dbBefore);
       expect(sha(path.join(from, `${LEGACY.dbFile}-wal`))).toBe(walBefore);
 
-      // the writer is still fully functional afterwards
       ins.run('t', 'after.copy', null, 'test', '{}');
       expect(Number((writer.prepare('SELECT COUNT(*) n FROM events').get() as { n: number }).n)).toBe(53);
     } finally {
@@ -177,7 +170,7 @@ describe('home migration', () => {
     const before = tree(from);
     await expect(migrateHome({ from, to, interruptAt: point })).rejects.toMatchObject({ code: 'interrupted' });
     expect(fs.existsSync(to)).toBe(false);
-    expect(fs.readdirSync(root).some((e) => e.startsWith('new-home.migrating-'))).toBe(true); // what a crash would leave behind
+    expect(fs.readdirSync(root).some((e) => e.startsWith('new-home.migrating-'))).toBe(true);
     const r = await migrateHome({ from, to });
     expect(r.status).toBe('migrated');
     expect(fs.readdirSync(root).some((e) => e.startsWith('new-home.migrating-'))).toBe(false);
@@ -218,6 +211,85 @@ describe('home migration', () => {
   });
 });
 
+describe('what a migration carries over', () => {
+  it('rewrites only paths inside the old home, and never the signed autonomy records', async () => {
+    const { root, from, to } = legacyHome();
+    const db = new DatabaseSync(path.join(from, LEGACY.dbFile));
+    const put = db.prepare("INSERT INTO forge_candidates (id, gap, name, state, path, record, created_at, updated_at) VALUES (?,'g','n','draft',?,'{}','t','t')");
+    const nested = path.join(root, 'x') + from.replace(/^[A-Za-z]:/, '');
+    put.run('sibling', `${from}-2${path.sep}forge`);
+    put.run('exact', from);
+    put.run('nested', nested);
+    if (process.platform !== 'linux') put.run('case', path.join(from.toUpperCase(), 'forge'));
+    const setting = db.prepare('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)');
+    setting.run('autonomy.installRoots', JSON.stringify([path.join(from, 'mine')]), 't');
+    setting.run('hosts.claudeProject', JSON.stringify(path.join(from, 'mine')), 't');
+    db.close();
+    await migrateHome({ from, to });
+    const moved = new DatabaseSync(path.join(to, PRODUCT.dbFile), { readOnly: true });
+    const pathOf = (id: string) => (moved.prepare('SELECT path FROM forge_candidates WHERE id = ?').get(id) as { path: string }).path;
+    const valueOf = (key: string) => JSON.parse((moved.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string }).value);
+    try {
+      expect(pathOf('sibling')).toBe(`${from}-2${path.sep}forge`);
+      expect(pathOf('exact')).toBe(to);
+      expect(pathOf('nested')).toBe(nested);
+      if (process.platform !== 'linux') expect(pathOf('case').toLowerCase()).toBe(path.join(to, 'forge').toLowerCase());
+      expect(valueOf('autonomy.installRoots')).toEqual([path.join(from, 'mine')]);
+      expect(valueOf('hosts.claudeProject')).toBe(path.join(to, 'mine'));
+    } finally {
+      moved.close();
+    }
+  });
+
+  it('opening the new home once does not count as a change', async () => {
+    const { from, to } = legacyHome();
+    const db = new DatabaseSync(path.join(from, LEGACY.dbFile));
+    db.exec('DELETE FROM schema_migrations WHERE version = 9999');
+    db.close();
+    fs.rmSync(path.join(from, '.location'), { force: true });
+    await migrateHome({ from, to });
+    openSystem(to).close();
+    expect(postMigrationDelta(to)).toMatchObject({ changed: false, tables: {} });
+    expect(rollbackMigration(to).status).toBe('rolled-back');
+  });
+
+  it('an edited row and a same-length file edit are changes, and both are exported', async () => {
+    const { from, to } = legacyHome();
+    await migrateHome({ from, to });
+    const sys = openSystem(to);
+    sys.db.run("UPDATE forge_candidates SET name = 'edited' WHERE id = 'f-1'");
+    sys.close();
+    fs.writeFileSync(path.join(to, 'forge', 'f-1', 'SKILL.md'), 'DRAFT\n');
+    expect(postMigrationDelta(to)).toMatchObject({ changed: true, treeChanged: true, tables: { forge_candidates: { atMigration: 1, now: 1 } } });
+    expect(() => rollbackMigration(to)).toThrow(/created or changed after/);
+    const exported = JSON.parse(fs.readFileSync(exportPostMigrationDelta(to).file, 'utf8'));
+    expect(exported.tables.forge_candidates[0].name).toBe('edited');
+    expect(exported.tables.events).toBeUndefined();
+    expect(exported.files).toEqual([{ path: 'forge/f-1/SKILL.md', text: 'DRAFT\n' }]);
+  });
+
+  it('a home in use is left whole when a rollback cannot move it', async () => {
+    const { from, to } = legacyHome();
+    await migrateHome({ from, to });
+    const before = tree(to);
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+      throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' });
+    });
+    expect(() => rollbackMigration(to)).toThrow(expect.objectContaining({ code: 'in-use' }));
+    rename.mockRestore();
+    expect(tree(to)).toEqual(before);
+  }, 20_000);
+
+  it('names links it did not follow, and sees through a link that leads back into the source', async () => {
+    const { root, from, to } = legacyHome();
+    fs.mkdirSync(path.join(root, 'elsewhere'));
+    fs.symlinkSync(path.join(root, 'elsewhere'), path.join(from, 'forge', 'linked'), 'junction');
+    fs.symlinkSync(from, path.join(root, 'alias'), 'junction');
+    await expect(migrateHome({ from, to: path.join(root, 'alias', 'inner') })).rejects.toMatchObject({ code: 'destination-inside-source' });
+    expect((await migrateHome({ from, to })).skippedLinks).toEqual([path.join('forge', 'linked')]);
+  });
+});
+
 describe('migration rollback', () => {
   it('removes an unchanged migrated home and leaves the original intact', async () => {
     const { from, to } = legacyHome();
@@ -228,7 +300,6 @@ describe('migration rollback', () => {
     expect(r.status).toBe('rolled-back');
     expect(fs.existsSync(to)).toBe(false);
     expect(tree(from)).toEqual(before);
-    // and the migration can be run again afterwards
     expect((await migrateHome({ from, to })).status).toBe('migrated');
   });
 
@@ -254,7 +325,7 @@ describe('migration rollback', () => {
     }
     expect(refusal).toBeInstanceOf(MigrationError);
     expect((refusal as MigrationError).code).toBe('post-migration-data');
-    expect(tree(to, false)).toEqual(withNewData); // nothing was changed by the refusal
+    expect(tree(to, false)).toEqual(withNewData);
 
     const exported = exportPostMigrationDelta(to);
     expect(exported.rows).toBe(1);
@@ -267,7 +338,7 @@ describe('migration rollback', () => {
     const r = rollbackMigration(to, { discardNewData: true, confirm: 'new-home' });
     expect(r.status).toBe('discarded-preserved');
     expect(fs.existsSync(to)).toBe(false);
-    expect(count(r.preservedAt!, 'events')).toBe(3); // set aside, not deleted
+    expect(count(r.preservedAt!, 'events')).toBe(3);
     expect(fs.existsSync(path.join(r.preservedAt!, MIGRATION_MARKER))).toBe(true);
   });
 

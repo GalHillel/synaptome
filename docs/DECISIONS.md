@@ -4,7 +4,7 @@ Append-only. Newest last. Earlier architectural decisions are in `ARCHITECTURE.m
 
 ## D-001 — Product name is Synaptome, not Synapse OS (2026-11-11, owner)
 **Context.** "Synapse OS" collides with an active same-category npm package and many repositories and marks.
-**Decision.** Use Synaptome; executable `synaptome`. **Evidence.** `docs/history/NAMING_CLEARANCE.md`.
+**Decision.** Use Synaptome; executable `synaptome`.
 **Status.** Accepted, with one open risk (D-006).
 
 ## D-002 — Licence Apache-2.0 for eligible original code (2026-11-11, owner)
@@ -16,7 +16,7 @@ The project stays at its existing path so the working session is never interrupt
 legacy filesystem path; no product behaviour or text may depend on it. All other identifiers are rebranded.
 
 ## D-004 — One master plan, continuous execution, fixed approval gates (2026-11-12, owner)
-`docs/history/MASTER_PLAN.md` (Phases 0–12) is approved in full. Phases run in sequence without stopping at
+The master plan (Phases 0–12) is approved in full. Phases run in sequence without stopping at
 boundaries. Approval is still required for: installs into personal AI hosts, global Claude Code
 configuration, persistent scheduled tasks or services, domain purchases, npm publish, creating or changing
 remotes, pushing, visibility changes, public releases, history rewriting or exclusion.
@@ -288,7 +288,7 @@ only" (the validation runs on discovered, hostile data), adding a secret scanner
 applied with a script instead), and publishing performance targets for 50k before measuring.
 
 ## D-030 — Publish from a fresh public history built from a reviewed tree; the full history stays private (2026-11-13)
-The owner chose option C of `docs/history/RELEASE_AUDIT.md`. The public repository will start with one parentless commit whose
+The owner chose option C of the release audit. The public repository will start with one parentless commit whose
 tree is built by `scripts/public-tree.ts` from a committed revision of this repository, and this repository keeps its
 whole history unchanged and private. The tree leaves out `docs/internal/` and `docs/evidence/` (raw evidence that
 describes the development machine, the four Phase 9 screenshots, milestone notes and the upstream tracker that names
@@ -313,7 +313,7 @@ the public commit; a dry run showed exactly that. The package manifest now carri
 repository public, `npm publish --tag next`, the release and the site.
 
 ## D-032 — Next-generation plan adopted; independent black-box tests; real-session runs only with an approved budget (2026-11-13)
-The owner approved `docs/history/MASTER_PLAN_NG.md` (revision 2 with five binding amendments). Order: reliability and data
+The owner approved the second plan (revision 2 with five binding amendments). Order: reliability and data
 safety, then automatic integration and observability, productive discovery, autonomous policy and bootstrap, learning
 and operations, hardening and 1.0. Independent validation: `tests/blackbox/` drives only the built package (command
 line, HTTP API, files) with expectations taken from the documented behaviour; a confirmed defect is kept as
@@ -519,13 +519,12 @@ test-file globs from this repository's own configuration and is not in the publi
 audit step or lowering the level (hides future advisories), `npm audit fix --force` (would downgrade vitest to 3.x).
 
 ## D-047 — Claude Code marketplaces are read from their manifests; a plugin is identified by where its content lives (M4) (2026-11-17)
-Two sources, `anthropic-marketplaces` (claude-plugins-official, claude-code, skills) and `ruflo-marketplace`, read
+The source `anthropic-marketplaces` (claude-plugins-official, claude-code, skills) reads
 `.claude-plugin/marketplace.json` at the marketplace's head commit through the GitHub API. A plugin's identity is its
 content location (`repo:path#plugin`, the GitHub unit form), so the same plugin listed in several marketplaces or under
 several names is one candidate with its marketplaces and aliases recorded. Versions are the pinned commit or, for
 plugins stored in the marketplace repository, the folder's tree hash. Command-installed entries are indexed, never
-fetched. Ruflo's plugins were assessed for conflicts (no prompt-hook router, three plugins with host hooks, one
-PreToolUse allow verdict and a runtime `npx` fallback, recorded as never auto-approvable). Rejected: identity by
+fetched. Rejected: identity by
 plugin name (aliases and renames would split one plugin into several), expanding every plugin's inner skills at scan
 time (hundreds of extra requests; evaluation reads them). Evidence: `docs/evidence/ng-4/marketplaces.md`.
 
@@ -607,7 +606,7 @@ or audit trail), letting scores or feedback raise a capability's status. Evidenc
 ## D-055 — Bootstrap composes existing parts; lockfile pins content hashes; rollback restores original bytes (M7) (2026-11-18)
 `synaptome bootstrap` is an orchestration of the read-only project profile, a project-only inventory, registry search
 and routing per category, the policy, the ownership-safe bridge and owned skill placement, plus a lockfile that pins
-each capability's content hash, source and ref. Executables and MCP servers are never in a bundle. When Ruflo owns the
+each capability's content hash, source and ref. Executables and MCP servers are never in a bundle. When another orchestrator owns the
 prompt hook, Synaptome adds observer hooks only. The bridge record now keeps an existing `.mcp.json`'s original text so
 an untouched file is restored byte for byte. Rejected: reading the user's global configuration for the inventory (the
 command must change and depend on the project only), a lockfile of names and versions only (cannot prove that a
@@ -707,7 +706,7 @@ Evidence: `docs/evidence/ng-11/workflow-safety.md`.
 **Claude Desktop:** `desktop bundle` writes an MCPB 0.3 bundle running the existing stdio MCP server from the built
 package. Synaptome never edits Claude Desktop's configuration (user-level, plan §0.5).
 
-**Claude.ai** cannot reach a loopback server. The design (`docs/history/REMOTE_CONNECTOR_DESIGN.md`) publishes a signed
+**Claude.ai** cannot reach a loopback server. The design publishes a signed
 snapshot of approved instruction-only capabilities to an owner-hosted, read-only server with three tools.
 
 **Rejected:**
@@ -996,7 +995,7 @@ name check was skipped.
 **Made with Synaptome:** the first engineering change made with a capability that Synaptome served under an owner
 approval (D-070). Records are in `docs/evidence/ng-2/host-approval-dogfood.md`.
 - **Offered:** routing offered `ecc.test-collaboration`, which did not fit.
-- **Approved and loaded:** the owner-approved `superpowers.test-driven-development` was loaded by activation.
+- **Approved and loaded:** a test-driven development skill the owner approved was loaded by activation.
 - **Applied:** its red-green discipline. The test failed first for the expected reason, the one-word fix made it
   pass, and the whole suite was run.
 
@@ -1020,7 +1019,7 @@ confidence floor and every exclusion rule run before ranking.
 - Fixture benchmark identical: 122/127, 0 false activations.
 - Real registry: no change; the beta registry has nothing approved.
 
-**Not fixed (recall):** routing did not offer the approved `superpowers.test-driven-development` for "reproduce it with
+**Not fixed (recall):** routing did not offer the approved test-driven development skill for "reproduce it with
 a failing regression test first": the task never says "test-driven". A practice-phrase map ("test first" means TDD)
 would be tuning on one observed case. It needs a sealed set before it is attempted.
 
@@ -1063,7 +1062,7 @@ would be tuning on one observed case. It needs a sealed set before it is attempt
   The 16 incompatible licences were previously hidden as unknown.
 - Routing on the hard, sealed and validation sets and the baseline tasks: byte-identical between the two indexes.
 - Dev home: 343 plugin skills re-indexed once, then 0. No new block.
-- The owner's approval of `superpowers.test-driven-development` was suspended by the new fingerprint (ledger #2). The
+- The owner's approval of the test-driven development skill was suspended by the new fingerprint (ledger #2). The
   re-review shows MIT and no licence acceptance needed. It stays suspended until the owner approves it again.
 
 **TUI:** the "Approve after review" input takes the 12-character confirmation and, when the licence needs it, a reason
@@ -1259,7 +1258,7 @@ not offered: right first on 8, 4 and 6 of 16 tasks (hard, sealed, validation set
 confidence is below 0.7, marked as only sharing words with the task. The model that reads them is the one that will do
 the work; it costs no extra call. Nothing on the list counts as a recommendation or a load.
 
-**Evidence** (`scripts/shortlist-eval.ts`): a fitting capability is among what the model sees on 13, 9 and 8 of 16 tasks.
+**Evidence** (`scripts/shortlist-eval.ts` of 1.0.0): a fitting capability is among what the model sees on 13, 9 and 8 of 16 tasks.
 The first two sets were used to choose between variants; the third was run once, afterwards. The gain there is small
 (6 to 8), and that is the number to expect.
 
@@ -1305,3 +1304,201 @@ Removed before any release, for two reasons found on the first real call:
 labs run ordinary OpenCode sessions in containers, which cannot see personal files.
 
 **Lesson:** a separate home folder is not isolation. Measure what is sent, not which switches are set.
+
+## D-083 — An approval belongs to one content (2026-12-22)
+
+**Found:** a full scan of the acquisition path. An approval named only the capability, so a version registered between
+the review and the approval was approved unseen. An update first set the capability back to registered, which made the new
+version look like a first approval and skipped the comparison with the old one.
+
+**Decided:**
+
+1. An approval names the content hash that was shown. The dashboard, the terminal workbench, the API and workflows must
+   send it; on the command line `--content` is optional. Another content is refused and nothing is recorded.
+2. A transition to approved stores the content hash. A new version is compared with the last approved one, whatever
+   happened in between. A changed licence, publisher, permission, program or dependency needs a person.
+3. A licence is accepted for one licence text. Other terms are asked again.
+4. An install reads the approval again after it got the lock. It never replaces an edited copy unless it is told to.
+5. Grants lost their project list and the permissions that no code used. Grants that named projects are revoked by the
+   upgrade, because their owner expected a limit that did not exist.
+6. Synaptome no longer calls Docker, Podman or Windows Sandbox "available isolation". It has no test that runs a package.
+
+**Rejected:** making `--content` required on the command line. The person there typed the capability's name after reading
+it, and `inspect` prints the exact command.
+
+## D-084 — A request in any language is read as English words before it is routed (2026-12-22)
+
+**Found:** requests in Hebrew, Russian, Arabic and other languages selected nothing, and nothing said why. All routing
+evidence, intent rules and skill descriptions are English.
+
+**Decided:**
+
+1. `packages/language` reads a request word by word and replaces each foreign word with an English one. Names, code and
+   Latin technical words stay in place. The router works on that reading; the decision keeps the original text, and
+   `route --explain` prints `Read as:`.
+2. Hebrew has its own word list, because prefixes and suffixes are joined to the word. Other languages use a table of
+   word vectors (250,000 word pieces, 256 numbers each), read from disk only when a foreign word is met. No model runs.
+3. When the table is not installed, routing continues with English and Hebrew, `doctor` says so, and the decision names
+   the words that were not understood.
+
+**Measured** on 420 requests written by an independent reviewer who saw only the names and descriptions of the 74 benchmark
+skills, before any of them was used for tuning (right skill selected, or listed among three close ones): Hebrew 40 of 80,
+Spanish 13, German 12, Chinese 11, Hindi 10, Russian 8, Japanese 8, French 7 and Arabic 6, each of 20.
+
+**Not solved:** the same set gives 6 of 40 in English. The router finds requests that use the words of a skill and misses
+those that describe the need in other words. The labelled benchmark did not show this, because its tasks use those words.
+Ranking by meaning found the right skill among the first three for 25 of the 40. Finding ROUTE-48 stays open for it.
+
+## D-085 — A stored value is not trusted because it has the right type (2026-12-22)
+
+**Found:** a full scan of the core packages, 49 findings. Settings were checked by JavaScript type, so
+`providers.privacy = "local"` was accepted and allowed remote services. A setting and its group were both stored, and the
+older row decided. Records, snapshots and keys were returned as found, also when they were damaged.
+
+**Decided:**
+
+1. Every setting has a rule for its values. A setting is stored as one row for each value, so a key and its group cannot
+   disagree. A damaged privacy value means local only.
+2. State is read again inside the transaction that changes it, for migrations, capability records and notifications.
+3. A snapshot is compared with its content before it is reused. A key that is not 32 bytes long proves nothing.
+4. A home migration records a digest of every table and file. A rollback compares both and first moves the new home aside,
+   so a home in use is left whole.
+5. An operation that could not finish says what is left: files not put back, text still on disk, runs that were kept.
+
+**Rejected:** a YAML parser for skill heads. The reader has to report lines it did not understand to the audit, which is
+the safe answer, and the hook must stay small.
+
+## D-086 — An approval, a budget and a disconnect cover exactly what they name (2026-12-22)
+
+**Found:** a scan of hosts, the MCP server, workflows and agents, 42 findings. A run could end as succeeded with failed
+steps. An approval showed a title and not the action. A budget counted some model calls. Disconnecting rewrote YAML files,
+could delete a user's own entry and stopped for good when a record or a project folder was missing.
+
+**Decided:**
+
+1. A step that waits for approval stores its resolved input: action, arguments and command. That input is shown in full,
+   and an approved step runs with the stored input and is not resolved again. Actions that need the owner are refused to
+   every other origin.
+2. All model calls of a run go through one metered call. Tokens are reserved before a call and settled after it.
+3. A connection record holds the exact text that was added. Disconnecting takes that text out. When the file was
+   reformatted, the entry is removed by its structure, and the result is parsed and compared before it is written.
+4. A record remembers which parts were there before, and how many levels of the key existed. Those are never removed.
+5. A part the owner changed stays, and its record stays with the status `left`, so it can still be found.
+6. A level in the table of hosts belongs to the scope in which the check ran.
+7. The MCP server records what it can and answers in any case. A log entry is not a reason to end a connection.
+
+**Rejected:** writing YAML back from the parsed document. It moved comments and changed quotes in lines that were not ours.
+
+## D-087 — Discovery and the service run unattended, so every wait has an end and every failure a record (2026-12-22)
+
+**Found:** a scan of discovery, source discovery and the local service, 42 findings. One error could end the watcher.
+A source that failed only during scans was asked again at once. A network error dropped a found source for good. Stopping
+the service closed the database under running work.
+
+**Decided:**
+
+1. Every wait for a source, a job or a host program has a limit, and a stop signal shortens it. The defaults can be
+   changed with `SYNAPTOME_SCAN_STALL_MS`, `SYNAPTOME_SCAN_STOP_MS`, `SYNAPTOME_REQUEST_TIMEOUT_MS` and `SYNAPTOME_STOP_MS`.
+2. Requests are counted where they are sent, so a failed scan costs what it used.
+3. On the same computer a watcher is replaced when its process has ended, or after ten silent minutes. On another
+   computer the process cannot be checked, so 30 silent seconds remain the rule.
+4. A found source that cannot be read is tried again after 6, 12, 24 and 48 hours. After the fifth attempt it is marked
+   unreachable with the reason.
+5. Found hosts must have a public name, and each address they resolve or redirect to is checked before the request.
+6. Stopping refuses new work, interrupts what runs, waits up to 15 seconds and then closes what is left as interrupted.
+   Interrupted workflow runs go back to the queue; a run is cancelled only when someone cancels it.
+7. The origin of an action travels with the call and is no longer a value of the whole process.
+
+**Remaining risk:** the name is resolved once for the check and again by the request, so a name that changes its address in
+between is not caught. Closing this needs a connection pinned to the checked address; the request sends no credentials.
+
+## D-088 — A command says what it did, and undoes only what it knows (2026-12-22)
+
+**Found:** a scan of the command line program, 53 findings. A global upgrade went to the wrong folder on Linux and macOS, a
+rollback replaced a database that was in use, a moved project lost its own status line, skills with names in other scripts
+overwrote each other, and a hook that could not run told nobody.
+
+**Decided:**
+
+1. An upgrade is tried on a copy of the data. The database is changed only while no other program has it open, on the way
+   there and on the way back. A rollback that fails puts the current version back.
+2. The hook still ends with 0 in any case. It says once per session why it is off. When the home itself is missing it
+   writes that to the temporary folder, not to a new home.
+3. A task is long enough to route by its words. A script without spaces counts two characters as one word.
+4. Before the bridge changes `.mcp.json` or `settings.local.json` it keeps a copy in the home, readable by the owner only.
+   The copy is put back when the file is as Synaptome left it; otherwise only the own entries are removed.
+5. A record of a project belongs to one path. A moved project is recognised, but a command from its record is put back only
+   when the record is sealed by this home.
+6. The folder of a placed skill comes from its name. A name that another capability uses gets
+   a short hash of the capability id. A name with letters outside the Latin alphabet gets a short hash of the name.
+7. A lockfile in the project is input. It is checked, reproduced by content hash and left as it is.
+8. `uninstall --everything --delete-data` checks first whether the data can be deleted, and then changes anything.
+9. Exit code 2 means the command line is wrong, 4 that the named thing does not exist, 1 that a part failed.
+10. A download or npm run has a time limit, ten minutes by default, set with `SYNAPTOME_DOWNLOAD_TIMEOUT_MS`.
+11. The scheduled task and the service use the same way to start: this Node.js, this launcher, this home.
+
+**Rejected:** a larger limit for the hook bundle. The setup of the meaning check moved out of it instead.
+
+## D-089 — A source is believed only for what was read from it (2026-12-22)
+
+**Found:** a scan of the connectors, their tests and the release scripts, 41 findings. An npm package became officially
+trusted by naming a known repository. A skill with many files lost its entry file before the check. Only the first ten
+skills of a repository were ever listed. Several tests and release checks passed when nothing had happened.
+
+**Decided:**
+
+1. The holder of the code is the place the content came from. A repository named in metadata is kept as a statement, shown
+   as such, and gives neither trust nor a grant. The upgrade takes back trust that rested on one.
+2. Content is read in a fixed order: entry file and licence, code, documentation. What was left out is listed. An unread
+   entry file is critical and unread code is high.
+3. A cursor moves past an entry only after it was read. A validator of a page is stored only when the whole walk ended.
+4. An empty or unreadable listing is a failure of the source, not a deletion of its entries.
+5. A licence is absent only when the server says that the file does not exist.
+6. A connector document may follow redirects only on its own host, and robots.txt is asked at each step.
+7. YAML is read with the `yaml` package instead of an own reader, which lost keys after a continued line.
+8. Processes that must compete in a test start on a signal after all of them are ready, not at a fixed time.
+9. The benchmark that started a paid host was removed. No script or test may start one.
+
+**Rejected:** a trust level between official and unknown for a stated repository. Nobody could act on it.
+
+## D-090 — The terminal shows everything before it asks (2026-12-22)
+
+**Found:** a scan of both screens, 31 findings. The browser screen is replaced later in this version, so its findings are
+requirements for the new one. In the Terminal Workbench a confirmation could be cut off and still be accepted, a finished
+action closed an open dialog, and a name from outside could send control sequences to the terminal.
+
+**Decided:**
+
+1. A confirmation is accepted only after its last line was on the screen. What it shows is computed when it opens, and the
+   action runs on exactly that.
+2. Text is made safe where it is printed, once for the command line and once for the Terminal Workbench. Control and
+   direction characters become a visible mark; in JSON they are escaped, so the value stays the same.
+3. Every result and error stays readable in full until the next one.
+4. A scan or evaluation in which every part failed is an error, also when the command itself worked.
+5. People see local time. Files, JSON and the database keep UTC.
+6. No test can reach the network or the GitHub account of the person who runs it.
+
+**Rejected:** cleaning names when they are stored. The audit must see the original characters.
+
+## D-091 — The repository describes this version, and nothing else (2026-12-22)
+
+**Found:** a scan of the scripts, the root files, the CI workflow and every document, 22 findings. Documents described
+commands, limits and plans of earlier versions. Other projects were named in code and text. A candidate whose source was
+gone stayed at the head of the queue and failed there on every run. The built program could reach the network in tests.
+
+**Decided:**
+
+1. Another orchestrator on the machine is recognised by what it does: a tool with a hook on prompts that also has an MCP
+   server or a hook on the life of a session. No name is compared.
+2. One discovery source that served a single other project is removed. A candidate of a removed source is left alone; asking
+   for it by id says why. What was approved from it keeps working.
+3. A source that Synaptome contacts is named wherever a person must know what is contacted. No other project is named.
+4. The roadmap, the history, the research notes and the provenance notes left the repository. They described plans, not the
+   program. Released versions still hold them.
+5. The labelled tasks and the scripts that measured version 1.0.0 on a private registry left too. They need data that nobody
+   else has. The figures stay, and say so. The measurements of this version get tasks that can be repeated.
+6. Documents are tested: every command, view and page is in `docs/INTERFACES.md`, and every file and test they name exists.
+7. Actions in the workflow are pinned to an exact revision, with read access only.
+8. A script that runs an agent has no default model. The caller names one whose provider keeps nothing.
+
+**Rejected:** rewriting the older entries of this log. Only names of other projects were taken out of them.

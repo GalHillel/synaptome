@@ -1,11 +1,10 @@
 import stringWidth from 'string-width';
+import { terminalText } from '@synaptome/core';
 import type { Line } from './kit';
-
-/* ---------- width-safe text helpers (wide and combining characters included) ---------- */
 
 export function clip(text: string, width: number): string {
   if (width <= 0) return '';
-  const clean = text.replace(/[\r\n\t]+/g, ' ');
+  const clean = terminalText(text.replace(/[\r\n\t]+/g, ' '));
   if (stringWidth(clean) <= width) return clean;
   let out = '';
   let w = 0;
@@ -22,7 +21,6 @@ export const pad = (text: string, width: number, right = false) => {
   const gap = ' '.repeat(Math.max(0, width - stringWidth(t)));
   return right ? gap + t : t + gap;
 };
-/** Fits a styled line into exactly `width` cells. */
 export function fitLine(line: Line, width: number): Line {
   const out: Line = [];
   let left = width;
@@ -35,15 +33,14 @@ export function fitLine(line: Line, width: number): Line {
   if (left > 0) out.push({ t: ' '.repeat(left) });
   return out;
 }
-/** Word-wraps a styled line; a line break in the text starts a new row (printed raw it would break the grid); continuation lines keep the style of the segment being wrapped. */
 export function wrapLine(line: Line, width: number): Line[] {
   const rows: Line[] = [[]];
   let used = 0;
   for (const seg of line) {
-    for (const word of seg.t.split(/(\s+)/)) {
+    for (const word of terminalText(seg.t).split(/(\s+)/)) {
       if (!word) continue;
-      if (/[\r\n]/.test(word)) {
-        for (let n = word.split(/\r\n|\r|\n/).length - 1; n > 0; n--) rows.push([]);
+      if (word.includes('\n')) {
+        for (let n = word.split('\n').length - 1; n > 0; n--) rows.push([]);
         used = 0;
         continue;
       }

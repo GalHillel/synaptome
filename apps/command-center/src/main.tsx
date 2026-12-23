@@ -8,7 +8,6 @@ import { Brand, Icon } from './icons';
 import { GetStarted, Agents, EvalLab, EvalSetInspector, HostIntegration, Policy, Integrations, Notifications, SessionInspector, Sessions, SourceInspector, Sources } from './screens';
 import { Activity, Decision, Discovery, Forge, Library, Queue, Routing, RunInspector, Security, Settings, Workflows } from './views';
 
-/** Ten places; a place with several screens shows them as tabs. The ids are the addresses (#library) and stay stable. */
 const PLACES: { id: string; title: string; icon: string; views: [string, string][] }[] = [
   { id: 'home', title: 'Home', icon: 'home', views: [['overview', 'Home'], ['start', 'Get started']] },
   { id: 'agents', title: 'Agents', icon: 'hosts', views: [['hosts', 'Agents'], ['sessions', 'Sessions'], ['host', 'Claude Code map']] },
@@ -24,8 +23,6 @@ const PLACES: { id: string; title: string; icon: string; views: [string, string]
 ];
 const VIEWS = PLACES.flatMap((p) => p.views.map(([id, title]) => ({ id, title: p.views.length > 1 && title !== p.title ? `${p.title}: ${title}` : p.title, place: p.id })));
 const pct = (n: number) => `${Math.round(n * 100)}%`;
-
-/* ---------- inspectors ---------- */
 
 function Tabs({ tabs, value, onChange }: { tabs: string[]; value: string; onChange(t: string): void }) {
   return (
@@ -95,7 +92,6 @@ const GateChecks = ({ gate }: { gate: any }) =>
     <p className="muted">The promotion gate has not been evaluated for this capability.</p>
   );
 
-/** D-075: what the policy engine may do, and what it decided and why. The Web may stop it; it cannot loosen it. */
 function AutonomyOps() {
   const { run, confirm } = useApp();
   const o = useQuery('autonomy.overview', {}, { live: true });
@@ -121,7 +117,6 @@ function AutonomyOps() {
   );
 }
 
-/** D-070: the owner's review of a host install, and the approval that is bound to it. */
 function HostReviewPanel({ id, name }: { id: string; name: string }) {
   const { run, confirm } = useApp();
   const q = useQuery('hostReview.get', { id });
@@ -199,7 +194,7 @@ function CapabilityInspector({ id }: { id: string }) {
         const approve = async () => {
           const lic = r.license.compatible;
           const ok = await confirm({ title: `Approve ${c.name}?`, body: <p>Approval makes it installable and routable. It does not install anything.</p>, consequences: (d.gate?.checks ?? []).filter((x: any) => x.result !== 'pass').map((x: any) => `${x.result === 'fail' ? 'Failed' : 'Unknown'}: ${x.label} — ${x.evidence}`), confirmLabel: 'Approve', input: lic === 'yes' ? undefined : { label: `Licence is ${lic === 'no' ? r.license.spdx + ' (not on the allow list)' : 'unknown'}. State why you accept it for local use`, required: true } });
-          if (ok) await run('capabilities.approve', { id, acceptLicence: ok.input || undefined }, `${c.name} approved`);
+          if (ok) await run('capabilities.approve', { id, contentHash: c.contentHash, acceptLicence: ok.input || undefined }, `${c.name} approved`);
         };
         return (
           <InspectorFrame
@@ -399,8 +394,6 @@ function DecisionInspector({ id }: { id: string }) {
   return <Loaded q={q}>{(d) => <InspectorFrame title={`Decision #${d.id}`} id={`${d.origin} · ${when(d.createdAt)} · ${d.strategy}`}><div className="insp-body"><Decision d={d} /></div></InspectorFrame>}</Loaded>;
 }
 
-/* ---------- overlays ---------- */
-
 function Palette({ onClose, actions }: { onClose(): void; actions: { label: string; hint: string; run(): void }[] }) {
   const { open } = useApp();
   const [text, setText] = useState('');
@@ -488,8 +481,6 @@ const Help = ({ onClose }: { onClose(): void }) => (
   </div>
 );
 
-/* ---------- shell ---------- */
-
 function App() {
   const initial = VIEWS.some((v) => v.id === location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
   const [view, setView] = useState(initial);
@@ -498,7 +489,6 @@ function App() {
   const [rev, setRev] = useState(0);
   const [events, setEvents] = useState<LiveEvent[]>([]);
   const [online, setOnline] = useState(true);
-  // When the live connection was lost: shown so a person knows how old the page's data may be (M3, stale state).
   const [offlineSince, setOfflineSince] = useState<string | null>(null);
   const [authLost, setAuthLost] = useState(false);
   const [toasts, setToasts] = useState<{ id: number; message: string; detail?: string; error?: boolean }[]>([]);
@@ -509,7 +499,6 @@ function App() {
   const [theme, setThemeState] = useState(() => localStorage.getItem('synaptome-theme') ?? 'auto');
   const searchRef = useRef<HTMLInputElement>(null);
 
-  // First run (no interface has been opened on this home yet): open Get started, once, then record that it was shown.
   useEffect(() => {
     if (location.hash) return;
     call('system.settings')
@@ -535,10 +524,8 @@ function App() {
     setView(v);
     setParams(p);
     setNavOpen(false);
-    // One history entry per screen, so Back and Forward move between screens (not out of the app).
     if (location.hash !== `#${v}`) history.pushState(null, '', `#${v}`);
   }, []);
-  // Back, Forward, an edited address and links to `#view` all change the screen.
   useEffect(() => {
     const follow = () => {
       const v = location.hash.slice(1);
@@ -575,10 +562,8 @@ function App() {
     [toast],
   );
 
-  // Live event stream: resumable, shared with the CLI and the terminal workbench.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // Start from recent history so the activity list is never empty just because the page is new.
     call<LiveEvent[]>('system.events', { limit: 40 }).then((past) => setEvents((list) => [...list, ...past.filter((p) => !list.some((l) => l.id === p.id))])).catch(() => undefined);
     const close = openEventStream({
       onEvent: (e) => {
@@ -641,7 +626,7 @@ function PaletteHost({ onClose, setTheme }: { onClose(): void; setTheme(t: strin
     () => [
       ...VIEWS.map((v) => ({ label: `Go to ${v.title}`, hint: 'screen', run: () => go(v.id) })),
       { label: 'Scan for new capabilities', hint: 'broad discovery on GitHub and the MCP registry', run: () => void run('scan.run', { mode: 'broad' }, (r: any) => r.reports.map((x: any) => `${x.sourceId}: ${x.added} new`).join(' · ')) },
-      { label: 'Check for updates', hint: 'ask sources about acquired capabilities', run: () => void run('updates.check', {}, (r: any[]) => `${r.filter((x) => x.changed).length} update(s) among ${r.length} checked`) },
+      { label: 'Check for updates', hint: 'ask sources about acquired capabilities', run: () => void run('updates.check', {}, (r: any[]) => `${r.filter((x) => x.changed).length} update(s) among ${r.filter((x) => x.ok).length} checked${r.some((x) => !x.ok) ? `, ${r.filter((x) => !x.ok).length} could not be checked` : ''}`) },
       { label: 'Evaluate next queued candidate', hint: 'quarantine, audit, score, gate', run: () => void run('queue.evaluateNext', { n: 1 }, (r: any[]) => (r[0] ? r[0].summary ?? r[0].error : 'The evaluation queue is empty')) },
       { label: 'Index local host inventory', hint: 'read-only audit of skills already installed', run: () => void run('inventory.run', {}, (r: any) => `${r.indexed} indexed, ${r.unchanged} unchanged, ${r.flagged.length} flagged`) },
       { label: 'Check source health', hint: 'probe every discovery source', run: () => void run('sources.check', {}, 'Source health checked') },

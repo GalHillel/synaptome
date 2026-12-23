@@ -4,13 +4,6 @@ import { Button, type Col, DataTable, Empty, KV, Loaded, Mark, PageHeader, Quali
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 const sum = (o: Record<string, number> = {}) => Object.entries(o).map(([k, v]) => `${v} ${k}`).join(' · ') || 'none';
 
-/* =====================================================================
- * Overview — every figure is read from the database; nothing is decorative.
- * ===================================================================== */
-
-/* =====================================================================
- * Capability Library
- * ===================================================================== */
 export function Library() {
   const { params, go, open, selection } = useApp();
   const [f, setF] = useState<Record<string, string>>({ kind: '', domain: '', status: '', trust: '', tier: '', origin: '', installed: '', sort: '' });
@@ -81,9 +74,6 @@ export function Library() {
   );
 }
 
-/* =====================================================================
- * Discovery
- * ===================================================================== */
 export function Discovery() {
   const { run, open, selection } = useApp();
   const sources = useQuery('sources.list');
@@ -196,9 +186,6 @@ export function Discovery() {
   );
 }
 
-/* =====================================================================
- * Installation Queue
- * ===================================================================== */
 export function Queue() {
   const { open, run, confirm } = useApp();
   const q = useQuery('queue.get');
@@ -211,7 +198,7 @@ export function Queue() {
       confirmLabel: 'Approve',
       input: lic === 'yes' ? undefined : { label: `Licence is ${lic === 'no' ? c.record.license.spdx + ' (not on the allow list)' : 'unknown'}. State why you accept it for local use`, required: true },
     });
-    if (ok) await run('capabilities.approve', { id: c.id, acceptLicence: ok.input || undefined }, `${c.name} approved`);
+    if (ok) await run('capabilities.approve', { id: c.id, contentHash: c.contentHash, acceptLicence: ok.input || undefined }, `${c.name} approved`);
   };
   const rejectIt = async (c: any) => {
     const ok = await confirm({ title: `Reject ${c.name}?`, consequences: ['It stays in the registry as rejected and will not be routed or installed.'], confirmLabel: 'Reject', danger: true, input: { label: 'Reason', placeholder: 'optional' } });
@@ -306,9 +293,6 @@ export function Queue() {
   );
 }
 
-/* =====================================================================
- * Security
- * ===================================================================== */
 export function Security() {
   const { open } = useApp();
   const q = useQuery('security.get');
@@ -363,9 +347,6 @@ export function Security() {
   );
 }
 
-/* =====================================================================
- * Routing Explorer
- * ===================================================================== */
 export function Routing() {
   const { run, open, selection } = useApp();
   const [task, setTask] = useState('');
@@ -494,9 +475,6 @@ export function Decision({ d }: { d: any }) {
   );
 }
 
-/* =====================================================================
- * Skill Forge
- * ===================================================================== */
 export function Forge() {
   const { open, selection } = useApp();
   const q = useQuery('forge.list');
@@ -551,9 +529,6 @@ export function Forge() {
   );
 }
 
-/* =====================================================================
- * Activity (execution history, live)
- * ===================================================================== */
 export function Activity() {
   const [type, setType] = useState('');
   const q = useQuery('system.events', { limit: 200, type: useDebounced(type) });
@@ -589,14 +564,16 @@ export function Activity() {
   );
 }
 
-/* =====================================================================
- * Settings
- * ===================================================================== */
 export function Settings({ theme, setTheme }: { theme: string; setTheme(t: string): void }) {
   const { run } = useApp();
   const q = useQuery('system.settings');
   const sources = useQuery('sources.list');
   const schedule = useQuery('system.schedule', {}, { live: false });
+  useEffect(() => {
+    if (schedule.data?.registered !== null) return;
+    const again = setTimeout(schedule.reload, 1500);
+    return () => clearTimeout(again);
+  }, [schedule.data]);
   const [threshold, setThreshold] = useState('');
   useEffect(() => {
     if (q.data) setThreshold(String(q.data.policy.autoInstallThreshold));
@@ -663,7 +640,7 @@ export function Settings({ theme, setTheme }: { theme: string; setTheme(t: strin
       <Loaded q={schedule} rows={2}>
         {(p) => (
           <>
-            <div className="note">Not registered. Synaptome never creates background tasks silently. These are the visible Task Scheduler entries <span className="mono">synaptome schedule --install --yes</span> would create:</div>
+            <div className="note">{p.registered === null ? 'Asking the Task Scheduler. ' : p.registered ? 'Registered. ' : 'Not registered. '}Synaptome never creates background tasks silently. These are the visible Task Scheduler entries <span className="mono">synaptome schedule --install --yes</span> would create:</div>
             <DataTable label="Schedule plan" rows={p.plan} rowKey={(t: any) => t.name} cols={[{ key: 'n', title: 'Task', width: '240px', render: (t: any) => t.name }, { key: 's', title: 'Runs', width: '80px', render: (t: any) => t.schedule }, { key: 'c', title: 'Command', cls: 'wrap', render: (t: any) => <span className="mono faint">{t.windows.create}</span> }]} />
           </>
         )}
@@ -672,9 +649,6 @@ export function Settings({ theme, setTheme }: { theme: string; setTheme(t: strin
   );
 }
 
-/* =====================================================================
- * Workflows — definitions, runs, and the steps waiting for a person.
- * ===================================================================== */
 export function Workflows() {
   const { open, selection, confirm, run } = useApp();
   const defs = useQuery('workflows.list', {}, { live: false });
@@ -791,11 +765,12 @@ export function RunInspector({ id }: { id: string }) {
                 <div><Mark s={s.status} /> <span className="name">{s.title}</span> <span className="faint mono">{s.id}{s.needs.length ? ` ← ${s.needs.join(', ')}` : ''}</span></div>
                 {s.attempts > 1 ? <div className="muted">{s.attempts} attempts</div> : null}
                 {s.error ? <div className={s.status === 'waiting' ? '' : 'muted'}>{s.error}</div> : null}
+                {s.asks ? <pre className="mono small" dir="ltr">{s.asks}</pre> : null}
                 {s.output != null && s.status === 'succeeded' ? <pre className="mono small">{JSON.stringify(s.output, null, 1).slice(0, 600)}</pre> : null}
                 {s.approval ? <div className="muted">{s.approval.approved ? 'Approved' : 'Rejected'} by {s.approval.by} {when(s.approval.at)}{s.approval.note ? ` — ${s.approval.note}` : ''}</div> : null}
                 {s.status === 'waiting' ? (
                   <div className="actions">
-                    <Button onClick={async () => { const ok = await confirm({ title: `Approve "${s.title}"?`, consequences: s.permissions.length ? [`It may use: ${s.permissions.join(', ')}`] : [], confirmLabel: 'Approve', input: { label: 'Note', placeholder: 'optional' } }); if (ok) await run('workflows.approve', { id, step: s.id, approve: true, note: ok.input }, 'Approved; the run continues'); }}>Approve…</Button>
+                    <Button onClick={async () => { const ok = await confirm({ title: `Approve "${s.title}"?`, body: s.asks ? <pre className="mono small" dir="ltr">{s.asks}</pre> : undefined, consequences: s.permissions.length ? [`It may use: ${s.permissions.join(', ')}`] : [], confirmLabel: 'Approve', input: { label: 'Note', placeholder: 'optional' } }); if (ok) await run('workflows.approve', { id, step: s.id, approve: true, note: ok.input }, 'Approved; the run continues'); }}>Approve…</Button>
                     <Button kind="quiet" onClick={async () => { const ok = await confirm({ title: `Reject "${s.title}"?`, consequences: ['The step fails; steps that depend on it are skipped.'], confirmLabel: 'Reject', danger: true, input: { label: 'Reason', required: true } }); if (ok) await run('workflows.approve', { id, step: s.id, approve: false, note: ok.input }, 'Rejected'); }}>Reject…</Button>
                   </div>
                 ) : null}

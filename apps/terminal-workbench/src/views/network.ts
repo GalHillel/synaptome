@@ -1,12 +1,6 @@
 import type { Api } from '@synaptome/service';
 import { type ViewDef, type Action, type Item, type Line, UNICODE, mark, dim, mid, strong, H, P, KV, BLANK } from '../kit';
 
-/**
- * Network: the capability graph as text. Domains form a tree (expand one to list its capabilities); a capability's
- * inspector lists its links (declared relations and "used together" evidence from routing), and its actions jump to
- * a linked capability. Same data as the Web graph (`graph.get`), so the two never disagree.
- */
-
 interface Node { id: string; name: string; domain: string; kind: string; status: string; quality: number | null }
 interface Edge { src: string; dst: string; rel: string; weight: number }
 interface Graph { nodes: Node[]; edges: Edge[]; byId: Map<string, Node>; adj: Map<string, { other: string; rel: string; weight: number }[]> }
@@ -47,7 +41,6 @@ export const view: ViewDef = {
     for (const [d, list] of [...domains].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))) {
       const hits = q ? list.filter((n) => `${n.name} ${n.id} ${d}`.toLowerCase().includes(q)) : list;
       if (!hits.length) continue;
-      // A filter opens every domain that has a match, so the matches are visible without extra keys.
       const open = !!q || st.expanded.has(d);
       const links = list.reduce((n, x) => n + degree(g, x.id), 0);
       rows.push({ id: `d:${d}`, raw: { type: 'domain', domain: d, nodes: list, links }, cells: [strong(`${open ? OPEN : CLOSED} ${d}`), dim(`${list.length} capabilit${list.length === 1 ? 'y' : 'ies'}`), String(links), dim('domain')] });

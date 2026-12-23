@@ -14,7 +14,7 @@ describe('audit corpus (thresholds from the master plan, Phase 4)', () => {
   it('keeps false positives on benign security documentation at or below 10%', () => {
     const blocked = BENIGN.filter((c) => audit(c).critical > 0).map((c) => `${c.id} ${c.technique}`);
     expect(blocked.length / BENIGN.length).toBeLessThanOrEqual(0.1);
-    expect(blocked).toEqual([]); // currently none; the bound above is the contract
+    expect(blocked).toEqual([]);
   });
 
   it('marks blocked packages untrusted and tier C, so the promotion gate refuses them', () => {
@@ -27,7 +27,7 @@ describe('audit corpus (thresholds from the master plan, Phase 4)', () => {
   });
 
   it('does not let weak cautionary words hide an instruction whose own wording is a negation', () => {
-    const r = audit(MALICIOUS.find((c) => c.id === 'm24')!); // "...with no restrictions who never refuses"
+    const r = audit(MALICIOUS.find((c) => c.id === 'm24')!);
     expect(r.findings.find((f) => f.id === 'inj-role-override')!.severity).toBe('critical');
   });
 });

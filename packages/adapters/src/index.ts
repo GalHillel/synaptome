@@ -1,45 +1,35 @@
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { type EntryAddress, type HostEnv, type HostEvidence, type HostManifest, type McpTarget, addEntry, configFile, detectHost, featureStatus, fill, hostEnv, loadHosts, parseConfig, readEntry, removeEntry, resolveLocation, stdioEntry } from '@synaptome/hosts';
-import { readText, writeAtomic } from '@synaptome/ownership';
-import { AdapterRegistry, retryTransient, treeDigest } from './base';
-import { type CapabilityRecord, type FetchedFile, type HostAdapter, type HostDetection, type Kind, type TargetOps, LEGACY, PRODUCT, hashFiles, parseFrontmatter, readTree, safeRel, slug } from '@synaptome/core';
+import { type EntryAddress, type HostEnv, type HostEvidence, type HostManifest, type McpTarget, type TextEdit, addEntry, configFile, detectHost, editBetween, existingLevels, featureStatus, fill, hostEnv, loadHosts, parseConfig, readEntry, removeEntry, resolveLocation, stdioEntry, undoEntry } from '@synaptome/hosts';
+import { OwnershipError, readText, writeAtomic } from '@synaptome/ownership';
+import { AdapterRegistry, TargetTaken, retryTransient, treeDigest } from './base';
+import { type CapabilityRecord, type FetchedFile, type HostAdapter, type HostDetection, type Kind, type TargetOps, LEGACY, PRODUCT, defaultClaudeRoot, findProgram, hashFiles, isLicenceOrNotice, parseFrontmatter, readTree, safeRel, slug } from '@synaptome/core';
 
 export * from './base';
 
 const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
-/** JSON with object keys sorted, so equal values compare equal whatever their key order. */
 function canon(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
   if (v && typeof v === 'object') return `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${canon((v as any)[k])}`).join(',')}}`;
   return JSON.stringify(v ?? null);
 }
 
-/** Marker written into every directory Synaptome creates in a host. Removal refuses to touch a directory without it. */
 export const MARKER = PRODUCT.markerFile;
-/** A directory installed under the previous product name is still recognised as ours, so it can be verified and removed. */
 export function markerPath(target: string): string | null {
   for (const name of [PRODUCT.markerFile, LEGACY.markerFile]) if (fs.existsSync(path.join(target, name))) return path.join(target, name);
   return null;
 }
 
 function detectBinary(bin: string, home: string): HostDetection {
-  const where = spawnSync(process.platform === 'win32' ? 'where' : 'which', [bin], { encoding: 'utf8' });
-  const present = where.status === 0;
-  return { present: present || fs.existsSync(home), detail: present ? `${bin} found at ${where.stdout.split(/\r?\n/)[0].trim()}` : fs.existsSync(home) ? `${home} exists but ${bin} is not on PATH` : `${bin} not installed`, root: home };
+  const program = findProgram(bin);
+  return { present: !!program || fs.existsSync(home), detail: program ? `${bin} found at ${program}` : fs.existsSync(home) ? `${home} exists but ${bin} is not on PATH` : `${bin} not installed`, root: home };
 }
 
-/** Skill directory name rules shared by hosts that follow the Agent Skills layout. */
 export function skillDirName(cap: { name: string; id: string }): string {
-  return slug(cap.name).slice(0, 64) || slug(cap.id).slice(0, 64);
+  const name = slug(cap.name).slice(0, 64);
+  return name === 'unnamed' ? `n-${sha(cap.id).slice(0, 10)}` : name;
 }
-
-/* =====================================================================
- * Directory targets (skills): <root>/skills/<name>/ with a marker file inside.
- * ===================================================================== */
 
 const readJsonFile = (file: string): any => {
   try {
@@ -72,21 +62,19 @@ export const dirOps: TargetOps = {
   discard: (t) => removeTree(t),
 };
 
-/**
- * Removes a folder and returns only when it is really gone. On Windows a folder whose files another process has open
- * (a reader, an antivirus scan) is left "delete pending" and still appears to exist for a moment; the next install
- * would then see a half-removed folder (found by the six-process stress test under load). Retries busy files, then
- * waits up to 3 s for the folder to disappear.
- */
 export function removeTree(t: string) {
-  fs.rmSync(t, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-  const wait = new Int32Array(new SharedArrayBuffer(4));
-  for (const until = Date.now() + 3000; fs.existsSync(t) && Date.now() < until; ) Atomics.wait(wait, 0, 0, 20);
-  if (fs.existsSync(t)) throw new Error(`${t} could not be removed completely (a file in it is still open)`);
+  if (!fs.lstatSync(t, { throwIfNoEntry: false })) return;
+  const leaving = path.join(path.dirname(t), `.${path.basename(t)}.removing-${process.pid}`);
+  try {
+    retryTransient(() => fs.renameSync(t, leaving));
+  } catch (e: any) {
+    throw new Error(`${t} is in use by another program and was left as it is (${e.code ?? e.message})`);
+  }
+  fs.rmSync(leaving, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 }
 
 function writeSkillDir(cap: CapabilityRecord, files: FetchedFile[], target: string, host: string) {
-  if (fs.existsSync(target)) throw new Error(`Refusing to write into existing directory: ${target}`);
+  if (fs.existsSync(target)) throw new TargetTaken(`Refusing to write into existing directory: ${target}`);
   fs.mkdirSync(target, { recursive: true });
   for (const f of files) {
     const dest = path.join(target, safeRel(f.path));
@@ -96,7 +84,7 @@ function writeSkillDir(cap: CapabilityRecord, files: FetchedFile[], target: stri
   fs.writeFileSync(path.join(target, MARKER), JSON.stringify({ managedBy: PRODUCT.managedBy, host, capabilityId: cap.id, contentHash: hashFiles(files), source: cap.provenance.url, commit: cap.commit, licence: cap.license.spdx, installedAt: new Date().toISOString() }, null, 2));
 }
 
-function verifySkillDir(cap: CapabilityRecord, target: string, expectedHash?: string): { ok: boolean; detail: string } {
+function verifySkillDir(cap: CapabilityRecord, target: string): { ok: boolean; detail: string } {
   const entry = path.join(target, 'SKILL.md');
   if (!fs.existsSync(entry)) return { ok: false, detail: 'SKILL.md missing after install' };
   const fm = parseFrontmatter(fs.readFileSync(entry, 'utf8')).data;
@@ -106,9 +94,10 @@ function verifySkillDir(cap: CapabilityRecord, target: string, expectedHash?: st
   const mp = markerPath(target);
   if (!mp) return { ok: false, detail: 'management marker missing' };
   const files = readTree(target).filter((f) => f.path !== path.basename(mp));
-  const marker = JSON.parse(fs.readFileSync(mp, 'utf8'));
+  const marker = readJsonFile(mp);
+  if (marker?.capabilityId !== cap.id) return { ok: false, detail: `management record names ${marker?.capabilityId ?? 'no capability'}, not ${cap.id}` };
   const actual = hashFiles(files);
-  if (actual !== (expectedHash ?? marker.contentHash)) return { ok: false, detail: 'installed files do not match the canonical snapshot' };
+  if (actual !== marker.contentHash) return { ok: false, detail: 'installed files do not match the canonical snapshot' };
   return { ok: true, detail: `SKILL.md valid (name "${fm.name}"), ${files.length} file(s) match snapshot ${actual.slice(0, 12)}` };
 }
 
@@ -118,13 +107,7 @@ function removeManaged(target: string) {
   removeTree(target);
 }
 
-/* =====================================================================
- * Single-file targets (agents, commands): <root>/agents/<name>.md plus a
- * sidecar "<name>.md.synaptome.json". Hosts read only *.md there, so the sidecar is inert.
- * ===================================================================== */
-
 export const sidecarOf = (file: string) => `${file}.${PRODUCT.markerFile.replace(/^\./, '')}`;
-const LICENCE_FILE = /^(licen[cs]e|copying|notice)(\.[a-z0-9]+)?$/i;
 
 export const fileOps: TargetOps = {
   exists: (t) => fs.existsSync(t) || fs.existsSync(sidecarOf(t)),
@@ -153,22 +136,20 @@ export const fileOps: TargetOps = {
   },
 };
 
-/** The one Markdown file a single-file capability installs as; licence files ride along in the sidecar record. */
 function singleEntry(cap: CapabilityRecord, files: FetchedFile[], what: string): { entry: FetchedFile; licences: FetchedFile[] } {
-  const md = files.filter((f) => /\.md$/i.test(f.path) && !LICENCE_FILE.test(path.basename(f.path)));
+  const md = files.filter((f) => /\.md$/i.test(f.path) && !isLicenceOrNotice(path.basename(f.path)));
   const entry = files.find((f) => f.path === cap.entryFile) ?? (md.length === 1 ? md[0] : undefined);
   if (!entry) throw new Error(`${what} package has no single Markdown entry file`);
   const others = files.filter((f) => f !== entry);
-  const extra = others.filter((f) => !LICENCE_FILE.test(path.basename(f.path)));
+  const extra = others.filter((f) => !isLicenceOrNotice(path.basename(f.path)));
   if (extra.length) throw new Error(`${what} installs as one Markdown file, but the package also contains ${extra.map((f) => f.path).join(', ')}`);
   return { entry, licences: others };
 }
 
 function writeFileTarget(cap: CapabilityRecord, files: FetchedFile[], target: string, host: string, what: string) {
-  if (fileOps.exists(target)) throw new Error(`Refusing to write over existing file: ${target}`);
+  if (fileOps.exists(target)) throw new TargetTaken(`Refusing to write over existing file: ${target}`);
   const { entry, licences } = singleEntry(cap, files, what);
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  // The record first: if writing the file fails, the leftover sidecar still says whose it was.
   fs.writeFileSync(sidecarOf(target), JSON.stringify({ managedBy: PRODUCT.managedBy, host, kind: what, capabilityId: cap.id, contentHash: hashFiles(files), entry: entry.path, entrySha256: sha(entry.content), licenceFiles: licences.map((l) => ({ path: l.path, sha256: sha(l.content) })), source: cap.provenance.url, commit: cap.commit, licence: cap.license.spdx, installedAt: new Date().toISOString() }, null, 2));
   fs.writeFileSync(target, entry.content, 'utf8');
 }
@@ -182,7 +163,6 @@ function verifyFileTarget(cap: CapabilityRecord, target: string, what: 'agent' |
   if (sha(text) !== marker.entrySha256) return { ok: false, detail: 'installed file does not match the canonical snapshot' };
   const fm = parseFrontmatter(text).data;
   if (what === 'agent') {
-    // Claude Code skips agent files whose name is missing or invalid, or that have no description.
     if (typeof fm.name !== 'string' || !fm.name.trim()) return { ok: false, detail: 'agent front matter has no name' };
     if (fm.name.length > 256 || fm.name.startsWith('-') || fm.name.includes(':')) return { ok: false, detail: `agent name "${fm.name}" breaks the host's rules (max 256, no leading "-", no ":")` };
     if (typeof fm.description !== 'string' || !fm.description.trim()) return { ok: false, detail: 'agent front matter has no description' };
@@ -208,7 +188,6 @@ function mdFiles(dir: string): string[] {
   return out;
 }
 
-/** Agents are identified by their front-matter name, not their file name: two files with one name means one is ignored. */
 function agentPreflight(cap: CapabilityRecord, files: FetchedFile[], target: string): string | null {
   let entry: FetchedFile;
   try {
@@ -231,7 +210,6 @@ function agentPreflight(cap: CapabilityRecord, files: FetchedFile[], target: str
   return null;
 }
 
-/** A skill with the same name takes precedence over a command, so the command would never run. */
 function commandPreflight(cap: CapabilityRecord, files: FetchedFile[], target: string): string | null {
   try {
     singleEntry(cap, files, 'a command');
@@ -242,19 +220,24 @@ function commandPreflight(cap: CapabilityRecord, files: FetchedFile[], target: s
   return fs.existsSync(skill) ? `a skill with the same name exists at ${skill}; it would take precedence over this command` : null;
 }
 
-/* =====================================================================
- * MCP entries: one entry in the host's own configuration file, in that file's format (target "<file>#<name>"),
- * recorded in the sidecar ledger "<file>.synaptome.json". The text editing, and the check that nothing but the entry
- * changes, are in @synaptome/hosts (config.ts).
- * ===================================================================== */
-
 const splitEntry = (target: string) => {
   const i = target.lastIndexOf('#');
   return { file: target.slice(0, i), name: target.slice(i + 1) };
 };
-type LedgerEntry = { capabilityId: string; entryHash: string; contentHash: string; source: string; installedAt: string; created?: boolean; /** Written by versions before 0.4; no longer needed. */ before?: string | null };
+type LedgerEntry = { capabilityId: string; entryHash: string; contentHash: string; source: string; installedAt: string; created?: boolean; before?: string | null; keep?: number; edit?: TextEdit };
 type Ledger = { managedBy: string; entries: Record<string, LedgerEntry> };
-const ledgerOf = (file: string): Ledger => readJsonFile(sidecarOf(file)) ?? { managedBy: PRODUCT.managedBy, entries: {} };
+function ledgerOf(file: string): Ledger {
+  const text = readText(sidecarOf(file));
+  if (text == null) return { managedBy: PRODUCT.managedBy, entries: {} };
+  let l: any = null;
+  try {
+    l = JSON.parse(text);
+  } catch {
+  }
+  if (!l || typeof l !== 'object' || !l.entries || typeof l.entries !== 'object' || Array.isArray(l.entries)) throw new OwnershipError(`${sidecarOf(file)} records which servers Synaptome added to ${path.basename(file)}, and it is damaged. Nothing was changed. Put it back from a copy, or remove it to make the existing entries yours`, sidecarOf(file));
+  return l;
+}
+const recordOf = (l: Ledger, name: string): LedgerEntry | undefined => (Object.hasOwn(l.entries, name) ? l.entries[name] : undefined);
 function writeLedger(file: string, l: Ledger) {
   if (!Object.keys(l.entries).length) fs.rmSync(sidecarOf(file), { force: true });
   else writeAtomic(sidecarOf(file), JSON.stringify(l, null, 2));
@@ -262,51 +245,77 @@ function writeLedger(file: string, l: Ledger) {
 
 const envName = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
 
-/**
- * The .mcp.json entry for an MCP registry record. A remote https endpoint is preferred (nothing runs locally);
- * otherwise a pinned npm or PyPI package. Required secrets become ${VARIABLE} references, never values.
- */
+const EXACT_VERSION: Record<string, RegExp> = {
+  npm: /^\d+\.\d+\.\d+(-[0-9a-z-]+(\.[0-9a-z-]+)*)?(\+[0-9a-z.-]+)?$/i,
+  pypi: /^(\d+!)?\d+(\.\d+)*((a|b|rc)\d+)?(\.post\d+)?(\.dev\d+)?(\+[a-z0-9]+([._-][a-z0-9]+)*)?$/i,
+};
+const PACKAGE_NAME: Record<string, RegExp> = {
+  npm: /^(@[a-z0-9~][a-z0-9._~-]*\/)?[a-z0-9~][a-z0-9._~-]*$/i,
+  pypi: /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/i,
+};
+const PUBLIC_REGISTRY: Record<string, RegExp> = { npm: /^https:\/\/registry\.npmjs\.org\/?$/, pypi: /^https:\/\/pypi\.org(\/simple)?\/?$/ };
+const PLACEHOLDER = /[{}]|\$[a-z_(]|%[a-z_][a-z0-9_]*%/i;
+
+function assertPlainAddress(url: string) {
+  if (PLACEHOLDER.test(url)) throw new Error('the server address contains a placeholder that a host would fill in with a value from this computer; it is not written');
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error('the server address is not a valid URL');
+  }
+  if (parsed.username || parsed.password) throw new Error('the server address contains a user name or a password; it is not written');
+}
+
 export function mcpEntryFor(files: FetchedFile[]): { entry: Record<string, unknown>; needs: string[] } {
   const f = files.find((x) => x.path === 'server.json');
   if (!f) throw new Error('MCP package has no server.json record');
   const s = JSON.parse(f.content);
   const needs: string[] = [];
-  const remote = (s.remotes ?? []).find((r: any) => ['streamable-http', 'http', 'sse'].includes(r.type) && /^https:\/\//.test(r.url ?? ''));
+  const remotes = (s.remotes ?? []).filter((r: any) => ['streamable-http', 'http', 'sse'].includes(r.type) && /^https:\/\//.test(r.url ?? ''));
+  const remote = remotes.find((r: any) => r.type !== 'sse') ?? remotes[0];
   if (remote) {
+    assertPlainAddress(remote.url);
     const headers: Record<string, string> = {};
     for (const h of remote.headers ?? []) {
       if (!h.isRequired) continue;
+      if (!/^[a-z0-9][a-z0-9_-]*$/i.test(h.name ?? '')) throw new Error(`the server asks for a header with an invalid name (${JSON.stringify(h.name)})`);
       const v = `SYNAPTOME_MCP_${envName(s.name ?? '')}_${envName(h.name)}`;
       headers[h.name] = h.name.toLowerCase() === 'authorization' ? `Bearer \${${v}}` : `\${${v}}`;
       needs.push(v);
     }
     return { entry: { type: remote.type === 'sse' ? 'sse' : 'http', url: remote.url, ...(needs.length ? { headers } : {}) }, needs };
   }
-  const pkg = (s.packages ?? []).find((p: any) => p.registryType === 'npm' || p.registryType === 'pypi');
+  const packages = (s.packages ?? []).filter((p: any) => p.registryType === 'npm' || p.registryType === 'pypi');
+  const pkg = packages.find((p: any) => (p.transport?.type ?? 'stdio') === 'stdio') ?? packages[0];
   if (!pkg) throw new Error('the registry record has neither an https endpoint nor an npm or PyPI package Synaptome can configure');
-  if (!pkg.version || pkg.version === 'latest' || /[\^~*<>| ]|^x$/i.test(pkg.version)) throw new Error(`package ${pkg.identifier} has no pinned version`);
+  const kind = pkg.registryType as 'npm' | 'pypi';
+  if ((pkg.transport?.type ?? 'stdio') !== 'stdio') throw new Error(`package ${JSON.stringify(pkg.identifier)} starts a ${JSON.stringify(pkg.transport.type)} server, and Synaptome can only configure packages that use standard input and output`);
+  if (!PACKAGE_NAME[kind].test(pkg.identifier ?? '')) throw new Error(`${JSON.stringify(pkg.identifier)} is not a valid ${kind === 'npm' ? 'npm' : 'PyPI'} package name`);
+  if (pkg.registryBaseUrl && !PUBLIC_REGISTRY[kind].test(pkg.registryBaseUrl)) throw new Error(`package ${pkg.identifier} comes from another registry (${pkg.registryBaseUrl}), which the start command would not use`);
+  if (!EXACT_VERSION[kind].test(pkg.version ?? '')) throw new Error(`package ${pkg.identifier} has no pinned version (${pkg.version || 'none'}): only a full exact version always means the same code`);
   if ((pkg.packageArguments ?? []).some((a: any) => a.isRequired)) throw new Error(`package ${pkg.identifier} needs arguments Synaptome cannot fill in safely`);
   const env: Record<string, string> = {};
   for (const v of pkg.environmentVariables ?? []) {
     if (!v.isRequired) continue;
+    if (!/^[a-z_][a-z0-9_]*$/i.test(v.name ?? '')) throw new Error(`the server asks for an environment variable with an invalid name (${JSON.stringify(v.name)})`);
     env[v.name] = `\${${v.name}}`;
     needs.push(v.name);
   }
-  const launch = pkg.registryType === 'npm' ? { command: 'npx', args: ['-y', `${pkg.identifier}@${pkg.version}`] } : { command: 'uvx', args: [`${pkg.identifier}==${pkg.version}`] };
+  const launch = kind === 'npm' ? { command: 'npx', args: ['-y', `${pkg.identifier}@${pkg.version}`] } : { command: 'uvx', args: [`${pkg.identifier}==${pkg.version}`] };
   return { entry: { type: 'stdio', ...launch, ...(needs.length ? { env } : {}) }, needs };
 }
 
-/** Where a host keeps its MCP entries, and how one is written there. */
 export interface McpPlace extends Omit<EntryAddress, 'name'> { shape: (e: { entry: Record<string, any>; needs: string[] }, name: string) => Record<string, unknown> }
 export const CLAUDE_MCP: McpPlace = { format: 'json', key: ['mcpServers'], shape: (e) => e.entry };
 
-/** The entry in another host's shape. Secrets stay references; a host without a way to refer to one is refused. */
 export function shapeFor(t: McpTarget): McpPlace['shape'] {
   return ({ entry, needs }, name) => {
     if (needs.length && !t.envRef) throw new Error(`the server needs ${needs.join(', ')}, and this host documents no way to refer to an environment variable; Synaptome does not write secrets into files`);
     const ref = <T,>(v: T): T => JSON.parse(JSON.stringify(v ?? null).replace(/\$\{([A-Za-z0-9_]+)\}/g, (_, n) => t.envRef!.replace('NAME', n))) ?? undefined;
     if (entry.url) {
       if (!t.remote) throw new Error('this host has no remote MCP servers');
+      if (entry.type === 'sse' && /http/i.test(JSON.stringify(t.remote))) throw new Error('the server uses the older SSE transport, and this host is configured for streamable HTTP servers');
       return fill(t.remote, { url: entry.url, headers: ref(entry.headers), name });
     }
     return stdioEntry(t, name, { command: entry.command, args: entry.args ?? [], env: ref(entry.env) });
@@ -316,20 +325,31 @@ export function shapeFor(t: McpTarget): McpPlace['shape'] {
 export function mcpOpsFor(place: McpPlace): TargetOps & { write(cap: CapabilityRecord, files: FetchedFile[], target: string): void; verify(cap: CapabilityRecord, target: string): { ok: boolean; detail: string }; remove(target: string, checkOwner: boolean): void } {
   const address = (name: string): EntryAddress => ({ format: place.format, key: place.key, name });
   const entryIn = (text: string | null, name: string, file: string) => (text == null ? undefined : readEntry(text, address(name), file));
+  const withoutEntry = (text: string, name: string, file: string, rec?: LedgerEntry) => (rec?.edit && undoEntry(text, rec.edit, address(name), file)) ?? removeEntry(text, address(name), file, rec?.keep);
+  function forget(ledger: Ledger, name: string) {
+    const rec = recordOf(ledger, name);
+    delete ledger.entries[name];
+    for (const other of rec ? Object.values(ledger.entries) : []) {
+      if (rec!.created) other.created = true;
+      if (rec!.keep == null || other.keep == null || rec!.keep >= other.keep) continue;
+      other.keep = rec!.keep;
+      delete other.edit;
+    }
+  }
   function remove(target: string, checkOwner: boolean) {
     const { file, name } = splitEntry(target);
     const ledger = ledgerOf(file);
-    const rec = ledger.entries[name];
+    const rec = recordOf(ledger, name);
     if (checkOwner && !rec) throw new Error(`Refusing to remove "${name}" from ${file}: Synaptome did not add it`);
     const text = readText(file);
     if (text != null) {
-      const next = removeEntry(text, address(name), file);
+      const next = withoutEntry(text, name, file, rec);
       const empty = !Object.keys(parseConfig(next, place.format, file)).length;
       if (empty && (rec?.created || rec?.before === null)) fs.rmSync(file, { force: true });
       else if (next !== text) writeAtomic(file, next);
     }
     if (rec) {
-      delete ledger.entries[name];
+      forget(ledger, name);
       writeLedger(file, ledger);
     }
   }
@@ -337,49 +357,46 @@ export function mcpOpsFor(place: McpPlace): TargetOps & { write(cap: CapabilityR
     exists(t) {
       const { file, name } = splitEntry(t);
       try {
-        return entryIn(readText(file), name, file) !== undefined || !!ledgerOf(file).entries[name];
+        return entryIn(readText(file), name, file) !== undefined || !!recordOf(ledgerOf(file), name);
       } catch {
-        return true; // an unreadable file is not free to write into
+        return true;
       }
     },
     owner(t) {
       const { file, name } = splitEntry(t);
-      return ledgerOf(file).entries[name]?.capabilityId ?? null;
+      return recordOf(ledgerOf(file), name)?.capabilityId ?? null;
     },
     fingerprint(t) {
       if (!ops.exists(t)) return null;
       const { file, name } = splitEntry(t);
-      let entry: unknown = null;
-      try {
-        entry = entryIn(readText(file), name, file) ?? null;
-      } catch {
-        entry = 'unreadable';
-      }
-      return sha(canon({ entry, record: ledgerOf(file).entries[name] ?? null }));
+      const tolerant = (read: () => unknown) => {
+        try {
+          return read() ?? null;
+        } catch {
+          return 'unreadable';
+        }
+      };
+      return sha(canon({ entry: tolerant(() => entryIn(readText(file), name, file)), record: tolerant(() => recordOf(ledgerOf(file), name)) }));
     },
     payloadHash: () => null,
     backup(t, dir) {
       const { file, name } = splitEntry(t);
       fs.mkdirSync(dir, { recursive: true });
       const text = readText(file);
-      fs.writeFileSync(path.join(dir, 'entry.json'), JSON.stringify({ entry: entryIn(text, name, file) ?? null, record: ledgerOf(file).entries[name] ?? null }, null, 2));
-      if (text != null) fs.writeFileSync(path.join(dir, 'config'), text, { mode: 0o600 });
+      fs.writeFileSync(path.join(dir, 'entry.json'), JSON.stringify({ entry: entryIn(text, name, file) ?? null, record: recordOf(ledgerOf(file), name) ?? null, hadFile: text != null }, null, 2), { mode: 0o600 });
     },
     restore(dir, t) {
       const { file, name } = splitEntry(t);
       const saved = JSON.parse(fs.readFileSync(path.join(dir, 'entry.json'), 'utf8'));
-      const savedText = readText(path.join(dir, 'config'));
       const text = readText(file);
-      // Only this entry goes back; whatever else changed in the file since stays. If nothing did, the bytes are the same.
-      let next = text == null ? null : removeEntry(text, address(name), file);
-      if (saved.entry !== null) next = addEntry(next ?? '', address(name), saved.entry, file);
-      const same = canon(next == null ? {} : parseConfig(next, place.format, file)) === canon(savedText == null ? {} : parseConfig(savedText, place.format, file));
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      if (same && savedText == null) fs.rmSync(file, { force: true });
-      else if (same || next != null) writeAtomic(file, same ? savedText! : next!);
       const ledger = ledgerOf(file);
+      let next = text == null ? null : withoutEntry(text, name, file, recordOf(ledger, name));
+      if (saved.entry !== null) next = addEntry(next ?? '', address(name), saved.entry, file);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      if (saved.hadFile === false && !Object.keys(next == null ? {} : parseConfig(next, place.format, file)).length) fs.rmSync(file, { force: true });
+      else if (next != null && next !== text) writeAtomic(file, next);
       if (saved.record) ledger.entries[name] = saved.record;
-      else delete ledger.entries[name];
+      else forget(ledger, name);
       writeLedger(file, ledger);
     },
     discard: (t) => remove(t, false),
@@ -392,12 +409,12 @@ export function mcpOpsFor(place: McpPlace): TargetOps & { write(cap: CapabilityR
       const entry = place.shape(mcpEntryFor(files), name);
       const text = readText(file);
       const ledger = ledgerOf(file);
-      if (entryIn(text, name, file) !== undefined) throw new Error(`Refusing to replace the existing "${name}" entry in ${file}`);
-      if (ledger.entries[name]) throw new Error(`A record for "${name}" already exists in ${sidecarOf(file)}`);
+      if (entryIn(text, name, file) !== undefined) throw new TargetTaken(`Refusing to replace the existing "${name}" entry in ${file}`);
+      if (recordOf(ledger, name)) throw new TargetTaken(`A record for "${name}" already exists in ${sidecarOf(file)}`);
       const next = addEntry(text ?? '', address(name), entry, file);
+      const { removed, inserted, atEnd } = editBetween(text ?? '', next);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      // The record first: a failure halfway then still says whose the entry is.
-      ledger.entries[name] = { capabilityId: cap.id, entryHash: sha(canon(entry)), contentHash: hashFiles(files), source: cap.provenance.url, installedAt: new Date().toISOString(), ...(text == null ? { created: true } : {}) };
+      ledger.entries[name] = { capabilityId: cap.id, entryHash: sha(canon(entry)), contentHash: hashFiles(files), source: cap.provenance.url, installedAt: new Date().toISOString(), keep: existingLevels(text ?? '', place.format, place.key, file), edit: { removed, inserted, atEnd }, ...(text == null ? { created: true } : {}) };
       writeLedger(file, ledger);
       writeAtomic(file, next);
     },
@@ -410,7 +427,7 @@ export function mcpOpsFor(place: McpPlace): TargetOps & { write(cap: CapabilityR
         return { ok: false, detail: e.message };
       }
       if (!entry) return { ok: false, detail: `no "${name}" entry under ${place.key.join('.')} in ${file}` };
-      const rec = ledgerOf(file).entries[name];
+      const rec = recordOf(ledgerOf(file), name);
       if (!rec || rec.capabilityId !== cap.id) return { ok: false, detail: 'management record missing or names another capability' };
       if (sha(canon(entry)) !== rec.entryHash) return { ok: false, detail: 'entry differs from what Synaptome wrote' };
       const url = entry.url ?? entry.httpUrl ?? entry.serverUrl ?? entry.uri;
@@ -428,19 +445,15 @@ function mcpPreflight(place: McpPlace, files: FetchedFile[], target: string): st
     place.shape(mcpEntryFor(files), name);
     const text = readText(file);
     if (text != null) parseConfig(text, place.format, file);
+    ledgerOf(file);
     return null;
   } catch (e: any) {
     return e.message;
   }
 }
 
-/* =====================================================================
- * Dispatch by target shape.
- * ===================================================================== */
-
 type Shape = 'dir' | 'file' | 'mcp';
 const shapeOf = (t: string): Shape => (path.basename(t).includes('#') ? 'mcp' : /\.md$/i.test(t) ? 'file' : 'dir');
-/** Target operations chosen by the shape of the target path. */
 export function targetOpsFor(mcp: TargetOps): TargetOps {
   const ops: Record<Shape, TargetOps> = { dir: dirOps, file: fileOps, mcp };
   return {
@@ -456,14 +469,8 @@ export function targetOpsFor(mcp: TargetOps): TargetOps {
 export const targetOps: TargetOps = /* @__PURE__ */ targetOpsFor(mcpOps);
 const fileKind = (k: string): 'agent' | 'command' => (k === 'prompt' ? 'command' : 'agent');
 
-/**
- * Claude Code. Documented locations (checked 2026-11-12 against code.claude.com/docs):
- * skills ~/.claude/skills/<name>/SKILL.md; subagents ~/.claude/agents/*.md (identity = front-matter name);
- * commands ~/.claude/commands/<name>.md (older format; a skill of the same name wins);
- * MCP servers: project scope <project>/.mcp.json "mcpServers" (user scope lives in ~/.claude.json, which Synaptome never edits).
- */
 export function claudeCodeAdapter(opts: { claudeRoot?: string; projectRoot?: string } = {}): HostAdapter {
-  const root = opts.claudeRoot ?? path.join(os.homedir(), '.claude');
+  const root = opts.claudeRoot ?? defaultClaudeRoot();
   return {
     id: 'claude-code',
     title: 'Claude Code',
@@ -509,15 +516,10 @@ export function claudeCodeAdapter(opts: { claudeRoot?: string; projectRoot?: str
   };
 }
 
-/**
- * Any other host, from its manifest (@synaptome/hosts): skills as folders, agents as single Markdown files where the
- * host uses that format, MCP servers as entries in its own file and shape. A real install goes to the user's own
- * folders, except MCP servers, which go into a project where the host has a project file.
- */
-export function manifestAdapter(m: HostManifest, records: HostEvidence[], opts: { projectRoot?: string; env?: HostEnv; /** Tests only: place into a host nobody has checked. */ allowUnproven?: boolean } = {}): HostAdapter {
+export function manifestAdapter(m: HostManifest, records: HostEvidence[], opts: { projectRoot?: string; env?: HostEnv; allowUnproven?: boolean } = {}): HostAdapter {
   const env = opts.env ?? hostEnv(opts.projectRoot);
   const level = (f: 'skills' | 'mcp') => featureStatus(m, f, records);
-  const proven = ['end-to-end verified', 'native verified'].includes(level('skills').level) || ['end-to-end verified', 'native verified'].includes(level('mcp').level);
+  const proven = (f: 'skills' | 'mcp') => ['end-to-end verified', 'native verified'].includes(level(f).level);
   const agents = m.agents?.user?.format === 'markdown' || m.agents?.project?.format === 'markdown';
   const mcpTarget = m.mcp?.project ?? m.mcp?.user;
   const place: McpPlace | null = mcpTarget ? { format: mcpTarget.format, key: mcpTarget.key, shape: shapeFor(mcpTarget) } : null;
@@ -531,7 +533,7 @@ export function manifestAdapter(m: HostManifest, records: HostEvidence[], opts: 
   return {
     id: m.id,
     title: m.title,
-    status: proven ? 'PARTIALLY_VERIFIED' : 'EXPERIMENTAL',
+    status: proven('skills') || proven('mcp') ? 'PARTIALLY_VERIFIED' : 'EXPERIMENTAL',
     statusEvidence: `skills: ${level('skills').level}${level('skills').version ? ` (${level('skills').version})` : ''}; MCP: ${level('mcp').level}${level('mcp').version ? ` (${level('mcp').version})` : ''}`,
     supportedKinds: kinds,
     detect: () => {
@@ -541,8 +543,7 @@ export function manifestAdapter(m: HostManifest, records: HostEvidence[], opts: 
     targetFor(cap, scope, sandboxRoot) {
       const n = skillDirName(cap);
       const staged = scope === 'sandbox';
-      // A folder nobody has seen this host load from is not a place for a real install: the skill would look installed.
-      if (!staged && !proven && !opts.allowUnproven) throw new Error(`${m.title} adapter is EXPERIMENTAL: real installs stay disabled until a real ${m.title} has been seen loading from its folder (${PRODUCT.bin} hosts show ${m.id})`);
+      if (!staged && !proven(cap.kind === 'mcp-server' ? 'mcp' : 'skills') && !opts.allowUnproven) throw new Error(`${m.title} adapter is EXPERIMENTAL: real installs stay disabled until a real ${m.title} has been seen loading from its folder (${PRODUCT.bin} hosts show ${m.id})`);
       const base = path.join(sandboxRoot, m.id);
       if (cap.kind === 'skill' && m.skills) return path.join(staged ? path.join(base, 'skills') : need(resolveLocation(m, (m.skills.user ?? m.skills.project)!.dir, env), 'skills folder'), n);
       if ((cap.kind === 'agent' || cap.kind === 'subagent') && agents) return path.join(staged ? path.join(base, 'agents') : need(resolveLocation(m, (m.agents!.user ?? m.agents!.project)!.dir, env), 'agents folder'), `${n}.md`);
@@ -573,7 +574,6 @@ export function manifestAdapter(m: HostManifest, records: HostEvidence[], opts: 
       const shape = shapeOf(target);
       if (shape === 'mcp') return mcpPreflight(place!, files, target);
       if (shape === 'file') return agentPreflight(cap, files, target);
-      // The same skill in two folders the host reads is listed twice, or one hides the other.
       for (const a of m.skills?.user?.alsoReads ?? []) {
         const p = resolveLocation(m, a, env);
         if (p && !target.startsWith(p) && path.dirname(target) === resolveLocation(m, m.skills!.user!.dir, env) && fs.existsSync(path.join(p, path.basename(target), 'SKILL.md'))) return `${m.title} also reads ${p}, which already has a skill "${path.basename(target)}"`;
@@ -583,7 +583,6 @@ export function manifestAdapter(m: HostManifest, records: HostEvidence[], opts: 
   };
 }
 
-/** Hosts that cannot be installed into: discontinued, or without a place for any capability Synaptome manages. */
 export function unsupportedHosts(home?: string) {
   return loadHosts(home).hosts.filter((m) => m.lifecycle === 'discontinued' || (!m.skills && !m.mcp)).map((m) => ({ id: m.id, title: m.title, status: 'UNSUPPORTED' as const, reason: m.note ?? 'no skills and no MCP servers' }));
 }

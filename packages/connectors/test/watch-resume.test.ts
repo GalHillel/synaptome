@@ -10,7 +10,6 @@ const ROOT = path.resolve(__dirname, '..', '..', '..');
 const PAGES = 30;
 const PER = 10;
 
-/** A local MCP registry: page i holds servers i*10..i*10+9, the cursor of page i is "c<i>". */
 function fakeRegistry(o: { onPage?: (i: number, res: http.ServerResponse) => boolean; delayMs?: number } = {}) {
   const requested: string[] = [];
   const server = http.createServer((req, res) => {
@@ -22,7 +21,7 @@ function fakeRegistry(o: { onPage?: (i: number, res: http.ServerResponse) => boo
     const cursor = u.searchParams.get('cursor') ?? '';
     requested.push(cursor);
     const i = cursor ? Number(cursor.slice(1)) : 0;
-    if (o.onPage && !o.onPage(i, res)) return; // the test decided not to answer (the child is being killed)
+    if (o.onPage && !o.onPage(i, res)) return;
     const servers = Array.from({ length: PER }, (_, k) => ({ server: { name: `io.github.acme/server-${i * PER + k}`, description: `Server ${i * PER + k}`, version: '1.0.0', repository: { url: `https://github.com/acme/server-${i * PER + k}` } }, _meta: { 'io.modelcontextprotocol.registry/official': { status: 'active', publishedAt: '2026-11-01T00:00:00Z' } } }));
     const body = JSON.stringify({ servers, metadata: i + 1 < PAGES ? { nextCursor: `c${i + 1}` } : {} });
     setTimeout(() => res.end(body), o.delayMs ?? 0);
@@ -55,12 +54,12 @@ describe('full sync checkpoints (M4.5)', () => {
     const first = await scan(sys, reg.get('mcp-registry'), { mode: 'full', signal: stop.signal });
     expect(first.status).toBe('partial');
     expect(first.error).toMatch(/stopped on request/);
-    expect(rows()).toEqual({ n: 80, d: 80 }); // pages 0..7 stored
+    expect(rows()).toEqual({ n: 80, d: 80 });
     expect(checkpoint().fullResume).toBe('c8');
     reg0.requested.length = 0;
     const second = await scan(sys, reg.get('mcp-registry'), { mode: 'full' });
     expect(second.status).toBe('completed');
-    expect(reg0.requested[0]).toBe('c8'); // resumed, not restarted
+    expect(reg0.requested[0]).toBe('c8');
     expect(second.notes.join(' ')).toMatch(/resumed after an interruption; 30 page\(s\) in all/);
     expect(rows()).toEqual({ n: 300, d: 300 });
     expect(checkpoint().fullResume).toBeUndefined();
@@ -75,7 +74,7 @@ describe('full sync checkpoints (M4.5)', () => {
       onPage: (i) => {
         if (i === 13 && child && killedAt < 0) {
           killedAt = i;
-          child.kill('SIGKILL'); // abrupt: no finally, no graceful stop
+          child.kill('SIGKILL');
           return false;
         }
         return true;
@@ -92,10 +91,9 @@ describe('full sync checkpoints (M4.5)', () => {
     expect(out).not.toMatch(/finished/);
     const before = rows();
     expect(before.n).toBe(before.d);
-    expect(before.n % PER).toBe(0); // only whole pages were committed
+    expect(before.n % PER).toBe(0);
     expect(before.n).toBeGreaterThanOrEqual(PER * 10);
-    expect(checkpoint().fullResume).toBe(`c${before.n / PER}`); // the checkpoint is exactly after the last committed page
-    // Resume in a new process (here: this one).
+    expect(checkpoint().fullResume).toBe(`c${before.n / PER}`);
     reg0.requested.length = 0;
     const reg = new ConnectorRegistry().register(createMcpRegistryConnector({ base: reg0.base, fetchImpl: globalThis.fetch as any }));
     syncSources(sys, reg);
@@ -104,7 +102,6 @@ describe('full sync checkpoints (M4.5)', () => {
     expect(reg0.requested[0]).toBe(`c${before.n / PER}`);
     expect(reg0.requested).toHaveLength(PAGES - before.n / PER);
     expect(rows()).toEqual({ n: PAGES * PER, d: PAGES * PER });
-    // The killed scan run is left 'running' by the dead process; the watch plan treats it as interrupted.
     expect(sys.db.get<any>("SELECT COUNT(*) n FROM scan_runs WHERE source_id='mcp-registry' AND status='completed' AND mode='full'").n).toBe(1);
   }, 60_000);
 });

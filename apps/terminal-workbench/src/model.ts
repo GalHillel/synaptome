@@ -1,8 +1,3 @@
-/**
- * The Terminal Workbench's views, in navigation order (keys 1-9). Each view lives in `views/<id>.ts`; shared types,
- * status marks, line helpers and actions are in `kit.ts`. Everything goes through the same command surface
- * (`api.call`) that the Web Command Center uses over HTTP, so both interfaces show the same state.
- */
 import type { ViewDef } from './kit';
 import { view as overview } from './views/overview';
 import { view as discover } from './views/discover';
@@ -29,7 +24,6 @@ import { view as grants } from './views/grants';
 
 export * from './kit';
 
-/** One or two sentences per view, shown at the top of the help overlay (?). */
 export const ABOUT: Record<string, string> = {
   overview: 'What the system holds and whether it is healthy: capabilities by status, installations, recent decisions and the diagnostics.',
   discover: 'Candidates found by the discovery sources, before and after evaluation. Scanning never installs anything.',
@@ -39,7 +33,7 @@ export const ABOUT: Record<string, string> = {
   routing: 'Routing decisions: which capabilities were chosen for a task and why, with confidence, budget and the candidates left out.',
   forge: 'Skill Forge: drafts written for routing gaps, their checks, evaluations and promotion decisions.',
   workflows: 'Workflow runs and definitions. Start a workflow, approve a waiting step, resume or cancel a run.',
-  sessions: 'Claude Code sessions in connected projects, as their hooks reported them: prompts routed, capabilities offered and actually loaded. Events are OBSERVED; the state is derived from timestamps.',
+  sessions: 'Agent sessions in connected projects, as their hooks reported them: prompts routed, capabilities offered and actually loaded. Events are OBSERVED; the state is derived from timestamps.',
   host: 'A read-only map of what acts on Claude Code here: hooks, MCP servers, plugins, skills and the status line by scope, with findings and suggested fixes. Nothing is edited.',
   logs: 'The shared event log. Every change made from the CLI, the Web Command Center or here appears once, with where it came from.',
   network: 'The capability graph as text: domains as a tree, each capability with its links. On a domain, a then Enter expands or collapses it; on a capability, a lists jumps to linked capabilities. A filter opens every domain with a match.',
@@ -52,5 +46,4 @@ export const ABOUT: Record<string, string> = {
   settings: 'Every setting with its current value. Changes are shared with the CLI and the Web Command Center.',
   start: 'Five setup steps, each read from the current state of the system, with the next action for each.',
 };
-/** Keys 1-9 open the first nine; the rest are reached with Tab, left/right or the command palette. */
 export const VIEWS: ViewDef[] = [overview, discover, skills, queue, security, routing, forge, workflows, logs, hosts, sessions, autonomy, host, grants, network, sources, notifications, integrations, agents, evals, settings, start];

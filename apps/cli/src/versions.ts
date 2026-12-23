@@ -1,14 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { MIGRATIONS, PRODUCT, type Sys, listHostSessions, notify } from '@synaptome/core';
+import { localTime, MIGRATIONS, PRODUCT, type Sys, listHostSessions, notify, samePlace } from '@synaptome/core';
+import { listHostConnections } from '@synaptome/service';
 import { bridgedProjects, launcherPath } from './commands/bridge';
 import { locateInstallation, readRecords } from './commands/upgrade';
-
-/* =====================================================================
- * Update Center (plan NG M9): every place a Synaptome version lives, side by side, and what is available.
- * Reading npm's public package document is the only network request; looking never installs anything.
- * ===================================================================== */
 
 export type FetchLike = (url: string, init?: any) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 
@@ -18,33 +14,33 @@ export interface VersionPanel {
   npm: { latest: string | null; next: string | null; integrity: Record<string, string>; tarball: Record<string, string>; error?: string };
   service: { state: string; version: string | null; since: string | null };
   projects: { dir: string; launcher: string | null; launcherVersion: string | null; stale: string | null }[];
+  hosts: { id: string; host: string; project: string | null; stale: string | null }[];
   sessions: { id: string; project: string | null; startedAt: string | null; lastSeenAt: string; state: string; note: string | null }[];
   lastUpgrade: { from: string; to: string | null; at: string; status: string } | null;
+  historyProblem?: string;
 }
 
-/** The version of the package a launcher belongs to (its nearest package.json of the product), or null. */
 export function launcherVersion(launcher: string): string | null {
   let dir = path.dirname(launcher);
   for (let i = 0; i < 4; i++) {
     try {
       const p = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-      if (p?.name === PRODUCT.bin) return String(p.version); // the installed package, or a checkout's root (workspace packages have their own numbers)
+      if (p?.name === PRODUCT.bin) return String(p.version);
     } catch {
-      /* keep looking upwards */
     }
     dir = path.dirname(dir);
   }
   return null;
 }
 
-/** Why a project's bridge would start an old or missing copy, or null when it is current. */
-export function launcherStaleness(p: { present: boolean; launcher: string | null }, running = launcherPath()): string | null {
+export function launcherStaleness(p: { present: boolean; launcher: string | null; old: boolean }, running = launcherPath()): string | null {
   if (!p.present) return 'the bridge record is gone from the project';
   if (!p.launcher) return 'no launcher recorded (connected by an old version)';
   if (!fs.existsSync(p.launcher)) return `launcher ${p.launcher} no longer exists`;
-  if (path.resolve(p.launcher) === path.resolve(running)) return null;
+  const files = p.old ? 'its files were written by another version' : null;
+  if (samePlace(p.launcher, running)) return files;
   const v = launcherVersion(p.launcher);
-  return v === PRODUCT.version ? null : `starts version ${v ?? 'unknown'} (${p.launcher}); this copy is ${PRODUCT.version}`;
+  return v === PRODUCT.version ? files : `starts version ${v ?? 'unknown'} (${p.launcher}); this copy is ${PRODUCT.version}`;
 }
 
 export async function versionPanel(sys: Sys, o: { fetchImpl?: FetchLike; launcher?: string } = {}): Promise<VersionPanel> {
@@ -55,7 +51,6 @@ export async function versionPanel(sys: Sys, o: { fetchImpl?: FetchLike; launche
   const npm: VersionPanel['npm'] = { latest: null, next: null, integrity: {}, tarball: {} };
   try {
     const f = o.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
-    // The registry npm itself would install from, so the integrity shown is the one npm will check.
     const registry = (process.env.npm_config_registry || 'https://registry.npmjs.org/').replace(/\/?$/, '/');
     const res = await f(`${registry}${PRODUCT.bin}`, { headers: { Accept: 'application/json', 'User-Agent': PRODUCT.userAgent }, signal: AbortSignal.timeout(15_000) });
     if (!res.ok) throw new Error(`the npm registry answered ${res.status}`);
@@ -78,16 +73,20 @@ export async function versionPanel(sys: Sys, o: { fetchImpl?: FetchLike; launche
   } catch {
     serviceVersion = null;
   }
-  const records = readRecords(sys.home);
+  let records: ReturnType<typeof readRecords> = [];
+  let historyProblem: string | undefined;
+  try {
+    records = readRecords(sys.home);
+  } catch (e) {
+    historyProblem = (e as Error).message;
+  }
   const last = [...records].reverse().find((r) => r.status === 'completed' || r.status === 'rolled-back') ?? null;
   const projects = bridgedProjects(sys).map((p) => ({ dir: p.dir, launcher: p.launcher, launcherVersion: p.launcher ? launcherVersion(p.launcher) : null, stale: launcherStaleness(p, launcher) }));
-  // Only an upgrade still in place changes what a running session uses (a rolled-back one put the old version back).
   const applied = [...records].reverse().find((r) => r.status === 'completed') ?? null;
   const firstEvent = (id: string) => sys.db.get<{ ts: string | null }>('SELECT MIN(ts) ts FROM host_events WHERE session_id = ?', id)?.ts ?? null;
   const sessions = listHostSessions(sys, 20)
     .filter((s) => s.state !== 'ended')
     .map((s) => {
-      // When SessionStart was not recorded, the session's first recorded event proves it existed by then.
       const existedAt = s.startedAt ?? firstEvent(s.id);
       return {
         id: s.id,
@@ -95,8 +94,7 @@ export async function versionPanel(sys: Sys, o: { fetchImpl?: FetchLike; launche
         startedAt: s.startedAt,
         lastSeenAt: s.lastSeenAt,
         state: s.state,
-        // A session keeps the hooks and MCP server process it started with: one begun before the upgrade runs the old version until restarted.
-        note: applied && existedAt && Date.parse(existedAt) < Date.parse(applied.at) ? `${s.startedAt ? 'started' : 'seen'} before the upgrade ${applied.from} -> ${applied.to ?? '?'} (${applied.at.slice(0, 16).replace('T', ' ')}): runs ${applied.from} until restarted` : null,
+        note: applied && existedAt && Date.parse(existedAt) < Date.parse(applied.at) ? `${s.startedAt ? 'started' : 'seen'} before the upgrade ${applied.from} -> ${applied.to ?? '?'} (${localTime(applied.at).slice(0, 16)}): runs ${applied.from} until restarted` : null,
       };
     });
   return {
@@ -105,13 +103,18 @@ export async function versionPanel(sys: Sys, o: { fetchImpl?: FetchLike; launche
     npm,
     service: { state: !w?.started_at ? 'never run' : w.owner ? 'running' : 'stopped', version: serviceVersion, since: w?.owner ? w.started_at : w?.stopped_at ?? null },
     projects,
+    hosts: listHostConnections(sys).filter((c) => c.status === 'connected').map((c) => ({ id: c.id, host: c.host, project: c.project, stale: c.outdated })),
     sessions,
     lastUpgrade: last ? { from: last.from, to: last.to, at: last.at, status: last.status } : null,
+    ...(historyProblem ? { historyProblem } : {}),
   };
 }
 
-const parts = (v: string) => v.replace(/^v/, '').split('-');
-/** Semantic-version order: numeric major.minor.patch, then a pre-release sorts before its release. */
+const parts = (v: string): [string, string | undefined] => {
+  const plain = v.replace(/^v/, '').replace(/\+.*$/, '');
+  const i = plain.indexOf('-');
+  return i < 0 ? [plain, undefined] : [plain.slice(0, i), plain.slice(i + 1)];
+};
 export function compareVersions(a: string, b: string): number {
   const [ma, pa] = parts(a);
   const [mb, pb] = parts(b);
@@ -124,7 +127,6 @@ export function compareVersions(a: string, b: string): number {
   return pa.localeCompare(pb, 'en', { numeric: true });
 }
 
-/** A major change, or a minor change in 0.x (breaking by semver convention). */
 export function isBreaking(from: string, to: string): boolean {
   const [fm, fn] = parts(from)[0].split('.').map(Number);
   const [tm, tn] = parts(to)[0].split('.').map(Number);
@@ -141,10 +143,6 @@ export interface UpdateCheck {
   note: string;
 }
 
-/**
- * What an update would be, under the plan's policy: notify by default; nothing is installed until `self-update apply`;
- * a breaking version (major, or 0.x minor) is flagged so it is never taken by an automatic policy.
- */
 export function updateCheck(sys: Sys, panel: VersionPanel, channel: 'stable' | 'beta' = 'stable'): UpdateCheck {
   const current = panel.running.version;
   const latest = panel.npm.latest;
@@ -165,7 +163,6 @@ export function updateCheck(sys: Sys, panel: VersionPanel, channel: 'stable' | '
   return { channel, current, available, newer, breaking, integrity: panel.npm.integrity[available] ?? null, note: !newer ? 'up to date' : breaking ? 'newer and breaking: installed only by self-update apply, after you read the notes' : 'newer: installed only by self-update apply' };
 }
 
-/** The service's daily self-update check: notifies (once per version) and never installs. */
 export function selfUpdateJob(sys: Sys, fetchImpl?: FetchLike) {
   return {
     id: 'self-update',
@@ -177,10 +174,6 @@ export function selfUpdateJob(sys: Sys, fetchImpl?: FetchLike) {
   };
 }
 
-/**
- * Downloads a published package file and checks it against the registry's published integrity (SRI, sha512 or
- * sha1) before anything is installed. The file is written only when it matches; otherwise nothing is kept.
- */
 export async function downloadVerified(url: string, integrity: string, dir: string, fetchImpl?: (url: string, init?: any) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>): Promise<string> {
   const f = fetchImpl ?? (globalThis.fetch as any);
   const res = await f(url, { headers: { 'User-Agent': PRODUCT.userAgent }, signal: AbortSignal.timeout(120_000) });
@@ -198,17 +191,22 @@ export async function downloadVerified(url: string, integrity: string, dir: stri
   return file;
 }
 
-/** The version panel for the Command Center and Workbench: one npm request per ten minutes at most. */
-export function cachedVersionPanel(sys: Sys, ttlMs = 600_000) {
+export function cachedVersionPanel(sys: Sys, ttlMs = 600_000, fetchImpl?: FetchLike) {
   let at = 0;
   let last: Promise<VersionPanel> | null = null;
   return () => {
     if (!last || Date.now() - at > ttlMs) {
       at = Date.now();
-      last = versionPanel(sys).catch((e) => {
-        at = 0; // a failure is not kept for ten minutes
-        throw e;
-      });
+      last = versionPanel(sys, { fetchImpl }).then(
+        (p) => {
+          if (p.npm.error) at = 0;
+          return p;
+        },
+        (e) => {
+          at = 0;
+          throw e;
+        },
+      );
     }
     return last;
   };

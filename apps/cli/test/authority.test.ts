@@ -9,9 +9,6 @@ import { auditPackage } from '@synaptome/security';
 import { getRun } from '@synaptome/workflow';
 import { ownerLimitsSince } from '../src/commands/upgrade';
 
-/* D-078 items 4 and 5, closed by D-079: the real command line, started the way an agent or a script starts it (no
- * terminal). What is the owner's is refused with a stable code; what the owner's policy allows works and is logged. */
-
 vi.setConfig({ testTimeout: 60_000 });
 const BIN = path.resolve(import.meta.dirname, '../bin/synaptome.mjs');
 const tmp: string[] = [];
@@ -32,7 +29,6 @@ const syn = (...args: string[]) => {
   try {
     json = JSON.parse(r.stdout);
   } catch {
-    /* shown by the failing assertion */
   }
   return { code: r.status, json, err: r.stderr };
 };
@@ -64,18 +60,15 @@ describe('workflow approve without a terminal', () => {
     expect(no.code).toBe(3);
     expect(no.json).toMatchObject({ ok: false, error: { code: 3, data: { reason: 'owner-only' } } });
     expect(step(id, 'sens').status).toBe('waiting');
-    // The setting that opens this is itself the owner's.
     expect(syn('config', 'set', 'workflow.policyApproves', '["installation"]')).toMatchObject({ code: 3, json: { error: { data: { reason: 'owner-only' } } } });
     withSys((sys) => setSetting(sys.db, 'workflow.policyApproves', ['installation']));
     const yes = syn('workflow', 'approve', id, 'sens');
     expect(yes.code, yes.err).toBe(0);
     expect(step(id, 'sens')).toMatchObject({ status: 'succeeded', approval: { by: 'policy:autonomy via cli' } });
     expect(log('workflow-approve')).toEqual([expect.objectContaining({ decision: 'ALLOW', origin: 'cli', actor: 'policy:autonomy' })]);
-    // A question to a person is never answered by policy.
     expect(syn('workflow', 'approve', id, 'ask')).toMatchObject({ code: 3, json: { error: { data: { reason: 'owner-only' } } } });
     expect(step(id, 'ask').status).toBe('waiting');
-    // Refusing is always allowed: it only stops something.
-    expect(syn('workflow', 'approve', id, 'ask', '--reject').code).toBe(1); // the run ends as failed
+    expect(syn('workflow', 'approve', id, 'ask', '--reject').code).toBe(1);
     expect(step(id, 'ask').status).toBe('failed');
   });
 
@@ -102,7 +95,7 @@ describe('real installs without a terminal', () => {
   );
 
   it('install --real --yes goes through the policy engine: refused and logged outside it, carried out and logged inside it', () => {
-    expect(syn('install', ID).code).toBe(0); // a sandbox install is ordinary
+    expect(syn('install', ID).code).toBe(0);
     const no = syn('install', ID, '--real', '--yes');
     expect(no).toMatchObject({ code: 3, json: { error: { data: { reason: 'policy-denied', decision: 'DENY' } } } });
     expect(fs.existsSync(target())).toBe(false);

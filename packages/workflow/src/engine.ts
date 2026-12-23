@@ -1,13 +1,8 @@
-import { type Sys, emit, notify, nowIso, pj, shortHash } from '@synaptome/core';
-import { type Permission, type Scope, type StepDefinition, type StepKind, type WorkflowDefinition, checkContract, evalWhen, resolveTemplates, validateInputs, validateWorkflow } from './definition';
+import { type Sys, emit, notify, nowIso, pj, processAlive, shortHash } from '@synaptome/core';
+import { type Permission, type Scope, type StepDefinition, type StepKind, type WorkflowDefinition, ancestors, checkContract, evalWhen, resolveTemplates, validateInputs, validateWorkflow, whenPaths } from './definition';
 
-/* =====================================================================
- * Workflow engine. Runs live in SQLite (schema v5): the definition is frozen into the run at start, and every
- * completed step's output is stored as it finishes, so a run killed at any point resumes from its last completed
- * step. Steps run as soon as the steps they need have succeeded, up to a parallel limit.
- * ===================================================================== */
-
-export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
+export const RUN_STATUS = ['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled'] as const;
+export type RunStatus = (typeof RUN_STATUS)[number];
 export type StepStatus = 'pending' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'skipped' | 'cancelled';
 export interface Approval {
   approved: boolean;
@@ -24,17 +19,9 @@ export interface StepContext {
   signal: AbortSignal;
   approval: Approval | null;
   log(line: string): void;
-  /** Stable for this step of this run, across attempts and restarts: pass it to anything that accepts one. */
-  idempotencyKey: string;
-  /**
-   * Runs a side effect at most once for this step (plan NG M11). Done before: its recorded result, nothing repeated.
-   * Started but never recorded as done (the process died during it): refused, because repeating it could duplicate
-   * it; a person checks and re-runs the step. Failed with an error: not recorded, so a retry may run it again.
-   */
   once<T>(effect: () => Promise<T> | T): Promise<T>;
 }
 
-/** The `once` of a step context (exported for runners outside the engine and for tests). */
 export function stepOnce(sys: Sys, runId: string, stepId: string, attempt: number, log: (line: string) => void) {
   const key = `${runId}:${stepId}`;
   return async <T>(effect: () => Promise<T> | T): Promise<T> => {
@@ -49,7 +36,6 @@ export function stepOnce(sys: Sys, runId: string, stepId: string, attempt: numbe
     try {
       result = await effect();
     } catch (e) {
-      // The effect reported failure: nothing to protect, a retry may try again.
       sys.db.run("DELETE FROM step_effects WHERE key = ? AND state = 'started'", key);
       throw e;
     }
@@ -58,22 +44,26 @@ export function stepOnce(sys: Sys, runId: string, stepId: string, attempt: numbe
   };
 }
 
-/** A person's decision after checking an interrupted side effect: the step may run it again. */
 export function resetStepEffect(sys: Sys, runId: string, stepId: string): boolean {
+  const run = runRow(sys, runId);
+  if (run && (active.has(runId) || runsElsewhere(run))) throw new WorkflowError('busy', `Run ${runId} is working now; wait until it has stopped before step "${stepId}" is allowed to repeat its side effect`);
   const n = Number(sys.db.run("DELETE FROM step_effects WHERE key = ? AND state = 'started'", `${runId}:${stepId}`).changes);
   if (n) {
-    sys.db.run("UPDATE step_runs SET status = 'pending', error = NULL, finished_at = NULL WHERE run_id = ? AND step_id = ? AND status = 'failed'", runId, stepId);
-    sys.db.run("UPDATE workflow_runs SET status = 'queued', error = NULL WHERE id = ? AND status = 'failed'", runId);
+    const def: WorkflowDefinition = JSON.parse(run.definition);
+    const readsOnly = (s: StepDefinition) => s.kind === 'noop' || (s.kind === 'api-call' && !s.permissions.length);
+    sys.db.tx(() => {
+      sys.db.run("UPDATE step_runs SET status = 'pending', error = NULL, finished_at = NULL WHERE run_id = ? AND step_id = ? AND status = 'failed'", runId, stepId);
+      for (const s of def.steps.filter((x) => ancestors(def, x.id).has(stepId))) sys.db.run(`UPDATE step_runs SET status = 'pending', error = NULL, output = NULL, finished_at = NULL WHERE run_id = ? AND step_id = ? AND status IN ('skipped'${readsOnly(s) ? ", 'succeeded', 'failed'" : ''})`, runId, s.id);
+      sys.db.run("UPDATE workflow_runs SET status = 'queued', error = NULL, finished_at = NULL WHERE id = ? AND status IN ('failed', 'succeeded')", runId);
+    });
     emit(sys.db, 'workflow.effect-reset', runId, { step: stepId });
   }
   return n > 0;
 }
-/** A step either produces output, or says it is waiting (for a person, for example). */
 export type StepOutcome = { output?: unknown } | { waiting: string };
 export type StepRunner = (ctx: StepContext) => Promise<StepOutcome>;
 export type Runners = Partial<Record<StepKind, StepRunner>>;
 
-/** A step failure. `retryable: false` skips the remaining retries (bad input, permission, broken contract). */
 export class StepError extends Error {
   constructor(message: string, public retryable = true, public retryAfterMs?: number) {
     super(message);
@@ -87,23 +77,16 @@ export class WorkflowError extends Error {
 
 const TERMINAL_RUN: RunStatus[] = ['succeeded', 'failed', 'cancelled'];
 const TERMINAL_STEP: StepStatus[] = ['succeeded', 'failed', 'skipped', 'cancelled'];
-const alive = (pid: number | null | undefined) => {
-  if (!pid) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e: any) {
-    return e.code === 'EPERM';
-  }
-};
+export const FRESH_MS = 30_000;
+const STOP_MS = 2000;
+export const heartbeatAge = (run: { heartbeat_at?: string | null }) => (run.heartbeat_at ? Date.now() - Date.parse(run.heartbeat_at) : Infinity);
+const runsElsewhere = (r: any) => r.status === 'running' && r.owner_pid !== process.pid && processAlive(r.owner_pid) && heartbeatAge(r) < FRESH_MS;
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     if (signal.aborted) return reject(signal.reason);
     const t = setTimeout(resolve, ms);
     signal.addEventListener('abort', () => (clearTimeout(t), reject(signal.reason)), { once: true });
   });
-
-/* ---------- start ---------- */
 
 export function startRun(sys: Sys, raw: unknown, inputs: Record<string, unknown> = {}, opts: { by?: string; grant?: Permission[] } = {}): string {
   const v = validateWorkflow(raw);
@@ -124,8 +107,6 @@ export function startRun(sys: Sys, raw: unknown, inputs: Record<string, unknown>
   return id;
 }
 
-/* ---------- reading ---------- */
-
 export interface StepView {
   id: string;
   title: string;
@@ -135,6 +116,7 @@ export interface StepView {
   status: StepStatus;
   attempts: number;
   input: unknown;
+  asks: string | null;
   output: unknown;
   error: string | null;
   log: string[];
@@ -160,6 +142,15 @@ export interface RunView {
 }
 
 const runRow = (sys: Sys, runId: string) => sys.db.get<any>('SELECT * FROM workflow_runs WHERE id=?', runId);
+const HIDDEN = /[\u007f-\u009f\p{Default_Ignorable_Code_Point}]/gu;
+function describeInput(kind: StepKind, input: unknown): string {
+  return Object.entries(input ?? {})
+    .filter(([k, v]) => v !== undefined && !(kind === 'approval' && k === 'question'))
+    .map(([k, v]) => `${k}: ${JSON.stringify(v)}`.replace(HIDDEN, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`))
+    .join('\n');
+}
+
+const scopeOf = (inputs: Record<string, unknown>, rows: Map<string, any>): Scope => ({ inputs, steps: Object.fromEntries([...rows].map(([id, r]) => [id, { status: r.status, output: pj(r.output, null), error: r.error ?? null }])) });
 const stepRows = (sys: Sys, runId: string) => new Map(sys.db.all<any>('SELECT * FROM step_runs WHERE run_id=?', runId).map((r) => [r.step_id as string, r]));
 
 export function getRun(sys: Sys, runId: string): RunView | null {
@@ -172,7 +163,8 @@ export function getRun(sys: Sys, runId: string): RunView | null {
     inputs: pj(r.inputs, {}), granted: pj(r.granted, []), startedBy: r.started_by, owner: r.owner_pid, createdAt: r.created_at, updatedAt: r.updated_at, finishedAt: r.finished_at,
     steps: def.steps.map((s) => {
       const x = rows.get(s.id) ?? {};
-      return { id: s.id, title: s.title ?? s.id, kind: s.kind, needs: s.needs, permissions: s.permissions, status: x.status, attempts: x.attempts ?? 0, input: pj(x.input, null), output: pj(x.output, null), error: x.error ?? null, log: pj(x.log, []), approval: pj(x.approval, null), startedAt: x.started_at ?? null, finishedAt: x.finished_at ?? null };
+      const input = x.input == null && x.status === 'waiting' ? resolveTemplates(s.with, scopeOf(pj(r.inputs, {}), rows)) : pj(x.input, null);
+      return { id: s.id, title: s.title ?? s.id, kind: s.kind, needs: s.needs, permissions: s.permissions, status: x.status, attempts: x.attempts ?? 0, input, asks: x.status === 'waiting' ? describeInput(s.kind, input) : null, output: pj(x.output, null), error: x.error ?? null, log: pj(x.log, []), approval: pj(x.approval, null), startedAt: x.started_at ?? null, finishedAt: x.finished_at ?? null };
     }),
   };
 }
@@ -182,25 +174,22 @@ export function listRuns(sys: Sys, f: { status?: string; workflowId?: string; li
   return sys.db.all<any>(`SELECT id, workflow_id, workflow_version, status, error, started_by, created_at, updated_at, finished_at FROM workflow_runs WHERE ${where} ORDER BY created_at DESC LIMIT ?`, ...[f.status, f.workflowId].filter(Boolean), f.limit ?? 50).map((r) => ({ id: r.id, workflowId: r.workflow_id, version: r.workflow_version, status: r.status as RunStatus, error: r.error, startedBy: r.started_by, createdAt: r.created_at, updatedAt: r.updated_at, finishedAt: r.finished_at }));
 }
 
-/** Everything that happened in a run, in order: the run is reconstructable from this alone. */
 export function runHistory(sys: Sys, runId: string) {
   return sys.db.all<any>("SELECT id, ts, type, payload FROM events WHERE subject=? AND type LIKE 'workflow.%' ORDER BY id", runId).map((e) => ({ id: e.id, ts: e.ts, type: e.type, ...pj<any>(e.payload, {}) }));
 }
 
-/* ---------- person-facing controls ---------- */
-
 export function approveStep(sys: Sys, runId: string, stepId: string, opts: { by: string; approve: boolean; note?: string }) {
-  const run = runRow(sys, runId);
-  if (!run) throw new WorkflowError('not-found', `No workflow run "${runId}"`);
-  const row = stepRows(sys, runId).get(stepId);
-  if (!row) throw new WorkflowError('not-found', `Run ${runId} has no step "${stepId}"`);
-  if (row.status !== 'waiting') throw new WorkflowError('state', `Step "${stepId}" is ${row.status}, not waiting for approval`);
-  const approval: Approval = { approved: opts.approve, by: opts.by, note: opts.note ?? '', at: nowIso() };
   sys.db.tx(() => {
-    if (opts.approve) sys.db.run("UPDATE step_runs SET status='pending', error=NULL, approval=? WHERE run_id=? AND step_id=?", JSON.stringify(approval), runId, stepId);
+    const run = runRow(sys, runId);
+    if (!run) throw new WorkflowError('not-found', `No workflow run "${runId}"`);
+    const row = stepRows(sys, runId).get(stepId);
+    if (!row) throw new WorkflowError('not-found', `Run ${runId} has no step "${stepId}"`);
+    if (row.status !== 'waiting') throw new WorkflowError('state', `Step "${stepId}" is ${row.status}, not waiting for approval`);
+    const input = getRun(sys, runId)!.steps.find((s) => s.id === stepId)!.input;
+    const approval: Approval = { approved: opts.approve, by: opts.by, note: opts.note ?? '', at: nowIso() };
+    if (opts.approve) sys.db.run("UPDATE step_runs SET status='pending', error=NULL, approval=?, input=? WHERE run_id=? AND step_id=?", JSON.stringify(approval), JSON.stringify(input), runId, stepId);
     else sys.db.run("UPDATE step_runs SET status='failed', error=?, approval=?, finished_at=? WHERE run_id=? AND step_id=?", `rejected by ${opts.by}${opts.note ? `: ${opts.note}` : ''}`, JSON.stringify(approval), nowIso(), runId, stepId);
     if (run.status === 'waiting') sys.db.run("UPDATE workflow_runs SET status='queued', updated_at=? WHERE id=?", nowIso(), runId);
-    // The request has been answered: it no longer needs anyone's attention.
     sys.db.run('UPDATE notifications SET read_at=? WHERE dedupe_key=? AND read_at IS NULL', nowIso(), `workflow-approval:${runId}:${stepId}`);
   });
   emit(sys.db, opts.approve ? 'workflow.step-approved' : 'workflow.step-rejected', runId, { step: stepId, by: opts.by, note: opts.note ?? '' });
@@ -208,14 +197,14 @@ export function approveStep(sys: Sys, runId: string, stepId: string, opts: { by:
 }
 
 export function cancelRun(sys: Sys, runId: string, by = 'user') {
-  const run = runRow(sys, runId);
-  if (!run) throw new WorkflowError('not-found', `No workflow run "${runId}"`);
-  if (TERMINAL_RUN.includes(run.status)) throw new WorkflowError('state', `Run ${runId} already ${run.status}`);
-  sys.db.run('UPDATE workflow_runs SET cancel_requested=1, updated_at=? WHERE id=?', nowIso(), runId);
-  emit(sys.db, 'workflow.cancel-requested', runId, { by });
-  // No live process is executing it: finish the cancellation here. Otherwise the running process sees the flag.
-  const owned = run.status === 'running' && alive(run.owner_pid) && run.owner_pid !== process.pid;
-  if (!owned && !active.has(runId)) finishCancelled(sys, runId);
+  sys.db.tx(() => {
+    const run = runRow(sys, runId);
+    if (!run) throw new WorkflowError('not-found', `No workflow run "${runId}"`);
+    if (TERMINAL_RUN.includes(run.status)) throw new WorkflowError('state', `Run ${runId} already ${run.status}`);
+    sys.db.run('UPDATE workflow_runs SET cancel_requested=1, updated_at=? WHERE id=?', nowIso(), runId);
+    emit(sys.db, 'workflow.cancel-requested', runId, { by });
+    if (!runsElsewhere(run) && !active.has(runId)) finishCancelled(sys, runId);
+  });
   return getRun(sys, runId)!;
 }
 
@@ -229,23 +218,21 @@ function finishCancelled(sys: Sys, runId: string) {
   emit(sys.db, 'workflow.run-finished', runId, { status: 'cancelled' });
 }
 
-/* ---------- execution ---------- */
-
 const active = new Set<string>();
+export const INTERRUPTED = 'interrupted';
+const leftForLater = (signal: AbortSignal) => signal.reason === 'lost' || signal.reason === INTERRUPTED;
 
 function claim(sys: Sys, runId: string): 'go' | 'done' {
   return sys.db.tx(() => {
     const r = runRow(sys, runId);
     if (!r) throw new WorkflowError('not-found', `No workflow run "${runId}"`);
     if (TERMINAL_RUN.includes(r.status)) return 'done';
-    const fresh = r.heartbeat_at && Date.now() - Date.parse(r.heartbeat_at) < 30_000;
-    if (r.status === 'running' && r.owner_pid && r.owner_pid !== process.pid && alive(r.owner_pid) && fresh) throw new WorkflowError('busy', `Run ${runId} is being executed by process ${r.owner_pid}`);
+    if (runsElsewhere(r)) throw new WorkflowError('busy', `Run ${runId} is being executed by process ${r.owner_pid}`);
     sys.db.run("UPDATE workflow_runs SET status='running', owner_pid=?, heartbeat_at=?, updated_at=? WHERE id=?", process.pid, nowIso(), nowIso(), runId);
     return 'go';
   });
 }
 
-/** Steps left "running" by a process that died: retried, or failed when repeating them is not safe. */
 function recoverInterrupted(sys: Sys, runId: string, def: WorkflowDefinition) {
   for (const [id, row] of stepRows(sys, runId)) {
     if (row.status !== 'running') continue;
@@ -268,10 +255,6 @@ export interface RunSummary {
   steps: { id: string; status: StepStatus }[];
 }
 
-/**
- * Executes (or resumes) a run until it finishes, waits for a person, or is cancelled. Safe to call again at any time:
- * completed steps are never repeated.
- */
 export async function runWorkflow(sys: Sys, runId: string, opts: { runners: Runners; maxParallel?: number; signal?: AbortSignal }): Promise<RunSummary> {
   if (active.has(runId)) throw new WorkflowError('busy', `Run ${runId} is already executing in this process`);
   if (claim(sys, runId) === 'done') return summary(sys, runId);
@@ -283,25 +266,46 @@ export async function runWorkflow(sys: Sys, runId: string, opts: { runners: Runn
   const settings = sys.settings().workflow;
   const maxParallel = Math.max(1, opts.maxParallel ?? settings.maxParallel);
   const running = new Map<string, { promise: Promise<void>; controller: AbortController }>();
-  let beats = 0;
+  const stopAll = (reason: string) => running.forEach((r) => r.controller.abort(reason));
+  let ticks = 0;
+  let lastBeat = Date.now();
+  let lost = false;
+  const beat = () => {
+    const now = Date.now();
+    sys.db.run('UPDATE workflow_runs SET heartbeat_at=?, worked_ms=worked_ms+? WHERE id=?', nowIso(), Math.min(now - lastBeat, FRESH_MS), runId);
+    lastBeat = now;
+  };
   const watcher = setInterval(() => {
-    // cancellation can be requested by another process; the heartbeat proves this one is alive
-    if (runRow(sys, runId)?.cancel_requested || opts.signal?.aborted) for (const r of running.values()) r.controller.abort('cancelled');
-    if (++beats % 10 === 0) sys.db.run('UPDATE workflow_runs SET heartbeat_at=? WHERE id=?', nowIso(), runId);
+    try {
+      if (opts.signal?.reason === INTERRUPTED) stopAll(INTERRUPTED);
+      else if (runRow(sys, runId)?.cancel_requested || opts.signal?.aborted) stopAll('cancelled');
+      if (++ticks % 10 === 0) beat();
+    } catch {
+      lost = Date.now() - lastBeat > FRESH_MS;
+      if (lost) stopAll('lost');
+    }
   }, 250);
   watcher.unref?.();
   try {
     recoverInterrupted(sys, runId, def);
     for (;;) {
+      if (lost) throw new WorkflowError('busy', `The database could not be written for ${FRESH_MS / 1000} seconds, so another process may continue run ${runId}; this one stopped`, `synaptome workflow resume ${runId}`);
+      if (opts.signal?.reason === INTERRUPTED) {
+        stopAll(INTERRUPTED);
+        await Promise.allSettled([...running.values()].map((r) => r.promise));
+        sys.db.run("UPDATE workflow_runs SET status='queued', owner_pid=NULL, updated_at=? WHERE id=?", nowIso(), runId);
+        emit(sys.db, 'workflow.run-interrupted', runId, {});
+        break;
+      }
       const cancel = !!runRow(sys, runId).cancel_requested || !!opts.signal?.aborted;
       if (cancel) {
-        for (const r of running.values()) r.controller.abort('cancelled');
+        stopAll('cancelled');
         await Promise.allSettled([...running.values()].map((r) => r.promise));
         finishCancelled(sys, runId);
         break;
       }
       const rows = stepRows(sys, runId);
-      const scope: Scope = { inputs, steps: Object.fromEntries([...rows].map(([id, r]) => [id, { status: r.status, output: pj(r.output, null) }])) };
+      const scope = scopeOf(inputs, rows);
       let progressed = false;
       for (const s of def.steps) {
         const row = rows.get(s.id);
@@ -317,7 +321,7 @@ export async function runWorkflow(sys: Sys, runId: string, opts: { runners: Runn
         }
         if (!needs.every(satisfied)) continue;
         if (s.when && !evalWhen(s.when, scope)) {
-          setStep(sys, runId, s.id, { status: 'skipped', error: `condition not met (${s.when.path})`, finished_at: nowIso() });
+          setStep(sys, runId, s.id, { status: 'skipped', error: `condition not met (${whenPaths(s.when).join(', ')})`, finished_at: nowIso() });
           emit(sys.db, 'workflow.step-skipped', runId, { step: s.id, reason: 'condition' });
           progressed = true;
           continue;
@@ -333,9 +337,10 @@ export async function runWorkflow(sys: Sys, runId: string, opts: { runners: Runn
         const sensitive = s.permissions.filter((p) => settings.approvalRequiredFor.includes(p));
         if (sensitive.length && !approval?.approved) {
           const reason = `needs a person's approval before it runs (permissions: ${sensitive.join(', ')})`;
-          setStep(sys, runId, s.id, { status: 'waiting', error: reason });
+          const input = resolveTemplates(s.with, scope);
+          setStep(sys, runId, s.id, { status: 'waiting', error: reason, input: JSON.stringify(input) });
           emit(sys.db, 'workflow.approval-requested', runId, { step: s.id, permissions: sensitive });
-          notify(sys, { level: 'action', kind: 'workflow.approval', subject: runId, title: `Approve step "${s.title ?? s.id}" of ${def.title}?`, body: `${reason}. Approve with: synaptome workflow approve ${runId} ${s.id}`, dedupeKey: `workflow-approval:${runId}:${s.id}` });
+          askForApproval(sys, runId, def, s, `${reason}.`, input);
           progressed = true;
           continue;
         }
@@ -350,26 +355,37 @@ export async function runWorkflow(sys: Sys, runId: string, opts: { runners: Runn
         continue;
       }
       if (progressed) continue;
-      const after = [...stepRows(sys, runId).values()];
-      if (after.some((r) => r.status === 'waiting')) {
-        sys.db.run("UPDATE workflow_runs SET status='waiting', owner_pid=NULL, updated_at=? WHERE id=?", nowIso(), runId);
-        emit(sys.db, 'workflow.run-waiting', runId, { steps: after.filter((r) => r.status === 'waiting').map((r) => r.step_id) });
-        break;
-      }
-      const failed = after.filter((r) => r.status === 'failed' && !def.steps.find((s) => s.id === r.step_id)!.continueOnError);
-      const stuck = after.filter((r) => !TERMINAL_STEP.includes(r.status));
-      const status: RunStatus = failed.length || stuck.length ? 'failed' : 'succeeded';
-      const error = failed.length ? `step${failed.length > 1 ? 's' : ''} failed: ${failed.map((r) => r.step_id).join(', ')}` : stuck.length ? `no step could run: ${stuck.map((r) => r.step_id).join(', ')}` : null;
-      const now = nowIso();
-      sys.db.run('UPDATE workflow_runs SET status=?, error=?, owner_pid=NULL, finished_at=?, updated_at=? WHERE id=?', status, error, now, now, runId);
-      emit(sys.db, 'workflow.run-finished', runId, { status, error });
-      break;
+      if (concludeRun(sys, runId, def, rows)) break;
     }
   } finally {
+    stopAll(INTERRUPTED);
+    await Promise.allSettled([...running.values()].map((r) => r.promise));
     clearInterval(watcher);
     active.delete(runId);
+    if (!lost) beat();
   }
   return summary(sys, runId);
+}
+
+function concludeRun(sys: Sys, runId: string, def: WorkflowDefinition, seen: Map<string, any>): boolean {
+  return sys.db.tx(() => {
+    const after = [...stepRows(sys, runId).values()];
+    if (runRow(sys, runId).cancel_requested || after.some((r) => r.status !== seen.get(r.step_id).status)) return false;
+    const now = nowIso();
+    const waiting = after.filter((r) => r.status === 'waiting');
+    if (waiting.length) {
+      sys.db.run("UPDATE workflow_runs SET status='waiting', owner_pid=NULL, updated_at=? WHERE id=?", now, runId);
+      emit(sys.db, 'workflow.run-waiting', runId, { steps: waiting.map((r) => r.step_id) });
+      return true;
+    }
+    const failed = after.filter((r) => r.status === 'failed' && !def.steps.find((s) => s.id === r.step_id)!.continueOnError);
+    const stuck = after.filter((r) => !TERMINAL_STEP.includes(r.status));
+    const status: RunStatus = failed.length || stuck.length ? 'failed' : 'succeeded';
+    const error = failed.length ? `step${failed.length > 1 ? 's' : ''} failed: ${failed.map((r) => r.step_id).join(', ')}` : stuck.length ? `no step could run: ${stuck.map((r) => r.step_id).join(', ')}` : null;
+    sys.db.run('UPDATE workflow_runs SET status=?, error=?, owner_pid=NULL, finished_at=?, updated_at=? WHERE id=?', status, error, now, now, runId);
+    emit(sys.db, 'workflow.run-finished', runId, { status, error });
+    return true;
+  });
 }
 
 function summary(sys: Sys, runId: string): RunSummary {
@@ -377,10 +393,15 @@ function summary(sys: Sys, runId: string): RunSummary {
   return { runId, status: v.status, steps: v.steps.map((s) => ({ id: s.id, status: s.status })) };
 }
 
+function askForApproval(sys: Sys, runId: string, def: WorkflowDefinition, s: StepDefinition, reason: string, input: unknown) {
+  const asks = describeInput(s.kind, input);
+  const shown = asks.length > 1000 ? `${asks.slice(0, 1000)}... (all of it: synaptome workflow status ${runId})` : asks;
+  notify(sys, { level: 'action', kind: 'workflow.approval', subject: runId, title: `Approve step "${s.title ?? s.id}" of ${def.title}?`, body: [reason, shown, `Approve with: synaptome workflow approve ${runId} ${s.id}`].filter(Boolean).join('\n'), dedupeKey: `workflow-approval:${runId}:${s.id}` });
+}
+
 async function executeStep(sys: Sys, runId: string, def: WorkflowDefinition, s: StepDefinition, scope: Scope, runners: Runners, controller: AbortController, approval: Approval | null): Promise<void> {
-  // Everything before the first await runs synchronously, so the step is marked running before another is chosen.
-  const input = resolveTemplates(s.with, scope) as Record<string, unknown>;
   const row = stepRows(sys, runId).get(s.id);
+  const input = (approval?.approved && row.input != null ? pj(row.input, {}) : resolveTemplates(s.with, scope)) as Record<string, unknown>;
   const firstAttempt = (row.attempts ?? 0) + 1;
   setStep(sys, runId, s.id, { status: 'running', input: JSON.stringify(input), error: null, started_at: row.started_at ?? nowIso() });
   const log = (line: string) => {
@@ -393,7 +414,7 @@ async function executeStep(sys: Sys, runId: string, def: WorkflowDefinition, s: 
     emit(sys.db, 'workflow.step-failed', runId, { step: s.id, attempt, error: message });
   };
   if (!runner) return fail(`no runner is available for steps of kind "${s.kind}"`, firstAttempt);
-  const timeoutMs = s.timeoutMs ?? sys.settings().workflow.defaultTimeoutMs;
+  const timeoutMs = Math.min(s.timeoutMs ?? sys.settings().workflow.defaultTimeoutMs, 86_400_000);
   const tries = (s.retry?.max ?? 0) + 1;
   for (let n = 1; n <= tries; n++) {
     const attempt = firstAttempt + n - 1;
@@ -408,18 +429,17 @@ async function executeStep(sys: Sys, runId: string, def: WorkflowDefinition, s: 
         ac.abort('timeout');
         reject(new StepError(`timed out after ${timeoutMs} ms`));
       }, timeoutMs);
-      // A timeout is retryable under the step's retry policy (it used to end the step at once, retry or not); a
-      // cancellation never is. The retry itself waits for the timed-out attempt to stop (below).
       ac.signal.addEventListener('abort', () => reject(ac.signal.reason === 'timeout' ? new StepError(`timed out after ${timeoutMs} ms`, true) : new StepError('cancelled', false)), { once: true });
     });
-    // The attempt itself, kept so a retry can wait for it to end after a timeout (no two attempts at once; audit W3).
-    const attemptRun = Promise.resolve().then(() => runner({ sys, runId, step: s, attempt, input, signal: ac.signal, approval, log, idempotencyKey: `${runId}:${s.id}`, once: stepOnce(sys, runId, s.id, attempt, log) }));
-    attemptRun.catch(() => undefined);
+    const attemptRun = Promise.resolve().then(() => runner({ sys, runId, step: s, attempt, input, signal: ac.signal, approval, log, once: stepOnce(sys, runId, s.id, attempt, log) }));
+    const ended = attemptRun.then(() => '', () => '');
+    const stillRunning = () => Promise.race([ended, new Promise<string>((r) => setTimeout(() => r('; what it started is still running'), STOP_MS).unref())]);
     try {
       const out = await Promise.race([attemptRun, stop]);
       if ('waiting' in out) {
         setStep(sys, runId, s.id, { status: 'waiting', error: out.waiting });
         emit(sys.db, 'workflow.step-waiting', runId, { step: s.id, reason: out.waiting });
+        askForApproval(sys, runId, def, s, out.waiting, input);
         return;
       }
       const broken = checkContract(out.output, s.output);
@@ -428,17 +448,16 @@ async function executeStep(sys: Sys, runId: string, def: WorkflowDefinition, s: 
       emit(sys.db, 'workflow.step-succeeded', runId, { step: s.id, attempt });
       return;
     } catch (e: any) {
+      if (leftForLater(controller.signal)) return;
       if (controller.signal.aborted) {
-        setStep(sys, runId, s.id, { status: 'cancelled', error: 'cancelled', finished_at: nowIso() });
+        setStep(sys, runId, s.id, { status: 'cancelled', error: `cancelled${await stillRunning()}`, finished_at: nowIso() });
         emit(sys.db, 'workflow.step-cancelled', runId, { step: s.id, attempt });
         return;
       }
       const message = e?.message ?? String(e);
       const retryable = !(e instanceof StepError) || e.retryable;
-      if (!retryable || n === tries) return fail(message, attempt);
-      // Before another attempt, the previous one must have stopped (its signal is aborted; give it up to 30 s).
-      if (ac.signal.aborted) await Promise.race([attemptRun.then(() => undefined, () => undefined), sleep(30_000, controller.signal).catch(() => undefined)]);
-      // A provider that says how long to wait (Retry-After) is waited for, up to 15 minutes.
+      if (!retryable || n === tries) return fail(ac.signal.aborted ? `${message}${await stillRunning()}` : message, attempt);
+      if (ac.signal.aborted) await Promise.race([ended, sleep(30_000, controller.signal).catch(() => undefined)]);
       const asked = e instanceof StepError && e.retryAfterMs != null ? Math.min(e.retryAfterMs, 900_000) : 0;
       const wait = Math.max((s.retry?.backoffMs ?? 1000) * 2 ** (n - 1), asked);
       log(`attempt ${attempt} failed (${message}); retrying in ${wait} ms`);
@@ -446,6 +465,7 @@ async function executeStep(sys: Sys, runId: string, def: WorkflowDefinition, s: 
       try {
         await sleep(wait, controller.signal);
       } catch {
+        if (leftForLater(controller.signal)) return;
         setStep(sys, runId, s.id, { status: 'cancelled', error: 'cancelled', finished_at: nowIso() });
         return;
       }

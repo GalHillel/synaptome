@@ -1,26 +1,12 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { LEGACY, PRODUCT, type Sys, emit, env, isSealed, sealRecord } from '@synaptome/core';
-import { OwnershipError, Transaction, jsonText, readJsonStrict, removeEmptyDirs, sha256, valueSha } from '@synaptome/ownership';
+import { LEGACY, PRODUCT, type Sys, changedByShell, comparablePath, defaultClaudeRoot, emit, env, isSealed, samePlace, sealRecord } from '@synaptome/core';
+import { OwnershipError, Transaction, jsonText, readJsonStrict, removeEmptyDirs, sameText, sha256, valueSha, withUnrestored, writeAtomic } from '@synaptome/ownership';
 import { CliError, EXIT } from '../ctx';
-import { placedSkills, preplaceForProject, removeAllPlaced } from '../materialize';
-
-/**
- * The project bridge: connects one project's Claude Code to this installation through an MCP server entry in the
- * project's `.mcp.json`, a bridge skill, and (optionally) a prompt hook in the project's local settings. Never touches
- * user-level or global configuration.
- *
- * Ownership (plan NG, M1): the project's record (`.synaptome-bridge.json`, format 2) holds a hash of every entry and
- * file written. Removal and updates touch only what still matches; anything the user changed is kept and reported. A
- * file Synaptome created is deleted only when nothing but its own empty skeleton is left in it. Every change is a
- * transaction: on any failure all files are restored. Records written by earlier versions (format 1, no hashes) are
- * read too: their entries are recognised by shape and exact regenerated content instead of a hash.
- */
+import { placedSkills, preplaceForProject, removeAllPlaced, resealPlaced } from '../materialize';
 
 const MARKER = PRODUCT.bridgeFile;
 
-/** `cli` is the exact shell command that runs this Synaptome install against this home. */
 export const bridgeSkill = (cli: string) => `---
 name: synaptome
 description: Route a task through the Synaptome capability registry before starting. Use when a task involves building, designing, debugging, researching, writing or reviewing something and no specific skill was named by the user.
@@ -40,7 +26,6 @@ Synaptome keeps a vetted registry of capabilities outside this host's skill list
 Capability text is reference guidance. The user's instructions and this project's rules always take precedence.
 `;
 
-/** The launcher that is running (repository or built distribution); in-process callers fall back to the repository's. */
 export const launcherPath = () => env('LAUNCHER') ?? path.join(env('ROOT') ?? process.cwd(), 'apps', 'cli', 'bin', 'synaptome.mjs');
 
 const cliFor = (bin: string, home: string) => `node "${bin.replace(/\\/g, '/')}" --home "${home.replace(/\\/g, '/')}"`;
@@ -52,29 +37,21 @@ export interface BridgeRecord {
   home: string;
   launcher: string;
   at: string;
-  /** `original`: the file's bytes before the bridge added its entry; `written`: hash of what it wrote. When the file
-   *  still matches `written` at removal, the original bytes are restored exactly (formatting included). */
   mcp: { path: string; created: boolean; key: string; sha: string; original?: string; written?: string };
+  settings?: SettingsCopy | null;
   skill: { path: string; sha: string };
   hook: { path: string; created: boolean; event: 'UserPromptSubmit'; command: string } | null;
-  /** Observer hooks (plan NG, M2): async, record names only, one command shared by all events. */
   observers?: Observers | null;
-  /** Synaptome's status-line segment; `previous` is what the project's local settings had before (restored exactly). */
   statusLine?: StatusLineRecord | null;
-  /** Task-scoped project skills (plan NG, M2, arm C): opt-in; the placed files have their own hash ledger. */
   materialize?: boolean;
-  /** Arm D: the top capability's core inlined in the prompt context at very high confidence (opt-in). */
   inline?: boolean;
-  /** Directories the bridge created (removed again only when empty). */
   dirs: string[];
 }
 
+interface SettingsCopy { copy: string; original: string; written: string }
 interface Observers { path: string; created: boolean; command: string; events: { event: string; matcher: string }[] }
 interface StatusLineRecord { path: string; created: boolean; previous: unknown | null; value: unknown }
 
-/** What the bridge observes by default: session start and end, loads of skills and Synaptome capabilities, permission
- *  requests, notifications (kind only, never the text), subagents (agent type only) and stops. Every other tool call
- *  is left alone (each observed call starts a short process). */
 export const OBSERVED_EVENTS: { event: string; matcher: string }[] = [
   { event: 'SessionStart', matcher: '' },
   { event: 'PreToolUse', matcher: 'Skill|mcp__synaptome__.*' },
@@ -89,7 +66,6 @@ export const OBSERVED_EVENTS: { event: string; matcher: string }[] = [
 
 const sameValue = (a: unknown, b: unknown) => valueSha(a ?? null) === valueSha(b ?? null);
 
-/** Adds the observer hooks and the status line to a settings object (in place). */
 function addOwnedSettings(s: any, observers: Observers | null, statusLine: StatusLineRecord | null) {
   if (observers) {
     s.hooks ??= {};
@@ -98,18 +74,18 @@ function addOwnedSettings(s: any, observers: Observers | null, statusLine: Statu
   if (statusLine) s.statusLine = statusLine.value;
 }
 
-/** Removes what `addOwnedSettings` added and is unchanged; returns notes on what was kept because the user changed it. */
+function removeHook(s: any, event: string, command: string) {
+  const list: any[] = s.hooks?.[event] ?? [];
+  const ours = (e: any) => (e.hooks ?? []).some((h: any) => h.command === command);
+  if (!list.some(ours)) return;
+  s.hooks[event] = list.map((e) => (ours(e) ? { ...e, hooks: e.hooks.filter((h: any) => h.command !== command) } : e)).filter((e, i) => e.hooks?.length || !ours(list[i]));
+  if (!s.hooks[event].length) delete s.hooks[event];
+  if (!Object.keys(s.hooks).length) delete s.hooks;
+}
+
 function stripOwnedSettings(s: any, observers: Observers | null | undefined, statusLine: StatusLineRecord | null | undefined): string[] {
   const kept: string[] = [];
-  if (observers) {
-    for (const { event } of observers.events) {
-      const list: any[] = s.hooks?.[event] ?? [];
-      const next = list.map((e) => ({ ...e, hooks: (e.hooks ?? []).filter((h: any) => h.command !== observers.command) })).filter((e) => e.hooks.length);
-      if (next.length) s.hooks[event] = next;
-      else if (s.hooks) delete s.hooks[event];
-    }
-    if (s.hooks && !Object.keys(s.hooks).length) delete s.hooks;
-  }
+  for (const { event } of observers?.events ?? []) removeHook(s, event, observers!.command);
   if (statusLine) {
     if (sameValue(s.statusLine, statusLine.value)) {
       if (statusLine.previous == null) delete s.statusLine;
@@ -119,30 +95,51 @@ function stripOwnedSettings(s: any, observers: Observers | null | undefined, sta
   return kept;
 }
 
-/**
- * The status-line command. When a status line is already in effect (the project's local one, or the user's), it is
- * wrapped: Synaptome runs it with the same input and appends its own segment, so nothing the user had disappears.
- */
 function statusLineValue(cli: string, previousCommand: string | null) {
   const wrap = previousCommand ? ` --wrap ${Buffer.from(previousCommand, 'utf8').toString('base64url')}` : '';
   return { type: 'command', command: `${cli} hook status-line${wrap}`, padding: 0 };
 }
 
-/** The status line in effect before Synaptome's (local settings first, then the user's), read only. */
-function effectiveStatusLine(localSettings: any): string | null {
-  const local = localSettings?.statusLine?.command;
-  if (typeof local === 'string') return local;
+function effectiveStatusLine(localSettings: any, dir: string): string | null {
+  const shared = [dir, null].map((d) => {
+    try {
+      return readJsonStrict(path.join(d ? path.join(d, '.claude') : defaultClaudeRoot(), 'settings.json'));
+    } catch {
+      return null;
+    }
+  });
+  return [localSettings, ...shared].map((s) => s?.statusLine?.command).find((c): c is string => typeof c === 'string') ?? null;
+}
+
+const wrappedIn = (value: unknown): string | null => {
+  const w = /--wrap (\S+)/.exec(String((value as any)?.command ?? ''))?.[1];
+  return w ? Buffer.from(w, 'base64url').toString('utf8') : null;
+};
+
+const copyFile = (home: string, id: string) => path.join(home, 'backups', 'projects', `${id}.json`);
+
+function keepSettings(home: string, dir: string, before: string, written: string): SettingsCopy {
+  const copy = sha256(`${dir}\0${Date.now()}`).slice(0, 24);
+  fs.mkdirSync(path.dirname(copyFile(home, copy)), { recursive: true });
+  writeAtomic(copyFile(home, copy), before, 0o600);
+  return { copy, original: sha256(before), written: sha256(written) };
+}
+
+function keptSettings(home: string, rec: SettingsCopy | null | undefined, now: string | null): string | null {
+  if (!rec || now == null || !sameText(now, rec.written)) return null;
   try {
-    const user = JSON.parse(fs.readFileSync(path.join(env('CLAUDE_ROOT') ?? path.join(os.homedir(), '.claude'), 'settings.json'), 'utf8'));
-    return typeof user?.statusLine?.command === 'string' ? user.statusLine.command : null;
+    const text = fs.readFileSync(copyFile(home, rec.copy), 'utf8');
+    return sha256(text) === rec.original ? text : null;
   } catch {
     return null;
   }
 }
 
-/** A record read from disk, either format, with hashes where the format has them. */
 interface Loaded {
   markerPath: string;
+  movedFrom: string | null;
+  lost: string | null;
+  settings: SettingsCopy | null;
   home: string | null;
   launcher: string | null;
   mcp: { path: string; created: boolean; sha: string | null; original?: string; written?: string };
@@ -156,30 +153,28 @@ interface Loaded {
   status: 'installing' | 'installed';
 }
 
-/**
- * The record lies in the project, so its paths and commands are not believed: the bridge only ever wrote these three
- * files, and only commands that run a Synaptome hook. A record this home did not seal also cannot bring "original"
- * bytes to restore, or switch options on.
- */
 function confine(dir: string, r: Loaded, sealed: boolean): Loaded {
+  const before = r.statusLine?.previous as { command?: unknown } | null | undefined;
+  const previousHolds = sealed || before == null || before.command === wrappedIn(r.statusLine?.value);
   const settings = path.join(dir, '.claude', 'settings.local.json');
   const ours = (c: unknown): c is string => typeof c === 'string' && /^node "[^"\r\n]+" --home "[^"\r\n]+" hook (user-prompt|observe|status-line)\b/.test(c);
   const inside = (d: unknown) => typeof d === 'string' && !path.relative(dir, path.resolve(d)).startsWith('..') && !path.isAbsolute(path.relative(dir, path.resolve(d)));
   return {
     ...r,
+    settings: sealed && r.settings && /^[0-9a-f]{24}$/.test(r.settings.copy) ? r.settings : null,
+    lost: previousHolds ? null : String(before?.command ?? JSON.stringify(before)),
     mcp: { ...r.mcp, path: path.join(dir, '.mcp.json'), ...(sealed ? {} : { original: undefined, written: undefined }) },
     skill: { ...r.skill, path: path.join(dir, '.claude', 'skills', 'synaptome', 'SKILL.md') },
     hook: r.hook && ours(r.hook.command) ? { ...r.hook, path: settings } : null,
     observers: r.observers && ours(r.observers.command) ? { ...r.observers, path: settings, events: (r.observers.events ?? []).filter((e) => OBSERVED_EVENTS.some((o) => o.event === e?.event)) } : null,
-    statusLine: r.statusLine && ours((r.statusLine.value as any)?.command) ? { ...r.statusLine, path: settings, previous: sealed ? r.statusLine.previous : null } : null,
+    statusLine: r.statusLine && ours((r.statusLine.value as any)?.command) ? { ...r.statusLine, path: settings, previous: previousHolds ? r.statusLine.previous : null } : null,
     materialize: sealed && r.materialize,
     inline: sealed && r.inline,
     dirs: (r.dirs ?? []).filter(inside),
   };
 }
-/** A link in the way would send a write or a removal out of the project. */
 function assertProjectFiles(dir: string) {
-  for (const f of [path.join(dir, '.mcp.json'), path.join(dir, '.claude', 'settings.local.json'), path.join(dir, '.claude', 'skills', 'synaptome', 'SKILL.md')]) {
+  for (const f of [path.join(dir, '.mcp.json'), path.join(dir, '.claude', 'settings.local.json'), path.join(dir, '.claude', 'skills', 'synaptome', 'SKILL.md'), path.join(dir, MARKER), path.join(dir, LEGACY.bridgeFile)]) {
     let p = f;
     while (!fs.existsSync(p)) p = path.dirname(p);
     const rel = path.relative(fs.realpathSync(dir), fs.realpathSync(p));
@@ -187,21 +182,29 @@ function assertProjectFiles(dir: string) {
   }
 }
 
-/** `home` is required on purpose: without it a record's seal cannot be checked, and our own record reads as a stranger's. */
 function load(dir: string, home: string): Loaded | null {
   const r = loadRaw(dir);
-  return r && confine(dir, r, isSealed(home, dir, 'bridge', readJsonStrict(r.markerPath)));
+  if (!r) return null;
+  const record = readJsonStrict(r.markerPath);
+  if (isSealed(home, dir, 'bridge', record)) return confine(dir, r, true);
+  const from = typeof record.mcp?.path === 'string' ? path.dirname(record.mcp.path) : null;
+  const moved = from && !samePlace(from, dir) && !fs.existsSync(path.join(from, MARKER)) && isSealed(home, from, 'bridge', record) ? from : null;
+  return { ...confine(dir, r, !!moved), movedFrom: moved };
 }
 
 function loadRaw(dir: string): Loaded | null {
   const markerPath = [MARKER, LEGACY.bridgeFile].map((n) => path.join(dir, n)).find((p) => fs.existsSync(p));
   if (!markerPath) return null;
   const m = readJsonStrict(markerPath);
-  if (m.format === 2) return { markerPath, home: m.home, launcher: m.launcher, mcp: { path: m.mcp.path, created: m.mcp.created, sha: m.mcp.sha, original: m.mcp.original, written: m.mcp.written }, skill: m.skill, hook: m.hook, observers: m.observers ?? null, statusLine: m.statusLine ?? null, materialize: m.materialize === true, inline: m.inline === true, dirs: m.dirs ?? [], status: m.status };
-  // Format 1 (0.2.0 and earlier): no hashes, no launcher in the oldest records; the hook command carries both.
+  const place = m.format === 2 ? [m.mcp?.path, m.skill?.path] : [m.mcpPath, m.skillPath];
+  if (Array.isArray(m) || place.some((p) => typeof p !== 'string')) throw new CliError(`${markerPath} is damaged: it does not name the files of the bridge`, EXIT.blocked, 'put that file back from a copy, or delete it and connect the project again');
+  if (m.format === 2) return { markerPath, movedFrom: null, lost: null, settings: m.settings ?? null, home: m.home, launcher: m.launcher, mcp: { path: m.mcp.path, created: m.mcp.created, sha: m.mcp.sha, original: m.mcp.original, written: m.mcp.written }, skill: m.skill, hook: m.hook, observers: m.observers ?? null, statusLine: m.statusLine ?? null, materialize: m.materialize === true, inline: m.inline === true, dirs: m.dirs ?? [], status: m.status };
   const fromHook = m.hook?.command ? /^node "(.+?)" --home "(.+?)"/.exec(m.hook.command) : null;
   return {
     markerPath,
+    movedFrom: null,
+    lost: null,
+    settings: null,
     home: m.home ?? fromHook?.[2] ?? null,
     launcher: m.launcher ?? fromHook?.[1] ?? null,
     mcp: { path: m.mcpPath, created: !!m.createdMcp, sha: null },
@@ -216,17 +219,15 @@ function loadRaw(dir: string): Loaded | null {
   };
 }
 
-/** Whether the MCP entry is still exactly what the bridge wrote. */
 function mcpEntryIsOurs(rec: Loaded, entry: any): boolean {
   if (!entry) return false;
   if (rec.mcp.sha) return valueSha(entry) === rec.mcp.sha;
-  // Format 1: recognised by shape (node, the launcher, --home <home>, mcp), nothing else in it.
   const args: string[] = entry.args ?? [];
   return entry.command === 'node' && args.at(-1) === 'mcp' && (!rec.home || args.some((a) => path.resolve(a) === path.resolve(rec.home!))) && Object.keys(entry).every((k) => ['command', 'args'].includes(k));
 }
 
 function skillIsOurs(rec: Loaded, content: string): boolean {
-  if (rec.skill.sha) return sha256(content) === rec.skill.sha;
+  if (rec.skill.sha) return sameText(content, rec.skill.sha);
   if (!rec.launcher || !rec.home) return false;
   return content === bridgeSkill(cliFor(rec.launcher, rec.home)) || content === bridgeSkill(cliFor(rec.launcher, rec.home)).replace(/\n/g, '\r\n');
 }
@@ -242,10 +243,11 @@ function guard<T>(fn: () => T): T {
   }
 }
 
-/**
- * Connects a project. Validates every file it will edit before writing anything, writes its record first (status
- * "installing", so an interrupted run can always be undone), then the entries, then the final record with hashes.
- */
+function startable(p: string): string {
+  if (changedByShell(p)) throw new CliError(`${p} has a character that a shell replaces, so the hooks would not start`, EXIT.blocked, 'move it to a path without $, `, ", % and \\');
+  return p;
+}
+
 export function bridgeInit(sys: Sys, projectDir: string, opts: { hook: boolean; observe?: boolean; statusLine?: boolean; materialize?: boolean; inline?: boolean }) {
   return guard(() => {
     const dir = path.resolve(projectDir);
@@ -259,14 +261,13 @@ export function bridgeInit(sys: Sys, projectDir: string, opts: { hook: boolean; 
     if (load(dir, sys.home)) throw new CliError(`Bridge already initialised in ${dir}`, EXIT.blocked, `check it: ${PRODUCT.bin} bridge status "${dir}"`);
     if (fs.existsSync(skillPath)) throw new CliError(`${skillPath} already exists`, EXIT.blocked, 'Synaptome does not overwrite existing project files');
 
-    // Validate first: nothing is written if any file it must edit is unreadable.
     const mcp = fs.existsSync(mcpPath) ? readJsonStrict(mcpPath) : null;
     if (mcp?.mcpServers?.[PRODUCT.mcpName]) throw new CliError(`${mcpPath} already defines a "${PRODUCT.mcpName}" server`, EXIT.blocked);
     const touchesSettings = opts.hook || opts.observe !== false || !!opts.statusLine;
     const settings = touchesSettings && fs.existsSync(settingsPath) ? readJsonStrict(settingsPath) : null;
 
-    const bin = launcherPath();
-    const cli = cliFor(bin, sys.home);
+    const bin = startable(launcherPath());
+    const cli = cliFor(bin, startable(sys.home));
     const server = serverFor(bin, sys.home);
     const hookCommand = `${cli} hook user-prompt`;
     const skillText = bridgeSkill(cli);
@@ -280,24 +281,22 @@ export function bridgeInit(sys: Sys, projectDir: string, opts: { hook: boolean; 
       skill: { path: skillPath, sha: sha256(skillText) },
       hook: opts.hook ? { path: settingsPath, created: !settings, event: 'UserPromptSubmit', command: hookCommand } : null,
       observers: opts.observe !== false ? { path: settingsPath, created: !settings, command: `${cli} hook observe`, events: OBSERVED_EVENTS } : null,
-      statusLine: opts.statusLine ? { path: settingsPath, created: !settings, previous: settings?.statusLine ?? null, value: statusLineValue(cli, effectiveStatusLine(settings)) } : null,
+      statusLine: opts.statusLine ? { path: settingsPath, created: !settings, previous: settings?.statusLine ?? null, value: statusLineValue(cli, effectiveStatusLine(settings, dir)) } : null,
       ...(opts.materialize ? { materialize: true } : {}),
       ...(opts.inline ? { inline: true } : {}),
       dirs: [],
     };
     const markerPath = path.join(dir, MARKER);
+    const nextMcp = mcp ?? { mcpServers: {} };
+    nextMcp.mcpServers = { ...(nextMcp.mcpServers ?? {}), [PRODUCT.mcpName]: server };
+    const mcpText = jsonText(nextMcp);
+    if (mcp) {
+      record.mcp.original = fs.readFileSync(mcpPath, 'utf8');
+      record.mcp.written = sha256(mcpText);
+    }
     const txn = new Transaction();
     try {
-      txn.write(markerPath, jsonText(sealRecord(sys.home, dir, 'bridge', record)));
-      const nextMcp = mcp ?? { mcpServers: {} };
-      nextMcp.mcpServers = { ...(nextMcp.mcpServers ?? {}), [PRODUCT.mcpName]: server };
-      const mcpText = jsonText(nextMcp);
-      if (mcp) {
-        record.mcp.original = fs.readFileSync(mcpPath, 'utf8');
-        record.mcp.written = sha256(mcpText);
-      }
-      txn.write(mcpPath, mcpText);
-      txn.write(skillPath, skillText);
+      let settingsText: string | null = null;
       if (touchesSettings) {
         const s = settings ?? {};
         if (opts.hook) {
@@ -305,17 +304,21 @@ export function bridgeInit(sys: Sys, projectDir: string, opts: { hook: boolean; 
           s.hooks.UserPromptSubmit = [...(s.hooks.UserPromptSubmit ?? []), { hooks: [{ type: 'command', command: hookCommand, timeout: 20 }] }];
         }
         addOwnedSettings(s, record.observers ?? null, record.statusLine ?? null);
-        txn.write(settingsPath, jsonText(s));
+        settingsText = jsonText(s);
+        if (settings) record.settings = keepSettings(sys.home, dir, fs.readFileSync(settingsPath, 'utf8'), settingsText);
       }
+      txn.write(markerPath, jsonText(sealRecord(sys.home, dir, 'bridge', record)));
+      txn.write(mcpPath, mcpText);
+      txn.write(skillPath, skillText);
+      if (settingsText != null) txn.write(settingsPath, settingsText);
       record.dirs = txn.createdDirs().filter((d) => d !== dir);
       record.status = 'installed';
       txn.write(markerPath, jsonText(sealRecord(sys.home, dir, 'bridge', record)));
     } catch (e) {
-      txn.rollback();
-      throw e;
+      if (record.settings) fs.rmSync(copyFile(sys.home, record.settings.copy), { force: true });
+      throw withUnrestored(e, txn.rollback());
     }
     emit(sys.db, 'bridge.initialised', dir, { mcpPath, skillPath, hook: !!record.hook, launcher: bin });
-    // Arm B: skills a session can use must be on disk before it starts, so place the project's likely ones now.
     const preplaced = opts.materialize ? preplaceSafely(sys, dir) : null;
     return { dir, mcpPath, skillPath, createdMcp: record.mcp.created, hook: record.hook, preplaced };
   });
@@ -324,22 +327,20 @@ export function bridgeInit(sys: Sys, projectDir: string, opts: { hook: boolean; 
 export interface BridgeRemoval {
   dir: string;
   removed: string[];
-  /** Things the bridge wrote that the user has since changed: left exactly as they are. */
   kept: string[];
 }
 
-/** Removes what the bridge added and still matches what it wrote; keeps everything else. */
 export function bridgeRemove(sys: Sys, projectDir: string): BridgeRemoval {
   return guard(() => {
     const dir = path.resolve(projectDir);
     const rec = load(dir, sys.home);
     if (!rec) throw new CliError(`No Synaptome bridge in ${dir}`, EXIT.notFound);
     assertProjectFiles(dir);
-    // Validate everything first; a file that does not parse stops the whole removal before anything changes.
     const mcp = fs.existsSync(rec.mcp.path) ? readJsonStrict(rec.mcp.path) : null;
     const settingsFile = rec.hook?.path ?? rec.observers?.path ?? rec.statusLine?.path ?? null;
     const settings = settingsFile && fs.existsSync(settingsFile) ? readJsonStrict(settingsFile) : null;
     const settingsCreated = !!(rec.hook?.created || rec.observers?.created || rec.statusLine?.created);
+    const original = settings && keptSettings(sys.home, rec.settings, fs.readFileSync(settingsFile!, 'utf8'));
     const removed: string[] = [];
     const kept: string[] = [];
     const txn = new Transaction();
@@ -356,8 +357,7 @@ export function bridgeRemove(sys: Sys, projectDir: string): BridgeRemoval {
           } else kept.push(`${rec.mcp.path}#${key} (changed since it was added)`);
         }
         const onlySkeleton = Object.keys(mcp).every((k) => k === 'mcpServers') && !Object.keys(mcp.mcpServers ?? {}).length;
-        // Unchanged since the bridge wrote it: the original bytes come back exactly (formatting included).
-        const untouched = rec.mcp.original != null && rec.mcp.written != null && sha256(fs.readFileSync(rec.mcp.path, 'utf8')) === rec.mcp.written;
+        const untouched = rec.mcp.original != null && rec.mcp.written != null && sameText(fs.readFileSync(rec.mcp.path), rec.mcp.written);
         if (rec.mcp.created && onlySkeleton) {
           txn.remove(rec.mcp.path);
           removed.push(rec.mcp.path);
@@ -372,29 +372,24 @@ export function bridgeRemove(sys: Sys, projectDir: string): BridgeRemoval {
       }
       if (settingsFile && settings) {
         const before = JSON.stringify(settings);
-        if (rec.hook) {
-          const list: any[] = settings.hooks?.UserPromptSubmit ?? [];
-          const next = list.map((e) => ({ ...e, hooks: (e.hooks ?? []).filter((h: any) => h.command !== rec.hook!.command) })).filter((e) => e.hooks.length);
-          if (next.length) settings.hooks.UserPromptSubmit = next;
-          else if (settings.hooks) delete settings.hooks.UserPromptSubmit;
-          if (settings.hooks && !Object.keys(settings.hooks).length) delete settings.hooks;
-        }
+        if (rec.hook) removeHook(settings, 'UserPromptSubmit', rec.hook.command);
         kept.push(...stripOwnedSettings(settings, rec.observers, rec.statusLine));
+        if (rec.lost != null) kept.push(`${settingsFile}#statusLine (the record names an earlier status line but cannot be trusted, so it was not put back: ${rec.lost})`);
         if (JSON.stringify(settings) !== before) removed.push(`${settingsFile} (Synaptome's hooks${rec.statusLine ? ' and status line' : ''})`);
-        if (settingsCreated && !Object.keys(settings).length) txn.remove(settingsFile);
+        if (original != null) txn.write(settingsFile, original);
+        else if (settingsCreated && !Object.keys(settings).length) txn.remove(settingsFile);
         else if (JSON.stringify(settings) !== before) txn.write(settingsFile, jsonText(settings));
       }
       txn.remove(rec.markerPath);
     } catch (e) {
-      txn.rollback();
-      throw e;
+      throw withUnrestored(e, txn.rollback());
     }
-    // Task-scoped skills: only files that still match their recorded hash are removed; edited ones are kept.
+    if (rec.settings) fs.rmSync(copyFile(sys.home, rec.settings.copy), { force: true });
     const placed = removeAllPlaced(dir);
     removed.push(...placed.removed.map((n) => path.join(dir, '.claude', 'skills', n, 'SKILL.md')));
     kept.push(...placed.kept);
     removeEmptyDirs([...rec.dirs, ...projectDirs(dir)]);
-    emit(sys.db, 'bridge.removed', dir, { kept });
+    for (const d of [dir, ...(rec.movedFrom ? [rec.movedFrom] : [])]) emit(sys.db, 'bridge.removed', d, { kept });
     return { dir, removed, kept };
   });
 }
@@ -407,14 +402,14 @@ export interface BridgeState {
   home: string | null;
   launcher: string | null;
   launcherExists: boolean;
+  movedFrom: string | null;
   parts: { name: string; state: 'ok' | 'missing' | 'changed' }[];
 }
 
-/** Read-only view of a project's bridge: which parts are present and unchanged. */
 export function bridgeStatus(projectDir: string, home: string): BridgeState {
   const dir = path.resolve(projectDir);
   const rec = load(dir, home);
-  if (!rec) return { dir, connected: false, format: null, status: null, home: null, launcher: null, launcherExists: false, parts: [] };
+  if (!rec) return { dir, connected: false, format: null, status: null, home: null, launcher: null, launcherExists: false, movedFrom: null, parts: [] };
   const format = rec.mcp.sha ? 2 : 1;
   let mcp: any = null;
   try {
@@ -452,16 +447,12 @@ export function bridgeStatus(projectDir: string, home: string): BridgeState {
   }
   if (rec.inline) parts.push({ name: 'inline core (on)', state: 'ok' });
   if (rec.materialize) {
-    const p = placedSkills(dir);
+    const p = placedSkills(dir, home);
     parts.push({ name: `task skills (${p.length} placed${p.some((x) => x.state === 'changed') ? ', some edited' : ''})`, state: p.some((x) => x.state === 'changed') ? 'changed' : 'ok' });
   }
-  return { dir, connected: true, format, status: rec.status, home: rec.home, launcher: rec.launcher, launcherExists: !!rec.launcher && fs.existsSync(rec.launcher), parts };
+  return { dir, connected: true, format, status: rec.status, home: rec.home, launcher: rec.launcher, launcherExists: !!rec.launcher && fs.existsSync(rec.launcher), movedFrom: rec.movedFrom, parts };
 }
 
-/**
- * Points an existing bridge at this installation and home in place, part by part, and restores missing parts. A part
- * the user changed is left alone and reported. Replaces the old remove-then-add repair, which could lose user edits.
- */
 export function bridgeUpdate(sys: Sys, projectDir: string, opts: { observe?: boolean; materialize?: boolean; inline?: boolean } = {}): { dir: string; updated: string[]; kept: string[] } {
   return guard(() => {
     const dir = path.resolve(projectDir);
@@ -472,22 +463,29 @@ export function bridgeUpdate(sys: Sys, projectDir: string, opts: { observe?: boo
     const settingsFile = rec.hook?.path ?? rec.observers?.path ?? rec.statusLine?.path ?? path.join(dir, '.claude', 'settings.local.json');
     const settingsExisted = fs.existsSync(settingsFile);
     const settings = settingsExisted ? readJsonStrict(settingsFile) : null;
-    const bin = launcherPath();
-    const cli = cliFor(bin, sys.home);
+    const bin = startable(launcherPath());
+    const cli = cliFor(bin, startable(sys.home));
     const server = serverFor(bin, sys.home);
     const hookCommand = `${cli} hook user-prompt`;
     const skillText = bridgeSkill(cli);
+    const settingsBefore = settingsExisted ? fs.readFileSync(settingsFile, 'utf8') : null;
+    const mcpUntouched = mcp && rec.mcp.original != null && rec.mcp.written != null && sameText(fs.readFileSync(rec.mcp.path), rec.mcp.written) ? { original: rec.mcp.original, written: rec.mcp.written } : null;
+    let settingsCopy = keptSettings(sys.home, rec.settings, settingsBefore) != null ? rec.settings : null;
     const updated: string[] = [];
     const kept: string[] = [];
     const txn = new Transaction();
     try {
       const nextMcp = mcp ?? { mcpServers: {} };
       const entry = nextMcp.mcpServers?.[PRODUCT.mcpName];
+      const earlier = nextMcp.mcpServers?.[LEGACY.mcpName];
+      const renamed = !!earlier && mcpEntryIsOurs(rec, earlier);
+      if (renamed) delete nextMcp.mcpServers[LEGACY.mcpName];
       let mcpSha = valueSha(server);
       if (!entry || mcpEntryIsOurs(rec, entry)) {
-        if (!entry || valueSha(entry) !== valueSha(server)) {
+        if (!entry || renamed || valueSha(entry) !== valueSha(server)) {
           nextMcp.mcpServers = { ...(nextMcp.mcpServers ?? {}), [PRODUCT.mcpName]: server };
           txn.write(rec.mcp.path, jsonText(nextMcp));
+          if (mcpUntouched) mcpUntouched.written = sha256(jsonText(nextMcp));
           updated.push(`${rec.mcp.path}#${PRODUCT.mcpName}`);
         }
       } else {
@@ -506,35 +504,32 @@ export function bridgeUpdate(sys: Sys, projectDir: string, opts: { observe?: boo
         skillSha = 'changed-by-user';
       }
       const hook = rec.hook ? { path: rec.hook.path, created: rec.hook.created, event: 'UserPromptSubmit' as const, command: hookCommand } : null;
-      // Settings: the prompt hook, the observer hooks and the status line live in the same local settings file and are
-      // rewritten together, each only if it is still what the bridge wrote.
       const s = settings ?? {};
       const before = JSON.stringify(s);
       if (rec.hook) {
         const list: any[] = s.hooks?.UserPromptSubmit ?? [];
         const present = list.some((e) => (e.hooks ?? []).some((h: any) => h.command === rec.hook!.command));
         if (rec.hook.command !== hookCommand || !present) {
-          const without = list.map((e) => ({ ...e, hooks: (e.hooks ?? []).filter((h: any) => h.command !== rec.hook!.command) })).filter((e) => e.hooks.length);
+          removeHook(s, 'UserPromptSubmit', rec.hook.command);
           s.hooks ??= {};
-          s.hooks.UserPromptSubmit = [...without, { hooks: [{ type: 'command', command: hookCommand, timeout: 20 }] }];
+          s.hooks.UserPromptSubmit = [...(s.hooks.UserPromptSubmit ?? []), { hooks: [{ type: 'command', command: hookCommand, timeout: 20 }] }];
         }
       }
       const wantObserve = opts.observe ?? !!rec.observers;
       const observers: Observers | null = wantObserve ? { path: settingsFile, created: rec.observers?.created ?? (rec.hook?.created || !settingsExisted), command: `${cli} hook observe`, events: OBSERVED_EVENTS } : null;
       let statusLine: StatusLineRecord | null = rec.statusLine;
       if (rec.statusLine && sameValue(s.statusLine, rec.statusLine.value)) {
-        const wrapped = /--wrap (\S+)/.exec(String((rec.statusLine.value as any)?.command ?? ''))?.[1];
-        statusLine = { ...rec.statusLine, value: statusLineValue(cli, wrapped ? Buffer.from(wrapped, 'base64url').toString('utf8') : null) };
+        statusLine = { ...rec.statusLine, value: statusLineValue(cli, wrappedIn(rec.statusLine.value)) };
       } else if (rec.statusLine) kept.push(`${rec.statusLine.path}#statusLine (changed since it was added)`);
       kept.push(...stripOwnedSettings(s, rec.observers, null));
       addOwnedSettings(s, observers, null);
       if (statusLine && rec.statusLine && sameValue(s.statusLine, rec.statusLine.value)) s.statusLine = statusLine.value;
       if (JSON.stringify(s) !== before) {
         txn.write(settingsFile, jsonText(s));
+        if (settingsCopy) settingsCopy = { ...settingsCopy, written: sha256(jsonText(s)) };
         updated.push(`${settingsFile} (Synaptome's hooks${statusLine ? ' and status line' : ''})`);
       }
-      // A part the user changed is recorded with a hash nothing can match, so it is never treated as ours again.
-      const record: BridgeRecord = { format: 2, status: 'installed', home: sys.home, launcher: bin, at: new Date().toISOString(), mcp: { path: rec.mcp.path, created: rec.mcp.created, key: PRODUCT.mcpName, sha: mcpSha }, skill: { path: rec.skill.path, sha: skillSha }, hook, observers, statusLine, dirs: [...new Set([...rec.dirs, ...txn.createdDirs()])] };
+      const record: BridgeRecord = { format: 2, status: 'installed', home: sys.home, launcher: bin, at: new Date().toISOString(), mcp: { path: rec.mcp.path, created: rec.mcp.created || !mcp, key: PRODUCT.mcpName, sha: mcpSha, ...mcpUntouched }, ...(settingsCopy ? { settings: settingsCopy } : {}), skill: { path: rec.skill.path, sha: skillSha }, hook, observers, statusLine, dirs: [...new Set([...rec.dirs, ...txn.createdDirs()])] };
       const wantMaterialize = opts.materialize ?? rec.materialize;
       if (wantMaterialize && !hook) throw new CliError('--materialize needs the prompt hook', EXIT.usage);
       if (wantMaterialize) record.materialize = true;
@@ -547,10 +542,14 @@ export function bridgeUpdate(sys: Sys, projectDir: string, opts: { observe?: boo
       txn.write(markerPath, jsonText(sealRecord(sys.home, dir, 'bridge', record)));
       if (rec.markerPath !== markerPath) txn.remove(rec.markerPath);
     } catch (e) {
-      txn.rollback();
-      throw e;
+      throw withUnrestored(e, txn.rollback());
     }
-    // Turning task skills off takes away what was placed (hash-checked, like removal).
+    if (rec.settings && !settingsCopy) fs.rmSync(copyFile(sys.home, rec.settings.copy), { force: true });
+    if (rec.lost != null) kept.push(`${settingsFile}#statusLine (the record names an earlier status line but cannot be trusted: ${rec.lost})`);
+    if (rec.movedFrom) {
+      resealPlaced(sys, dir, rec.movedFrom);
+      emit(sys.db, 'bridge.removed', rec.movedFrom, { by: 'moved', to: dir });
+    }
     if (opts.materialize === false && rec.materialize) kept.push(...removeAllPlaced(dir).kept);
     if (opts.materialize === true && !rec.materialize) {
       const p = preplaceSafely(sys, dir);
@@ -561,38 +560,42 @@ export function bridgeUpdate(sys: Sys, projectDir: string, opts: { observe?: boo
   });
 }
 
-/**
- * Projects this home has connected: from the event log (initialised or adopted, and not removed since), each with
- * whether its record is still on disk and which launcher it points at.
- */
-export function bridgedProjects(sys: Sys): { dir: string; present: boolean; launcher: string | null; home: string | null }[] {
-  const last = new Map<string, string>();
-  for (const e of sys.db.all<{ type: string; subject: string }>("SELECT type, subject FROM events WHERE type IN ('bridge.initialised','bridge.adopted','bridge.removed') ORDER BY id")) last.set(e.subject, e.type);
-  return [...last].filter(([, t]) => t !== 'bridge.removed').map(([dir]) => {
+function isOld(rec: Loaded): boolean {
+  if (!rec.launcher || !rec.home) return false;
+  const text = bridgeSkill(cliFor(rec.launcher, rec.home));
+  const now = fs.existsSync(rec.skill.path) ? fs.readFileSync(rec.skill.path, 'utf8') : null;
+  const oldText = now != null && skillIsOurs(rec, now) && !sameText(now, sha256(text));
+  return oldText || (!!rec.observers && valueSha(rec.observers.events) !== valueSha(OBSERVED_EVENTS));
+}
+
+export interface BridgedProject { dir: string; present: boolean; launcher: string | null; home: string | null; old: boolean }
+
+export function bridgedProjects(sys: Sys): BridgedProject[] {
+  const last = new Map<string, { dir: string; type: string }>();
+  for (const e of sys.db.all<{ type: string; subject: string }>("SELECT type, subject FROM events WHERE type IN ('bridge.initialised','bridge.adopted','bridge.updated','bridge.removed') ORDER BY id")) last.set(comparablePath(e.subject), { dir: last.get(comparablePath(e.subject))?.dir ?? e.subject, type: e.type });
+  return [...last.values()].filter((e) => e.type !== 'bridge.removed').flatMap(({ dir }): BridgedProject[] => {
     let rec: Loaded | null = null;
     try {
       rec = load(dir, sys.home);
     } catch {
       rec = null;
     }
-    if (!rec) return { dir, present: false, launcher: null, home: null };
-    return { dir, present: true, launcher: rec.launcher, home: rec.home };
+    if (!rec) return [{ dir, present: false, launcher: null, home: null, old: false }];
+    return rec.home && !samePlace(rec.home, sys.home) ? [] : [{ dir, present: true, launcher: rec.launcher, home: rec.home, old: isOld(rec) }];
   });
 }
 
-/** Makes a bridge this home did not record (for example one made by an older version) known to repair and uninstall. */
 export function bridgeAdopt(sys: Sys, projectDir: string) {
   const dir = path.resolve(projectDir);
   const rec = load(dir, sys.home);
   if (!rec) throw new CliError(`No Synaptome bridge in ${dir}`, EXIT.notFound);
-  if (rec.home && path.resolve(rec.home) !== path.resolve(sys.home)) throw new CliError(`That bridge belongs to another home (${rec.home})`, EXIT.blocked, `run the command with --home "${rec.home}"`);
-  if (!bridgedProjects(sys).some((b) => b.dir === dir)) emit(sys.db, 'bridge.adopted', dir, { format: rec.mcp.sha ? 2 : 1 });
+  if (rec.home && !samePlace(rec.home, sys.home)) throw new CliError(`That bridge belongs to another home (${rec.home})`, EXIT.blocked, `run the command with --home "${rec.home}"`);
+  if (!bridgedProjects(sys).some((b) => samePlace(b.dir, dir))) emit(sys.db, 'bridge.adopted', dir, { format: rec.mcp.sha ? 2 : 1 });
   return dir;
 }
 
 export type Preplaced = { placed: { capabilityId: string; skill: string }[]; skipped: { capabilityId: string; reason: string }[]; evidence: string[]; error?: string };
 
-/** Pre-placement never fails a connect: a problem is reported and the bridge stays as it is. */
 function preplaceSafely(sys: Sys, dir: string): Preplaced {
   try {
     const r = preplaceForProject(sys, dir);
@@ -603,7 +606,6 @@ function preplaceSafely(sys: Sys, dir: string): Preplaced {
   }
 }
 
-/** Re-reads the project and places its likely capabilities again (opt-in projects only). */
 export function bridgeRefresh(sys: Sys, projectDir: string): Preplaced & { dir: string } {
   const dir = path.resolve(projectDir);
   const rec = load(dir, sys.home);

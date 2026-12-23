@@ -1,15 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PRODUCT, type RouteDecision, appendSpool, isSealed, openForHook } from '@synaptome/core';
-import { defaultStrategy, recordHostContext, renderHostContext, routeTask } from '@synaptome/router';
+import { PRODUCT, type RouteDecision, appendSpool, estimateTokens, isSealed, openForHook } from '@synaptome/core';
+import { defaultStrategy, droppedByMeaning, nearMatches, recordHostContext, renderHostContext, routeTask } from '@synaptome/router';
 
-/**
- * The routing step of the prompt hook, in a module of its own: the hook loads it dynamically, and because it imports
- * only these few functions statically, the bundle leaves out everything else (validation library, installers,
- * discovery). Returns the hook output, or null when nothing should be added; `noted` is a problem worth logging.
- */
+export interface HookNote { level: 'problem' | 'note'; message: string }
 
-/** What the person opted in to for this project (`bridge init --materialize`, `--inline`). A repository cannot opt itself in. */
 function projectOptions(home: string, project: string | undefined): { materialize: boolean; inline: boolean } {
   if (!project) return { materialize: false, inline: false };
   try {
@@ -21,14 +16,12 @@ function projectOptions(home: string, project: string | undefined): { materializ
   }
 }
 
-export async function routeForHook(home: string | undefined, text: string, launcher: string | undefined, started: number, session?: { id: string; project?: string }, host: { id: string; event: string; plain: boolean } = { id: 'claude-code', event: 'UserPromptSubmit', plain: false }): Promise<{ output: string | null; noted?: string }> {
-  // Never creates, migrates or backs up anything; a missing, locked or other-version home means "say nothing".
+export async function routeForHook(home: string | undefined, text: string, launcher: string | undefined, started: number, session?: { id: string; project?: string }, host: { id: string; event: string; plain: boolean } = { id: 'claude-code', event: 'UserPromptSubmit', plain: false }): Promise<{ output: string | null; closed?: boolean; notes: HookNote[] }> {
+  const notes: HookNote[] = [];
   const sys = openForHook(home, { busyMs: 250 });
-  if (!sys) return { output: null, noted: 'home missing, locked, or written by another version; prompt passed through unrouted' };
-  let noted: string | undefined;
+  if (!sys) return { output: null, closed: true, notes };
+  const problem = (message: string) => notes.push({ level: 'problem', message });
   try {
-    // Similarity gate (D-039), only with the optional semantic add-on enabled and only when the router selects
-    // something: the model is loaded then and never otherwise. Any problem leaves routing exactly as without it.
     let filter: ((d: RouteDecision) => RouteDecision) | undefined;
     let gateMs: number | undefined;
     if ((sys.settings() as any).routing?.semanticGate?.enabled && defaultStrategy(sys).route(text).selected.length) {
@@ -36,12 +29,10 @@ export async function routeForHook(home: string | undefined, text: string, launc
         const g = await (await import('./semantic')).gateFor(sys, text);
         if (g) [filter, gateMs] = [g.filter, g.ms];
       } catch (e) {
-        noted = `meaning check skipped: ${(e as Error).message}`;
+        problem(`meaning check skipped: ${(e as Error).message}`);
       }
     }
     const d = routeTask(sys, text, { origin: 'hook', host: host.id, filter });
-    // Arm C (plan NG, M2): in a project that opted in, the selected capabilities are placed as project skills, where
-    // the host already looks, so loading one needs only its own Skill tool. Loaded only when enabled.
     const project = process.env.CLAUDE_PROJECT_DIR || session?.project;
     const options = projectOptions(sys.home, project);
     const placed = new Map<string, string>();
@@ -50,19 +41,17 @@ export async function routeForHook(home: string | undefined, text: string, launc
         const { materializeSelection } = await import('./materialize');
         const r = materializeSelection(sys, project!, d.selected.map((s) => s.capabilityId));
         for (const p of r.placed) placed.set(p.capabilityId, p.skill);
-        if (r.skipped.length) noted = `not placed as project skills: ${r.skipped.map((s) => `${s.capabilityId} (${s.reason})`).join('; ')}`;
+        if (r.skipped.length) notes.push({ level: 'note', message: `not placed as project skills: ${r.skipped.map((s) => `${s.capabilityId} (${s.reason})`).join('; ')}` });
       } catch (e) {
-        noted = `placing project skills failed: ${(e as Error).message}`;
+        problem(`placing project skills failed: ${(e as Error).message}`);
       }
     }
-    // Summaries only. The full capability is loaded on demand, and only that load counts as an activation.
     const fwd = (p: string) => p.replace(/\\/g, '/');
     const cli = launcher ? `node "${fwd(launcher)}" --home "${fwd(sys.home)}"` : PRODUCT.bin;
     const sent = renderHostContext(sys, d, {
       loadNote: placed.size ? 'Those marked as project skills are available now: load them with the Skill tool by that name.' : `To load one: MCP tool get_capability, or run: ${cli} activate <id> --decision ${d.id}`,
       loadHint: placed.size ? (id) => (placed.has(id) ? `project skill "${placed.get(id)}" (Skill tool)` : `get_capability("${id}", decision ${d.id})`) : undefined,
     });
-    // Arm D: the top capability's core, inlined at very high confidence (loaded only in projects that opted in).
     let inline: { capabilityId: string; tokens: number; confidence: number; block: string } | null = null;
     if (sent.text && options.inline) {
       try {
@@ -70,19 +59,23 @@ export async function routeForHook(home: string | undefined, text: string, launc
         const r = inlineForDecision(sys, d.selected);
         inline = r.inlined;
       } catch (e) {
-        noted = `inlining failed: ${(e as Error).message}`;
+        problem(`inlining failed: ${(e as Error).message}`);
       }
     }
-    const context = inline ? `${sent.text}
+    const near = sent.text ? [] : nearMatches(sys, text, { max: 3, minShared: 3, exclude: droppedByMeaning(d) });
+    const context = near.length ? `Synaptome selected no skill. Closest by name and description, not verified for this task: ${near.map((n) => n.capabilityId).join(', ')}. To read one: MCP tool get_capability, or run: ${cli} activate <id>` : inline ? `${sent.text}
 
 ${inline.block}` : sent.text;
-    const tokens = Math.ceil(context.length / 4);
-    recordHostContext(sys, d.id, { injectedTokens: tokens, injectedBytes: Buffer.byteLength(context), offered: sent.offered, hookMs: Number((performance.now() - started).toFixed(1)), ...(gateMs != null ? { gateMs } : {}), ...(placed.size ? { placed: Object.fromEntries(placed) } : {}), ...(inline ? { inlined: { capabilityId: inline.capabilityId, tokens: inline.tokens, confidence: inline.confidence } } : {}) } as any);
-    // Which session this decision belongs to (OBSERVED: the host sent the session id with the prompt).
+    const tokens = estimateTokens(context);
+    try {
+      recordHostContext(sys, d.id, { injectedTokens: tokens, injectedBytes: Buffer.byteLength(context), offered: sent.offered, ...(near.length ? { near: near.map((n) => n.capabilityId) } : {}), hookMs: Number((performance.now() - started).toFixed(1)), ...(gateMs != null ? { gateMs } : {}), ...(placed.size ? { placed: Object.fromEntries(placed) } : {}), ...(inline ? { inlined: { capabilityId: inline.capabilityId, tokens: inline.tokens, confidence: inline.confidence } } : {}) } as any);
+    } catch (e) {
+      problem(`decision ${d.id} was not measured: ${(e as Error).message}`);
+    }
     if (session?.id) appendSpool(sys.home, { ts: new Date().toISOString(), sid: session.id, host: host.id, ev: 'prompt', project: session.project, decision: d.id, offered: sent.offered, tokens });
-    if (!sent.text) return { output: null, noted }; // nothing qualified: add nothing to the host's context
-    if (host.plain) return { output: context, noted };
-    return { output: JSON.stringify({ hookSpecificOutput: { hookEventName: host.event, additionalContext: context } }), noted };
+    if (!context) return { output: null, notes };
+    if (host.plain) return { output: context, notes };
+    return { output: JSON.stringify({ hookSpecificOutput: { hookEventName: host.event, additionalContext: context } }), notes };
   } finally {
     sys.close();
   }

@@ -9,7 +9,7 @@ This page is for working on Synaptome in a checkout of this repository. To insta
 - Node.js 24 or newer (uses the built-in `node:sqlite` with FTS5).
 - Optional: GitHub CLI `gh`, logged in. Without it GitHub discovery runs unauthenticated with lower limits, or
   uses `GITHUB_TOKEN` if set.
-- Windows is the tested platform (PowerShell, Git Bash). macOS and Linux are untested.
+- Windows, macOS or Linux. The checks run on all three.
 
 ## Install
 
@@ -31,7 +31,8 @@ npm link
 
 ## What the first run does
 
-- Creates the home directory (`%LOCALAPPDATA%\synaptome`, or `SYNAPTOME_HOME`, or `--home <dir>`), the database and
+- Creates the home directory (`%LOCALAPPDATA%\synaptome` on Windows, `~/.synaptome` elsewhere, or what `SYNAPTOME_HOME` or
+  `--home <dir>` names), the database and
   the store folders. Nothing else on the machine is touched.
 - `synaptome doctor` reports what was detected: runtime, database, GitHub authentication, which hosts are present.
 - Nothing is scanned, installed or scheduled until you ask.
@@ -48,11 +49,13 @@ synaptome installs           # what is waiting, what is staged
 ## Connecting a Claude Code project (optional, project-scoped)
 
 ```bash
-synaptome bridge init <project-dir>     # writes .mcp.json and .claude/skills/synaptome/ in that project only
-synaptome bridge remove <project-dir>   # removes exactly those files
+synaptome bridge init <project-dir>     # writes only inside that project
+synaptome bridge remove <project-dir>   # takes out what it wrote and you did not change
 ```
 
-Global Claude Code configuration is never edited.
+It writes `.mcp.json`, `.claude/skills/synaptome/`, `.claude/settings.local.json` (the prompt hook) and
+`.synaptome-bridge.json`. Settings of your account change only with `synaptome hosts connect <host> --user`, which shows
+every change and asks first.
 
 ## Upgrade
 

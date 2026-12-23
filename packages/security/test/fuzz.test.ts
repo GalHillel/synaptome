@@ -2,9 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, parseFrontmatter } from '@synaptome/core';
 import { auditPackage, detectLicence, extractDependencies, spdxCompatible } from '../src/index';
 
-// Parsers that read untrusted text, fed random and hostile input (Phase 11, T-17). Seeded, so a failure reproduces.
-// Each input must be handled without an exception escaping and within a time bound. Catastrophic regex backtracking
-// takes seconds, so the per-input bound is generous enough not to trip on garbage collection under a busy test run.
 function prng(seed: number) {
   let s = seed >>> 0;
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
@@ -33,7 +30,6 @@ describe('parser fuzzing', () => {
       expect(typeof out.body).toBe('string');
       expect(typeof out.data).toBe('object');
     }
-    // Pathological shapes.
     for (const doc of ['---', '---\n', '---\n---', `---\n${'a: '.repeat(20000)}\n---`, `---\n${'x:\n'.repeat(20000)}---`, '\ufeff---\nname: x\n---\n', `${'-'.repeat(100000)}`]) timed(() => parseFrontmatter(doc), 200, 'pathological front matter');
   });
 

@@ -3,23 +3,15 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { PRODUCT } from '@synaptome/core';
 
-/* =====================================================================
- * Claude Desktop bundle (plan NG M11): an MCP Bundle (.mcpb, manifest_version 0.3, a zip with manifest.json at its
- * root) that runs Synaptome's MCP server from the built package. Building it changes nothing on this machine;
- * installing it is the user's own step in Claude Desktop (a user-level change, never done by Synaptome).
- * ===================================================================== */
-
 export interface ZipEntry {
   name: string;
   data: Buffer;
 }
 
-/** A minimal ZIP writer (deflate, no encryption, no zip64): enough for a bundle of a few files under 4 GB. */
 export function writeZip(entries: ZipEntry[]): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
-  // A fixed timestamp keeps the bundle reproducible: 2026-01-01 00:00 in DOS format.
   const dosTime = 0;
   const dosDate = ((2026 - 1980) << 9) | (1 << 5) | 1;
   for (const e of entries) {
@@ -31,7 +23,7 @@ export function writeZip(entries: ZipEntry[]): Buffer {
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(0x0800, 6); // UTF-8 names
+    local.writeUInt16LE(0x0800, 6);
     local.writeUInt16LE(stored ? 0 : 8, 8);
     local.writeUInt16LE(dosTime, 10);
     local.writeUInt16LE(dosDate, 12);
@@ -67,7 +59,6 @@ export function writeZip(entries: ZipEntry[]): Buffer {
   return Buffer.concat([...locals, cd, end]);
 }
 
-/** Reads back a zip written by writeZip (or any plain deflate/stored zip): name → bytes, CRC checked. */
 export function readZip(buf: Buffer): Map<string, Buffer> {
   const out = new Map<string, Buffer>();
   const endAt = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
@@ -94,7 +85,6 @@ export function readZip(buf: Buffer): Map<string, Buffer> {
   return out;
 }
 
-/** The files of a built package the server needs (the dashboard's web assets and the hook entry are not). */
 const SERVER_FILES = ['synaptome.mjs', 'cli.mjs', 'package.json'];
 const LEGAL_FILES = ['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md'];
 
@@ -116,7 +106,6 @@ export function desktopManifest(version: string) {
       mcp_config: {
         command: 'node',
         args: ['${__dirname}/server/synaptome.mjs', 'mcp', '--host', 'claude-desktop'],
-        // Empty means the default data folder (the one `synaptome status` shows for an npm install).
         env: { [`${PRODUCT.envPrefix}_HOME`]: '${user_config.home}' },
       },
     },
@@ -139,7 +128,6 @@ export function desktopManifest(version: string) {
   };
 }
 
-/** Writes `<outDir>/synaptome-<version>.mcpb` from a built package folder; returns its path and contents list. */
 export function buildDesktopBundle(fromDir: string, outDir: string): { file: string; version: string; entries: { name: string; bytes: number }[] } {
   const missing = SERVER_FILES.filter((f) => !fs.existsSync(path.join(fromDir, f)));
   if (missing.length) throw new Error(`${fromDir} is not a built ${PRODUCT.name} package (missing ${missing.join(', ')}); run npm run build first`);

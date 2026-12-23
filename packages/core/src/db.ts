@@ -1,11 +1,11 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { LEGACY, PRODUCT, env } from './identity';
-
-/* ---------- small shared helpers ---------- */
+import { SETTING_MAPS, settingProblem } from './setting-rules';
 
 export const nowIso = () => new Date().toISOString();
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
@@ -20,22 +20,21 @@ export function pj<T>(s: unknown, fallback: T): T {
     return fallback;
   }
 }
-export const slug = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 80) || 'unnamed';
-
-/* ---------- home and paths ---------- */
+export function slug(s: string): string {
+  const plain = s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+  const ascii = plain.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+  if (!/[^\x00-\x7f]/.test(plain.replace(/[^\p{L}\p{N}]/gu, ''))) return ascii || 'unnamed';
+  const tag = sha256(s.normalize('NFKC').toLowerCase()).slice(0, 10);
+  return ascii ? `${ascii.slice(0, 69)}-${tag}` : `n-${tag}`;
+}
 
 export interface Paths {
   home: string;
   db: string;
-  store: string; // canonical immutable snapshots
-  quarantine: string; // untrusted downloads
-  sandboxHosts: string; // staged host directories used before any real install
-  forge: string; // forge drafts
+  store: string;
+  quarantine: string;
+  sandboxHosts: string;
+  forge: string;
   backups: string;
   cache: string;
 }
@@ -47,13 +46,11 @@ export function resolveHome(explicit?: string): string {
   return defaultHome(PRODUCT.dataDir);
 }
 
-/** Platform default data directory for a given product directory name. */
 export function defaultHome(dataDir: string): string {
   if (process.platform === 'win32' && process.env.LOCALAPPDATA) return path.join(process.env.LOCALAPPDATA, dataDir);
   return path.join(os.homedir(), `.${dataDir}`);
 }
 
-/** True when the directory holds data written under the previous product name and has not been migrated. */
 export function isLegacyHome(home: string): boolean {
   return fs.existsSync(path.join(home, LEGACY.dbFile)) && !fs.existsSync(path.join(home, PRODUCT.dbFile));
 }
@@ -71,8 +68,6 @@ export function pathsFor(home: string): Paths {
   };
 }
 
-/* ---------- database ---------- */
-
 type P = string | number | bigint | null | Uint8Array;
 const norm = (v: unknown): P => {
   if (v === undefined || v === null) return null;
@@ -83,9 +78,9 @@ const norm = (v: unknown): P => {
 
 export class Db {
   raw: DatabaseSync;
-  constructor(public file: string) {
+  constructor(public file: string, busyMs = 5000) {
     this.raw = new DatabaseSync(file);
-    this.raw.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;');
+    this.raw.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(busyMs))}; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;`);
   }
   run(sql: string, ...params: unknown[]) {
     return this.raw.prepare(sql).run(...params.map(norm));
@@ -96,23 +91,40 @@ export class Db {
   all<T = any>(sql: string, ...params: unknown[]): T[] {
     return this.raw.prepare(sql).all(...params.map(norm)) as T[];
   }
-  /** Runs `fn` in one transaction. Nested calls join the outer transaction instead of failing. */
   tx<T>(fn: () => T): T {
-    if (this.raw.isTransaction) return fn();
-    this.raw.exec('BEGIN IMMEDIATE');
+    const [begin, commit, undo] = this.raw.isTransaction ? ['SAVEPOINT inner_step', 'RELEASE inner_step', 'ROLLBACK TO inner_step; RELEASE inner_step'] : ['BEGIN IMMEDIATE', 'COMMIT', 'ROLLBACK'];
+    this.raw.exec(begin);
     try {
       const r = fn();
-      this.raw.exec('COMMIT');
+      this.raw.exec(commit);
       return r;
     } catch (e) {
-      this.raw.exec('ROLLBACK');
+      if (this.raw.isTransaction) this.raw.exec(undo);
       throw e;
     }
+  }
+  checkpoint(): boolean {
+    return this.get<{ busy: number }>('PRAGMA wal_checkpoint(TRUNCATE)')?.busy === 0;
+  }
+  seize(): boolean {
+    try {
+      this.raw.exec('PRAGMA busy_timeout=500; PRAGMA journal_mode=DELETE; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;');
+      return true;
+    } catch (e: any) {
+      if (![5, 6].includes(e?.errcode & 255)) throw e;
+      this.release();
+      return false;
+    }
+  }
+  release() {
+    this.raw.exec('PRAGMA locking_mode=NORMAL; SELECT 1 FROM sqlite_master LIMIT 1; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
   }
   close() {
     this.raw.close();
   }
 }
+
+export const likeText = (text: string) => text.replace(/[\\%_]/g, '\\$&');
 
 interface Migration {
   version: number;
@@ -120,7 +132,6 @@ interface Migration {
   sql: string;
 }
 
-/** Index words for a capability's tags column, rebuilt from its stored record: tags, domain, category, kind, supported tasks and trigger statements. */
 const FTS_TAGS_FROM_RECORD = `trim(
   coalesce((SELECT group_concat(value, ' ') FROM json_each(c.record, '$.tags')), '') || ' ' ||
   coalesce(c.domain, '') || ' ' || coalesce(c.category, '') || ' ' || c.kind || ' ' ||
@@ -419,8 +430,6 @@ CREATE INDEX eval_cases_split ON eval_cases (set_id, split, kind);
   {
     version: 9,
     name: 'full-text rows keyed by the capability row id (an id lookup in FTS5 scanned the whole index on every write)',
-    // Each capability's search row gets rowid = capabilities.rowid, so a write finds it directly. The indexed text
-    // (including the entry body, which is kept only here) is carried over unchanged.
     sql: `
 CREATE TEMP TABLE fts_carry AS SELECT id, name, description, tags, body FROM capabilities_fts;
 DELETE FROM capabilities_fts;
@@ -432,8 +441,6 @@ DROP TABLE fts_carry;
   {
     version: 10,
     name: 'host sessions and host events observed through hooks (plan NG, M2)',
-    // Additive only. A host event is something a host reported through a hook (OBSERVED), or something derived from
-    // such events with a named rule (INFERRED). Tool inputs and file contents are never stored; only names.
     sql: `
 CREATE TABLE host_sessions (
   id TEXT PRIMARY KEY, host TEXT NOT NULL, project TEXT, started_at TEXT, last_seen_at TEXT NOT NULL, ended_at TEXT,
@@ -451,8 +458,6 @@ CREATE INDEX host_sessions_seen ON host_sessions(last_seen_at);
   {
     version: 11,
     name: 'capability embeddings for the optional similarity gate (plan NG, M2, D-039)',
-    // Additive only. One vector per capability and model, with the hash of the text it was computed from, so a changed
-    // description is re-embedded. Written only when the optional semantic add-on is enabled.
     sql: `
 CREATE TABLE capability_embeddings (
   capability_id TEXT NOT NULL, model TEXT NOT NULL, text_hash TEXT NOT NULL, dim INTEGER NOT NULL, vector BLOB NOT NULL,
@@ -463,8 +468,6 @@ CREATE TABLE capability_embeddings (
   {
     version: 12,
     name: 'budget reservations for billable workflow calls (plan NG, M1, W6)',
-    // Additive only. A billable call reserves its worst-case cost before it starts; the reservation is settled with the
-    // actual usage, released when no call was made, or abandoned (counted at its estimate) when the outcome is unknown.
     sql: `
 CREATE TABLE budget_reservations (
   id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, step_id TEXT NOT NULL, holder TEXT NOT NULL,
@@ -477,9 +480,6 @@ CREATE INDEX budget_reservations_run ON budget_reservations(run_id, status);
   {
     version: 13,
     name: 'host locks as rows: atomic stale takeover, release by owner token only (plan NG, M1, C1)',
-    // Additive only. Replaces the lock files under <home>/locks, whose stale takeover was not atomic: a process could
-    // judge a lock stale just as its owner released it and a third process took it, then delete that third process's
-    // live lock, so two installers ran at once (C1).
     sql: `
 CREATE TABLE host_locks (
   lock_key TEXT PRIMARY KEY, target TEXT NOT NULL, holder TEXT NOT NULL, pid INTEGER NOT NULL, acquired_at TEXT NOT NULL
@@ -489,7 +489,6 @@ CREATE TABLE host_locks (
   {
     version: 14,
     name: 'upstream status and publication time of candidates (plan NG, M4: deprecated and deleted entries reflected)',
-    // Additive only. Existing candidates were all active when seen (withdrawn entries used to be dropped by the scan).
     sql: `
 ALTER TABLE candidates ADD COLUMN upstream_status TEXT NOT NULL DEFAULT 'active';
 ALTER TABLE candidates ADD COLUMN upstream_status_at TEXT;
@@ -500,7 +499,6 @@ CREATE INDEX candidates_upstream_status ON candidates(upstream_status);
   {
     version: 15,
     name: 'publisher identities and package classification of candidates (plan NG, M4.4)',
-    // Additive only. Existing candidates get their identity on the next scan (backfill), never by guessing here.
     sql: `
 ALTER TABLE candidates ADD COLUMN publisher_key TEXT;
 ALTER TABLE candidates ADD COLUMN publisher_verified INTEGER NOT NULL DEFAULT 0;
@@ -522,7 +520,6 @@ CREATE TABLE publishers (
   {
     version: 16,
     name: 'foreground continuous discovery state (plan NG, M4.5: discover watch)',
-    // One row per watcher ('discover'): who runs it, its heartbeat, when and why it stopped, and what is paused.
     sql: `
 CREATE TABLE watch_state (
   id TEXT PRIMARY KEY,
@@ -543,8 +540,6 @@ CREATE TABLE watch_state (
   {
     version: 17,
     name: 'source discovery from references (plan NG, M5: Loop B)',
-    // References scans found (aggregated), candidate sources with their classification and decision, and the versioned
-    // connector configuration of every source Loop B admitted.
     sql: `
 CREATE TABLE source_refs (
   target TEXT NOT NULL,
@@ -705,33 +700,76 @@ CREATE TABLE autonomy_log (
 CREATE INDEX autonomy_log_capability ON autonomy_log(capability_id);
 `,
   },
+  {
+    version: 23,
+    name: 'audits record their rules, approvals the content they were given for, and failed evaluations when to try again',
+    sql: `
+ALTER TABLE audits ADD COLUMN rules TEXT;
+CREATE INDEX audits_content ON audits(content_hash);
+
+ALTER TABLE candidates ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE candidates ADD COLUMN next_try_at TEXT;
+
+ALTER TABLE capability_versions ADD COLUMN publisher TEXT;
+UPDATE capability_versions SET publisher = (SELECT c.publisher FROM capabilities c WHERE c.id = capability_versions.capability_id AND c.content_hash = capability_versions.content_hash);
+
+ALTER TABLE decision_ledger ADD COLUMN transition_id INTEGER;
+ALTER TABLE capability_transitions ADD COLUMN content_hash TEXT;
+UPDATE capability_transitions SET content_hash = COALESCE(
+  (SELECT c.content_hash FROM capabilities c WHERE c.id = capability_transitions.capability_id AND c.status = 'approved'),
+  (SELECT d.version FROM decision_ledger d WHERE d.capability_id = capability_transitions.capability_id AND d.action = 'approve' AND d.version != '' ORDER BY d.id DESC LIMIT 1)
+) WHERE id IN (SELECT MAX(id) FROM capability_transitions WHERE to_status = 'approved' GROUP BY capability_id);
+
+CREATE TABLE collected_spools (name TEXT PRIMARY KEY, at TEXT NOT NULL);
+
+CREATE INDEX signals_verdicts ON signals(capability_id) WHERE kind IN ('good','bad');
+
+ALTER TABLE workflow_runs ADD COLUMN worked_ms INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE candidates ADD COLUMN checked_at TEXT;
+ALTER TABLE scan_runs ADD COLUMN pid INTEGER;
+ALTER TABLE source_candidates ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE source_candidates ADD COLUMN next_try_at TEXT;
+UPDATE source_candidates SET status = 'new' WHERE status = 'unrelated'
+  AND (shape = 'unreachable' OR (evidence LIKE '%no Claude Code marketplace manifest%' AND evidence NOT LIKE '%(not found)%'));
+
+UPDATE standing_grants SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), revoke_reason = 'it named projects, a limit that was never applied; create it again without them'
+  WHERE revoked_at IS NULL AND projects NOT IN ('', '[]');
+
+UPDATE capabilities SET trust = 'UNKNOWN', record = json_set(record, '$.security.trust', 'UNKNOWN')
+  WHERE trust = 'OFFICIAL_VERIFIED' AND candidate_id IN (SELECT id FROM candidates WHERE repo IS NOT NULL AND source_id != 'mcp-registry' AND (source_id IN ('npm', 'docker-mcp-catalog', 'mcp-registry') OR (json_valid(raw) AND json_extract(raw, '$.doc') IS NOT NULL)));
+UPDATE candidates SET signals = json_set(COALESCE(signals, '{}'), '$.statedRepo', repo), repo = NULL, publisher_key = NULL, publisher_verified = 0, publisher_basis = NULL
+  WHERE repo IS NOT NULL AND (source_id IN ('npm', 'docker-mcp-catalog', 'mcp-registry') OR (json_valid(raw) AND json_extract(raw, '$.doc') IS NOT NULL));
+`,
+  },
 ];
 
 export function migrate(db: Db, backupsDir?: string): { applied: number[]; current: number } {
   db.raw.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
-  const done = new Set(db.all<{ version: number }>('SELECT version FROM schema_migrations').map((r) => r.version));
-  // A database written by a newer version is never opened by an older one: its tables may mean something this code
-  // does not know. (After `upgrade --rollback`, the database is the pre-upgrade copy, or the schema did not change.)
+  const applied = () => new Set(db.all<{ version: number }>('SELECT version FROM schema_migrations').map((r) => r.version));
+  const done = applied();
   const known = Math.max(...MIGRATIONS.map((m) => m.version));
   const newest = Math.max(0, ...done);
   if (newest > known) throw new Error(`${db.file} has database schema version ${newest}, written by a newer ${PRODUCT.name}; this version knows up to ${known}. Run the newer version, or use its "${PRODUCT.bin} upgrade --rollback" to return this home to the earlier version.`);
   const pending = MIGRATIONS.filter((m) => !done.has(m.version));
   if (pending.length && done.size && backupsDir && fs.existsSync(db.file)) {
     fs.mkdirSync(backupsDir, { recursive: true });
-    db.raw.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-    fs.copyFileSync(db.file, path.join(backupsDir, `${PRODUCT.bin}-pre-v${pending[0].version}-${Date.now()}.db`));
+    const copy = path.join(backupsDir, `${PRODUCT.bin}-pre-v${pending[0].version}-${Date.now()}-${process.pid}.db`);
+    db.raw.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`);
+    if (applied().size !== done.size) fs.rmSync(copy, { force: true });
   }
+  const ran: number[] = [];
   for (const m of pending) {
     db.tx(() => {
+      if (db.get('SELECT 1 FROM schema_migrations WHERE version = ?', m.version)) return;
       db.raw.exec(m.sql);
       db.run('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)', m.version, m.name, nowIso());
+      ran.push(m.version);
     });
   }
   const current = db.get<{ v: number }>('SELECT MAX(version) v FROM schema_migrations')?.v ?? 0;
-  return { applied: pending.map((m) => m.version), current };
+  return { applied: ran, current };
 }
-
-/* ---------- events (append-only) ---------- */
 
 export interface EventRow {
   id: number;
@@ -740,8 +778,6 @@ export interface EventRow {
   subject: string | null;
   origin: string | null;
   payload: any;
-  /** Evidence class: OBSERVED = reported by a host; INFERRED/UNKNOWN when the event says so; RECORDED = Synaptome's
-   *  own action, written when it happened. Any other label in a payload is ignored, never passed through. */
   provenance: Provenance;
 }
 export type Provenance = 'OBSERVED' | 'INFERRED' | 'UNKNOWN' | 'RECORDED';
@@ -752,8 +788,6 @@ function toEventRow(r: any): EventRow {
   return { ...r, payload, provenance: claimed ?? (String(r.type).startsWith('host.') ? 'OBSERVED' : 'RECORDED') };
 }
 
-/** Watchers in this process, nudged after every emit. A nudge only says "read again": an event written inside a
- * transaction that later rolls back is never announced, because watchers read committed rows. */
 const nudges = new Set<() => void>();
 let nudgeQueued = false;
 function nudgeWatchers() {
@@ -766,41 +800,43 @@ function nudgeWatchers() {
 }
 
 export function emit(db: Db, type: string, subject?: string | null, payload?: unknown, origin?: string): number {
-  const r = db.run('INSERT INTO events (ts, type, subject, origin, payload) VALUES (?,?,?,?,?)', nowIso(), type, subject ?? null, origin ?? currentOrigin, j(payload));
+  const r = db.run('INSERT INTO events (ts, type, subject, origin, payload) VALUES (?,?,?,?,?)', nowIso(), type, subject ?? null, origin ?? currentOrigin(), j(payload));
   nudgeWatchers();
   return Number(r.lastInsertRowid);
 }
 
-/**
- * Delivers new events as they are committed. Events written by this process arrive on the next turn of the event
- * loop; events written by other processes (CLI, dashboard, workbench, scheduler) are noticed through SQLite's
- * `data_version`, which changes only when another connection commits, so the idle cost is one pragma read per
- * interval and the events table is queried only when something changed. Returns a function that stops watching.
- */
+const DELIVERY_ATTEMPTS = 3;
 export function watchEvents(db: Db, onEvents: (rows: EventRow[]) => void, opts: { after?: number; intervalMs?: number } = {}): () => void {
   let last = opts.after ?? db.get<{ m: number }>('SELECT COALESCE(MAX(id),0) AS m FROM events')!.m;
   let version = -1;
   let stopped = false;
-  const read = () => {
-    if (stopped) return;
-    try {
-      for (;;) {
-        const rows = eventsSince(db, last, 200);
-        if (!rows.length) break;
-        last = rows[rows.length - 1].id;
-        onEvents(rows);
-        if (rows.length < 200 || stopped) break;
+  let failures = 0;
+  const read = (): boolean => {
+    while (!stopped) {
+      let rows: EventRow[];
+      try {
+        rows = eventsSince(db, last, 200);
+      } catch {
+        return false;
       }
-    } catch {
-      /* the database is closing or busy: the next nudge or interval tries again */
+      if (!rows.length) return true;
+      try {
+        onEvents(rows);
+      } catch (e) {
+        if (++failures < DELIVERY_ATTEMPTS) return false;
+        process.emitWarning(`${rows.length} event(s) after ${last} were skipped: ${e instanceof Error ? e.message : e}`);
+      }
+      failures = 0;
+      last = rows[rows.length - 1].id;
+      if (rows.length < 200) return true;
     }
+    return true;
   };
   const check = () => {
     try {
       const v = db.get<{ data_version: number }>('PRAGMA data_version')!.data_version;
-      if (v !== version) (version = v), read();
+      if ((v !== version || failures) && read()) version = v;
     } catch {
-      /* closed */
     }
   };
   nudges.add(read);
@@ -820,50 +856,38 @@ export function eventsSince(db: Db, afterId = 0, limit = 500): EventRow[] {
 }
 export function recentEvents(db: Db, limit = 100, typePrefix?: string): EventRow[] {
   const rows = typePrefix
-    ? db.all<any>('SELECT * FROM events WHERE type LIKE ? ORDER BY id DESC LIMIT ?', typePrefix + '%', limit)
+    ? db.all<any>("SELECT * FROM events WHERE type LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT ?", `${likeText(typePrefix)}%`, limit)
     : db.all<any>('SELECT * FROM events ORDER BY id DESC LIMIT ?', limit);
   return rows.map(toEventRow);
 }
 
-let currentOrigin = 'cli';
+const originScope = new AsyncLocalStorage<string>();
+let processOrigin = 'cli';
 export const setOrigin = (o: string) => {
-  currentOrigin = o;
+  processOrigin = o;
 };
-export const getOrigin = () => currentOrigin;
-
-/* ---------- settings ---------- */
+export const currentOrigin = () => originScope.getStore() ?? processOrigin;
+export const withOrigin = <T>(origin: string, fn: () => T): T => originScope.run(origin, fn);
 
 export const DEFAULT_SETTINGS = {
   providers: {
-    /** Order of preference when a task does not name a provider. */
     preferred: ['claude-code-headless', 'anthropic', 'openai', 'gemini', 'ollama'] as string[],
-    /** "any": remote providers may receive task text; "local-only": only providers running on this machine. */
     privacy: 'any' as 'any' | 'local-only',
-    /** Providers the owner has switched off. */
     disabled: [] as string[],
-    /** Model per provider. Providers without a known default need one here before they can be used. */
     models: { anthropic: 'claude-sonnet-5-5' } as Record<string, string>,
-    /** Base URLs for OpenAI-compatible servers. */
     endpoints: { openai: 'https://api.openai.com/v1', ollama: 'http://127.0.0.1:11434/v1' } as Record<string, string>,
-    /** Optional prices in USD per million tokens, { input, output }; cost is reported as unknown without them. */
     prices: {} as Record<string, { input: number; output: number }>,
   },
   workflow: {
-    /** Steps that run commands are off until the owner turns them on, and then only for programs named here. */
     shell: { enabled: false, allow: [] as string[] },
-    /** Steps that ask for these permissions wait for a person's approval before they run. */
     approvalRequiredFor: ['installation', 'configuration', 'publishing', 'delete', 'credentials', 'shell'] as string[],
-    /** Of those, the permissions whose waiting steps policy may approve without a person, outside a terminal (each one is
-     *  logged). Empty: every such step waits for the owner. A step that asks a person a question always does. */
     policyApproves: [] as string[],
     maxParallel: 4,
     defaultTimeoutMs: 5 * 60_000,
-    /** Tokens reserved per call to an agentic provider (headless Claude Code), whose use is not bounded by max_tokens. */
     agenticCallTokens: 200_000,
   },
   policy: {
     autoInstallThreshold: 88,
-    /** 'off' | 'sandbox' (auto-install only into staged host dirs) — real host installs are never automatic. */
     autoInstall: 'sandbox' as 'off' | 'sandbox',
     weights: {
       usefulness: 15,
@@ -879,102 +903,52 @@ export const DEFAULT_SETTINGS = {
     allowedLicenses: ['MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', '0BSD', 'CC0-1.0', 'Unlicense', 'MPL-2.0', 'CC-BY-4.0'],
     denyPublishers: [] as string[],
     denyNamePatterns: [] as string[],
-    /**
-     * Ordered rules; the first that matches decides. Effects: 'deny' blocks; 'require-approval' stops automatic
-     * promotion; 'allow-auto' permits automatic promotion only when every built-in check passes (rules can tighten
-     * the gate, never loosen it). Match fields: kind, tier, trust, licence, permission, publisher, source, origin,
-     * namePattern; each accepts a value or a list.
-     */
     rules: [] as { id: string; when: Record<string, string | string[]>; effect: 'deny' | 'require-approval' | 'allow-auto'; reason?: string }[],
-    /** What happens when no rule matches and every check passes. */
     defaultEffect: 'allow-auto' as 'allow-auto' | 'require-approval',
-    /** 0.2.x behaviour: approve automatically whenever the gate passes, without a standing grant (plan NG M6 replaced it
-     *  with standing grants; off unless the owner turns it on). */
     legacyAutoApprove: false,
     officialPublishers: ['anthropics', 'modelcontextprotocol', 'openai', 'google-gemini', 'vercel', 'vercel-labs', 'microsoft', 'github'],
   },
   discovery: {
     disabledSources: [] as string[],
-    /** Curated lists (GitHub owner/name) whose README links are walked by the curated-lists source. */
     curatedLists: ['punkpeye/awesome-mcp-servers', 'hesreallyhim/awesome-claude-code', 'ComposioHQ/awesome-claude-skills', 'VoltAgent/awesome-claude-code-subagents'] as string[],
-    /** Cadence per job: hourly, daily, weekly or off. Runs only while `synaptome scheduler run` is running. */
     schedule: { incremental: 'daily', broad: 'weekly', updates: 'daily', gaps: 'daily', full: 'weekly', sources: 'daily' },
-    /** Per-source cadence of incremental scans under `synaptome discover watch` (source id -> hourly, daily, weekly, off). */
     intervals: {} as Record<string, string>,
-    /** Seconds between passes of `synaptome discover watch`. */
     watchTickSeconds: 60,
-    /** Sources found by source discovery (Loop B): 'ask' (a person promotes each) or 'allow-listed-shapes' (the standing
-     *  source policy admits metadata-only sources of an allow-listed shape: a registry implementing the official API,
-     *  or a marketplace manifest of an official or registry-verified publisher). */
     sourceAdmission: 'ask' as 'ask' | 'allow-listed-shapes',
     maxPerQuery: 100,
     preferredCategories: [] as string[],
     excludedCategories: [] as string[],
     minQualityToRecommend: 60,
   },
-  /**
-   * The owner's autonomy profile (D-075). Set once through the owner's channel (an interactive terminal or the TUI);
-   * every routine decision inside it is made by the policy engine and attributed to it, never to a person. Any surface
-   * may tighten it (emergency stop, a lower mode); only the owner's channel may loosen it.
-   */
   autonomy: {
-    /** off: nothing automatic beyond today's behaviour. observe: decide and record, change nothing. autonomous: decide
-     *  and act within the scope. extended: as autonomous, plus execution-capable capabilities, but only inside an
-     *  isolation provider verified on this machine (none is today: they are quarantined). */
     mode: 'off' as 'off' | 'observe' | 'autonomous' | 'extended',
-    /** Host installs (already on this machine) may be authorized by policy. */
     localInventory: false,
-    /** The Claude Code folder those host installs must be in: the one in use when the owner turned `localInventory` on, so
-     *  a folder someone points the inventory at later is not the owner's host (D-079). Empty: not limited. */
     inventoryRoots: [] as string[],
-    /** Publishers (code holders) whose discovered capabilities may be authorized by policy. */
     publishers: [] as string[],
-    /** Folders a policy-authorized capability may be installed into (a Claude root or project). Nothing else. */
     installRoots: [] as string[],
     perTaskBudget: 3,
     dailyBudget: 25,
-    /** Failures, suspensions or rollbacks within 24 hours that trip the circuit breaker (it then acts as observe). */
     failuresToTrip: 3,
     emergencyStop: false,
-    /** While autonomous or extended: route and serve only approved capabilities. */
     approvedOnly: true,
   },
   hosts: {
-    /** Number of capabilities that may be installed into the user's real host directories. */
     realInstallBudget: 1,
     targets: ['claude-code'],
-    /** Project whose .mcp.json receives MCP server entries on a real install. Empty: real MCP installs are refused. User-scope config is never written. */
     claudeProject: '' as string,
   },
   routing: {
-    strategy: 'lexical-graph-v2' as 'lexical-graph-v1' | 'lexical-graph-v2',
-    /** Selections below this confidence are not made. An empty result is a valid result. */
     minConfidence: 0.55,
     maxCapabilities: 4,
-    /** Estimated tokens of full capability content one decision may lead a host to load. */
     contextBudgetTokens: 12000,
-    /** What the prompt hook may add to a host's context: summaries only, hard-capped. In projects with inline core on
-     *  (arm D), the top capability's core is added too, only at or above `inlineMinConfidence`, within `inlineMaxTokens`. */
     hook: { maxTokens: 800, maxTokensPerCapability: 300, inlineMinConfidence: 0.85, inlineMaxTokens: 1500 },
-    /** Optional similarity gate (D-039): with the semantic add-on enabled, selections whose meaning-similarity to the
-     *  task is below `minSimilarity` are dropped. Only prompts of at least `minWords` words are checked: in short, direct requests
-     *  the check dropped right selections and found nothing wrong (baseline tasks). Off until `synaptome semantic enable`. */
     semanticGate: { enabled: false, minSimilarity: 0.35, minWords: 60, model: 'Xenova/all-MiniLM-L6-v2' },
   },
-  /**
-   * `mouse`: the Terminal Workbench reports clicks and the wheel (off by default: it takes over the terminal's own text selection).
-   * `onboarded`: set the first time either interface opens; until then both open on Get started.
-   */
   ui: { theme: 'auto' as 'auto' | 'light' | 'dark', mouse: false, onboarded: false },
-  /** `synaptome service run` maintenance (plan NG M8). */
   service: {
-    /** Host events older than this are pruned (sessions stay as summaries). */
     retentionDays: 30,
-    /** Daily database backups kept in <home>/backups (oldest removed first). */
     backupsKept: 7,
-    /** Cache size above which the oldest cache files are removed (MB). */
     cacheBudgetMb: 500,
-    /** Incremental cadence follows each source's observed change rate unless discovery.intervals sets it. */
     adaptiveCadence: true,
   },
 };
@@ -990,7 +964,7 @@ function deepMerge<T>(base: T, over: any): T {
 
 export function getSettings(db: Db): Settings {
   let s: any = structuredClone(DEFAULT_SETTINGS);
-  for (const row of db.all<{ key: string; value: string }>('SELECT key, value FROM settings')) {
+  for (const row of db.all<{ key: string; value: string }>('SELECT key, value FROM settings ORDER BY updated_at, length(key)')) {
     s = deepMerge(s, setPath({}, row.key, pj(row.value, undefined)));
   }
   return s;
@@ -1005,20 +979,47 @@ function setPath(obj: any, key: string, value: unknown) {
   return obj;
 }
 export function getPath(obj: any, key: string): unknown {
-  return key.split('.').reduce((o, p) => (o == null ? undefined : o[p]), obj);
+  return key.split('.').reduce((o, p) => (o != null && Object.hasOwn(Object(o), p) ? o[p] : undefined), obj);
 }
-/** Sets one dotted key. Only keys that exist in DEFAULT_SETTINGS are accepted. */
 export function setSetting(db: Db, key: string, value: unknown) {
   const def = getPath(DEFAULT_SETTINGS, key);
   if (def === undefined) throw new Error(`Unknown setting "${key}"`);
-  if (typeof def !== typeof value || Array.isArray(def) !== Array.isArray(value)) {
+  const entries = settingEntries(key, def, value);
+  db.tx(() => {
+    const at = [nowIso(), db.get<{ at: string | null }>('SELECT MAX(updated_at) at FROM settings')?.at ?? ''].sort().at(-1)!;
+    for (const e of entries) {
+      db.run("DELETE FROM settings WHERE key LIKE ? ESCAPE '\\'", `${likeText(e.key)}.%`);
+      db.run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at', e.key, j(e.value), at);
+    }
+    emit(db, 'settings.changed', key, { value });
+  });
+}
+function settingEntries(key: string, def: unknown, value: unknown): { key: string; value: unknown }[] {
+  if (typeof def !== typeof value || Array.isArray(def) !== Array.isArray(value) || value === null) {
     throw new Error(`Setting "${key}" expects ${Array.isArray(def) ? 'array' : typeof def}`);
   }
-  db.run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at', key, j(value), nowIso());
-  emit(db, 'settings.changed', key, { value });
+  if (isObj(def) && !SETTING_MAPS.has(key)) {
+    return Object.entries(value as object).flatMap(([name, v]) => {
+      if (!Object.hasOwn(def, name)) throw new Error(`Unknown setting "${key}.${name}"`);
+      return settingEntries(`${key}.${name}`, def[name], v);
+    });
+  }
+  const problem = settingProblem(key, value);
+  if (problem) throw new Error(`Setting "${key}" ${problem}`);
+  return [{ key, value }];
 }
 
-/* ---------- system handle ---------- */
+export function settingProblems(db: Db): string[] {
+  const settings = getSettings(db);
+  const walk = (key: string, def: unknown): string[] => {
+    const value = getPath(settings, key);
+    if (isObj(def) && isObj(value) && !SETTING_MAPS.has(key)) return Object.keys(def).flatMap((name) => walk(`${key}.${name}`, def[name]));
+    if (typeof def !== typeof value || Array.isArray(def) !== Array.isArray(value)) return [`${key} has the wrong type`];
+    const problem = settingProblem(key, value);
+    return problem ? [`${key} ${problem} (it is ${JSON.stringify(value)})`] : [];
+  };
+  return Object.entries(DEFAULT_SETTINGS).flatMap(([key, def]) => walk(key, def));
+}
 
 export interface Sys {
   home: string;
@@ -1028,19 +1029,13 @@ export interface Sys {
   close(): void;
 }
 
-/**
- * Opens an existing home for a host hook (plan NG, M1): never creates folders, never migrates or backs up, waits at
- * most `busyMs` for a lock, and returns null instead of throwing when the home is missing, from another product
- * version (older or newer schema), or locked. A hook must never slow down or break the host's prompt.
- */
 export function openForHook(explicitHome?: string, opts: { busyMs?: number } = {}): Sys | null {
   try {
     const home = resolveHome(explicitHome);
     const paths = pathsFor(home);
     if (!fs.existsSync(paths.db) || isLegacyHome(home)) return null;
-    const db = new Db(paths.db);
+    const db = new Db(paths.db, opts.busyMs ?? 250);
     try {
-      db.raw.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(opts.busyMs ?? 250))}`);
       const current = db.get<{ v: number }>('SELECT MAX(version) v FROM schema_migrations')?.v ?? 0;
       if (current !== Math.max(...MIGRATIONS.map((m) => m.version))) {
         db.close();
@@ -1056,14 +1051,8 @@ export function openForHook(explicitHome?: string, opts: { busyMs?: number } = {
   }
 }
 
-/** Columns that hold paths inside the home folder. */
 const HOME_PATHS = [['capabilities', 'snapshot_path'], ['capability_versions', 'snapshot_path'], ['candidates', 'quarantine_path'], ['installations', 'backup_path'], ['installations', 'target_path'], ['forge_candidates', 'path']] as const;
 
-/**
- * A home that was moved, restored from a backup, copied, or mounted elsewhere keeps working: paths recorded inside the
- * old folder are rewritten to this one. Without it, a moved home could serve nothing, and a copy would quietly read the
- * original's files. Paths outside the home (real host folders) are never touched. Costs one small file read per open.
- */
 export function rebaseHome(db: Db, home: string): number {
   const note = path.join(home, '.location');
   const known = fs.existsSync(note) ? fs.readFileSync(note, 'utf8').trim() : null;
@@ -1078,10 +1067,9 @@ export function rebaseHome(db: Db, home: string): number {
   if (old && old !== home) {
     db.tx(() => {
       for (const [table, col] of HOME_PATHS) {
-        for (const r of db.all<{ rowid: number; p: string }>(`SELECT rowid, ${col} p FROM ${table} WHERE substr(${col}, 1, ?) = ?`, old!.length, old!)) {
+        for (const r of db.all<{ rowid: number; p: string }>(`SELECT rowid, ${col} p FROM ${table} WHERE substr(${col}, 1, length(?)) = ?`, old!, old!)) {
           const rest = r.p.slice(old!.length);
           const parts = rest.split(/[\\/]/).filter(Boolean);
-          // Only this home's own folders, and never a path that climbs: a crafted home must not aim outside itself.
           if (!/^[\\/]/.test(rest) || !ours.test(parts[0] ?? '') || parts.includes('..') || parts.includes('.')) continue;
           db.run(`UPDATE ${table} SET ${col}=? WHERE rowid=?`, path.join(home, ...parts), r.rowid);
           changed++;
@@ -1092,7 +1080,6 @@ export function rebaseHome(db: Db, home: string): number {
   try {
     if (!fs.lstatSync(note, { throwIfNoEntry: false })?.isSymbolicLink()) fs.writeFileSync(note, home);
   } catch {
-    /* a read-only home is checked again next time */
   }
   return changed;
 }
@@ -1100,14 +1087,13 @@ export function rebaseHome(db: Db, home: string): number {
 export function openSystem(explicitHome?: string): Sys {
   const home = resolveHome(explicitHome);
   const paths = pathsFor(home);
-  // Never write into a directory that still holds un-migrated data from the previous product name.
   if (isLegacyHome(home)) throw new Error(`${home} holds ${LEGACY.name} data that has not been migrated. Run: ${PRODUCT.bin} migrate --from "${home}" --to <new home>  (the original is never modified)`);
   for (const d of [home, paths.store, paths.quarantine, paths.sandboxHosts, paths.forge, paths.backups, paths.cache]) fs.mkdirSync(d, { recursive: true });
   const db = new Db(paths.db);
   try {
     migrate(db, paths.backups);
   } catch (e) {
-    db.close(); // a refused or failed open leaves no handle on the file
+    db.close();
     throw e;
   }
   rebaseHome(db, home);

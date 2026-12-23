@@ -103,7 +103,7 @@ budget. An emergency stop ends it at once. The dashboard listens on this machine
 
 [Quick start](docs/QUICKSTART.md) · [Install, upgrade, remove](docs/INSTALL.md) · [Hosts](docs/HOSTS.md) ·
 [Benchmarks](docs/BENCHMARKS.md) · [Architecture](docs/ARCHITECTURE.md) · [Decisions](docs/DECISIONS.md) ·
-[Research](docs/RESEARCH.md) · [Privacy](docs/PRIVACY_AND_RISKS.md) · [Security](SECURITY.md) ·
+[Privacy](docs/PRIVACY_AND_RISKS.md) · [Security](SECURITY.md) ·
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 Apache-2.0. Bundled third-party code keeps its own licences ([list](THIRD_PARTY_LICENSES.md)). Capabilities you find keep

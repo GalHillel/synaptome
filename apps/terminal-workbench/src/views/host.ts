@@ -2,10 +2,6 @@ import { type ViewDef, mark, dim, mid, strong, P, KV, BLANK, H } from '../kit';
 
 const sevMark = (s: string) => mark(s === 'error' ? 'fail' : s === 'warning' ? 'warn' : 'ok', s);
 
-/**
- * Host integration (M3): a read-only map of what acts on Claude Code (hooks, MCP servers, plugins, skills, status line)
- * and its findings. The list shows findings; the first row summarises the map. Nothing here edits a host file.
- */
 export const view: ViewDef = {
   id: 'host', title: 'Host integration', filterHint: 'filter findings by text or code', empty: 'Nothing to show.',
   columns: [{ title: 'Finding', width: 0 }, { title: 'Severity', width: 11 }, { title: 'Code', width: 26, optional: true }],

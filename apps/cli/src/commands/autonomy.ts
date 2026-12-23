@@ -1,13 +1,12 @@
 import type { Command } from 'commander';
-import { defaultClaudeRoot, autonomyInstall, autonomyOverview, autonomyVerifyInstalls, emergencyStop, listAutonomyLog, reanchorAutonomyLog, resumeAutonomy, runAutonomy, setAutonomyProfile, verifyAutonomyLog, verifyHostApprovals } from '@synaptome/acquisition';
-import { cliOrigin } from '@synaptome/core';
+import { autonomyInstall, autonomyOverview, autonomyVerifyInstalls, emergencyStop, listAutonomyLog, reanchorAutonomyLog, resumeAutonomy, runAutonomy, setAutonomyProfile, verifyAutonomyLog, verifyHostApprovals } from '@synaptome/acquisition';
+import { localTime, cliOrigin, defaultClaudeRoot } from '@synaptome/core';
 import { autonomyForTask } from '@synaptome/router';
-import { EXIT, action, kv } from '../ctx';
+import { EXIT, action, kv, whole } from '../ctx';
 import { depsFor } from './acquisition';
 
 const list = (s?: string) => (s ? s.split(',').map((x) => x.trim()).filter(Boolean) : undefined);
 
-/** D-075: the autonomous policy engine from the command line. Profile changes that loosen it need a person at a terminal. */
 export function registerAutonomy(program: Command) {
   const au = program.command('autonomy').description('the autonomous policy engine: status, profile, run, task, install, stop, verify, log');
   au.command('status', { isDefault: true }).description('what the engine may do and what it decided (DISCOVERED / EVALUATED / AUTO-AUTHORIZED / INSTALLED / LOADED / APPLIED / REJECTED / ROLLED BACK)').action(
@@ -35,8 +34,8 @@ export function registerAutonomy(program: Command) {
         if (o.localInventory) patch.localInventory = /^(y|yes|true|1)$/i.test(o.localInventory);
         if (o.publishers !== undefined) patch.publishers = list(o.publishers) ?? [];
         if (o.installRoots !== undefined) patch.installRoots = list(o.installRoots) ?? [];
-        if (o.dailyBudget) patch.dailyBudget = Number(o.dailyBudget);
-        if (o.perTaskBudget) patch.perTaskBudget = Number(o.perTaskBudget);
+        if (o.dailyBudget) patch.dailyBudget = whole(o.dailyBudget, '--daily-budget', { min: 0 });
+        if (o.perTaskBudget) patch.perTaskBudget = whole(o.perTaskBudget, '--per-task-budget', { min: 0 });
         const st = setAutonomyProfile(ctx.sys, patch as any, { origin: cliOrigin(ctx.json), claudeRoot: defaultClaudeRoot() });
         ctx.out(st, () => `autonomy: ${st.mode} (effective ${st.effective})`);
       }),
@@ -46,7 +45,7 @@ export function registerAutonomy(program: Command) {
   au.command('reanchor').description('after the decision log failed its check and you looked at it: accept it as it is and start a new signed chain (owner, at an interactive terminal)').requiredOption('-r, --reason <text>', 'what you found').action(action((ctx, o: any) => { const c = reanchorAutonomyLog(ctx.sys, { origin: cliOrigin(ctx.json), reason: o.reason }); ctx.out(c, () => `log re-anchored (${c.entries} entries)`); }));
   au.command('run').description('evaluate every registered capability in scope and act on what policy allows').option('--dry-run', 'decide and report; change nothing').option('--limit <n>', '', '5000').action(
     action((ctx, o: any) => {
-      const r = runAutonomy(ctx.sys, depsFor(ctx.sys), { origin: cliOrigin(ctx.json), dryRun: !!o.dryRun, limit: Number(o.limit) });
+      const r = runAutonomy(ctx.sys, depsFor(ctx.sys), { origin: cliOrigin(ctx.json), dryRun: !!o.dryRun, limit: whole(o.limit, '--limit') });
       ctx.out(r, () => `${o.dryRun ? 'simulation: ' : ''}evaluated ${r.evaluated}: allow ${r.allow} (authorized ${r.authorized}), deny ${r.deny}, quarantine ${r.quarantine}, retry ${r.retry}; effective ${r.effective}`);
     }),
   );
@@ -66,14 +65,14 @@ export function registerAutonomy(program: Command) {
   au.command('verify').description('re-check approvals, installs and the decision log; suspend or roll back what drifted').action(
     action((ctx) => {
       const r = { approvals: verifyHostApprovals(ctx.sys), installs: autonomyVerifyInstalls(ctx.sys, depsFor(ctx.sys), { origin: cliOrigin(ctx.json) }), log: verifyAutonomyLog(ctx.sys) };
-      ctx.out(r, () => [`approvals: ${r.approvals.filter((a) => !a.ok).length} suspended of ${r.approvals.length}`, `installs: ${r.installs.filter((i) => i.rolledBack).length} rolled back of ${r.installs.length}`, `log: ${r.log.ok ? `intact (${r.log.entries})` : `NOT TRUSTED: ${r.log.reason}`}`].join('\n'));
+      ctx.out(r, () => [`approvals: ${r.approvals.filter((a) => !a.ok).length} suspended of ${r.approvals.length}`, `installs: ${r.installs.filter((i) => i.rolledBack).length} rolled back of ${r.installs.length}`, ...r.installs.filter((i) => i.needsPerson).map((i) => `  needs a person: ${i.installationId} (${i.state}): ${i.needsPerson}`), `log: ${r.log.ok ? `intact (${r.log.entries})` : `NOT TRUSTED: ${r.log.reason}`}`].join('\n'));
       if (!r.log.ok) process.exitCode = EXIT.error;
     }),
   );
   au.command('log').description('the signed decision log').option('--limit <n>', '', '30').action(
     action((ctx, o: any) => {
-      const rows = listAutonomyLog(ctx.sys, { limit: Number(o.limit) });
-      ctx.out(rows, () => rows.map((r) => `#${r.id} ${r.at.slice(0, 19)} ${r.action.padEnd(9)} ${r.decision.padEnd(10)} ${(r.capabilityId ?? '-').padEnd(40)} ${r.actor} via ${r.origin}  ${r.reasons.join('; ').slice(0, 120)}`).join('\n') || 'no decisions yet');
+      const rows = listAutonomyLog(ctx.sys, { limit: whole(o.limit, '--limit') });
+      ctx.out(rows, () => rows.map((r) => `#${r.id} ${localTime(r.at)} ${r.action.padEnd(9)} ${r.decision.padEnd(10)} ${(r.capabilityId ?? '-').padEnd(40)} ${r.actor} via ${r.origin}  ${r.reasons.join('; ').slice(0, 120)}`).join('\n') || 'no decisions yet');
     }),
   );
 }

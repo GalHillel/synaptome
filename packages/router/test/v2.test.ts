@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { recordVerdict, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
-import { BENCH_TASKS, activate, approvalOf, classifyIntent, evidenceStrategy, lexicalGraphStrategy, near, packVector, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark, similarityGate, summarize } from '../src/index';
+import { BENCH_TASKS, activate, approvalOf, classifyIntent, evidenceStrategy, near, packVector, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark, similarityGate, summarize } from '../src/index';
 
 let sys: ReturnType<typeof tempSystem>;
 beforeAll(() => {
@@ -15,37 +15,21 @@ describe('routing benchmark (regression thresholds)', () => {
   it('meets the precision, false-activation, context and latency thresholds on the labelled task set', () => {
     const r = runBenchmark(sys, evidenceStrategy(sys), { render: (d) => renderHostContext(sys, d).text, perCapability: (d) => renderHostContext(sys, d).perCapability });
     expect(BENCH_TASKS.length).toBeGreaterThanOrEqual(150);
-    // knowing when not to activate
     expect(r.all.falseActivationRate).toBeLessThanOrEqual(0.05);
     expect(r.all.forbidViolations).toBe(0);
     expect(r.byCategory['must-not-activate'].falseActivations).toBe(0);
     expect(r.byCategory['trivial-admin-meta'].falseActivations).toBe(0);
-    // being right when it does
     expect(r.all.precision).toBeGreaterThanOrEqual(0.85);
-    // Recall floor is 0.80, not 0.85: the rule that lifted fixture recall to 0.92 caused false activations on the
-    // real registry and was removed (docs/DECISIONS.md D-011). Correctness over always selecting something.
     expect(r.all.recall).toBeGreaterThanOrEqual(0.8);
-    // the quarter of tasks never used for tuning
     expect(r.heldOut.precision).toBeGreaterThanOrEqual(0.85);
     expect(r.heldOut.forbidViolations).toBe(0);
     expect(r.heldOut.falseActivations).toBeLessThanOrEqual(1);
-    // planning is not excluded as a category: substantive planning still gets capabilities
     expect(r.byCategory.planning.recall).toBeGreaterThanOrEqual(0.8);
     expect(r.byCategory.planning.precision).toBeGreaterThanOrEqual(0.85);
-    // context overhead
     expect(r.injectedTokens.maxWhenNothingQualifies).toBe(0);
     expect(r.injectedTokens.max).toBeLessThanOrEqual(800);
     expect(r.injectedTokens.maxPerCapability).toBeLessThanOrEqual(300);
-    // latency, in-process
     expect(r.latencyMs.p95).toBeLessThan(150);
-  });
-
-  it('is measurably better than the previous strategy at not activating', () => {
-    const v1 = runBenchmark(sys, lexicalGraphStrategy(sys));
-    const v2 = runBenchmark(sys, evidenceStrategy(sys));
-    expect(v1.all.falseActivationRate).toBeGreaterThan(0.2); // the measured starting point
-    expect(v2.all.falseActivationRate).toBeLessThan(v1.all.falseActivationRate);
-    expect(v2.all.precision).toBeGreaterThan(v1.all.precision);
   });
 });
 
@@ -71,13 +55,10 @@ describe('intent gate', () => {
   it('treats host housekeeping prompts as meta and ignores words that only name Synaptome itself (found in the live host proof)', () => {
     expect(classifyIntent('Below is a conversation log from a Claude Code coding session. Create a short title for it.').kind).toBe('meta');
     expect(classifyIntent('Summarize the following conversation for the session list').kind).toBe('meta');
-    // also seen live: automated background-task notices reached the prompt hook and attracted unrelated capabilities
     expect(classifyIntent('<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event, NOT a message from the user.\n<task-notification><task-id>b2</task-id><status>completed</status><summary>Background command "Approve the test step and continue the team run" completed</summary></task-notification>').kind).toBe('meta');
     expect(classifyIntent('[SYSTEM NOTIFICATION - NOT USER INPUT] background specialist run completed').kind).toBe('meta');
-    // seen live: this routed to a project-memory skill on "where", "left", "off"
     expect(classifyIntent('Please continue from where you left off and fully implement the plan').kind).toBe('trivial');
     expect(classifyIntent('Keep going with the rest').kind).toBe('trivial');
-    // also seen live: the request to continue came after a sentence about something else
     expect(classifyIntent("I hit my usage limit while you were working, but it has reset now. Please continue from where you left off.").kind).toBe('trivial');
     expect(classifyIntent('Continuous integration: set up GitHub Actions to run tests on every pull request').kind).toBe('substantive');
     const plain = pick('Write unit tests for the invoice total calculation, including rounding edge cases');
@@ -95,7 +76,7 @@ describe('intent gate', () => {
 
 describe('evidence and confidence', () => {
   it('requires the capability to be named by the task, not just to share a common word', () => {
-    expect(pick('Write a short story about a lighthouse keeper who collects clocks')).toEqual([]); // "lighthouse" is a tag of a performance skill
+    expect(pick('Write a short story about a lighthouse keeper who collects clocks')).toEqual([]);
     expect(pick('my friend works in security, what should I get him for his birthday?')).toEqual([]);
     expect(pick('Add Redis caching with sensible expiry in front of the product catalog endpoint')).toEqual(['redis-caching']);
   });
@@ -169,8 +150,8 @@ describe('activation and exclusion conditions', () => {
       expect(route('Write a 3P status update for the leadership team about the billing migration')).toEqual(['c.internal-comms']);
       const topic = evidenceStrategy(s).route('Write a 3P status update for the leadership team about the billing migration');
       expect(topic.excluded.find((e) => e.capabilityId === 'c.billing-ops')?.reason).toMatch(/what the task is about \(billing\)/);
-      expect(route('Reconcile the failed refunds in our billing subscriptions')).toEqual(['c.billing-ops']); // billing is the work here
-      expect(route('Calculate the load on this steel beam and choose a section')).toEqual([]); // "load" and "choose" come from different phrases
+      expect(route('Reconcile the failed refunds in our billing subscriptions')).toEqual(['c.billing-ops']);
+      expect(route('Calculate the load on this steel beam and choose a section')).toEqual([]);
       expect(route('Find what is render blocking and fix the page load speed of the checkout')).toEqual(['c.browser-speed']);
     } finally {
       s.dispose();
@@ -183,15 +164,14 @@ describe('activation and exclusion conditions', () => {
       seed(s, 'c.cobol-batch', 'cobol-batch', 'Write COBOL batch jobs and JCL for mainframe ledgers', {});
       const task = 'Write a COBOL batch job that reconciles the mainframe ledgers';
       const first = evidenceStrategy(s).route(task).selected[0];
-      // A model reporting failure (or success) through record_outcome is a claim: nothing changes.
       for (let i = 0; i < 6; i++) {
-        const a = activate(s, { capabilityId: 'c.cobol-batch', host: 'test' });
-        recordOutcome(s, { activationId: a.activationId, outcome: i % 2 ? 'success' : 'failed' });
+        const { id: decisionId } = routeTask(s, task);
+        activate(s, { capabilityId: 'c.cobol-batch', decisionId, host: 'test' });
+        expect(recordOutcome(s, { decisionId, outcome: i % 2 ? 'success' : 'failed' })).toBe(1);
       }
       const afterClaims = evidenceStrategy(s).route(task).selected[0];
       expect(afterClaims.confidence).toBe(first.confidence);
       expect(afterClaims.score).toBe(first.score);
-      // Three verdicts from a person and a check do.
       recordVerdict(s, { capabilityId: 'c.cobol-batch', verdict: 'bad', evidence: 'user-verdict' });
       recordVerdict(s, { capabilityId: 'c.cobol-batch', verdict: 'bad', evidence: 'user-verdict' });
       recordVerdict(s, { capabilityId: 'c.cobol-batch', verdict: 'bad', evidence: 'test-result' });
@@ -229,7 +209,7 @@ describe('context sent to a host', () => {
     expect(sent.tokens).toBeLessThanOrEqual(800);
     expect(sent.text).toContain(`decision #${d.id}`);
     expect(sent.text).toContain('get_capability');
-    expect(sent.text).not.toContain('Detailed guidance for this capability'); // the body is never inlined
+    expect(sent.text).not.toContain('Detailed guidance for this capability');
     for (const block of sent.perCapability) expect(Math.ceil(block.length / 4)).toBeLessThanOrEqual(300);
   });
 
@@ -242,9 +222,6 @@ describe('context sent to a host', () => {
     expect(renderHostContext(sys, d, { maxTokens: 20 }).text).toBe('');
   });
 
-  // D-069 (dogfooding): every offer in the real beta home was a capability the owner had not approved (host installs
-  // made outside Synaptome), and nothing in the offer said so, so an agent told "load only approved capabilities" could
-  // not tell them apart. Each offer now states its approval status.
   it('D-069: says for each capability whether the owner approved it', () => {
     const s = tempSystem();
     try {
@@ -259,7 +236,6 @@ describe('context sent to a host', () => {
       expect(hostBlock).toMatch(/host-one \[c\.host-one\], confidence 0\.8, not approved:/);
       expect(both.text).toMatch(/Marked "not approved": installed on this host outside Synaptome; the owner has not approved it\./);
       expect(both.tokens).toBeLessThanOrEqual(800);
-      // Nothing to warn about when every offer is approved.
       expect(renderHostContext(s, { ...base, selected: [sel('c.approved-one', 'approved-one')] }).text).not.toMatch(/not approved/);
       expect(approvalOf({ status: 'approved', origin: 'host-inventory' })).toEqual({ approved: true, label: 'approved (host install, reviewed by its owner)' });
       expect(approvalOf({ status: 'approved', origin: 'discovered' })).toEqual({ approved: true, label: 'approved' });
@@ -269,6 +245,20 @@ describe('context sent to a host', () => {
     }
   });
 
+  it('counts a word of a long prompt also where it ends a sentence', () => {
+    const s = tempSystem();
+    try {
+      const others = Array.from({ length: 40 }, (_, i) => `${'bcdfghjklm'[i % 10]}a${'nprst'[i % 5]}o${'vwxz'[i % 4]}iq${i % 8 ? 'ue' : 'or'}`);
+      upsertCapability(s, { id: 'x.invoice', name: 'invoice-layout', description: 'Lay out an invoice for print.', kind: 'skill', activation: ['invoice layout'] } as any, { status: 'approved' });
+      for (const [i, w] of [...new Set(others)].entries()) upsertCapability(s, { id: `x.${i}`, name: w, description: `About ${w}.`, kind: 'skill' } as any, { status: 'approved' });
+      const prompt = (end: string) => `${others.map((w) => `The ${w} and the ${w} matter here`).join('; ')}; ${Array.from({ length: 8 }, () => `lay out the invoice${end}`).join(' ')}`;
+      const terms = (end: string) => evidenceStrategy(s).route(prompt(end)).selected.map((x) => x.capabilityId).includes('x.invoice');
+      expect(terms(' ;')).toBe(true);
+      expect(terms('.')).toBe(true);
+    } finally {
+      s.dispose();
+    }
+  });
   it('stays within the budget for a very long prompt that mentions every domain', () => {
     const long = Array.from({ length: 60 }, (_, i) => `Section ${i}: the product needs discovery, a registry, security auditing, routing, a web dashboard with React and a terminal interface, PostgreSQL storage, Docker packaging, Kubernetes deployment, CI with GitHub Actions, tests with Playwright, documentation and a landing page.`).join('\n');
     const d = routeTask(sys, long);
@@ -285,13 +275,11 @@ describe('context sent to a host', () => {
 });
 
 describe('generalisation to long, realistic prompts (independent hard set: R3-R6)', () => {
-  /** An approved capability, or with `as: 'host'` an unapproved host install (eligible for routing, not approved). */
   const seed = (s: ReturnType<typeof tempSystem>, id: string, name: string, description: string, extra: Record<string, unknown> = {}, as: 'approved' | 'host' = 'approved') => {
     const files = [{ path: 'SKILL.md', content: `---\nname: ${name}\ndescription: ${description}\n---\nbody`, size: 1 }];
     const snap = writeSnapshot(s, id, files);
     upsertCapability(s, { id, name, description, kind: 'skill', domain: 'backend', tags: [], entryFile: 'SKILL.md', quality: { total: 90 }, security: { tier: 'A', trust: 'REVIEWED_COMMUNITY' }, ...extra }, as === 'host' ? { status: 'registered', origin: 'host-inventory', body: 'body' } : { status: 'approved', contentHash: snap.contentHash, snapshotPath: snap.snapshotPath, body: 'body' });
   };
-  // About 90 words: a detailed request as people write them, with incidental words ("exact", "versions", "fails").
   const longPytest = 'Write a thorough pytest suite for semver.py, which implements compare(a, b) for semantic version strings following SemVer 2.0.0 exactly. The suite must pass against the module as it is and fail if any of the numbered rules in its docstring is broken: numeric identifiers compare numerically, a pre-release version has lower precedence than the normal version, build metadata is ignored, leading zeros are rejected, and comparing returns exactly -1, 0 or 1. Use plain pytest with parametrised cases, no plugins, and keep the tests readable so a reviewer can map each case to the rule it checks.';
 
   it('R4: inflections match, unrelated words that share a few letters do not', () => {
@@ -312,7 +300,7 @@ describe('generalisation to long, realistic prompts (independent hard set: R3-R6
       expect(d.selected.map((x) => x.capabilityId)).toEqual(['c.python-testing-patterns']);
       const why = (id: string) => d.excluded.find((e) => e.capabilityId === id)?.reason ?? '';
       expect(why('c.temporal-python-testing')).toMatch(/temporal|trigger sentences/i);
-      expect(d.selected.map((x) => x.capabilityId)).not.toContain('c.flox-environments'); // excluded, or never a candidate
+      expect(d.selected.map((x) => x.capabilityId)).not.toContain('c.flox-environments');
     } finally {
       s.dispose();
     }
@@ -342,8 +330,6 @@ describe('generalisation to long, realistic prompts (independent hard set: R3-R6
     }
   });
 
-  // D-072: between capabilities that both qualify for the same part of a task, the one its owner approved is chosen over
-  // an unapproved host install. Approval never lets an unqualified capability in.
   it('D-072: prefers the owner-approved capability among equally matching ones; never adds one that does not qualify', () => {
     const s = tempSystem();
     try {
@@ -359,9 +345,6 @@ describe('generalisation to long, realistic prompts (independent hard set: R3-R6
     }
   });
 
-  // D-071, found dogfooding (D-068 evidence, real registry): "Write Vitest tests for the function that checks whether a
-  // capability is approved before install" selected nasiko-control-plane (0.747) because its trigger phrase "check
-  // whether it is present" was hit by "checks" and "whether": a function word anchored a capability the task never names.
   it('D-071: a function word ("whether") is never evidence; the capability still routes for its own subject', () => {
     const s = tempSystem();
     try {
@@ -379,14 +362,9 @@ describe('generalisation to long, realistic prompts (independent hard set: R3-R6
     }
   });
 
-  // D-068, found dogfooding on the real 1,015-capability registry: "approved" and "approval" are two forms of one word
-  // (near() says so), but each counted as its own piece of evidence, so an ordinary engineering task that said both
-  // incidentally passed "one word is never enough" and selected operator-approval-loop (0.777 on the real registry).
   it('D-068: two forms of one word are one word of evidence; incidental approval words select nothing, real approval loops still route', () => {
     const s = tempSystem();
     try {
-      // As in the real registry: "operator" and "loop" are common words there (45 and 35 capabilities), so only
-      // "approval" is distinctive in the name; the fillers recreate that without matching any task below.
       for (let i = 0; i < 12; i++) {
         seed(s, `c.filler-operator-${i}`, `cluster-operator-${i}`, `Kubernetes operator ${i}: a reconciliation loop for custom resources in namespace ${i}.`, { domain: 'devops' });
       }
@@ -407,7 +385,6 @@ describe('generalisation to long, realistic prompts (independent hard set: R3-R6
         expect(d.selected.map((x) => x.capabilityId), t).not.toContain('c.operator-approval-loop');
         expect(d.excluded.find((e) => e.capabilityId === 'c.operator-approval-loop')?.reason, t).toMatch(/one word is never enough/);
       }
-      // Legitimate approval-workflow routing is preserved.
       for (const t of [
         'Set up an operator approval loop so a human must approve, reject or steer each outbound email our agent drafts before it is sent to customers.',
         'Our agent drafts messages to external counterparties; add a gate where an operator approves each send, with hashed drafts and delivery receipts.',
@@ -415,7 +392,6 @@ describe('generalisation to long, realistic prompts (independent hard set: R3-R6
       ]) {
         expect(route(t).selected.map((x) => x.capabilityId), t).toContain('c.operator-approval-loop');
       }
-      // Evidence lists one form per word.
       const legit = route('Set up an operator approval loop so a human must approve, reject or steer each outbound email our agent drafts before it is sent to customers.');
       const ev = legit.selected.find((x) => x.capabilityId === 'c.operator-approval-loop')!.evidence ?? [];
       expect(ev.filter((w) => /^approv/.test(w))).toHaveLength(1);

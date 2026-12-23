@@ -1,13 +1,3 @@
-/**
- * Performance at registry sizes (Phase 11 S4). For each size it builds a disposable home: the 70 labelled routing
- * benchmark capabilities (real text) plus synthetic ones up to the size (varied names, domains, tags and descriptions,
- * like a large discovered registry), then measures what a person waits for. Results go to `.tmp/perf/perf.json`.
- *
- *   npx tsx scripts/perf.ts [sizes=1000,10000,50000] [launcher=dist/synaptome.mjs]
- *
- * In-process numbers (queries, routing, events) exclude Node start-up; the CLI and dashboard numbers include it and
- * use the built launcher, as a user runs it. Times are wall clock on this machine.
- */
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -41,14 +31,19 @@ async function timeAll<T>(n: number, fn: (i: number) => Promise<T> | T) {
   }
   return { p50: ms(pct(t, 50)), p95: ms(pct(t, 95)), max: ms(Math.max(...t)) };
 }
-const exec = (args: string[]) => new Promise<number>((resolve) => {
+const exec = (args: string[]) => new Promise<number>((resolve, reject) => {
   const a = performance.now();
-  execFile(process.execPath, args, { cwd: os.tmpdir(), maxBuffer: 64 << 20 }, () => resolve(performance.now() - a));
+  execFile(process.execPath, args, { cwd: os.tmpdir(), maxBuffer: 64 << 20 }, (e, _out, stderr) => (e ? reject(new Error(`${args.slice(3).join(' ')} failed, so its time means nothing: ${stderr || e.message}`)) : resolve(performance.now() - a)));
 });
+
+const homes: string[] = [];
+const cleanUp = () => homes.splice(0).forEach((home) => fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+process.on('exit', cleanUp);
 
 const results: any[] = [];
 for (const size of sizes) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), `synaptome-perf-${size}-`));
+  homes.push(home);
   const claudeRoot = path.join(home, 'no-claude');
   const r = prng(size);
   const t0 = performance.now();
@@ -64,16 +59,13 @@ for (const size of sizes) {
   const api = createApi(sys, { claudeRoot, origin: 'perf' });
   const res: any = { size, seedSeconds: Math.round(seedMs / 100) / 10, databaseMB: Math.round(dbBytes / 1e5) / 10 };
 
-  // Queries the interfaces make.
   res.overview = await timeAll(20, () => api.call('system.overview'));
   res.listFirstPage = await timeAll(30, () => api.call('capabilities.list', { limit: 200 }));
   res.search = await timeAll(50, (i) => api.call('capabilities.list', { q: pick(prng(i), WORDS), limit: 200 }));
   res.graph = await timeAll(5, () => api.call('graph.get'));
-  // Routing, over the labelled benchmark tasks.
   res.route = await timeAll(60, (i) => api.call('routing.route', { task: BENCH_TASKS[i % BENCH_TASKS.length].task }));
   res.rssMB = Math.round(process.memoryUsage().rss / 1e6);
 
-  // Events: 2,000 written in a burst, delivered by a watcher on a second connection (as another process sees them).
   const other = openSystem(home);
   let got = 0;
   const start = sys.db.get<{ m: number }>('SELECT MAX(id) m FROM events')!.m;
@@ -88,14 +80,12 @@ for (const size of sizes) {
   res.events2000DeliveredMs = ms(await done);
   other.close();
 
-  // A sandbox install of one real benchmark capability (snapshot, materialise, verify, fingerprint).
   res.sandboxInstall = await timeAll(5, async () => {
-    const inst = await api.call('capabilities.install', { id: 'b.unit-test-writing' }).catch(() => null);
-    if (inst) await api.call('installations.rollback', { id: inst.id });
+    const inst = await api.call('capabilities.install', { id: 'b.unit-test-writing' });
+    await api.call('installations.rollback', { id: inst.id });
   });
   sys.close();
 
-  // As a user runs it: the built CLI and the dashboard, cold.
   if (fs.existsSync(launcher)) {
     const cli: number[] = [];
     for (let i = 0; i < 5; i++) cli.push(await exec([launcher, '--home', home, '--json', 'status']));
@@ -103,19 +93,20 @@ for (const size of sizes) {
     const route: number[] = [];
     for (let i = 0; i < 5; i++) route.push(await exec([launcher, '--home', home, '--json', 'route', BENCH_TASKS[i].task]));
     res.cliRouteColdMs = { p50: ms(pct(route, 50)), max: ms(Math.max(...route)) };
-    res.dashboardReadyMs = await new Promise<number>((resolve) => {
+    res.dashboardReadyMs = await new Promise<number>((resolve, reject) => {
       const a = performance.now();
       const c = spawn(process.execPath, [launcher, '--home', home, '--json', 'dashboard', '--port', '0', '--no-open']);
       c.stdout.once('data', async (d) => {
         const url = JSON.parse(String(d).split('\n')[0]).url;
         await fetch(url).then((x) => x.text());
-        resolve(ms(performance.now() - a));
+        res.dashboardMs = ms(performance.now() - a);
         c.kill();
       });
+      c.once('close', () => (res.dashboardMs === undefined ? reject(new Error('the dashboard ended before it answered')) : resolve(res.dashboardMs)));
     });
   }
   results.push(res);
   process.stdout.write(JSON.stringify(res) + '\n');
   fs.writeFileSync(path.join(outDir, 'perf.json'), JSON.stringify(results, null, 2));
-  fs.writeFileSync(path.join(outDir, `home-${size}.txt`), home); // kept for the terminal measurements; delete when done
+  cleanUp();
 }

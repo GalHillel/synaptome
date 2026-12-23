@@ -1,7 +1,5 @@
 # Discovery engine
 
-Covers architecture, sources and scheduling (the three documents the plan listed are combined here).
-
 ## Contract
 
 A source implements `DiscoveryConnector` (`packages/core/src/schema.ts`):
@@ -62,7 +60,7 @@ new ref beside the pinned one. The audited data is not overwritten. See `INSTALL
 | Official MCP registry | VERIFIED live | `registry.modelcontextprotocol.io/v0.1/servers`, latest versions. `scan -m full` walks the whole registry (65,072 active servers on 2026-11-17, 178 s); deprecated and deleted entries are tracked, never added unseen. Metadata only: the implementation is not fetched, which every candidate records. |
 | Local Claude Code inventory | VERIFIED live | Read-only. Personal skills and skills of installed plugins. Indexed, never queued for acquisition. |
 | Official skill repositories, curated lists | VERIFIED live | Repositories walked through the GitHub source; from curated lists only the repository links are read. |
-| Claude Code marketplaces (Anthropic: claude-plugins-official, claude-code, skills; Ruflo) | VERIFIED live | `.claude-plugin/marketplace.json` at the head commit through the GitHub API (317 and 49 plugins on 2026-11-17). A plugin is identified by where its content lives, so one listed twice or under two names is one candidate; versions are the pinned commits. Command-installed entries are never fetched. |
+| Claude Code marketplaces (Anthropic: claude-plugins-official, claude-code, skills) | VERIFIED live | `.claude-plugin/marketplace.json` at the head commit through the GitHub API (317 plugins on 2026-11-17). A plugin is identified by where its content lives, so one listed twice or under two names is one candidate; versions are the pinned commits. Command-installed entries are never fetched. |
 | Docker MCP catalog | VERIFIED live | github.com/docker/mcp-registry (MIT) through the GitHub API: 327 server.yaml files on 2026-11-17, only changed files re-read. Images and remote endpoints recorded, never pulled or called. |
 | Collective Brain | VERIFIED live | collectivebrain.de/skills.json (CC BY-SA 4.0; attribution kept): 100 curated skills on 2026-11-17, one conditional request per scan. Install commands are recorded, never run. |
 | npm | VERIFIED live | Registry search by keyword; packages without an MCP or skill entry point are signals, not capabilities. |
@@ -73,16 +71,17 @@ new ref beside the pinned one. The audited data is not overwritten. See `INSTALL
 | mcpservers.org | VERIFIED live (connector document, reference) | Sitemap only: 13,114 listed servers (owner and name), resolved by source discovery later. |
 | Glama, Smithery, PulseMCP | AUTH_REQUIRED | Registered and never contacted until the owner supplies keys (Glama also requires visible attribution). |
 | Agensi.io, cursor.directory | BLOCKED | Agensi.io: robots.txt disallows skill pages, downloads and the API, and its skills are sold. cursor.directory: answers 429 to automated clients. |
-| Docker Hub, other vendor marketplaces | NOT STARTED | Roadmap (plan NG §4). |
 
-New simple sources are added as **connector documents** (JSON, no code): see  and D-050.
+New simple sources are added as **connector documents** (JSON, no code): `synaptome source docs` lists them and `synaptome source check-doc <file>` checks one (D-050).
 
 ## Scheduling
 
-`synaptome schedule` prints the two Windows Task Scheduler entries Synaptome would create (daily incremental scan,
-weekly broad scan) and their cron equivalents. `--install --yes` registers them; `--remove --yes` deletes them.
-Nothing is registered by default and no background service exists. Scheduled scans call only deterministic APIs;
-they use no model tokens. Registration itself has not been exercised.
+`synaptome schedule` prints the task Synaptome would register with Windows Task Scheduler and the same task as a cron
+line. It runs `scheduler run --once` every hour, with this copy of the program and this home. `--install --yes`
+registers it on Windows; `--remove --yes` deletes it, and so does `synaptome uninstall --everything --yes`. The command
+also says whether the task of this home is registered now. Nothing is registered by default. Scheduled scans call only
+deterministic APIs; they use no model tokens. The tests check the command that is shown; registering a real task was not
+tested.
 
 ## Configuration
 
@@ -94,5 +93,6 @@ they use no model tokens. Registration itself has not been exercised.
 
 - GitHub code search is not used yet (10 requests per minute); discovery relies on repository search plus tree
   inspection.
-- At most 4 repositories per query and 10 units per repository per scan; each scan's notes say what was left.
+- At most 4 repositories per query and 10 units per repository per scan. The next scan continues where the last one
+  stopped, and each scan's notes say what was left.
 - No release-feed or security-advisory monitoring yet.

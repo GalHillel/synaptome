@@ -1,13 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
-import { activate, getDecision, recordOutcome, routeTask } from '../src/index';
+import { activate, explain, getDecision, recordOutcome, routeTask } from '../src/index';
 
 function seed(s: ReturnType<typeof tempSystem>, id: string, name: string, description: string, domain: string, opts: { tags: string[] }) {
   const files = [{ path: 'SKILL.md', content: `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}\nGuidance body for ${name}.`, size: 1 }];
   upsertCapability(s, { id, name, description, kind: 'skill', domain, tags: opts.tags, entryFile: 'SKILL.md', quality: { total: 90 }, security: { tier: 'A', trust: 'REVIEWED_COMMUNITY' } }, { status: 'approved', origin: 'discovered', ...writeSnapshot(s, id, files), body: files[0].content });
 }
 
-// What the routing records claim must match what happened (plan NG, M1; audit H1, H2).
 let sys: ReturnType<typeof tempSystem>;
 beforeEach(() => {
   sys = tempSystem();
@@ -44,6 +43,7 @@ describe('outcomes (H1)', () => {
     const d = routeTask(sys, 'Build REST API endpoints with server authentication for the backend');
     expect(recordOutcome(sys, { decisionId: d.id, outcome: 'success', detail: 'done' })).toBe(0);
     expect((getDecision(sys, d.id)!.analysis as any).outcome).toMatchObject({ value: 'success', detail: 'done', activations: 0, evidence: 'reported' });
+    expect(explain(getDecision(sys, d.id)!)).toContain('Outcome: success, reported; no capability was loaded for this decision: done');
   });
 
   it('also updates the loads of that decision when there are some', () => {

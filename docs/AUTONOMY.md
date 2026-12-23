@@ -23,9 +23,9 @@ and D-081).
 | off (default) | unchanged behaviour |
 | observe | decide and record; change nothing |
 | autonomous | authorize what policy allows. Install policy-approved discovered skills only into `installRoots`. Route and serve only approved capabilities (`approvedOnly`). Suspend or roll back on drift. Deny or quarantine everything else, without asking |
-| extended | as autonomous. Execution-capable capabilities would need a verified isolation provider. **None is available on this machine, so they are quarantined.** Host skills run in the host, outside any isolation Synaptome can enforce, so they are always quarantined if execution-capable |
+| extended | decides exactly like autonomous, and says so. It was meant for packages tested in isolation; Synaptome has no such test, so everything with programs is quarantined |
 
-**Scope:** `localInventory` (host installs), `publishers` (verified code holders for discovered capabilities),
+**Scope:** `localInventory` (host installs), `inventoryRoots` (only skills in these folders), `publishers` (verified code holders for discovered capabilities),
 `installRoots`.
 
 **Budgets:** `dailyBudget`, `perTaskBudget` (RETRY when exceeded).
@@ -54,7 +54,7 @@ The approval is the D-070 binding (fingerprint and snapshot), with `approvedBy: 
 - the verified code holder is in `publishers`;
 - verified provenance and a compatible licence;
 - a promotion gate without blockers, and a passing security check;
-- instruction-only;
+- instruction-only, asking for no permission, and without a conflict;
 - within the budget.
 
 **Otherwise:**
@@ -64,8 +64,8 @@ The approval is the D-070 binding (fingerprint and snapshot), with `approvedBy: 
 
 ## 4. The authorization boundary (one rule, every surface)
 
-- **Owner-only changes:** settings under `policy.*`, `autonomy.*` and `hosts.*`, plus `discovery.sourceAdmission`,
-  `discovery.disabledSources` and `routing.minConfidence`. They are changed only through the **owner's channel**: the
+- **Owner-only changes:** settings under `policy.*`, `autonomy.*`, `hosts.*` and `providers.*`, plus those listed in
+  `PROTECTED_KEYS` of `packages/core/src/authority.ts`. They are changed only through the **owner's channel**: the
   interactive CLI (stdin and stdout are terminals, no `--json`) or the Terminal Workbench.
 - **Everything else** (the Web API, a non-interactive CLI, MCP, hooks, workflows, agents) may read them and **tighten**
   them (stop, a lower mode, `approvedOnly` on, `legacyAutoApprove` off), never loosen them.
@@ -77,10 +77,10 @@ The approval is the D-070 binding (fingerprint and snapshot), with `approvedBy: 
 - **Closes S11:** a manual approval through the Web API is refused; it is owner-only.
 - **MCP:** exposes no tool that changes policy or approves (unchanged: route, get, search, record outcome).
 - **Routing:** the hook, MCP, CLI and service route through one eligibility rule (`effectiveEligibility`).
-- **Limit:** a same-user process can fake a terminal or write the database. The decision log is a hash chain without an
-  external anchor or key: it detects a row edited in the middle by someone who does not recompute hashes, but not the
-  removal of the newest rows, nor a full rewrite (review F7). It was described as tamper-evident (a hash
-  chain), not tamper-proof. The real boundary against a hostile local agent is the host's permission system.
+- **Limit:** a process that runs as you can fake a terminal or write the database. The decision log is a chain signed with
+  a key in the data folder. It detects changed, added and removed rows and settings changed from outside, and the engine
+  then stops acting. A process that reads the key can still forge it. The real boundary against a hostile local agent is
+  the host's permission system.
 
 ## 5. What Claude Code allows without a prompt (investigated; nothing changed)
 
@@ -136,5 +136,5 @@ The approval is the D-070 binding (fingerprint and snapshot), with `approvedBy: 
   measured again with this version.
 - **Discovery to use, without a person, against public sources.** The engine decides on discovered capabilities the same
   way and tests cover it with example sources. It was not run for long against the real ones.
-- **Isolation.** No isolation provider was verified, so anything that runs code is quarantined, never approved by policy.
+- **Isolation.** Synaptome has no test that runs a package in isolation, so anything that runs code is quarantined, never approved by policy.
 - **The policy log and the user's own account.** A process that runs as you and reads the key can forge the log.

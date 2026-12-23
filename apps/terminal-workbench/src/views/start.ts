@@ -2,7 +2,6 @@ import { type ViewDef, type Action, mark, mid, strong, H, P, BLANK } from '../ki
 
 interface Step { id: string; done: boolean; title: string; detail: string; action?: Action }
 
-/** Get started: a checklist computed from the system's current state, with the next action for each step (same steps as the web screen). */
 export async function startSteps(api: Parameters<ViewDef['load']>[0]): Promise<Step[]> {
   const [ov, diag, providers, { hosts }] = await Promise.all([api.call('system.overview'), api.call('system.diagnostics', { full: false }), api.call('providers.list'), api.call('hosts.list')]);
   const connected = hosts.filter((h: any) => h.connections.length);

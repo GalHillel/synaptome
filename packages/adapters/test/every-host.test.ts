@@ -6,7 +6,6 @@ import type { CapabilityRecord } from '@synaptome/core';
 import { hostEnv, loadHosts } from '@synaptome/hosts';
 import { manifestAdapter } from '../src/index';
 
-/* One skill, one local and one remote MCP server go into every host through its manifest, next to what a person has. */
 const roots: string[] = [];
 afterAll(() => roots.forEach((r) => fs.rmSync(r, { recursive: true, force: true })));
 const cap = (kind: string, name = 'release-notes') => ({ id: `acme.${name}`, name, kind, provenance: { url: 'https://example.com' }, commit: null, license: { spdx: 'MIT' }, entryFile: 'SKILL.md' }) as unknown as CapabilityRecord;

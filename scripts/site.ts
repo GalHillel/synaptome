@@ -1,9 +1,3 @@
-/**
- * Landing page build : `site/src`, the product tokens, the mark and the pictures of the README → `site/dist/`, a static folder any
- * host can serve. SYNAPTOME_REPO_URL names another repository (a fork).
- *
- *   npx tsx scripts/site.ts
- */
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';

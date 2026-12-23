@@ -1,5 +1,3 @@
-// Child process for the kill-and-resume test (watch-resume.test.ts): runs a full sync of an MCP registry at <base>
-// into <home>, page by page with checkpoints, until the parent kills it.
 import { openSystem } from '@synaptome/core';
 import { ConnectorRegistry, scan, syncSources } from '@synaptome/discovery';
 import { createMcpRegistryConnector } from '../../src/index';

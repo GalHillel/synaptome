@@ -1,87 +1,104 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { worthRouting } from './hook-text';
+import { windowsPowerShell } from '@synaptome/core/powershell';
 
-/**
- * Host hook handling (plan NG, M1–M2), kept apart from the command line so the package can load it on its own
- * (`hook/`, a small bundle) instead of the whole CLI on every prompt or tool call. Fail-safe: nothing here throws to
- * the host, the exit code is always 0, and problems are noted in <home>/logs/hook.log.
- *
- * Events:
- *   user-prompt   route the prompt and offer capabilities (UserPromptSubmit; synchronous, budgeted)
- *   observe       record what the host reports (session start and end, Skill and Synaptome tool calls, permission
- *                 requests, stops): one spool line, names only, no database (registered as async hooks)
- *   status-line   print Synaptome's segment of the Claude Code status line from what was observed
- *
- * The database and the router are imported only when needed: a trivial prompt is answered before they load.
- */
-
-/** Appends one line to the hook log in the home (kept to the last 200 lines); never throws and never creates a home. */
-export async function noteHookProblem(home: string | undefined, message: string) {
+export async function noteHook(home: string | undefined, level: 'problem' | 'note', message: string) {
   try {
-    const { resolveHome } = await import('./hook-home');
-    const dir = path.join(resolveHome(home), 'logs');
-    if (!fs.existsSync(path.dirname(dir))) return;
-    fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, 'hook.log');
-    const lines = (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : []).slice(-199);
-    lines.push(`${new Date().toISOString()} ${message.replace(/\s+/g, ' ').slice(0, 500)}`);
-    fs.writeFileSync(file, lines.join('\n') + '\n');
+    (await import('./hook-state')).writeHookLog(home, level, message);
   } catch {
-    /* the log is best effort */
   }
 }
 
+const UNREADABLE = 'what the agent sent to the hook could not be read';
+
 async function readStdin(): Promise<string> {
-  let raw = '';
-  for await (const chunk of process.stdin) raw += chunk;
-  return raw;
+  const chunks: Buffer[] = [];
+  const text = () => Buffer.concat(chunks).toString('utf8');
+  const timer = setTimeout(() => process.stdin.destroy(), Number(process.env.SYNAPTOME_HOOK_INPUT_MS) || 5000);
+  try {
+    for await (const chunk of process.stdin) {
+      chunks.push(chunk as Buffer);
+      if (!/\}\s*$/.test((chunk as Buffer).subarray(-8).toString('latin1'))) continue;
+      try {
+        JSON.parse(text());
+        break;
+      } catch {
+      }
+    }
+  } catch {
+  } finally {
+    clearTimeout(timer);
+    process.stdin.destroy();
+  }
+  return text();
 }
 
-/** `host`: which host runs the hook; `plain`: it adds the hook's plain output to the prompt instead of reading JSON. */
+async function readPayload(home: string | undefined, event: string): Promise<any> {
+  const text = await readStdin();
+  try {
+    const payload = JSON.parse(text);
+    if (payload && typeof payload === 'object') return payload;
+  } catch {
+  }
+  await noteHook(home, 'problem', `${event}: ${UNREADABLE}`);
+  return null;
+}
+
 export interface HookOptions { launcher?: string; wrap?: string; host?: string; plain?: boolean }
 
-/** Runs one hook event. Unknown events are ignored, not errors: a host may send newer ones. */
 export async function runHook(event: string, home: string | undefined, opts: HookOptions = {}) {
   try {
     if (event === 'user-prompt') await promptHook(home, opts);
     else if (event === 'observe') await observeHook(home);
     else if (event === 'status-line') await statusLineHook(home, opts.wrap);
   } catch (e: any) {
-    await noteHookProblem(home, `${event}: ${e?.message ?? String(e)}`);
+    await noteHook(home, 'problem', `${event}: ${e?.message ?? String(e)}`);
   }
   process.exitCode = 0;
 }
 
 async function promptHook(home: string | undefined, opts: HookOptions) {
-  // A model call Synaptome itself made (forge, agents, evaluation): never route our own prompts.
   if (process.env.SYNAPTOME_INTERNAL_CALL === '1') return;
-  let payload: any;
-  try {
-    payload = JSON.parse(await readStdin());
-  } catch {
-    return; // not a hook payload: stay silent, never break the host
-  }
+  const payload = await readPayload(home, 'user-prompt');
+  if (!payload) return say(home, 'unreadable', !!opts.plain, true, UNREADABLE);
   const prompt = String(payload?.prompt ?? '');
   const started = performance.now();
-  // Host-added wrappers are not the user's words and must not steer routing.
   const text = prompt.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' ').trim();
-  if (text.length < 12 || text.startsWith('/')) return;
-  // Loaded only now, and through a module that imports just what routing needs (see hook-route.ts).
-  const { routeForHook } = await import('./hook-route');
+  if (!worthRouting(text)) return;
   const session = typeof payload?.session_id === 'string' ? { id: payload.session_id, project: typeof payload.cwd === 'string' ? payload.cwd : undefined } : undefined;
-  const r = await routeForHook(home, text, opts.launcher, started, session, { id: opts.host ?? 'claude-code', event: typeof payload?.hook_event_name === 'string' ? payload.hook_event_name : 'UserPromptSubmit', plain: !!opts.plain });
-  if (r.noted) await noteHookProblem(home, r.noted);
+  let r: Awaited<ReturnType<typeof import('./hook-route').routeForHook>>;
+  try {
+    const { routeForHook } = await import('./hook-route');
+    r = await routeForHook(home, text, opts.launcher, started, session, { id: opts.host ?? 'claude-code', event: typeof payload?.hook_event_name === 'string' ? payload.hook_event_name : 'UserPromptSubmit', plain: !!opts.plain });
+  } catch (e) {
+    return sayWhyNot(home, session?.id ?? '', !!opts.plain, e);
+  }
+  for (const n of r.notes) await noteHook(home, n.level, n.message);
   if (r.output) process.stdout.write(r.output + '\n');
+  else if (r.closed) await sayWhyNot(home, session?.id ?? '', !!opts.plain);
 }
 
-/** Maps a host hook payload to a spool record: names only. */
+async function sayWhyNot(home: string | undefined, session: string, plain: boolean, error?: unknown) {
+  const { closedReason, failedReason, firstTime } = await import('./hook-state');
+  const { why, passing } = error ? failedReason(error) : closedReason(home);
+  await noteHook(home, 'problem', `${why}; prompt passed through unrouted`);
+  if (passing && firstTime(`busy ${home} ${session}`)) return;
+  await say(home, session, plain, !!error, why);
+}
+
+async function say(home: string | undefined, session: string, plain: boolean, once: boolean, why: string) {
+  if (!(await import('./hook-state')).firstTime(`${home} ${session}`)) return;
+  const message = `Synaptome ${once ? 'chose no skills for this request' : 'chooses no skills in this session'}: ${why}. To check: synaptome doctor`;
+  process.stdout.write((plain ? message : JSON.stringify({ systemMessage: message })) + '\n');
+}
+
 export function observedRecord(p: any): import('@synaptome/core').SpoolRecord | null {
   const sid = typeof p?.session_id === 'string' ? p.session_id : null;
   const name = String(p?.hook_event_name ?? '');
   if (!sid || !name) return null;
   const base = { ts: new Date().toISOString(), sid, host: 'claude-code', project: typeof p.cwd === 'string' ? p.cwd : undefined };
   const tool = typeof p.tool_name === 'string' ? p.tool_name : undefined;
-  // The one input field kept: which skill or capability was loaded (needed to tell "loaded" from "offered").
   const subject = tool === 'Skill' ? String(p.tool_input?.skill ?? p.tool_input?.command ?? '') || undefined : tool === 'mcp__synaptome__get_capability' ? String(p.tool_input?.capability_id ?? '') || undefined : undefined;
   switch (name) {
     case 'SessionStart': return { ...base, ev: 'session-start', reason: typeof p.source === 'string' ? p.source : undefined };
@@ -99,13 +116,7 @@ export function observedRecord(p: any): import('@synaptome/core').SpoolRecord | 
 
 async function observeHook(home: string | undefined) {
   if (process.env.SYNAPTOME_INTERNAL_CALL === '1') return;
-  let payload: any;
-  try {
-    payload = JSON.parse(await readStdin());
-  } catch {
-    return;
-  }
-  const rec = observedRecord(payload);
+  const rec = observedRecord(await readPayload(home, 'observe'));
   if (!rec) return;
   const { appendSpool, resolveHome } = await import('./hook-spool');
   appendSpool(resolveHome(home), rec);
@@ -117,22 +128,24 @@ async function statusLineHook(home: string | undefined, wrap?: string) {
   try {
     payload = JSON.parse(raw);
   } catch {
-    /* the status line still prints without a payload */
   }
-  // A status line that was in effect before Synaptome's keeps running, with the same input; Synaptome's segment is
-  // appended to its first line. It is the user's own command (Claude Code would run it anyway).
-  let theirs = '';
+  let theirs: string[] = [];
   if (wrap) {
-    try {
-      const { spawnSync } = await import('node:child_process');
-      const cmd = Buffer.from(wrap, 'base64url').toString('utf8');
-      const r = spawnSync(cmd, { input: raw, shell: true, encoding: 'utf8', timeout: 3000, windowsHide: true });
-      theirs = (r.stdout ?? '').split(/\r?\n/)[0] ?? '';
-    } catch {
-      theirs = '';
-    }
+    const { spawnSync } = await import('node:child_process');
+    const [file, ...args] = await personShell();
+    const r = spawnSync(file, [...args, Buffer.from(wrap, 'base64url').toString('utf8')], { input: raw, encoding: 'utf8', timeout: 3000, windowsHide: true });
+    theirs = (r.stdout ?? '').replace(/\s+$/, '').split(/\r?\n/);
+    if (r.error || r.status !== 0) await noteHook(home, 'note', `your status line command ended with ${r.error ? r.error.message : `code ${r.status}`}: ${(r.stderr ?? '').slice(0, 200)}`);
   }
-  const { statusLine } = await import('./hook-status');
-  const ours = statusLine(home, typeof payload?.session_id === 'string' ? payload.session_id : null);
-  process.stdout.write((theirs ? `${theirs} │ ${ours}` : ours) + '\n');
+  const { statusLine, terminalText } = await import('./hook-status');
+  const ours = terminalText(statusLine(home, typeof payload?.session_id === 'string' ? payload.session_id : null));
+  process.stdout.write([theirs[0] ? `${theirs[0]} │ ${ours}` : ours, ...theirs.slice(1)].join('\n') + '\n');
+}
+
+async function personShell(): Promise<string[]> {
+  if (process.platform !== 'win32') return ['/bin/sh', '-c'];
+  const beside = (process.env.PATH ?? '').split(path.delimiter).filter((d) => path.isAbsolute(d) && fs.existsSync(path.join(d, 'git.exe'))).flatMap((d) => [path.join(d, '..', 'bin', 'bash.exe'), path.join(d, '..', '..', 'bin', 'bash.exe')]);
+  const usual = [process.env.ProgramFiles, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')].filter((d): d is string => !!d).map((d) => path.join(d, 'Git', 'bin', 'bash.exe'));
+  const bash = [process.env.CLAUDE_CODE_GIT_BASH_PATH, ...beside, ...usual].find((f) => f && path.isAbsolute(f) && fs.existsSync(f));
+  return bash ? [bash, '-c'] : [windowsPowerShell(), '-NoProfile', '-Command'];
 }

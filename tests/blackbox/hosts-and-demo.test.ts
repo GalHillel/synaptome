@@ -11,6 +11,7 @@ it('synaptome demo: every step passes, nothing is left behind, and stand-ins are
   expect(out.steps.filter((s: any) => !s.ok)).toEqual([]);
   expect(out.steps).toHaveLength(9);
   expect(out.steps.filter((s: any) => s.standIn).length).toBeGreaterThanOrEqual(4);
+  expect(JSON.stringify(out.steps)).toContain('https://github.com/GalHillel/synaptome/tree/main/docs/evidence');
   expect(fs.existsSync(dir)).toBe(false);
   expect(fs.existsSync(path.join(root, 'unused-home', 'synaptome.db'))).toBe(false);
 });

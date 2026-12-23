@@ -1,4 +1,3 @@
-/** Line icons on a 20-pixel grid, drawn for this product: 1.5 stroke, round ends, one idea each. */
 const P: Record<string, string> = {
   home: 'M3 9.5 10 4l7 5.5V16a1 1 0 0 1-1 1h-3.5v-4.5h-5V17H4a1 1 0 0 1-1-1z',
   hosts: 'M3.5 4.5h13v8h-13zM7 16h6M10 12.5V16M7 7.2l1.8 1.6L7 10.4M11 10.4h2.5',

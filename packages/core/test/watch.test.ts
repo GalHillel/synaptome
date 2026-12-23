@@ -30,11 +30,11 @@ describe('watchEvents', () => {
     const s = sys();
     emit(s.db, 'before.watch', 'x');
     const got: EventRow[] = [];
-    open[0].stop = watchEvents(s.db, (rows) => got.push(...rows), { intervalMs: 0 }); // no polling at all
+    open[0].stop = watchEvents(s.db, (rows) => got.push(...rows), { intervalMs: 0 });
     emit(s.db, 'test.one', 'a');
     emit(s.db, 'test.two', 'b');
     expect(await until(() => got.length === 2, 500)).toBe(true);
-    expect(got.map((e) => e.type)).toEqual(['test.one', 'test.two']); // in order, nothing from before the watch
+    expect(got.map((e) => e.type)).toEqual(['test.one', 'test.two']);
   });
 
   it('never announces an event whose transaction rolled back', async () => {

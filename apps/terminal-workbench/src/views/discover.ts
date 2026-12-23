@@ -1,5 +1,5 @@
 import type { Api } from '@synaptome/service';
-import { type ViewDef, type Action, mark, tier, dim, mid, strong, H, P, KV, BLANK, findingLines, GLOBAL_ACTIONS } from '../kit';
+import { type ViewDef, type Action, mark, tier, dim, mid, strong, H, P, KV, BLANK, evaluated, findingLines, outcome, GLOBAL_ACTIONS } from '../kit';
 
 export const view: ViewDef = {
   id: 'discover', title: 'Discover', filterHint: 'filter candidates by name, description or repository', empty: 'No candidates. Press a and choose a scan.',
@@ -25,7 +25,7 @@ export const view: ViewDef = {
   actions(item, marked) {
     const targets = (marked.length ? marked : item ? [item] : []).filter((i) => ['queued', 'discovered', 'audited'].includes(i.raw.state));
     const a: Action[] = [];
-    if (targets.length) a.push({ label: targets.length > 1 ? `Evaluate ${targets.length} marked candidates` : 'Evaluate this candidate', hint: 'quarantine, audit, score, test, gate', run: async (api) => { const out: string[] = []; for (const t of targets) { const r = await api.call('candidates.evaluate', { id: t.id }); out.push(`${t.raw.name}: ${r.state}, tier ${r.tier}${r.gate ? `, ${r.gate.decision}` : ''}`); } return out.join(' | '); } });
+    if (targets.length) a.push({ label: targets.length > 1 ? `Evaluate ${targets.length} marked candidates` : 'Evaluate this candidate', hint: 'quarantine, audit, score, test, gate', run: async (api) => { const done: ReturnType<typeof evaluated>[] = []; for (const t of targets) done.push(evaluated(t.raw.name, await api.call('candidates.evaluate', { id: t.id }).catch((e) => ({ error: e.message })))); return outcome(done, 'nothing was evaluated'); } });
     if (item?.raw.updateAvailable) a.push({ label: 'Inspect upstream update', hint: 'stages and audits the new version; applies nothing', run: async (api) => { const r = await api.call('updates.inspect', { id: item.id }); return `${r.verdict}${r.reasons.length ? ': ' + r.reasons.join('; ') : ''}`; } });
     return [...a, ...GLOBAL_ACTIONS.slice(0, 3), GLOBAL_ACTIONS[5]];
   },

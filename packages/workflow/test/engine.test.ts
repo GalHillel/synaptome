@@ -143,11 +143,10 @@ describe('resume after the process is killed', () => {
     child.kill('SIGKILL');
     await new Promise((r) => child.once('exit', r));
 
-    // the run still says "running", owned by a process that no longer exists
     expect(getRun(sys, id)!.status).toBe('running');
     const fast: Runners = { noop: async ({ input }) => ({ output: input.value ?? null }) };
     const r = await runWorkflow(sys, id, { runners: fast });
-    expect(r.status).toBe('failed'); // only because of the step marked unsafe to repeat
+    expect(r.status).toBe('failed');
     expect(step(id, 'first').attempts).toBe(1);
     expect(step(id, 'long')).toMatchObject({ status: 'succeeded', attempts: 2 });
     expect(step(id, 'long').log.join('\n')).toMatch(/interrupted during attempt 1; will run again/);
@@ -157,7 +156,7 @@ describe('resume after the process is killed', () => {
   }, 60_000);
 
   it('M11: an action killed during its side effect is not repeated on resume; a person checks and lets it run again', async () => {
-    const id = startRun(sys, wf([{ id: 'act', kind: 'api-call', permissions: ['write'], with: { command: 'test.effect', args: { sleepMs: 30000 } } }], { permissions: ['write'] }));
+    const id = startRun(sys, wf([{ id: 'act', kind: 'api-call', permissions: ['write'], with: { command: 'forge.check', args: { sleepMs: 30000 } } }], { permissions: ['write'] }));
     const root = path.resolve(__dirname, '..', '..', '..');
     const child = spawn(process.execPath, ['--import', 'tsx', path.join(__dirname, 'fixtures', 'run-worker.ts'), sys.paths.home, id], { cwd: root, env: { ...process.env, TSX_TSCONFIG_PATH: path.join(root, 'tsconfig.json'), NODE_NO_WARNINGS: '1' }, stdio: 'ignore' });
     const effects = () => (sys.db.get<{ n: number }>("SELECT COUNT(*) n FROM sqlite_master WHERE name = 'effect_log'")!.n ? sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM effect_log')!.n : 0);
@@ -170,28 +169,25 @@ describe('resume after the process is killed', () => {
     await new Promise((r) => child.once('exit', r));
     expect(sys.db.get<any>('SELECT state, attempt FROM step_effects')).toMatchObject({ state: 'started', attempt: 1 });
 
-    // The step is retried after the interruption (onInterrupt: retry), but its side effect is not repeated.
     let calls = 0;
-    const api: ApiLike = { commands: { 'test.effect': { kind: 'action', title: 'side effect' } }, async call() { calls++; sys.db.run('INSERT INTO effect_log (at) VALUES (?)', 'resume'); return { done: true }; } };
+    const api: ApiLike = { commands: { 'forge.check': { kind: 'action', title: 'side effect' } }, async call() { calls++; sys.db.run('INSERT INTO effect_log (at) VALUES (?)', 'resume'); return { done: true }; } };
     const r1 = await runWorkflow(sys, id, { runners: { 'api-call': apiCallRunner(api) } });
     expect(r1.status).toBe('failed');
     expect(step(id, 'act').error).toMatch(/interrupted during its side effect \(attempt 1\); it may or may not have happened, so it is not repeated automatically/);
     expect([calls, effects()]).toEqual([0, 1]);
 
-    // A person checked: run it again.
     expect(resetStepEffect(sys, id, 'act')).toBe(true);
     const r2 = await runWorkflow(sys, id, { runners: { 'api-call': apiCallRunner(api) } });
     expect(r2.status).toBe('succeeded');
     expect([calls, effects()]).toEqual([1, 2]);
-    expect(resetStepEffect(sys, id, 'act')).toBe(false); // nothing interrupted any more
+    expect(resetStepEffect(sys, id, 'act')).toBe(false);
   }, 60_000);
 
   it('M11: a side effect that finished before the process died is not repeated; its recorded result is used', async () => {
     let calls = 0;
-    const api: ApiLike = { commands: { 'test.effect': { kind: 'action', title: 'side effect' } }, async call() { calls++; return { done: calls }; } };
-    const id = startRun(sys, wf([{ id: 'act', kind: 'api-call', permissions: ['write'], with: { command: 'test.effect' } }], { permissions: ['write'] }));
-    // The effect ran and was recorded; then the process died before the step's output was stored.
-    await stepOnce(sys, id, 'act', 1, () => undefined)(() => api.call('test.effect'));
+    const api: ApiLike = { commands: { 'forge.check': { kind: 'action', title: 'side effect' } }, async call() { calls++; return { done: calls }; } };
+    const id = startRun(sys, wf([{ id: 'act', kind: 'api-call', permissions: ['write'], with: { command: 'forge.check' } }], { permissions: ['write'] }));
+    await stepOnce(sys, id, 'act', 1, () => undefined)(() => api.call('forge.check'));
     sys.db.run("UPDATE step_runs SET status = 'running', attempts = 1 WHERE run_id = ? AND step_id = 'act'", id);
     sys.db.run("UPDATE workflow_runs SET status = 'running', owner_pid = 999999 WHERE id = ?", id);
     const r = await runWorkflow(sys, id, { runners: { 'api-call': apiCallRunner(api) } });
@@ -199,7 +195,6 @@ describe('resume after the process is killed', () => {
     expect(calls).toBe(1);
     expect(step(id, 'act')).toMatchObject({ status: 'succeeded', output: { done: 1 } });
     expect(step(id, 'act').log.join('\n')).toMatch(/side effect already done in attempt 1; its result is used, nothing is repeated/);
-    // A query is not an effect: it runs every time and records nothing.
     const q: ApiLike = { commands: { 'test.read': { kind: 'query', title: 'read' } }, async call() { calls++; return calls; } };
     await run(wf([{ id: 'r', kind: 'api-call', with: { command: 'test.read' } }]), {}, { 'api-call': apiCallRunner(q) });
     expect(sys.db.get<{ n: number }>("SELECT COUNT(*) n FROM step_effects WHERE step_id = 'r'")!.n).toBe(0);
@@ -210,13 +205,13 @@ describe('resume after the process is killed', () => {
     const step1 = (name: string) => wf([{ id: name, kind: 'model', permissions: ['api'], retry: { max: 3, backoffMs: 1 }, with: { prompt: 'hi' } }], { permissions: ['api'] });
     const auth = await run(step1('auth'), {}, { model: modelRunner(provider({ class: 'auth', retryable: false }) as any) });
     expect(auth.status).toBe('failed');
-    expect(step(auth.runId, 'auth')).toMatchObject({ attempts: 1, error: 'HTTP failure [auth]' });
+    expect(step(auth.runId, 'auth')).toMatchObject({ attempts: 1, error: 'fake: HTTP failure [auth]' });
     const quota = await run(step1('quota'), {}, { model: modelRunner(provider({ class: 'quota', retryable: false }) as any) });
     expect(step(quota.runId, 'quota').attempts).toBe(1);
     const started = Date.now();
     const limited = await run(step1('limited'), {}, { model: modelRunner(provider({ class: 'rate-limited', retryable: true, retryAfterMs: 120 }) as any) });
     expect(step(limited.runId, 'limited').attempts).toBe(4);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(3 * 120); // waited as long as the provider asked each time
+    expect(Date.now() - started).toBeGreaterThanOrEqual(3 * 120);
     expect(step(limited.runId, 'limited').log.join('\n')).toMatch(/retrying in 120 ms/);
   });
 
@@ -241,7 +236,7 @@ describe('approvals and permissions', () => {
     expect(step(id, 'plan').status).toBe('succeeded');
     expect(listNotifications(sys, { unreadOnly: true }).filter((n: any) => n.kind === 'workflow.approval')).toHaveLength(1);
     approveStep(sys, id, 'install', { by: 'tester', approve: true, note: 'sandbox only' });
-    expect(listNotifications(sys, { unreadOnly: true }).filter((n: any) => n.kind === 'workflow.approval')).toHaveLength(0); // answered, so no longer unread
+    expect(listNotifications(sys, { unreadOnly: true }).filter((n: any) => n.kind === 'workflow.approval')).toHaveLength(0);
     const r2 = await runWorkflow(sys, id, { runners });
     expect(r2.status).toBe('succeeded');
     expect(step(id, 'install').approval).toMatchObject({ approved: true, by: 'tester', note: 'sandbox only' });
@@ -277,9 +272,9 @@ describe('approvals and permissions', () => {
       { id: 'unknown-action', kind: 'api-call', permissions: ['network'], with: { command: 'brand.new' } },
     ], { permissions: ['network', 'write'] }), {}, { 'api-call': apiCallRunner(api) });
     expect(r.steps.map((s) => s.status)).toEqual(['succeeded', 'failed', 'failed', 'failed']);
-    expect(step(r.runId, 'sneaky').error).toMatch(/needs the step to declare: write/); // a sandbox install writes inside the home
-    expect(step(r.runId, 'real').error).toMatch(/needs the step to declare: installation/); // a real one changes a host
-    expect(step(r.runId, 'unknown-action').error).toMatch(/needs the step to declare: write/);
+    expect(step(r.runId, 'sneaky').error).toMatch(/needs the step to declare: write/);
+    expect(step(r.runId, 'real').error).toMatch(/needs the step to declare: installation/);
+    expect(step(r.runId, 'unknown-action').error).toMatch(/not available to workflows/);
     expect(calls).toEqual(['system.overview']);
   });
 

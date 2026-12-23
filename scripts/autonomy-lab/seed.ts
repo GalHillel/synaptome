@@ -1,4 +1,3 @@
-/** Builds the lab's registry in a new folder: the fixture skills (approved, as an owner would have) among 70 unrelated capabilities. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { openSystem, setOrigin, upsertCapability, writeSnapshot } from '@synaptome/core';

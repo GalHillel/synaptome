@@ -1,9 +1,5 @@
+import { localTime } from '@synaptome/core';
 import type { Api } from '@synaptome/service';
-
-/**
- * Shared kit for the Terminal Workbench views (types, status marks, line helpers, shared actions). Everything goes through the same command surface
- * (`api.call`) that the Web Command Center uses over HTTP, so both interfaces show the same state.
- */
 
 export type Tone = 'fg' | 'mid' | 'dim' | 'accent' | 'ok' | 'warn' | 'danger';
 export interface Seg {
@@ -18,27 +14,25 @@ export interface Item {
   id: string;
   cells: Cell[];
   raw: any;
-  /** Section rows are headings inside a list and cannot be selected. */
   section?: boolean;
 }
 export interface Column {
   title: string;
-  /** Fixed width in cells; 0 = share the remaining space. */
   width: number;
   right?: boolean;
-  /** Dropped first when the pane is narrow. */
   optional?: boolean;
+}
+export interface Field {
+  label: string;
+  required?: boolean;
 }
 export interface Action {
   label: string;
   hint?: string;
-  /** Shown in a confirmation before running. Lists consequences. */
-  confirm?: string[];
-  /** Asks for a line of text first. */
-  input?: { label: string; required?: boolean };
-  /** Opens another view (by id) instead of running anything. */
+  confirm?: string[] | ((api: Api) => Promise<string[]>);
+  input?: Field | Field[];
   go?: string;
-  run(api: Api, input: string): Promise<string>;
+  run(api: Api, input: string, all?: string[]): Promise<string>;
 }
 export interface ViewDef {
   id: string;
@@ -49,11 +43,8 @@ export interface ViewDef {
   load(api: Api, filter: string): Promise<Item[]>;
   inspect(api: Api, item: Item): Promise<Line[]>;
   actions(item: Item | null, marked: Item[]): Action[];
-  /** After an action, the id of the row to select on the next load (read once), e.g. a jump to a linked capability. */
   takeFocus?(api: Api): string | null;
 }
-
-/* ---------- glyphs: status is glyph + word, never colour alone ---------- */
 
 export const UNICODE = process.platform !== 'win32' || !!process.env.WT_SESSION || process.env.TERM_PROGRAM === 'vscode' || !!(process.env.SYNAPTOME_UNICODE ?? process.env.DRELQAVO_UNICODE);
 export const G = UNICODE ? { on: '●', half: '◐', off: '○', no: '✕', warn: '▲', ok: '✓', box: '■', sel: '▸', mark: '◆', rule: '─', vrule: '│', dot: '·' } : { on: '*', half: 'o', off: '.', no: 'x', warn: '!', ok: '+', box: '#', sel: '>', mark: '+', rule: '-', vrule: '|', dot: '.' };
@@ -78,10 +69,8 @@ export const tier = (t: string): Seg => ({ t, c: t === 'A' ? 'ok' : t === 'B' ? 
 export const dim = (t: unknown): Seg => ({ t: String(t ?? ''), c: 'dim' });
 export const mid = (t: unknown): Seg => ({ t: String(t ?? ''), c: 'mid' });
 export const strong = (t: unknown): Seg => ({ t: String(t ?? ''), b: true });
-export const when = (iso?: string | null) => (iso ? iso.slice(5, 16).replace('T', ' ') : '-');
+export const when = (iso?: string | null) => localTime(iso).slice(5, 16) || '-';
 export const pct = (n: number) => `${Math.round(n * 100)}%`;
-
-/* ---------- inspector line helpers ---------- */
 
 export const H = (t: string): Line => [{ t, c: 'accent', b: true }];
 export const P = (t: string, c: Tone = 'fg'): Line => [{ t, c }];
@@ -120,24 +109,25 @@ export async function capabilityLines(api: Api, id: string): Promise<Line[]> {
   ];
 }
 
-/* ---------- shared actions ---------- */
-
 export const approveAction = (c: any): Action => {
   const lic = c.record?.license?.compatible ?? 'unknown';
   return {
     label: 'Approve', hint: 'makes it installable and routable; installs nothing',
-    confirm: [`Approve ${c.name} (tier ${c.tier}, quality ${c.quality ?? 'n/a'})`, ...(c.gate?.checks ?? []).filter((x: any) => x.result !== 'pass').map((x: any) => `${x.result}: ${x.label}`)],
+    confirm: async (api) => {
+      const { gate } = await api.call('capabilities.get', { id: c.id });
+      return [`Approve ${c.name} (tier ${c.tier}, quality ${c.quality ?? 'n/a'})`, ...(gate ? gate.checks.filter((x: any) => x.result !== 'pass').map((x: any) => `${x.result}: ${x.label}`) : ['unknown: the promotion gate has not been evaluated'])];
+    },
     input: lic === 'yes' ? undefined : { label: `Licence is ${lic === 'no' ? 'not on the allow list' : 'unknown'}. Why do you accept it for local use?`, required: true },
-    run: async (api, input) => (await api.call('capabilities.approve', { id: c.id, acceptLicence: input || undefined }), `${c.name} approved`),
+    run: async (api, input) => (await api.call('capabilities.approve', { id: c.id, contentHash: c.contentHash, acceptLicence: input || undefined }), `${c.name} approved`),
   };
 };
 export const rejectAction = (c: any): Action => ({ label: 'Reject', hint: 'will not be routed or installed', input: { label: 'Reason (optional)' }, confirm: [`Reject ${c.name}`], run: async (api, input) => (await api.call('capabilities.reject', { id: c.id, reason: input }), `${c.name} rejected`) });
 export const installAction = (c: any): Action => ({ label: 'Install to sandbox host', hint: 'staged install; real host untouched', run: async (api) => `staged at ${(await api.call('capabilities.install', { id: c.id })).targetPath}` });
+const removes = (i: any) => [`Remove ${i.targetPath}`, i.scope === 'real' ? 'This changes a REAL host directory' : 'Sandbox host only'];
 export const undoActions = (i: any): Action[] => [
-  { label: `Roll back (${i.scope})`, hint: i.previousId ? 'restores the previous version' : 'removes it from the host', confirm: [`Remove ${i.targetPath}`, i.scope === 'real' ? 'This changes a REAL host directory' : 'Sandbox host only'], run: async (api) => `${(await api.call('installations.rollback', { id: i.id })).status.replace('_', ' ')}` },
-  { label: `Uninstall (${i.scope})`, confirm: [`Remove ${i.targetPath}`], run: async (api) => `${(await api.call('installations.uninstall', { id: i.id })).status}` },
+  { label: `Roll back (${i.scope})`, hint: i.previousId ? 'restores the previous version' : 'removes it from the host', confirm: removes(i), run: async (api) => `${(await api.call('installations.rollback', { id: i.id })).status.replace('_', ' ')}` },
+  { label: `Uninstall (${i.scope})`, confirm: removes(i), run: async (api) => `${(await api.call('installations.uninstall', { id: i.id })).status}` },
 ];
-/** D-070: the owner reviews a host install, approves it bound to the reviewed fingerprint, or revokes the approval. */
 const reviewText = (r: any) =>
   [
     `${r.name}: ${r.source.path}${r.source.rootIsLink ? ` -> ${r.source.realPath}` : ''}`,
@@ -188,12 +178,20 @@ export function capabilityActions(c: any, installs: any[] = []): Action[] {
   return a;
 }
 
+export function outcome(parts: { text: string; failed: boolean }[], none: string): string {
+  const text = parts.map((p) => p.text).join(' | ');
+  if (parts.length && parts.every((p) => p.failed)) throw new Error(text);
+  return text || none;
+}
+const scanned = (r: { reports: any[] }) => outcome(r.reports.map((x) => ({ failed: x.status === 'failed' || x.status === 'skipped', text: `${x.sourceId}: ${x.status === 'completed' ? '' : `${x.status}, `}${x.found} found, ${x.added} new${x.error ? ` (${x.error})` : x.status === 'skipped' && x.notes?.length ? ` (${x.notes[0]})` : ''}` })), 'no source was scanned');
+export const evaluated = (name: string, r: any) => ({ failed: !!r.error, text: r.error ? `${name}: failed, ${r.error}` : `${name}: ${r.state}, tier ${r.tier}${r.gate ? `, ${r.gate.decision}` : ''}` });
+
 export const GLOBAL_ACTIONS: Action[] = [
-  { label: 'Scan for new capabilities', hint: 'broad discovery: GitHub + MCP registry', run: async (api) => (await api.call('scan.run', { mode: 'broad' })).reports.map((r: any) => `${r.sourceId}: ${r.status}, ${r.added} new`).join(' | ') },
-  { label: 'Search sources for a topic', hint: 'need-driven discovery', input: { label: 'What are you looking for?', required: true }, run: async (api, q) => (await api.call('scan.run', { mode: 'need', query: q })).reports.map((r: any) => `${r.sourceId}: ${r.added} new`).join(' | ') },
-  { label: 'Scan one GitHub repository', input: { label: 'owner/name', required: true }, run: async (api, repo) => (await api.call('scan.run', { repo })).reports.map((r: any) => `${r.found} found, ${r.added} new`).join(' | ') },
-  { label: 'Evaluate next queued candidate', hint: 'quarantine, audit, score, gate', run: async (api) => { const r = await api.call('queue.evaluateNext', { n: 1 }); return r[0] ? r[0].summary ?? r[0].error : 'the evaluation queue is empty'; } },
-  { label: 'Check for updates', hint: 'never installs anything', run: async (api) => { const r = await api.call('updates.check'); return `${r.filter((x: any) => x.changed).length} update(s) among ${r.length} checked`; } },
+  { label: 'Scan for new capabilities', hint: 'broad discovery: GitHub + MCP registry', run: async (api) => scanned(await api.call('scan.run', { mode: 'broad' })) },
+  { label: 'Search sources for a topic', hint: 'need-driven discovery', input: { label: 'What are you looking for?', required: true }, run: async (api, q) => scanned(await api.call('scan.run', { mode: 'need', query: q })) },
+  { label: 'Scan one GitHub repository', input: { label: 'owner/name', required: true }, run: async (api, repo) => scanned(await api.call('scan.run', { repo })) },
+  { label: 'Evaluate next queued candidate', hint: 'quarantine, audit, score, gate', run: async (api) => outcome((await api.call('queue.evaluateNext', { n: 1 })).map((r: any) => evaluated(r.capabilityId ?? r.candidateId, r)), 'the evaluation queue is empty') },
+  { label: 'Check for updates', hint: 'never installs anything', run: async (api) => { const r = await api.call('updates.check'); return `${r.filter((x: any) => x.changed).length} update(s) among ${r.filter((x: any) => x.ok).length} checked${r.some((x: any) => !x.ok) ? `, ${r.filter((x: any) => !x.ok).length} could not be checked` : ''}`; } },
   { label: 'Check source health', run: async (api) => (await api.call('sources.check')).map((s: any) => `${s.id}: ${s.health}`).join(' | ') },
   { label: 'Index local host inventory', hint: 'read-only audit of installed skills', run: async (api) => { const r = await api.call('inventory.run'); return `${r.indexed} indexed, ${r.unchanged} unchanged, ${r.flagged.length} flagged`; } },
   { label: 'Route a task', input: { label: 'Describe the task', required: true }, run: async (api, task) => { const d = await api.call('routing.route', { task }); return `decision #${d.id}: ${d.selected.map((s: any) => s.name).join(', ') || 'nothing selected'}${d.gaps.length ? `; ${d.gaps.length} gap(s)` : ''}`; } },

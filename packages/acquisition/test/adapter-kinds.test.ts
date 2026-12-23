@@ -1,7 +1,3 @@
-/**
- * Phase 4 S5: the install lifecycle for Claude Code agents, commands and project MCP entries.
- * Disposable homes, a temporary stand-in for ~/.claude and a temporary project directory only.
- */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -80,7 +76,7 @@ describe.each([
     expect(inst.targetPath).toBe(target());
     expect(fs.readFileSync(target(), 'utf8')).toBe(body());
     expect(JSON.parse(fs.readFileSync(sidecarOf(target()), 'utf8'))).toMatchObject({ capabilityId: capId, managedBy: 'synaptome' });
-    expect(fs.readdirSync(path.dirname(target())).filter((x) => x.endsWith('.md'))).toEqual([`${name}.md`]); // LICENSE did not land beside it
+    expect(fs.readdirSync(path.dirname(target())).filter((x) => x.endsWith('.md'))).toEqual([`${name}.md`]);
     expect(inst.verified).toBe(true);
     expect(inst.treeHash).toBeTruthy();
   });
@@ -94,7 +90,7 @@ describe.each([
     await scan(sys, deps.connectors.get('fx'), { mode: 'incremental' });
     await applyUpdate(sys, deps, candidateId);
     if (getCapability(sys, capId)!.status !== 'approved') approve(sys, deps, capId, { acceptLicence: 'test fixture' });
-    const v2 = sandboxInstall(capId); // the new version (a no-op if the update already installed it)
+    const v2 = sandboxInstall(capId);
     expect(v2.previousId).toBe(v1.id);
     expect(fs.readFileSync(target(), 'utf8')).toContain('Second edition.');
     expect(rollback(sys, deps, v2.id).restored).toBe(v1.id);
@@ -166,7 +162,6 @@ describe('agent- and command-specific conflicts', () => {
 
 describe('project MCP entries (.mcp.json)', () => {
   const mcpFile = () => path.join(projectRoot, '.mcp.json');
-  /** The user's own configuration, deliberately formatted differently from JSON.stringify(…, 2). */
   const USER_CONFIG = '{\n    "mcpServers": {\n        "mine": { "command": "my-server", "args": ["--port", "7000"] }\n    }\n}\n';
 
   it('derives entries from registry records: remote preferred, pinned packages otherwise, secrets as references', () => {
@@ -204,7 +199,7 @@ describe('project MCP entries (.mcp.json)', () => {
     const cfg = JSON.parse(fs.readFileSync(mcpFile(), 'utf8'));
     cfg.mcpServers.mine.args = ['--port', '8000'];
     fs.writeFileSync(mcpFile(), JSON.stringify(cfg));
-    uninstall(sys, deps, real.id); // not an edit of Synaptome's entry, so no refusal
+    uninstall(sys, deps, real.id);
     expect(JSON.parse(fs.readFileSync(mcpFile(), 'utf8')).mcpServers).toEqual({ mine: { command: 'my-server', args: ['--port', '8000'] } });
   });
 

@@ -1,32 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { decodeText } from './text';
 
-/**
- * A read-only profile of a project, from its files (plan NG, M2, arm B): which languages, frameworks and tools it
- * evidently uses, each with the file that shows it. Bounded (depth, entries, bytes read); never runs anything; skips
- * dependency, build and VCS folders. An empty or unrecognised project yields an empty profile, and then nothing is
- * placed: the profile never guesses.
- */
 export interface ProjectProfile {
-  /** Display names, e.g. ["JavaScript", "TypeScript", "Node.js", "Express", "Vitest"]. */
   stack: string[];
-  /** Infrastructure and workflow areas, e.g. ["Docker", "Terraform", "GitHub Actions"]. */
   areas: string[];
-  /** Whether the project contains source code (tests, reviews and debugging then apply). */
   hasCode: boolean;
-  /** One line per detected item: what and which file shows it. */
   evidence: string[];
 }
 
 const SKIP = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'coverage', '.venv', 'venv', '__pycache__', 'target', '.next', '.nuxt', '.claude', '.idea', '.vscode', 'vendor']);
 const MAX_ENTRIES = 3000;
+const MAX_PER_FOLDER = 300;
 const MAX_DEPTH = 4;
 const MAX_READ = 256 * 1024;
 
 const CODE_EXT: Record<string, string> = { '.js': 'JavaScript', '.mjs': 'JavaScript', '.cjs': 'JavaScript', '.jsx': 'JavaScript', '.ts': 'TypeScript', '.tsx': 'TypeScript', '.py': 'Python', '.go': 'Go', '.rs': 'Rust', '.java': 'Java', '.kt': 'Kotlin', '.cs': 'C#', '.rb': 'Ruby', '.php': 'PHP', '.swift': 'Swift', '.sql': 'SQL' };
-/** package.json dependency → display name. */
+const MANIFEST = /^(package\.json|tsconfig\.json|pyproject\.toml|setup\.(py|cfg)|requirements[^/]*\.txt|Pipfile|go\.mod|Cargo\.toml|Dockerfile.*|(docker-)?compose[^/]*\.ya?ml)$/;
 const NPM: Record<string, string> = { typescript: 'TypeScript', react: 'React', next: 'Next.js', vue: 'Vue', svelte: 'Svelte', '@angular/core': 'Angular', express: 'Express', fastify: 'Fastify', '@nestjs/core': 'NestJS', vitest: 'Vitest', jest: 'Jest', mocha: 'Mocha', '@playwright/test': 'Playwright', playwright: 'Playwright', cypress: 'Cypress', prisma: 'Prisma', '@prisma/client': 'Prisma', graphql: 'GraphQL', '@modelcontextprotocol/sdk': 'MCP' };
-/** Python requirement → display name. */
 const PY: Record<string, string> = { fastapi: 'FastAPI', django: 'Django', flask: 'Flask', pytest: 'pytest', pydantic: 'Pydantic', sqlalchemy: 'SQLAlchemy' };
 
 function readSmall(file: string): string {
@@ -35,7 +26,7 @@ function readSmall(file: string): string {
     try {
       const buf = Buffer.alloc(Math.min(MAX_READ, fs.fstatSync(fd).size));
       fs.readSync(fd, buf, 0, buf.length, 0);
-      return buf.toString('utf8');
+      return decodeText(buf);
     } finally {
       fs.closeSync(fd);
     }
@@ -46,22 +37,24 @@ function readSmall(file: string): string {
 
 export function profileProject(dir: string): ProjectProfile {
   const files: string[] = [];
-  const walk = (d: string, depth: number) => {
-    if (depth > MAX_DEPTH || files.length >= MAX_ENTRIES) return;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(d, { withFileTypes: true });
-    } catch {
-      return;
+  let level = [dir];
+  for (let depth = 0; depth <= MAX_DEPTH && level.length && files.length < MAX_ENTRIES; depth++) {
+    const next: string[] = [];
+    for (const d of level) {
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(d, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      const names = entries.filter((e) => e.isFile()).map((e) => e.name);
+      const first = names.filter((n) => MANIFEST.test(n));
+      for (const n of [...first, ...names.filter((x) => !MANIFEST.test(x)).slice(0, MAX_PER_FOLDER)]) files.push(path.relative(dir, path.join(d, n)).replace(/\\/g, '/'));
+      next.push(...entries.filter((e) => e.isDirectory() && !SKIP.has(e.name) && !(e.name.startsWith('.') && e.name !== '.github')).map((e) => path.join(d, e.name)));
+      if (files.length >= MAX_ENTRIES) break;
     }
-    for (const e of entries) {
-      if (files.length >= MAX_ENTRIES) return;
-      if (e.isDirectory()) {
-        if (!SKIP.has(e.name) && !(e.name.startsWith('.') && e.name !== '.github')) walk(path.join(d, e.name), depth + 1);
-      } else if (e.isFile()) files.push(path.relative(dir, path.join(d, e.name)).replace(/\\/g, '/'));
-    }
-  };
-  walk(dir, 0);
+    level = next;
+  }
 
   const stack: string[] = [];
   const areas: string[] = [];
@@ -79,19 +72,18 @@ export function profileProject(dir: string): ProjectProfile {
       add(stack, lang, f);
     }
   }
-  // The root manifest and workspace manifests up to two folders deep (monorepos: packages/web/package.json).
   for (const pkgFile of files.filter((f) => f === 'package.json' || /^[^/]+\/(?:[^/]+\/)?package\.json$/.test(f))) {
-    let pkg: any = {};
+    let pkg: any = null;
     try {
       pkg = JSON.parse(readSmall(path.join(dir, pkgFile)));
     } catch {
-      pkg = {};
+      pkg = null;
     }
+    if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) pkg = {};
     add(stack, 'JavaScript', pkgFile);
     add(stack, 'Node.js', pkgFile);
     const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
     for (const [dep, name] of Object.entries(NPM)) if (dep in deps) add(stack, name, `${pkgFile} depends on ${dep}`);
-    // Test runners named only in scripts (no dependency yet, as in a fresh project).
     const scripts = Object.values(pkg.scripts ?? {}).join(' ');
     for (const [word, name] of [['vitest', 'Vitest'], ['jest', 'Jest'], ['mocha', 'Mocha'], ['playwright', 'Playwright']] as const) if (new RegExp(`\\b${word}\\b`).test(scripts)) add(stack, name, `${pkgFile} script runs ${word}`);
   }
@@ -114,17 +106,10 @@ export function profileProject(dir: string): ProjectProfile {
   return { stack, areas, hasCode, evidence };
 }
 
-/** Words a pre-placed capability's name may use besides the project's own stack: general development activities. */
 const ACTIVITY = new Set('patterns pattern best practices practice testing test tests unit integration e2e end review reviewer code coding clean quality debugging debug bugs security secure modules module development developer guide guidelines advanced modern backend frontend api apis rest server web ui components workflow workflows ci cd types type typing refactoring refactor error errors handling style standards tdd design architecture skill cc pro expert performance optimization deployment deploy containers container infrastructure iac manifests'.split(' '));
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
-/** Aliases a capability name may use for a stack item. */
 const ALIAS: Record<string, string[]> = { javascript: ['js'], typescript: ['ts'], nodejs: ['node'], nextjs: ['next'], githubactions: ['github', 'actions'], kubernetes: ['k8s'], pytest: ['py'], python: ['py'] };
 
-/**
- * Whether a capability's name is about this project: every word in it is a stack item (or alias) of the project or a
- * general development activity. "nodejs-keccak256" or "temporal-python-testing" in a plain Node.js or Python project
- * are not: they name a technology the project does not show.
- */
 export function nameFitsProfile(name: string, p: ProjectProfile): boolean {
   const own = new Set<string>();
   for (const s of [...p.stack, ...p.areas]) {
@@ -136,13 +121,10 @@ export function nameFitsProfile(name: string, p: ProjectProfile): boolean {
   return words.length > 0 && words.some((w) => own.has(w) || ACTIVITY.has(w)) && words.every((w) => own.has(w) || ACTIVITY.has(w));
 }
 
-/** Developer activities phrased as tasks for the router, one per area the profile supports. */
 export function profileQueries(p: ProjectProfile): string[] {
   const queries: string[] = [];
   if (p.stack.length && p.hasCode) {
     const s = p.stack.join(', ');
-    // Phrased as real requests are (checked against the registry): one vague "review for bugs, security and
-    // maintainability" query found nothing usable, the two specific ones find the security and clean-code skills.
     queries.push(`Implement a new feature in this ${s} project.`, `Write and fix tests for this ${s} code.`, `Do a security review of this ${s} code and fix the vulnerabilities.`, `Do a code review of this ${s} code for readability and maintainability, and refactor it.`, `Debug and fix a failing test in this ${s} project.`);
   }
   const backend = p.stack.filter((s) => ['Express', 'Fastify', 'NestJS', 'FastAPI', 'Django', 'Flask'].includes(s));

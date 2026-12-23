@@ -1,11 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ftsQuery, listCapabilities, tempSystem, upsertCapability } from '../src/index';
+import { ftsQuery, learnedPriors, listCapabilities, tempSystem, upsertCapability } from '../src/index';
 
-/*
- * Scale thresholds (plan NG M12): a 10k registry built like scripts/perf.ts (64 words, ~13 per capability, so one word
- * matches about a fifth of all rows). The thresholds are the plan's targets; the measured values are about 5x below
- * them, which leaves room for slower CI machines.
- */
 const WORDS = ['release', 'notes', 'changelog', 'docker', 'kubernetes', 'terraform', 'react', 'hooks', 'testing', 'playwright', 'pytest', 'postgres', 'migration', 'index', 'query', 'cache', 'redis', 'oauth', 'jwt', 'webhook', 'stripe', 'invoice', 'pdf', 'excel', 'chart', 'report', 'audit', 'threat', 'model', 'review', 'refactor', 'lint', 'format', 'schema', 'api', 'graphql', 'grpc', 'queue', 'kafka', 'spark', 'notebook', 'pandas', 'figma', 'tokens', 'accessibility', 'i18n', 'seo', 'copy', 'email', 'status', 'update', 'leadership', 'incident', 'runbook', 'on-call', 'metrics', 'tracing', 'logging', 'alerts', 'budget', 'forecast', 'contract', 'privacy'];
 const DOMAINS = ['docs', 'testing', 'devops', 'security', 'data', 'frontend', 'backend', 'design'];
 let sys: ReturnType<typeof tempSystem>;
@@ -45,7 +40,6 @@ describe('registry at 10k capabilities (M12)', () => {
       expect(fast.total).toBe(total);
       expect(fast.items.map((c) => c.id)).toEqual(ids);
     }
-    // A filtered search still uses the join and stays consistent with the unfiltered one.
     const filtered = listCapabilities(sys, { q: 'release', status: 'approved', limit: 500 });
     expect(filtered.items.every((c) => c.status === 'approved')).toBe(true);
     expect(filtered.total).toBeLessThan(listCapabilities(sys, { q: 'release' }).total);
@@ -57,9 +51,18 @@ describe('registry at 10k capabilities (M12)', () => {
     const filtered = p95((i) => listCapabilities(sys, { q: WORDS[(i * 5) % WORDS.length], status: 'approved', limit: 200 }));
     expect.soft(search, `search p95 ${search.toFixed(1)} ms`).toBeLessThanOrEqual(50);
     expect.soft(first, `first page p95 ${first.toFixed(1)} ms`).toBeLessThanOrEqual(50);
-    // Filtered search has no plan target; this guard catches a bad query plan (a rowid join measured 925 ms), not
-    // contention: standalone it is 26-33 ms, under CI's parallel workers up to ~90 ms.
     expect.soft(filtered, `filtered search p95 ${filtered.toFixed(1)} ms`).toBeLessThanOrEqual(150);
     console.info(`[scale 10k] search p95 ${search.toFixed(1)} ms; first page p95 ${first.toFixed(1)} ms; filtered search p95 ${filtered.toFixed(1)} ms`);
   });
+});
+
+it('learns from a few verdicts among 200,000 observed offers within 25 ms', () => {
+  const at = new Date().toISOString();
+  sys.db.tx(() => {
+    for (let i = 0; i < 200_000; i++) sys.db.run("INSERT INTO signals (capability_id, kind, evidence, ref, ts) VALUES (?, 'offered', 'host-event', ?, ?)", `perf.${i % 900}`, `offer:${i}`, at);
+    for (let i = 0; i < 20; i++) sys.db.run("INSERT INTO signals (capability_id, kind, evidence, ref, ts) VALUES (?, 'good', 'user-verdict', ?, ?)", `perf.${i}`, `verdict:${i}`, at);
+  });
+  expect(learnedPriors(sys).size).toBe(20);
+  expect(learnedPriors(sys).get('perf.3')).toMatchObject({ offered: 223, good: 1, bad: 0 });
+  expect(p95(() => learnedPriors(sys))).toBeLessThan(25);
 });

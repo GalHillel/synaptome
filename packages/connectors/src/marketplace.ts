@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import type { CandidateDraft, DiscoveryConnector, SearchRequest, SearchResult } from '@synaptome/core';
-import type { GitHubClient } from './github-api';
+import { textOf, textsOf } from './fields';
+import { type GitHubClient, GitHubRateLimit, githubRepoOf } from './github-api';
 
-/** One plugin entry of a Claude Code marketplace manifest (`.claude-plugin/marketplace.json`). */
 export interface MarketplaceEntry {
   name: string;
   description?: string;
@@ -15,38 +15,30 @@ export interface MarketplaceEntry {
   version?: string;
   skills?: string[];
   lspServers?: unknown;
-  source: string | { source: string; url?: string; path?: string; ref?: string; sha?: string; command?: string };
+  source: string | { source: string; repo?: string; url?: string; path?: string; ref?: string; sha?: string; command?: string };
 }
 
-const GH = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/;
+const SHORTHAND = /^[\w.-]+\/[\w.-]+$/;
 const clean = (p: string) => p.replace(/^\.\//, '').replace(/\/+$/, '').replace(/^\.$/, '');
 
-/** Where an entry's content lives: a GitHub repository, path and pinned commit; or a local command (never fetched). */
 export function entryLocation(entry: MarketplaceEntry, marketplace: string, head: string): { repo?: string; path?: string; ref?: string; sourceType: string; command?: string } | null {
-  const s = entry.source;
+  const s: unknown = entry.source;
   if (typeof s === 'string') {
     if (!s.startsWith('./') && s !== '.') return null;
     const p = clean(s);
-    // A root entry that selects skills is a selection, not the repository's root unit: its path stays unknown.
-    return { repo: marketplace, path: p === '' && entry.skills?.length ? undefined : p, ref: head, sourceType: 'local' };
+    return { repo: marketplace, path: p === '' && textsOf(entry.skills).length ? undefined : p, ref: head, sourceType: 'local' };
   }
-  if (s.source === 'command') return { sourceType: 'command', command: s.command };
-  const gh = GH.exec(s.url ?? '');
-  if (!gh) return null;
-  if (s.source === 'git-subdir') return { repo: gh[1], path: clean(s.path ?? ''), ref: s.sha ?? s.ref, sourceType: 'git-subdir' };
-  if (s.source === 'url' || s.source === 'github') return { repo: gh[1], path: '', ref: s.sha ?? s.ref, sourceType: s.source };
+  if (!s || typeof s !== 'object') return null;
+  const at = s as Exclude<MarketplaceEntry['source'], string>;
+  if (at.source === 'command') return { sourceType: 'command', command: textOf(at.command) };
+  const where = at.repo ?? at.url;
+  const repo = githubRepoOf(where) ?? (at.source !== 'url' && typeof where === 'string' && SHORTHAND.test(where) ? where : undefined);
+  if (!repo) return null;
+  if (at.source === 'git-subdir') return { repo, path: clean(textOf(at.path) ?? ''), ref: at.sha ?? at.ref, sourceType: 'git-subdir' };
+  if (at.source === 'url' || at.source === 'github') return { repo, path: '', ref: at.sha ?? at.ref, sourceType: at.source };
   return null;
 }
 
-/**
- * Claude Code marketplaces, read from their manifests in GitHub repositories (plan NG §4, strategy "GitHub file or
- * manifest"). Per marketplace: the head commit (one request; unchanged head = nothing else read on incremental scans),
- * the manifest at that commit, and for entries stored inside the marketplace repository its tree, so each plugin's
- * version is its folder's tree hash. Entries pointing elsewhere carry the commit the marketplace pinned. A plugin listed
- * in several marketplaces is one candidate (identity: repository, path), with every marketplace recorded. Entries that
- * disappear from every marketplace are returned as deleted; renames are kept as former names. Entries installed by
- * running a local command are indexed but never fetched.
- */
 export function createMarketplaceConnector(o: {
   id: string;
   title: string;
@@ -70,7 +62,6 @@ export function createMarketplaceConnector(o: {
     health: () => o.github.health(),
 
     async search(req: SearchRequest): Promise<SearchResult> {
-      // A copy: the stored cursor is the previous listing, compared with this one at the end.
       const previousMarkets: Record<string, Market> = { ...(req.cursor?.markets ?? {}) };
       const cursor: { markets: Record<string, Market> } = { markets: { ...previousMarkets } };
       const notes: string[] = [];
@@ -78,24 +69,25 @@ export function createMarketplaceConnector(o: {
       const drafts = new Map<string, CandidateDraft>();
       const current = new Set<string>();
       const words = (req.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-      for (const market of o.marketplaces) {
+      let stoppedEarly: string | undefined;
+      const readMarket = async (market: string) => {
         const head = String(await gh.get<string>(`/repos/${market}/commits/HEAD`, { accept: 'application/vnd.github.sha' })).trim();
         requests++;
         const prev = cursor.markets[market];
         if (req.mode === 'incremental' && prev?.head === head) {
           for (const [id] of prev.ids) current.add(id);
           notes.push(`${market}: unchanged since the last scan (${head.slice(0, 7)})`);
-          continue;
+          return;
         }
         let manifest: { owner?: { name?: string }; plugins?: MarketplaceEntry[]; renames?: Record<string, string> };
         try {
           manifest = JSON.parse(String(await gh.get<string>(`/repos/${market}/contents/${manifestPath}?ref=${head}`, { accept: 'application/vnd.github.raw+json' })));
         } catch (e) {
+          if (e instanceof GitHubRateLimit) throw e;
           throw new Error(`${market}: ${manifestPath} could not be read as JSON (${(e as Error).message})`);
         }
         requests++;
         if (!Array.isArray(manifest.plugins)) throw new Error(`${market}: ${manifestPath} has no plugins list (parse yielded nothing from a non-empty response)`);
-        // Folder hashes of plugins stored in the marketplace repository itself (one request).
         let trees = new Map<string, string>();
         if (manifest.plugins.some((p) => typeof p.source === 'string')) {
           const t = await gh.get<{ tree: { path: string; type: string; sha: string }[]; truncated: boolean }>(`/repos/${market}/git/trees/${head}?recursive=1`);
@@ -108,13 +100,12 @@ export function createMarketplaceConnector(o: {
         const ids: [string, string][] = [];
         let skipped = 0;
         for (const e of manifest.plugins) {
-          if (!e?.name) continue;
+          if (!textOf(e?.name)) continue;
           const loc = entryLocation(e, market, head);
           if (!loc) {
             skipped++;
             continue;
           }
-          // Same form as GitHub units (`repo:path#kind`, '.' for the root); a skill selection at the root adds its name.
           const where = loc.path === undefined ? `.@${e.name}` : loc.path || '.';
           const externalId = loc.repo ? `${loc.repo}:${where}#plugin` : `${market}#${e.name}#command`;
           ids.push([externalId, e.name]);
@@ -122,7 +113,6 @@ export function createMarketplaceConnector(o: {
           if (words.length && !words.every((w) => `${e.name} ${e.description ?? ''} ${e.category ?? ''}`.toLowerCase().includes(w))) continue;
           const existing = drafts.get(externalId);
           if (existing) {
-            // The same content listed again: in another marketplace, or under another name (an alias).
             const add = (key: string, v: string) => {
               const list = String(existing.signals![key] ?? '').split(',').filter(Boolean);
               if (!list.includes(v)) existing.signals![key] = [...list, v].join(',');
@@ -143,7 +133,7 @@ export function createMarketplaceConnector(o: {
             path: loc.path,
             publisher: loc.repo ? loc.repo.split('/')[0] : market.split('/')[0],
             upstreamVersion: version,
-            topics: [...new Set(['plugin', ...(e.category ? [e.category] : []), ...(e.tags ?? []), ...(e.keywords ?? [])])],
+            topics: [...new Set(['plugin', ...textsOf([e.category]), ...textsOf(e.tags), ...textsOf(e.keywords)])],
             licenseEvidence: 'not stated in the marketplace manifest; read from the repository at evaluation',
             signals: {
               marketplaces: market,
@@ -152,7 +142,7 @@ export function createMarketplaceConnector(o: {
               ...(e.author?.name ? { author: e.author.name } : {}),
               ...(e.version ? { declaredVersion: e.version } : {}),
               ...(e.lspServers ? { lspServers: true } : {}),
-              ...(e.skills?.length ? { skills: e.skills.length } : {}),
+              ...(textsOf(e.skills).length ? { skills: textsOf(e.skills).length } : {}),
               ...(formerNames.has(e.name) ? { formerNames: formerNames.get(e.name)!.join(',') } : {}),
               ...(loc.command ? { installCommand: loc.command } : {}),
             },
@@ -160,9 +150,17 @@ export function createMarketplaceConnector(o: {
           });
         }
         cursor.markets[market] = { head, ids };
-        notes.push(`${market}@${head.slice(0, 7)}: ${manifest.plugins.length} entries${skipped ? `, ${skipped} with a source outside GitHub (not indexed)` : ''}`);
+        notes.push(`${market}@${head.slice(0, 7)}: ${manifest.plugins.length} entries${skipped ? `, ${skipped} without a GitHub source (not indexed)` : ''}`);
+      };
+      for (const market of o.marketplaces) {
+        try {
+          if (!stoppedEarly) await readMarket(market);
+        } catch (e) {
+          if (!(e instanceof GitHubRateLimit)) throw e;
+          stoppedEarly = `${e.message}; ${market} is read on the next scan`;
+        }
+        if (stoppedEarly) for (const [id] of previousMarkets[market]?.ids ?? []) current.add(id);
       }
-      // Withdrawn: listed before, in no marketplace now (only when every marketplace was read or known this scan).
       if (!words.length) {
         const previous = new Map<string, string>();
         for (const m of Object.values(previousMarkets)) for (const [id, name] of m.ids) previous.set(id, name);
@@ -172,7 +170,7 @@ export function createMarketplaceConnector(o: {
         }
       }
       notes.push(`${requests} GitHub request(s); ${[...drafts.values()].filter((d) => d.upstreamStatus !== 'deleted').length} plugin(s)`);
-      return { drafts: [...drafts.values()], cursor: req.mode === 'need' ? req.cursor : cursor, notes, requests };
+      return { drafts: [...drafts.values()], cursor: words.length || req.mode === 'need' ? req.cursor : cursor, notes, requests, stoppedEarly };
     },
 
     async fetchPackage(c) {

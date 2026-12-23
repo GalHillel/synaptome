@@ -1,10 +1,11 @@
 import path from 'node:path';
 import type { Command } from 'commander';
 import { changeSetting } from '@synaptome/acquisition';
-import { AuthorityError, PRODUCT, cliOrigin, collectHostEvents, env, getPath, getSettings, overview, recentEvents } from '@synaptome/core';
+import { localTime, AuthorityError, PRODUCT, cliOrigin, collectHostEvents, env, getPath, getSettings, overview, recentEvents } from '@synaptome/core';
 import { inspectHost } from '@synaptome/host-doctor';
 import { runDiagnostics } from '@synaptome/service';
-import { CliError, EXIT, action, kv, table } from '../ctx';
+import { recentHookLog } from '../hook-state';
+import { CliError, EXIT, action, kv, print, printJson, table, whole } from '../ctx';
 
 export function registerSystem(program: Command) {
   program
@@ -12,9 +13,8 @@ export function registerSystem(program: Command) {
     .description('real system state: registry, discovery, installs, routing')
     .action(
       action((ctx) => {
-        collectHostEvents(ctx.sys); // what connected sessions reported since the last look
+        collectHostEvents(ctx.sys);
         const o = overview(ctx.sys);
-        // Which copy is running: the development checkout and an installed package keep separate homes.
         const installation = (globalThis as any).__SYNAPTOME_INSTALL__ ?? { kind: 'unknown', root: null };
         const copy = installation.kind === 'development' ? `development checkout (${installation.root})` : installation.kind === 'package' ? `installed package (${installation.root})` : 'unknown';
         ctx.out({ product: PRODUCT.name, version: PRODUCT.version, home: ctx.sys.home, installation, ...o }, () =>
@@ -30,10 +30,10 @@ export function registerSystem(program: Command) {
               ['security', `${o.security.blocked} blocked, ${o.security.criticalAudits} audits with critical findings`],
               ['routing', `${o.routing.decisions} decisions, ${o.routing.activations} activations, ${o.routing.openGaps} open gaps`],
               ['forge', `${o.forge.candidates} candidates, ${o.forge.evalRuns} eval runs`],
-              ['last scan', o.lastScan ? `#${o.lastScan.id} ${o.lastScan.source_id} ${o.lastScan.mode} ${o.lastScan.status} found=${o.lastScan.found} new=${o.lastScan.added} (${o.lastScan.started_at})` : 'never'],
+              ['last scan', o.lastScan ? `#${o.lastScan.id} ${o.lastScan.source_id} ${o.lastScan.mode} ${o.lastScan.status} found=${o.lastScan.found} new=${o.lastScan.added} (${localTime(o.lastScan.started_at)})` : 'never'],
             ]),
             '',
-            o.sources.length ? table(o.sources, [{ key: 'id' }, { key: 'kind' }, { key: 'health' }, { key: 'last_scan_at', title: 'last scan' }]) : 'no sources registered yet (run: synaptome sources)',
+            o.sources.length ? table(o.sources.map((s) => ({ ...s, last_scan_at: localTime(s.last_scan_at) })), [{ key: 'id' }, { key: 'kind' }, { key: 'health' }, { key: 'last_scan_at', title: 'last scan' }]) : 'no sources registered yet (run: synaptome sources)',
           ].join('\n'),
         );
       }),
@@ -52,21 +52,24 @@ export function registerSystem(program: Command) {
     .description('run diagnostics (exit 1 when a check fails). "doctor host [project]": read-only map of the Claude Code hooks, MCP servers, plugins, skills and status line that shape sessions in a project, with findings')
     .action(async (what: string | undefined, projectDir: string | undefined, _opts: unknown, cmd: Command) => {
       if (what !== 'host') {
-        if (what) {
-          process.stderr.write(`error: unknown doctor target "${what}" (use: doctor, or doctor host [project])\n`);
-          process.exitCode = EXIT.usage;
-          return;
-        }
+        if (what) throw new CliError(`unknown doctor target "${what}"`, EXIT.usage, 'use: doctor, or doctor host [project]');
         return homeDoctor(_opts, cmd);
       }
-      // Reads configuration files only; does not open or create a Synaptome home.
       const json = !!cmd.optsWithGlobals().json;
       const r = inspectHost({ claudeHome: env('CLAUDE_ROOT'), project: path.resolve(projectDir ?? process.cwd()), claudeJson: env('CLAUDE_JSON') });
+      const log = recentHookLog(cmd.optsWithGlobals().home);
+      const add = (level: string, finding: Omit<(typeof r.findings)[number], 'message' | 'where'>, what: string) => {
+        const rows = log.filter((l) => l.level === level);
+        const last = rows.at(-1);
+        if (last) r.findings.push({ ...finding, message: `${what} (${rows.length} in the last day); the last one at ${localTime(new Date(last.at).toISOString()).slice(0, 16)}: ${last.message}`, where: last.file });
+      };
+      add('problem', { severity: 'warning', code: 'hook-failed', fix: null }, 'the Synaptome hook had problems');
+      add('note', { severity: 'info', code: 'hook-note', fix: null }, 'the Synaptome hook left something out');
       const sev = { error: 'ERROR', warning: 'warn ', info: 'info ' } as const;
-      process.stdout.write(
-        json
-          ? JSON.stringify(r, null, 2) + '\n'
-          : [
+      if (json) printJson(r);
+      else
+        print(
+          [
               `project: ${r.project}`,
               `hooks: ${r.hooks.filter((h) => h.enabled).length} active (${r.hooks.length} defined)   MCP servers: ${r.mcp.filter((m) => m.enabled).length}   plugins: ${r.plugins.filter((p) => p.enabled).length} enabled of ${r.plugins.length}   skills: ${r.skills.map((s) => `${s.scope} ${s.count}`).join(', ')}`,
               `status line: ${r.statusLine.find((s) => s.effective) ? `${r.statusLine.find((s) => s.effective)!.scope} (${r.statusLine.find((s) => s.effective)!.origin})` : 'none'}`,
@@ -77,8 +80,8 @@ export function registerSystem(program: Command) {
               '',
               r.findings.length ? 'findings (nothing was changed):' : 'findings: none',
               ...r.findings.map((f) => `  ${sev[f.severity]} ${f.message}\n         where: ${f.where}${f.fix ? `\n         fix: ${f.fix}` : ''}`),
-            ].join('\n') + '\n',
-      );
+            ].join('\n'),
+        );
       if (r.findings.some((f) => f.severity === 'error')) process.exitCode = EXIT.error;
     });
 
@@ -89,8 +92,8 @@ export function registerSystem(program: Command) {
     .option('--type <prefix>', 'filter by event type prefix, e.g. scan. or install.')
     .action(
       action((ctx, opts: { limit: string; type?: string }) => {
-        const ev = recentEvents(ctx.sys.db, Number(opts.limit) || 30, opts.type).reverse();
-        ctx.out(ev, () => table(ev.map((e) => ({ id: e.id, ts: e.ts.slice(0, 19).replace('T', ' '), type: e.type, subject: e.subject ?? '', origin: e.origin ?? '' })), [{ key: 'id' }, { key: 'ts' }, { key: 'type', max: 34 }, { key: 'subject', max: 50 }, { key: 'origin' }]));
+        const ev = recentEvents(ctx.sys.db, whole(opts.limit, '--limit'), opts.type).reverse();
+        ctx.out(ev, () => table(ev.map((e) => ({ id: e.id, ts: localTime(e.ts), type: e.type, subject: e.subject ?? '', origin: e.origin ?? '' })), [{ key: 'id' }, { key: 'ts' }, { key: 'type', max: 34 }, { key: 'subject', max: 50 }, { key: 'origin' }]));
       }),
     );
 
@@ -115,10 +118,8 @@ export function registerSystem(program: Command) {
         try {
           parsed = JSON.parse(value);
         } catch {
-          /* keep as string */
         }
         try {
-          // D-075: a limit on what Synaptome may do by itself is loosened only by a person at a terminal (S17).
           changeSetting(ctx.sys, key, parsed, { origin: cliOrigin(ctx.json) });
         } catch (e: any) {
           if (e instanceof AuthorityError) throw e;

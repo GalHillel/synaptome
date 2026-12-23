@@ -1,17 +1,11 @@
 import type { DiscoveryConnector, SearchRequest, SearchResult } from '@synaptome/core';
 
-/**
- * A source that is a list of GitHub repositories: official skill repositories, or repositories linked from curated
- * lists. It walks the list with a stored cursor and expands each repository through the GitHub connector, so
- * fetching, auditing and update checks behave exactly as for any GitHub candidate.
- */
 export function createRepoListConnector(o: {
   id: string;
   title: string;
   description: string;
   official: boolean;
   github: DiscoveryConnector;
-  /** The repositories to walk, as owner/name. Called once per scan. */
   repos: () => Promise<{ repos: string[]; requests: number; notes: string[] }>;
 }): DiscoveryConnector {
   return {
@@ -30,27 +24,33 @@ export function createRepoListConnector(o: {
       if (!all.length) return { drafts: [], cursor: req.cursor, notes: [...notes, 'the list is empty'], requests };
       const q = req.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       const repos = req.mode === 'need' && q.length ? all.filter((r) => q.some((w) => r.includes(w))) : all;
-      const cursor = { index: 0, ...(req.cursor ?? {}) } as { index: number };
+      const cursor = { index: 0, ...(req.cursor ?? {}) } as { index: number; remaining?: Record<string, number> };
       const start = req.mode === 'need' ? 0 : cursor.index % Math.max(1, repos.length);
       const drafts: SearchResult['drafts'] = [];
       let stoppedEarly: string | undefined;
       let visited = 0;
       for (let i = 0; i < repos.length && drafts.length < req.limit; i++) {
         const repo = repos[(start + i) % repos.length];
-        visited++;
         try {
-          const r = await o.github.search({ mode: 'broad', query: `repo:${repo}`, limit: req.limit - drafts.length });
+          const r = await o.github.search({ mode: 'broad', query: `repo:${repo}`, limit: req.limit - drafts.length, cursor: req.mode === 'need' ? undefined : { remaining: cursor.remaining } });
           requests += r.requests ?? 0;
           drafts.push(...r.drafts);
+          if (req.mode !== 'need') cursor.remaining = r.cursor?.remaining;
           if (r.stoppedEarly) {
             notes.push(`stopped at ${repo}: ${r.stoppedEarly}`);
             stoppedEarly = r.stoppedEarly;
             break;
           }
+          if (req.mode !== 'need' && cursor.remaining?.[repo] != null) {
+            notes.push(`${repo}: more units left; the next scan continues there`);
+            break;
+          }
         } catch (e) {
           notes.push(`${repo}: ${(e as Error).message}`);
         }
+        visited++;
       }
+      if (!cursor.remaining) delete cursor.remaining;
       if (req.mode !== 'need' && repos.length) cursor.index = (start + visited) % repos.length;
       notes.push(`${visited} of ${repos.length} listed repositories visited this scan${req.mode !== 'need' ? '; the walk continues on the next scan' : ''}`);
       return { drafts, cursor: req.mode === 'need' ? req.cursor : cursor, notes, requests, stoppedEarly };
@@ -61,7 +61,6 @@ export function createRepoListConnector(o: {
   };
 }
 
-/** github.com/owner/name links in a Markdown document, excluding the list's own repository and non-repository paths. */
 export function repositoryLinks(markdown: string, self?: string): string[] {
   const out = new Set<string>();
   const re = /https?:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)/g;

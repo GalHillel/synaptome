@@ -45,15 +45,12 @@ describe('comparison and supersede suggestions (M10)', () => {
     const c = compareCapabilities(sys, 'b.vitest', 'a.vitest');
     expect(c.suggestion).toEqual({ supersede: 'b.vitest', by: 'a.vitest', reasons: ['trust OFFICIAL_VERIFIED over UNKNOWN'], command: 'synaptome supersede b.vitest --by a.vitest' });
     expect(c.differences).toEqual(expect.arrayContaining(['trust: OFFICIAL_VERIFIED / UNKNOWN', 'quality: 80 / 99']));
-    // Better trust but worse security tier: no clear winner.
     seed('c.vitest', 'vitest', VITEST, { trust: 'OFFICIAL_VERIFIED', tier: 'B' });
     seed('d.vitest', 'vitest', VITEST, { trust: 'UNKNOWN', tier: 'A' });
     expect(compareCapabilities(sys, 'c.vitest', 'd.vitest').suggestion).toBeNull();
-    // Quality only.
     seed('e.vitest', 'vitest', VITEST, { quality: 95 });
     seed('f.vitest', 'vitest', VITEST, { quality: 40 });
     expect(compareCapabilities(sys, 'e.vitest', 'f.vitest')).toMatchObject({ suggestion: null, note: expect.stringMatching(/quality scores and context size alone do not decide/) });
-    // Persisted.
     expect(sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM comparisons')!.n).toBe(3);
   });
 
@@ -66,7 +63,6 @@ describe('comparison and supersede suggestions (M10)', () => {
     for (let i = 0; i < 4; i++) recordVerdict(sys, { capabilityId: 'g.good', verdict: 'good', evidence: 'user-verdict' });
     for (let i = 0; i < 4; i++) recordVerdict(sys, { capabilityId: 'h.bad', verdict: 'bad', evidence: 'test-result' });
     expect(compareCapabilities(sys, 'g.good', 'h.bad').suggestion).toMatchObject({ supersede: 'h.bad', by: 'g.good', reasons: ['verdicts 4/4 good against 0/4'] });
-    // Live finding: language variants of one SDK skill share a description but are not substitutes.
     seed('l.cosmos-py', 'azure-cosmos-py', 'Azure Cosmos DB SDK: containers, items, queries and partition keys', { tier: 'B' });
     seed('l.cosmos-rust', 'azure-cosmos-rust', 'Azure Cosmos DB SDK: containers, items, queries and partition keys', { tier: 'A' });
     expect(compareCapabilities(sys, 'l.cosmos-py', 'l.cosmos-rust')).toMatchObject({ suggestion: null, note: 'variants for different languages (python / rust): they complement each other; both stay' });
@@ -81,12 +77,37 @@ describe('comparison and supersede suggestions (M10)', () => {
     seed('b.vitest', 'vitest-new', VITEST);
     seed('z.blocked', 'vitest-blocked', VITEST, { status: 'blocked' });
     compareCapabilities(sys, 'a.vitest', 'b.vitest');
-    expect(sys.db.get<{ status: string }>("SELECT status FROM capabilities WHERE id = 'a.vitest'")!.status).toBe('approved'); // a comparison changes nothing
-    expect(() => supersede(sys, 'a.vitest', 'z.blocked')).toThrow(/blocked; it cannot replace/);
+    expect(sys.db.get<{ status: string }>("SELECT status FROM capabilities WHERE id = 'a.vitest'")!.status).toBe('approved');
+    expect(() => supersede(sys, 'a.vitest', 'z.blocked')).toThrow(/z\.blocked is blocked; approve it before/);
     expect(() => supersede(sys, 'a.vitest', 'a.vitest')).toThrow(/itself/);
     expect(supersede(sys, 'a.vitest', 'b.vitest')).toMatchObject({ from: 'approved', to: 'deprecated', reason: 'superseded by b.vitest' });
     const picked = routeTask(sys, 'write vitest unit tests with mocks and snapshots for this TypeScript project').selected.map((s) => s.capabilityId);
     expect(picked).not.toContain('a.vitest');
     expect(sys.db.get<{ n: number }>("SELECT COUNT(*) n FROM events WHERE type = 'capability.superseded' AND subject = 'a.vitest'")!.n).toBe(1);
+  });
+
+  it('refuses a replacement that is not approved, so the task keeps its skill', () => {
+    seed('a.vitest', 'vitest-old', VITEST);
+    seed('n.vitest', 'vitest-new', VITEST, { status: 'registered' });
+    expect(() => supersede(sys, 'a.vitest', 'n.vitest')).toThrow(/n\.vitest is registered; approve it before/);
+    expect(routeTask(sys, 'write vitest unit tests with mocks and snapshots for this TypeScript project').selected.map((s) => s.capabilityId)).toEqual(['a.vitest']);
+  });
+
+  it('counts passed evaluations by their result, and blocked ones apart', () => {
+    seed('a.vitest', 'vitest', VITEST);
+    seed('b.vitest', 'vitest', VITEST);
+    const run = (status: string, summary: object) => sys.db.run('INSERT INTO eval_runs (subject_id, suite, status, runner, summary, results, created_at) VALUES (?,?,?,?,?,?,?)', 'a.vitest', 's', status, 'r', JSON.stringify(summary), '[]', '2026-01-01');
+    run('completed', { passed: 3, total: 3 });
+    run('completed', { passed: 2, total: 3 });
+    run('completed', { positiveRate: 1, negativeRate: 1 });
+    run('completed', { lift: 0.4 });
+    run('blocked', {});
+    expect(compareCapabilities(sys, 'a.vitest', 'b.vitest').a.evaluations).toMatchObject({ runs: 5, passed: 3, blocked: 1 });
+  });
+
+  it('names in other scripts are compared by their letters', () => {
+    seed('a.he', 'בדיקות', 'Playwright browser tests');
+    seed('b.he', 'חשבוניות', 'Invoice totals from PDF files');
+    expect(compareCapabilities(sys, 'a.he', 'b.he').sameName).toBe(false);
   });
 });

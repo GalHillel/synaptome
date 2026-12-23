@@ -1,11 +1,6 @@
 import { Button, Loaded, Mark, PageHeader, ago, useApp, useQuery } from './lib';
 import { Icon } from './icons';
 
-/**
- * Home answers three questions: is anything waiting for me, are my agents connected, and is any of this doing work?
- * The path is the product in one picture: how many capabilities reached each stage, from found to helped. Every number
- * is a count from the registry, and a stage nothing has reached says so.
- */
 const STAGE: Record<string, [string, string]> = {
   found: ['Found', 'in sources or on this machine'],
   checked: ['Checked', 'read by the security audit'],

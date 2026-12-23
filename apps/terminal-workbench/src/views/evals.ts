@@ -6,7 +6,6 @@ const result = (r: any) =>
     : r.summary?.variants ? r.summary.variants.map((v: any) => `${v.variant} ${v.passed}/${v.total}`).join(', ')
       : r.summary?.blocker ?? '';
 
-/** Evaluation Lab: evaluation sets (split and authors) and every evaluation run. Promotion is decided on held-out cases only. */
 export const view: ViewDef = {
   id: 'evals', title: 'Evaluation Lab', filterHint: 'filter by subject', empty: 'No evaluation sets or runs yet. Sets are created when a forge candidate is checked or with synaptome evalset add.',
   columns: [{ title: 'Subject', width: 0 }, { title: 'Status / training', width: 22 }, { title: 'Held-out / result', width: 30, optional: true }, { title: 'When', width: 12, optional: true }],

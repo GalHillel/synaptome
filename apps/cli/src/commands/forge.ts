@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Command } from 'commander';
-import { type CaseKind, EvalSetError, type Split, addEvalCases, claudeCliProvider, evalSetSummary, importedRunner, listEvalCases, listEvals, modelRunner, removeEvalCase } from '@synaptome/evaluation';
+import { type CaseKind, EvalSetError, type Split, addEvalCases, evalSetSummary, importedRunner, listEvalCases, listEvals, modelRunner, removeEvalCase } from '@synaptome/evaluation';
 import { ForgeError, type ForgeCandidate, forgeAuthor, forgeAuthorHeldout, forgeCases, forgeDeprecate, forgeRollback, forgeCheck, forgeDecide, forgeEvaluate, forgeNew, forgeRevise, forgeVariants, getForge, listForge } from '@synaptome/forge';
-import { PRODUCT, cliOrigin } from '@synaptome/core';
-import { CliError, EXIT, action, kv, table } from '../ctx';
+import { type Sys, localTime, PRODUCT, cliOrigin, getCapability } from '@synaptome/core';
+import { chooseProvider } from '@synaptome/providers';
+import { CliError, EXIT, action, kv, oneOf, table, whole } from '../ctx';
+import { readJsonFile } from '../json-file';
 import { depsFor } from './acquisition';
 import { runHook } from '../hook';
 
@@ -18,6 +20,8 @@ async function guard<T>(fn: () => T | Promise<T>): Promise<T> {
   }
 }
 
+const PROVIDER = 'model provider to use instead of the first allowed one in your settings';
+const MODEL = 'model of that provider';
 const pct = (n: number) => `${(n * 100).toFixed(0)}%`;
 function show(c: ForgeCandidate): string {
   const r = c.record;
@@ -30,7 +34,7 @@ function show(c: ForgeCandidate): string {
     r.baseline ? (r.baseline.status === 'blocked' ? `baseline: BLOCKED (${r.baseline.runner}) — ${r.baseline.blocker}` : [`baseline (${r.baseline.runner}, eval #${r.baseline.evalId}): ${r.baseline.summary!.variants.map((v) => `${v.variant} ${v.passed}/${v.total}`).join(', ')}; lift ${r.baseline.summary!.lift}`, ...(['train', 'heldout'] as const).filter((k) => r.baseline!.splits?.[k]).map((k) => `  ${k === 'heldout' ? 'held-out' : 'training'}: ${r.baseline!.splits![k]!.variants.map((v) => `${v.variant} ${v.passed}/${v.total}`).join(', ')}; lift ${r.baseline!.splits![k]!.lift}`), `  ${r.baseline.summary!.note}`].join('\n')) : 'baseline: not run',
     r.versions?.length ? `promoted versions: ${r.versions.map((v) => `${v.contentHash.slice(0, 12)} (held-out ${pct(v.heldout.withSkill)} vs ${pct(v.heldout.baseline)}, n=${v.heldout.n})`).join(' -> ')}` : '',
     r.gate ? `gate: ${r.gate.decision}${r.gate.failed.length ? ` (${r.gate.failed.join(', ')})` : ''}` : '',
-    c.decision ? ['', `DECISION: ${c.decision.verdict.toUpperCase()} at ${c.decision.at}`, ...c.decision.reasons.map((x) => `  - ${x}`)].join('\n') : '',
+    c.decision ? ['', `DECISION: ${c.decision.verdict.toUpperCase()} at ${localTime(c.decision.at)}`, ...c.decision.reasons.map((x) => `  - ${x}`)].join('\n') : '',
   ].filter((l) => l !== '').join('\n');
 }
 
@@ -49,9 +53,10 @@ export function registerForge(program: Command) {
     .option('--author <who>', 'who will write it', 'host-agent')
     .action(action(async (ctx, gap: string, opts: { name?: string; author: string }) => { const c = await guard(() => forgeNew(ctx.sys, { gap, name: opts.name, author: opts.author })); ctx.out(c, () => `${show(c)}\n\nnext: write SKILL.md and the evals in the workspace, then: synaptome forge check ${c.id}`); }));
   forge.command('show <id>').description('everything recorded about one candidate').action(action(async (ctx, id: string) => { const c = await guard(() => getForge(ctx.sys, id)); ctx.out(c, () => show(c)); }));
-  forge.command('author <id>').description('ask the model provider to write SKILL.md from the brief').action(
-    action(async (ctx, id: string) => {
-      const r = await guard(() => forgeAuthor(ctx.sys, id, claudeCliProvider()));
+  forge.command('author <id>').description('ask the model provider to write SKILL.md from the brief').option('--provider <id>', PROVIDER).option('--model <model>', MODEL).action(
+    action(async (ctx, id: string, opts: { provider?: string; model?: string }) => {
+      const provider = await chooseProvider(ctx.sys, { id: opts.provider, model: opts.model });
+      const r = await guard(() => forgeAuthor(ctx.sys, id, provider));
       ctx.out(r, () => `${r.status}: ${r.detail}`);
       if (r.status === 'blocked') process.exitCode = EXIT.unavailable;
     }),
@@ -78,10 +83,11 @@ export function registerForge(program: Command) {
     .description('baseline comparison: same cases with and without the skill, graded deterministically')
     .option('--from <dir>', 'grade transcripts produced by an external agent (see export-evals)')
     .option('--produced-by <label>', 'who produced the transcripts', 'external-agent')
-    .option('--model <model>', 'model for the headless Claude runner')
+    .option('--provider <id>', PROVIDER)
+    .option('--model <model>', MODEL)
     .action(
-      action(async (ctx, id: string, opts: { from?: string; producedBy: string; model?: string }) => {
-        const runner = opts.from ? importedRunner(path.resolve(opts.from), opts.producedBy) : modelRunner(claudeCliProvider({ model: opts.model }));
+      action(async (ctx, id: string, opts: { from?: string; producedBy: string; provider?: string; model?: string }) => {
+        const runner = opts.from ? importedRunner(path.resolve(opts.from), opts.producedBy) : modelRunner(await chooseProvider(ctx.sys, { id: opts.provider, model: opts.model }));
         if (!ctx.json) process.stderr.write(`running baseline evaluation with ${runner.id}...\n`);
         const c = await guard(() => forgeEvaluate(ctx.sys, id, runner));
         ctx.out(c, () => show(c));
@@ -92,15 +98,17 @@ export function registerForge(program: Command) {
     .command('revise <id>')
     .description('reopen a decided candidate; a promoted skill leaves routing until it passes again')
     .requiredOption('-r, --reason <text>', 'why it is being revised')
-    .action(action(async (ctx, id: string, opts: { reason: string }) => { const c = await guard(() => forgeRevise(ctx.sys, id, opts.reason)); ctx.out(c, () => `${c.id} reopened as draft. Its capability is out of routing until it passes again.\nworkspace: ${c.path}`); }));
+    .action(action(async (ctx, id: string, opts: { reason: string }) => { const c = await guard(() => forgeRevise(ctx.sys, id, opts.reason, { origin: cliOrigin(ctx.json) })); ctx.out(c, () => `${c.id} reopened as draft. Its capability is out of routing until it passes again.\nworkspace: ${c.path}`); }));
   forge
     .command('heldout <id>')
     .description('ask a separate model run, which never sees the skill, to write held-out cases (recorded as a different author)')
     .option('-n, --cases <n>', 'behaviour cases to request', '12')
-    .option('--model <model>', 'model for the headless Claude provider')
+    .option('--provider <id>', PROVIDER)
+    .option('--model <model>', MODEL)
     .action(
-      action(async (ctx, id: string, opts: { cases: string; model?: string }) => {
-        const r = await guard(() => forgeAuthorHeldout(ctx.sys, id, claudeCliProvider({ model: opts.model }), { behaviour: Number(opts.cases) || 12 }));
+      action(async (ctx, id: string, opts: { cases: string; provider?: string; model?: string }) => {
+        const provider = await chooseProvider(ctx.sys, { id: opts.provider, model: opts.model });
+        const r = await guard(() => forgeAuthorHeldout(ctx.sys, id, provider, { behaviour: whole(opts.cases, '--cases') }));
         ctx.out(r, () => `${r.status}: ${r.detail}`);
         if (r.status === 'blocked') process.exitCode = EXIT.unavailable;
       }),
@@ -112,7 +120,7 @@ export function registerForge(program: Command) {
     .action(action(async (ctx, id: string, opts: { reason: string }) => { const c = await guard(() => forgeDeprecate(ctx.sys, id, opts.reason)); ctx.out(c, () => show(c)); }));
   forge
     .command('rollback <id>')
-    .description('return to the previously promoted version (files, registry and sandbox install)')
+    .description('return to the previously promoted version, or after an unfinished or rejected revision to the last one (files, registry and sandbox install)')
     .action(action(async (ctx, id: string) => { const c = await guard(() => forgeRollback(ctx.sys, depsFor(ctx.sys), id, { origin: cliOrigin(ctx.json) })); ctx.out(c, () => show(c)); }));
   forge
     .command('decide <id>')
@@ -121,11 +129,18 @@ export function registerForge(program: Command) {
     .action(action(async (ctx, id: string, opts: { reject?: string }) => { const c = await guard(() => forgeDecide(ctx.sys, depsFor(ctx.sys), id, { ...opts, origin: cliOrigin(ctx.json) })); ctx.out(c, () => show(c)); }));
 
   const es = program.command('evalset').description('evaluation cases: train/held-out split and who wrote each case');
-  const forgeOf = (sys: any, id: string) => (id.includes('.') ? null : getForge(sys, id));
+  const forgeOf = (sys: Sys, id: string) => (id.includes('.') ? listForge(sys).find((c) => c.capabilityId === id) ?? null : getForge(sys, id));
+  const writtenFor = async (sys: Sys, id: string) => {
+    const c = await guard(() => forgeOf(sys, id));
+    if (!c && !getCapability(sys, id)) throw new CliError(`No capability or forge candidate "${id}"`, EXIT.notFound);
+    return c;
+  };
   es.command('show <id>').description('counts by split and kind, authors, and every case (id: forge candidate or capability id)').option('--split <split>', 'train or heldout').action(
     action(async (ctx, id: string, opts: { split?: Split }) => {
+      oneOf(opts.split, '--split', ['train', 'heldout']);
       const sid = (await guard(() => forgeOf(ctx.sys, id)))?.capabilityId ?? id;
       const sum = evalSetSummary(ctx.sys, sid);
+      if (!sum.total && !getCapability(ctx.sys, sid)) throw new CliError(`No capability or forge candidate "${id}"`, EXIT.notFound);
       const rows = listEvalCases(ctx.sys, sid, { split: opts.split });
       ctx.out({ summary: sum, cases: rows }, () => [kv([['subject', sid], ['training', `${sum.train.positive} positive, ${sum.train.negative} negative, ${sum.train.behaviour} behaviour`], ['held-out', `${sum.heldout.positive} positive, ${sum.heldout.negative} negative, ${sum.heldout.behaviour} behaviour`]]), '', 'authors:', ...sum.authors.map((a) => `  ${a.author}: ${a.cases} case(s) in ${a.splits.join(', ')}`), '', table(rows.map((r) => ({ id: r.id, split: r.split, kind: r.kind, prompt: r.prompt, must: r.must.join(' | ') })), [{ key: 'id' }, { key: 'split' }, { key: 'kind' }, { key: 'prompt', max: 60 }, { key: 'must', max: 30 }])].join('\n'));
     }),
@@ -141,7 +156,7 @@ export function registerForge(program: Command) {
     .option('--author <who>', 'who wrote it', 'person')
     .action(
       action(async (ctx, id: string, o: { prompt: string; kind: CaseKind; split: Split; must: string[]; mustNot: string[]; author: string }) => {
-        const c = await guard(() => forgeOf(ctx.sys, id));
+        const c = await writtenFor(ctx.sys, id);
         const r = await guard(() => addEvalCases(ctx.sys, c?.capabilityId ?? id, [{ kind: o.kind, prompt: o.prompt, must: o.must, mustNot: o.mustNot }], { split: o.split, author: o.author, generatedBy: c?.record.generatedBy ?? null }));
         if (!r.added) throw new CliError(`not added: ${r.rejected[0]?.why}`, EXIT.usage);
         ctx.out(r, () => `added 1 ${o.split} ${o.kind} case by ${o.author}`);
@@ -153,15 +168,12 @@ export function registerForge(program: Command) {
     .option('--author <who>', 'who wrote them', 'person')
     .action(
       action(async (ctx, id: string, file: string, o: { split: Split; author: string }) => {
-        const c = await guard(() => forgeOf(ctx.sys, id));
-        let arr: any[];
-        try {
-          arr = JSON.parse(fs.readFileSync(file, 'utf8'));
-        } catch (e: any) {
-          throw new CliError(`${file}: ${e.message}`, EXIT.usage);
-        }
+        const c = await writtenFor(ctx.sys, id);
+        const arr: any[] = readJsonFile(file, 'list');
+        if (!arr.every((x) => x && typeof x === 'object')) throw new CliError(`${file} must hold a list of {kind?, prompt, must?, mustNot?}`, EXIT.usage);
         const r = await guard(() => addEvalCases(ctx.sys, c?.capabilityId ?? id, arr.map((x) => ({ kind: x.kind ?? 'behaviour', prompt: x.prompt, must: x.must, mustNot: x.mustNot, id: x.id })), { split: o.split, author: o.author, generatedBy: c?.record.generatedBy ?? null }));
-        ctx.out(r, () => [`added ${r.added} ${o.split} case(s) by ${o.author}`, ...r.rejected.map((x) => `  rejected: ${x.prompt} - ${x.why}`)].join('\n'));
+        if (r.rejected.length) process.exitCode = EXIT.error;
+        ctx.out({ ok: !r.rejected.length, ...r }, () => [`added ${r.added} ${o.split} case(s) by ${o.author}`, ...r.rejected.map((x) => `  rejected: ${x.prompt} - ${x.why}`)].join('\n'));
       }),
     );
   es.command('remove <id> <caseId>').description('remove one case').action(
@@ -178,21 +190,18 @@ export function registerForge(program: Command) {
     .option('-n, --limit <n>', 'rows', '25')
     .action(
       action((ctx, subjectId: string | undefined, opts: { limit: string }) => {
-        const rows = listEvals(ctx.sys, subjectId, Number(opts.limit) || 25);
-        ctx.out(rows, () => table(rows.map((e) => ({ id: e.id, when: e.createdAt.slice(0, 19).replace('T', ' '), subject: e.subjectId, suite: e.suite, runner: e.runner, status: e.status, summary: e.suite === 'baseline' && e.summary.variants ? e.summary.variants.map((v: any) => `${v.variant} ${v.passed}/${v.total}`).join(', ') : e.suite === 'activation' ? `pos ${pct(e.summary.positiveRate)} neg ${pct(e.summary.negativeRate)}` : e.summary.detail ?? e.summary.blocker ?? '' })), [{ key: 'id' }, { key: 'when' }, { key: 'subject', max: 36 }, { key: 'suite' }, { key: 'runner', max: 26 }, { key: 'status' }, { key: 'summary', max: 60 }]));
+        const rows = listEvals(ctx.sys, subjectId, whole(opts.limit, '--limit'));
+        ctx.out(rows, () => table(rows.map((e) => ({ id: e.id, when: localTime(e.createdAt), subject: e.subjectId, suite: e.suite, runner: e.runner, status: e.status, summary: e.suite === 'baseline' && e.summary.variants ? e.summary.variants.map((v: any) => `${v.variant} ${v.passed}/${v.total}`).join(', ') : e.suite === 'activation' ? `pos ${pct(e.summary.positiveRate)} neg ${pct(e.summary.negativeRate)}` : e.summary.detail ?? e.summary.blocker ?? '' })), [{ key: 'id' }, { key: 'when' }, { key: 'subject', max: 36 }, { key: 'suite' }, { key: 'runner', max: 26 }, { key: 'status' }, { key: 'summary', max: 60 }]));
       }),
     );
 
-  /**
-   * Claude Code UserPromptSubmit hook. Reads the hook payload on stdin, routes the prompt, and returns
-   * the top capability as additional context. Prints nothing for small or unmatched prompts.
-   */
   program
     .command('hook <event>')
-    .description('host hook entry point (user-prompt). Reads the hook JSON payload on stdin; always exits 0')
-    .action(async (event: string, _opts: unknown, cmd: Command) => {
-      // Fail-safe (plan NG, M1): a hook never blocks, delays or breaks the host's prompt. Whatever happens here, the
-      // exit code is 0 and nothing is printed except a valid result. Problems are noted in <home>/logs/hook.log.
-      await runHook(event, cmd.optsWithGlobals().home, { launcher: process.argv[1] });
+    .description('entry point for host hooks: user-prompt, observe or status-line. Reads the hook JSON payload on stdin; always exits 0')
+    .option('--host <id>', 'the host that calls')
+    .option('--plain', 'answer in plain text instead of JSON')
+    .option('--wrap <command>', 'with status-line: the status line to show first, encoded')
+    .action(async (event: string, opts: { host?: string; plain?: boolean; wrap?: string }, cmd: Command) => {
+      await runHook(event, cmd.optsWithGlobals().home, { launcher: process.argv[1], ...opts });
     });
 }

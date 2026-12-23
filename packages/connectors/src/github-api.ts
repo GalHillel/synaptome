@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { type Kind, PRODUCT, type RateState, sha256 } from '@synaptome/core';
+import { type Kind, PRODUCT, type RateState, findProgram, sha256 } from '@synaptome/core';
+import { countedFetch } from './network';
 
-export type FetchLike = (url: string, init?: { headers?: Record<string, string> }) => Promise<{ status: number; ok: boolean; headers: { get(name: string): string | null }; text(): Promise<string> }>;
+export type FetchLike = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal; redirect?: 'manual' }) => Promise<{ status: number; ok: boolean; headers: { get(name: string): string | null }; text(): Promise<string> }>;
 
 export class GitHubRateLimit extends Error {
   constructor(public resource: string, public resetAt?: string) {
@@ -11,13 +12,15 @@ export class GitHubRateLimit extends Error {
   }
 }
 export class GitHubNotFound extends Error {}
+const SECONDARY_WAIT_MS = 60_000;
 
-/** Token is read at call time from the environment or the gh CLI. It is never written to disk or logs. */
 export function resolveGitHubToken(): string | null {
   const env = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
   if (env) return env;
+  const gh = findProgram('gh');
+  if (!gh) return null;
   try {
-    const r = spawnSync('gh', ['auth', 'token'], { encoding: 'utf8', timeout: 8000 });
+    const r = spawnSync(gh, ['auth', 'token'], { encoding: 'utf8', timeout: 8000, windowsHide: true });
     return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
   } catch {
     return null;
@@ -28,7 +31,6 @@ export interface GitHubClientOptions {
   token?: string | null;
   fetchImpl?: FetchLike;
   cacheDir?: string;
-  /** Stop issuing search calls when this many remain (keeps headroom for interactive use). */
   searchFloor?: number;
 }
 
@@ -40,7 +42,7 @@ export class GitHubClient {
   private fetchImpl: FetchLike;
   constructor(private opts: GitHubClientOptions = {}) {
     this.token = opts.token;
-    this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+    this.fetchImpl = countedFetch(opts.fetchImpl);
   }
   get authenticated() {
     if (this.token === undefined) this.token = resolveGitHubToken();
@@ -81,7 +83,11 @@ export class GitHubClient {
     } else {
       body = await res.text();
       if (res.status === 404) throw new GitHubNotFound(`GitHub 404: ${url}`);
-      if ((res.status === 403 || res.status === 429) && (h('x-ratelimit-remaining') === '0' || h('retry-after'))) throw new GitHubRateLimit(res_, this.rate[res_]?.resetAt);
+      const spent = h('x-ratelimit-remaining') === '0';
+      const wait = Number(h('retry-after'));
+      if (res.status === 429 || (res.status === 403 && (spent || wait > 0 || /rate limit/i.test(body)))) {
+        throw new GitHubRateLimit(res_, spent ? this.rate[res_]?.resetAt : new Date(Date.now() + (wait > 0 ? wait * 1000 : SECONDARY_WAIT_MS)).toISOString());
+      }
       if (!res.ok) throw new Error(`GitHub ${res.status} for ${url.replace(/\?.*/, '')}: ${safeMessage(body)}`);
       const etag = h('etag');
       if (cacheFile && etag) {
@@ -102,11 +108,11 @@ const safeMessage = (body: string) => {
   }
 };
 
-/* ---------- capability unit detection from a repository tree (pure) ---------- */
+const GITHUB_URL = /^(?:(?:git\+)?(?:https?|git|ssh):\/\/(?:[^@/\s]+@)?(?:www\.)?github\.com\/|[^@/\s]+@github\.com:|github:)([\w.-]+\/[\w.-]+?)(?:\.git)?(?:[/?#].*)?$/i;
+export const githubRepoOf = (url: unknown): string | undefined => (typeof url === 'string' ? GITHUB_URL.exec(url.trim())?.[1] : undefined);
 
 export interface Unit {
   kind: Kind;
-  /** Directory ('' = repo root) or single file path. */
   path: string;
   entry: string;
   isDir: boolean;
@@ -115,12 +121,13 @@ export interface Unit {
 export function detectUnits(paths: string[]): Unit[] {
   const units = new Map<string, Unit>();
   const add = (u: Unit) => {
+    if (/(^|\/)(test|tests|fixtures|__tests__)(\/|$)/i.test(dir(u.path))) return;
     const k = `${u.kind}:${u.path}`;
     if (!units.has(k)) units.set(k, u);
   };
   const dir = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
   for (const p of paths) {
-    if (/(^|\/)node_modules\//.test(p) || /(^|\/)(test|tests|fixtures|__tests__|examples?\/broken)\//i.test(p)) continue;
+    if (/(^|\/)node_modules\//.test(p) || /(^|\/)examples?\/broken\//i.test(p)) continue;
     const base = p.slice(p.lastIndexOf('/') + 1);
     if (base === 'SKILL.md') add({ kind: 'skill', path: dir(p), entry: p, isDir: true });
     else if (/(^|\/)\.claude-plugin\/plugin\.json$/.test(p)) add({ kind: 'plugin', path: dir(dir(p)), entry: p, isDir: true });

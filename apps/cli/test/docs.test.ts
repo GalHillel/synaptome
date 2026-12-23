@@ -1,29 +1,28 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Command } from 'commander';
 import { describe, expect, it } from 'vitest';
+import { openSystem } from '@synaptome/core';
+import { bridgeInit } from '../src/commands/bridge';
 import { buildProgram } from '../src/main';
 
-// Every `synaptome …` command written in the public docs must exist, with the options it is shown with (Phase 12:
-// "docs commands executed as tests"; the quick start itself is executed by scripts/clean-room.ps1).
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const DOCS = ['README.md', 'packaging/README.md', 'docs/INSTALL.md', 'docs/QUICKSTART.md', 'docs/HOSTS.md', 'docs/history/RELEASE_NOTES_0.2.0.md', 'docs/history/RELEASE_NOTES_0.2.1.md', 'INSTALLATION.md'];
+const DOCS = ['README.md', 'packaging/README.md', 'docs/INSTALL.md', 'docs/QUICKSTART.md', 'docs/HOSTS.md', 'docs/INTERFACES.md', 'INSTALLATION.md'];
 
-/** Command lines in code blocks and inline code that start with the program name. */
 function commandLines(md: string): string[] {
   const out: string[] = [];
   for (const block of md.matchAll(/```[^\n]*\n([\s\S]*?)```/g)) for (const line of block[1].split('\n')) if (/^\s*synaptome(\s|$)/.test(line)) out.push(line.trim());
   for (const span of md.replace(/```[\s\S]*?```/g, '').matchAll(/`(synaptome(?:\s[^`]*)?)`/g)) out.push(span[1].trim());
   return out;
 }
-/** Tokens of one command line: comments, quoted text and <placeholders> removed. */
 function tokens(line: string): string[] {
   return line
     .replace(/\s#.*$/, '')
     .replace(/"[^"]*"|'[^']*'/g, ' ARG ')
     .replace(/<[^>]+>/g, ' ARG ')
-    .replace(/\[[^\]]*\]/g, ' ') // [optional parts] of a usage template
+    .replace(/\[[^\]]*\]/g, ' ')
     .split(/\s+/)
     .filter(Boolean)
     .slice(1);
@@ -42,20 +41,24 @@ function check(program: Command, line: string): string[] {
     }
     if (positional) continue;
     if (t === 'ARG') {
-      positional = true; // `synaptome <command>`: a usage template, not a command
+      positional = true;
       continue;
     }
     const sub = cmd.commands.find((c) => c.name() === t || c.aliases().includes(t));
     if (sub) {
       cmd = sub;
       chain.push(sub);
-    } else if (cmd === program) problems.push(`${line}: unknown command "${t}"`);
+    } else if (cmd.commands.length && !cmd.registeredArguments.length) problems.push(`${line}: unknown command "${t}"${cmd === program ? '' : ` in "${cmd.name()}"`}`);
     else positional = true;
   }
   return problems;
 }
 
 describe('public documentation', () => {
+  it.each(['synaptome bridge nosuch', 'synaptome nosuch', 'synaptome skills list --nosuch'])('would report %s', (line) => {
+    expect(check(buildProgram(), line)).toHaveLength(1);
+  });
+
   it('only shows commands and options that exist', () => {
     const program = buildProgram();
     const lines = DOCS.flatMap((f) => commandLines(fs.readFileSync(path.join(ROOT, f), 'utf8')).map((l) => ({ f, l })));
@@ -63,6 +66,101 @@ describe('public documentation', () => {
     const problems = lines.flatMap(({ f, l }) => check(program, l).map((p) => `${f}: ${p}`));
     expect(problems).toEqual([]);
   });
+});
+
+it('the front pages name the number of hosts that can still be connected', async () => {
+  const { loadHosts } = await import('@synaptome/hosts');
+  const usable = loadHosts().hosts.filter((h) => h.lifecycle !== 'discontinued').length;
+  expect(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')).toContain(`${usable} in all`);
+  expect(fs.readFileSync(path.join(ROOT, 'packaging', 'README.md'), 'utf8')).toContain(`${usable} agent hosts are described`);
+});
+
+const CURRENT = fs.readdirSync(path.join(ROOT, 'docs')).filter((f) => f.endsWith('.md') && f !== 'DECISIONS.md').map((f) => `docs/${f}`).concat('README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'INSTALLATION.md', 'tests/blackbox/README.md');
+const read = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+
+function filesIn(dir: string): string[] {
+  return fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) => (e.name === 'node_modules' || e.name === 'dist' ? [] : e.isDirectory() ? filesIn(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
+}
+
+it('docs/INTERFACES.md names every command and every part of it', () => {
+  const text = read('docs/INTERFACES.md');
+  const missing = buildProgram().commands.flatMap((c) => {
+    const row = text.split('\n').find((l) => l.startsWith(`| \`${c.name()}\` |`));
+    if (!row) return [c.name()];
+    return c.commands.filter((s) => !row.includes(`\`${s.name()}\``)).map((s) => `${c.name()} ${s.name()}`);
+  });
+  expect(missing).toEqual([]);
+});
+
+it('docs/INTERFACES.md names every view of the workbench and every page of the command center', async () => {
+  const { VIEWS } = await import('../../terminal-workbench/src/model');
+  const text = read('docs/INTERFACES.md').replace(/\s+/g, ' ');
+  expect(text).toContain(`Views: ${VIEWS.map((v) => v.title).join(', ')}.`);
+  const places = [...read('apps/command-center/src/main.tsx').matchAll(/^ {2}\{ id: '\w+', title: '([^']+)', icon: '\w+', views: \[(.+)\] \},$/gm)];
+  expect(places.length).toBeGreaterThan(5);
+  for (const [, title, pages] of places) expect(text).toContain(`| ${title} | ${[...pages.matchAll(/\['\w+', '([^']+)'\]/g)].map((m) => m[1]).join(', ')} |`);
+});
+
+it('the current documents name only files and tests that exist', () => {
+  const all = ['apps', 'packages', 'scripts', 'tests'].flatMap(filesIn);
+  const names = new Set(all.map((f) => path.basename(f)));
+  const wrong = CURRENT.flatMap((file) =>
+    [...read(file).matchAll(/`([^`\s]+)`/g)].map((m) => m[1]).filter((ref) => {
+      if (/[*<>{}$]/.test(ref)) return false;
+      if (/^(docs|packages|apps|scripts|tests)\//.test(ref)) return !fs.existsSync(path.join(ROOT, ref));
+      return /^[\w.-]+\.test\.ts$/.test(ref) && !names.has(ref);
+    }).map((ref) => `${file}: ${ref}`),
+  );
+  expect(wrong).toEqual([]);
+});
+
+it('the current documents describe this version, not the plan it was built by', () => {
+  const wrong = CURRENT.flatMap((file) => read(file).split('\n').filter((l) => /\bPhase \d|\bplan NG\b|NOT STARTED|Until the project has a public home/.test(l)).map((l) => `${file}: ${l.slice(0, 100)}`));
+  expect(wrong).toEqual([]);
+});
+
+it('docs/INSTALLATION_POLICIES.md lists every check of the promotion gate', () => {
+  const gate = read('packages/acquisition/src/index.ts').split("id: 'tiered-promotion-gate'")[1];
+  const checks = new Set([...gate.matchAll(/\badd\('([\w-]+)'/g)].map((m) => m[1]));
+  const listed = read('docs/INSTALLATION_POLICIES.md').split('## Promotion gate')[1].split('Outcomes:')[0].match(/^\d+\. /gm);
+  expect(checks.size).toBeGreaterThan(10);
+  expect(listed).toHaveLength(checks.size);
+});
+
+it('INSTALLATION.md names every file that connecting a project writes', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-docs-'));
+  const project = path.join(home, 'project');
+  fs.mkdirSync(project);
+  const sys = openSystem(path.join(home, 'data'));
+  try {
+    bridgeInit(sys, project, { hook: true });
+    const written = fs.readdirSync(project, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.relative(project, path.join(e.parentPath, e.name)).replaceAll('\\', '/').replace(/SKILL\.md$/, ''));
+    const text = read('INSTALLATION.md');
+    expect(written.length).toBeGreaterThan(3);
+    expect(written.filter((f) => !text.includes(`\`${f}\``))).toEqual([]);
+    expect(text).not.toMatch(/configuration is never edited/);
+  } finally {
+    sys.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+it('the pages state what holds for this version', () => {
+  expect(CURRENT.filter((f) => /synaptome-\d+\.\d+\.\d+\.tgz/.test(read(f)))).toEqual([]);
+  expect(read('docs/INSTALL.md')).not.toMatch(/About 2 MB|not yet verified/);
+  expect(read('CONTRIBUTING.md')).toContain('packages/hosts/manifests');
+  expect(read('CONTRIBUTING.md')).not.toContain('implement `HostAdapter`');
+  expect(read('docs/BENCHMARKS.md')).not.toMatch(/Every figure here comes from a file or a command in this repository\./);
+});
+
+it('every workflow has read access only and runs actions at an exact revision', () => {
+  const dir = path.join(ROOT, '.github', 'workflows');
+  for (const file of fs.readdirSync(dir)) {
+    const text = fs.readFileSync(path.join(dir, file), 'utf8');
+    expect(text, file).toMatch(/^permissions:\n {2}contents: read\n\n/m);
+    expect(text, file).not.toMatch(/secrets\.|contents: write/);
+    for (const [, action] of text.matchAll(/uses: (\S+)/g)) expect(action, file).toMatch(/@[0-9a-f]{40}$/);
+  }
 });
 
 it('docs/HOSTS.md shows exactly what the recorded host checks prove', async () => {

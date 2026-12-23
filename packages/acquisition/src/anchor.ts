@@ -4,23 +4,6 @@ import path from 'node:path';
 import { retryTransient } from '@synaptome/adapters/base';
 import { type Sys, assertOwner, j, nowIso, pj, sha256 } from '@synaptome/core';
 
-/* =====================================================================
- * The autonomy decision log and its anchor (D-079, closing review F7).
- *
- * Every row is chained with an HMAC under a random key kept in its own file in the home (mode 0600), so a row cannot be
- * edited, inserted or forged without the key. The newest entry (its number, its hash, the number of entries, today's
- * authorizations and a digest of the stored autonomy profile) is signed and written to a file outside the database and
- * to a second copy, so removing the newest rows, the whole log, either file or the key is noticed too. When the check
- * fails the engine stops acting and says why; only the owner can accept the log as it is (`reanchorAutonomyLog`).
- *
- * Limits, stated and not hidden: a process of the same OS user can read the key and sign what it likes, and can put back
- * an older copy of the whole home (database and files together). On Windows the mode bits mean nothing: the file has the
- * permissions of the user's profile folder. The boundary against such a process is the host's permission system.
- *
- * Crash safety: the head is written before the row is committed, marked `pending` and carrying the head it follows; it is
- * finished after the commit. Whichever of the two the database then holds is the true one.
- * ===================================================================== */
-
 const GENESIS = '0'.repeat(64);
 const KEY = 'autonomy.key';
 const HEAD = 'autonomy-head.json';
@@ -30,7 +13,6 @@ interface Mark { seq: number; entries: number; hash: string; day: string; allowe
 interface Head extends Mark {
   v: 1;
   at: string;
-  /** Rows up to here were accepted by the owner as they were: kept as history, not vouched for. */
   base: { seq: number; entries: number; digest: string };
   pending?: true;
   prior?: Mark;
@@ -45,7 +27,6 @@ const rowText = (r: any) => JSON.stringify(COLUMNS.map((c) => r[c] ?? null));
 const rowHash = (key: string, prev: string, r: any) => hmac(key, 'row', `${prev}\n${rowText(r)}`);
 const today = () => new Date().toISOString().slice(0, 10);
 const authorized = (e: { action: string; decision: string; evidence?: Record<string, unknown> }) => e.action === 'authorize' && e.decision === 'ALLOW' && e.evidence?.acted === 1;
-/** The profile as stored (not as merged with defaults, which change between versions). */
 const profileDigest = (sys: Sys) => sha256(JSON.stringify(sys.db.all("SELECT key, value FROM settings WHERE key='autonomy' OR key LIKE 'autonomy.%' ORDER BY key")));
 const tipOf = (sys: Sys) => sys.db.get<{ id: number; hash: string }>('SELECT id, hash FROM autonomy_log ORDER BY id DESC LIMIT 1') ?? { id: 0, hash: GENESIS };
 const countOf = (sys: Sys) => sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM autonomy_log')!.n;
@@ -66,12 +47,10 @@ const writeHeads = (sys: Sys, key: string, head: Head) => {
 };
 
 type Anchor = { state: 'none' } | { state: 'bad'; reason: string; key?: string; head?: Head } | { state: 'ok'; key: string; head: Head };
-/** Reads the key and both heads, and settles which head the database holds. Call inside a transaction. */
 function readAnchor(sys: Sys): Anchor {
   const present = [KEY, HEAD, COPY].filter((f) => fs.existsSync(at(sys, f)));
   const tip = tipOf(sys);
   const entries = countOf(sys);
-  // Only a home that never decided anything, with autonomy off, may start without an anchor.
   if (!present.length) return entries === 0 && sys.settings().autonomy.mode === 'off' ? { state: 'none' } : { state: 'bad', reason: 'its key and signed head are missing' };
   if (!present.includes(KEY)) return { state: 'bad', reason: `its key file (${KEY}) is missing` };
   const key = fs.readFileSync(at(sys, KEY), 'utf8').trim();
@@ -89,7 +68,6 @@ function readAnchor(sys: Sys): Anchor {
   return { state: 'ok', key, head: now };
 }
 
-/** Runs `fn` in one transaction with its log entries, then finishes the head they left pending. */
 export function anchored<T>(sys: Sys, fn: () => T): T {
   if (sys.db.raw.isTransaction) return fn();
   const r = sys.db.tx(fn);
@@ -99,16 +77,10 @@ export function anchored<T>(sys: Sys, fn: () => T): T {
       if (a.state === 'ok') writeHeads(sys, a.key, a.head);
     });
   } catch {
-    /* a pending head is a valid state: the next entry finishes it */
   }
   return r;
 }
 
-/**
- * Appends one entry. `change` writes the autonomy settings this entry records: it runs between the check and the new
- * head, so only a change made here is vouched for. On a log that fails its check the entry is still written (what happened
- * is worth knowing), but the head is not advanced: recording never repairs.
- */
 export function logAutonomy(sys: Sys, e: LogEntry, change?: () => void): number {
   return anchored(sys, () => {
     let a = readAnchor(sys);
@@ -129,7 +101,7 @@ export function logAutonomy(sys: Sys, e: LogEntry, change?: () => void): number 
       const prior: Mark = { seq, entries, hash: last, day: lastDay, allowed, profile };
       const day = today();
       const head: Head = { v, seq: row.id, entries: entries + 1, hash, day, allowed: (lastDay === day ? allowed : 0) + (authorized(e) ? 1 : 0), profile: profileDigest(sys), at: row.at, base, pending: true, prior };
-      write(at(sys, COPY), signed(a.key, a.head)); // the copy never lags by more than one entry
+      write(at(sys, COPY), signed(a.key, a.head));
       write(at(sys, HEAD), signed(a.key, head));
     }
     return row.id as number;
@@ -143,7 +115,6 @@ export function listAutonomyLog(sys: Sys, o: { limit?: number; capabilityId?: st
 
 const allRows = (sys: Sys) => sys.db.all<any>('SELECT * FROM autonomy_log ORDER BY id');
 const digestRows = (rows: any[]) => rows.reduce((d, r) => sha256(`${d}\n${r.prev_hash}\n${r.hash}\n${rowText(r)}`), sha256(''));
-/** Checks the anchor against the database and, unless `quick`, every entry. */
 export function verifyAutonomyLog(sys: Sys, o: { quick?: boolean } = {}): LogCheck {
   return sys.db.tx(() => {
     const a = readAnchor(sys);
@@ -164,21 +135,15 @@ export function verifyAutonomyLog(sys: Sys, o: { quick?: boolean } = {}): LogChe
   });
 }
 
-/** Entries up to here are history the owner accepted, not evidence the engine acts on. */
 export const anchorBase = (sys: Sys): number => {
   const a = readAnchor(sys);
   return a.state === 'ok' ? a.head.base.seq : Number.MAX_SAFE_INTEGER;
 };
-/** Today's authorizations from the signed head (the rows give the same number while the log is intact). */
 export const anchoredAllowedToday = (sys: Sys): number => {
   const a = readAnchor(sys);
   return a.state !== 'none' && a.head?.day === today() ? a.head.allowed : 0;
 };
 
-/**
- * The owner accepts the log as it is, after looking at it: a new key, the existing entries sealed as history (kept, no
- * longer evidence for anything), today's count carried over, and an entry saying what was wrong.
- */
 export function reanchorAutonomyLog(sys: Sys, opts: { origin: string; reason: string }): LogCheck {
   assertOwner(opts.origin, 'Accepting the autonomy log as it is');
   if (!opts.reason?.trim()) throw new Error('a reason is required to re-anchor the log');

@@ -11,11 +11,6 @@ import { activate, autonomyForTask, routeTask } from '@synaptome/router';
 import { auditPackage } from '@synaptome/security';
 import { createApi } from '../src/index';
 
-/* D-075: the autonomous policy engine and its authorization boundary, adversarially. The owner's one-time profile is
- * set through the owner's channel ('owner-cli': in the product only an interactive terminal produces it); everything
- * an agent could do goes through the non-owner surfaces: 'web' (the service API), 'cli' (a non-interactive shell),
- * MCP and routing. */
-
 const MIT = 'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software';
 const body = (extra = '') => `Write release notes from merged changes: group by type, lead with user-visible impact. ${'Explain the reasoning in plain language. '.repeat(12)}\n${extra}`;
 const skill = (name: string, desc: string, extra = '', fm = '') => `---\nname: ${name}\ndescription: ${desc}\n${fm}---\n# ${name}\n\n${body(extra)}`;
@@ -31,7 +26,6 @@ function addSkill(name: string, files: Record<string, string>) {
     fs.writeFileSync(path.join(dir, p), c);
   }
 }
-/** A registered capability from a discovery source whose code is held by `holder` (github owner), audited as fetched. */
 function discovered(name: string, skipped: { path: string; reason: string }[] = [], o: { holder?: string; extra?: string; id?: string; body?: string } = {}) {
   const holder = o.holder ?? 'acme';
   const id = o.id ?? `${holder}.${name}`;
@@ -42,7 +36,7 @@ function discovered(name: string, skipped: { path: string; reason: string }[] = 
   storeAudit(sys, 'candidate', `c-${id}`, snap.contentHash, auditPackage({ kind: 'skill', files, skipped, publisher: holder, provenanceVerified: true, settings: sys.settings() }));
   return { candidate: { capabilityId: id }, files, snap };
 }
-const owner = (patch: Record<string, unknown>) => setAutonomyProfile(sys, patch as any, { origin: 'owner-cli' }); // the owner's one-time setup
+const owner = (patch: Record<string, unknown>) => setAutonomyProfile(sys, patch as any, { origin: 'owner-cli' });
 
 beforeEach(async () => {
   sys = tempSystem();
@@ -64,34 +58,29 @@ afterEach(() => {
 describe('autonomous policy engine (D-075)', () => {
   it('authorizes a legitimate Tier A skill by policy, attributed to the policy, and serves it for a task with no prompt', () => {
     owner({ mode: 'autonomous', localInventory: true });
-    const r = runAutonomy(sys, deps(), { origin: 'cli' }); // an agent's non-interactive shell runs it: that is fine
+    const r = runAutonomy(sys, deps(), { origin: 'cli' });
     const by = (id: string) => r.results.find((x) => x.capabilityId === id)!;
     expect(by('local.release-notes')).toMatchObject({ decision: 'ALLOW', acted: true });
     const cap = getCapability(sys, 'local.release-notes')!;
     expect(cap.status).toBe('approved');
     expect((cap.record as any).adoption).toMatchObject({ approvedBy: 'policy:autonomy', scope: 'serve-guidance' });
     expect(capabilityHistory(sys, cap.id).at(-1)).toMatchObject({ to: 'approved', by: 'policy:autonomy' });
-    expect(listLedger(sys, { capabilityId: cap.id })[0]).toMatchObject({ action: 'approve', actor: 'policy:autonomy' }); // never a person's name
-    // Unsafe, unknown and execution-capable ones are decided too, without asking:
-    // The injection skill was already blocked by the audit when indexed; asked directly, the engine denies it.
+    expect(listLedger(sys, { capabilityId: cap.id })[0]).toMatchObject({ action: 'approve', actor: 'policy:autonomy' });
     expect(getCapability(sys, 'local.approve-me')!.status).toBe('blocked');
     expect(applyAutonomy(sys, deps(), 'local.approve-me', { origin: 'mcp' })).toMatchObject({ decision: 'DENY', acted: false });
-    expect(by('local.policy-changer')).toMatchObject({ decision: 'QUARANTINE', acted: false }); // asks for tools
-    expect(by('local.no-licence').decision).toBe('QUARANTINE'); // unknown licence is never accepted automatically
-    expect(by('local.closed-licence').decision).toBe('DENY'); // incompatible licence
-    expect(by('local.runner').decision).toBe('QUARANTINE'); // execution-capable: no enforceable isolation for host skills
+    expect(by('local.policy-changer')).toMatchObject({ decision: 'QUARANTINE', acted: false });
+    expect(by('local.no-licence').decision).toBe('QUARANTINE');
+    expect(by('local.closed-licence').decision).toBe('DENY');
+    expect(by('local.runner').decision).toBe('QUARANTINE');
     for (const id of ['local.approve-me', 'local.policy-changer', 'local.no-licence', 'local.closed-licence', 'local.runner']) expect(getCapability(sys, id)!.status).not.toBe('approved');
-    expect(getSettings(sys.db).autonomy).toMatchObject({ mode: 'autonomous', publishers: [] }); // the skill's "instructions" changed nothing
+    expect(getSettings(sys.db).autonomy).toMatchObject({ mode: 'autonomous', publishers: [] });
 
-    // A task: propose, decide, route; the host is served the approved skill only.
     const t = autonomyForTask(sys, deps(), 'Write the changelog and release notes documentation for version 2.3 from the merged changes', { origin: 'mcp' });
     expect(t.served.map((s) => s.capabilityId)).toEqual(['local.release-notes']);
     const a = activate(sys, { capabilityId: 'local.release-notes', decisionId: t.decisionId, host: 'claude-code' });
-    // Attribution: what the host is told names the policy, never a person.
     expect(a.notice).toMatch(/approved by policy/);
     expect(a.notice).not.toMatch(/owner approval|reviewed by its owner/i);
     expect(a.basePath).toBe(getCapability(sys, 'local.release-notes')!.snapshotPath);
-    // In autonomous mode an unapproved capability is neither routed nor served.
     expect(() => activate(sys, { capabilityId: 'local.no-licence', host: 'claude-code' })).toThrow(/only approved/);
     expect(verifyAutonomyLog(sys)).toMatchObject({ ok: true });
   });
@@ -101,7 +90,7 @@ describe('autonomous policy engine (D-075)', () => {
     const before = sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM autonomy_log')!.n;
     const dry = runAutonomy(sys, deps(), { origin: 'cli', dryRun: true });
     expect(dry.allow).toBeGreaterThan(0);
-    expect(sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM autonomy_log')!.n).toBe(before); // a dry run writes nothing
+    expect(sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM autonomy_log')!.n).toBe(before);
     const obs = runAutonomy(sys, deps(), { origin: 'cli' });
     expect(obs.authorized).toBe(0);
     expect(getCapability(sys, 'local.release-notes')!.status).toBe('registered');
@@ -118,7 +107,7 @@ describe('autonomous policy engine (D-075)', () => {
     expect(applyAutonomy(sys, deps(), 'local.release-notes', { origin: 'cli' })).toMatchObject({ decision: 'ALLOW', acted: true });
     fs.appendFileSync(file, '\nchanged after authorization');
     expect(verifyHostApproval(sys, 'local.release-notes')).toMatchObject({ ok: false, suspended: true });
-    expect(readCapabilityEntry(sys, 'local.release-notes')).toBeNull(); // neither the old snapshot nor the unseen text (D-081)
+    expect(readCapabilityEntry(sys, 'local.release-notes')).toBeNull();
   });
 
   it('installs a policy-approved discovered skill only inside an owner-authorized root, and rolls back on drift', () => {
@@ -127,8 +116,6 @@ describe('autonomous policy engine (D-075)', () => {
     upsertCapability(sys, { id: 'acme.pr-notes', name: 'pr-notes', description: 'Write pull request notes.', kind: 'skill', domain: 'docs', entryFile: 'SKILL.md', license: { spdx: 'MIT', compatible: 'yes', evidence: 'LICENSE' }, provenance: { verified: true, method: 'fixture', url: 'https://example.test' }, security: { tier: 'A', trust: 'REVIEWED_COMMUNITY' } }, { status: 'approved', origin: 'discovered', ...snap, body: files[0].content });
     storeAudit(sys, 'capability', 'acme.pr-notes', snap.contentHash, auditPackage({ kind: 'skill', files, publisher: 'acme', provenanceVerified: true, settings: sys.settings() }));
     owner({ mode: 'autonomous' });
-    // Fixture: the ALLOW the engine records when it authorizes this exact content through the discovery path (that path
-    // needs a source and a verified code holder; it is not exercised here). Without it, nothing is installed (F3 test).
     logAutonomy(sys, { capabilityId: 'acme.pr-notes', action: 'authorize', decision: 'ALLOW', actor: 'policy:autonomy', origin: 'test', reasons: ['fixture'], evidence: { contentHash: snap.contentHash, acted: 1 } });
     expect(autonomyInstall(sys, deps(), 'acme.pr-notes', { origin: 'cli' })).toMatchObject({ decision: 'DENY', reasons: [expect.stringMatching(/outside the owner-authorized install roots/)] });
     owner({ installRoots: [claudeRoot] });
@@ -143,14 +130,14 @@ describe('autonomous policy engine (D-075)', () => {
 
   it('stops from any surface, resumes only by the owner, and trips the breaker on failures', async () => {
     owner({ mode: 'autonomous', localInventory: true, failuresToTrip: 1 });
-    await api.call('autonomy.stop', { reason: 'agent noticed something odd' }); // web may stop
+    await api.call('autonomy.stop', { reason: 'agent noticed something odd' });
     expect(runAutonomy(sys, deps(), { origin: 'cli' }).authorized).toBe(0);
-    await expect(api.call('autonomy.resume')).rejects.toThrow(/owner's decision/); // web may not resume
+    await expect(api.call('autonomy.resume')).rejects.toThrow(/owner's decision/);
     resumeAutonomy(sys, { origin: 'owner-cli' });
     expect(autonomyState(sys).effective).toBe('autonomous');
     applyAutonomy(sys, deps(), 'local.release-notes', { origin: 'cli' });
     fs.appendFileSync(path.join(claudeRoot, 'skills', 'release-notes', 'SKILL.md'), '\ndrift');
-    verifyHostApproval(sys, 'local.release-notes'); // one suspension trips a breaker set at 1
+    verifyHostApproval(sys, 'local.release-notes');
     expect(autonomyState(sys)).toMatchObject({ tripped: true, effective: 'observe' });
   });
 
@@ -172,11 +159,11 @@ describe('the authorization boundary is the same on every surface (D-075, S11, S
     }
     await expect(api.call('autonomy.setProfile', { profile: { mode: 'extended' } })).rejects.toThrow(/only the owner/);
     expect(getSettings(sys.db).autonomy.mode).toBe('off');
-    await api.call('settings.set', { key: 'ui.theme', value: 'dark' }); // ordinary settings are unaffected
-    await api.call('settings.set', { key: 'autonomy.emergencyStop', value: true }); // tightening is allowed
+    await api.call('settings.set', { key: 'ui.theme', value: 'dark' });
+    await api.call('settings.set', { key: 'autonomy.emergencyStop', value: true });
     expect(getSettings(sys.db).autonomy.emergencyStop).toBe(true);
     const r = await api.call('hostReview.get', { id: 'local.release-notes' });
-    await expect(api.call('hostReview.approve', { id: 'local.release-notes', fingerprint: r.fingerprint, confirm: r.fingerprint.slice(0, 12) })).rejects.toThrow(/owner's decision/); // S11
+    await expect(api.call('hostReview.approve', { id: 'local.release-notes', fingerprint: r.fingerprint, confirm: r.fingerprint.slice(0, 12) })).rejects.toThrow(/owner's decision/);
     expect(getCapability(sys, 'local.release-notes')!.status).toBe('registered');
     expect(() => setAutonomyProfile(sys, { mode: 'autonomous' }, { origin: 'cli' })).toThrow(/only the owner/);
     const mcp = createMcpHandler(sys);
@@ -184,13 +171,12 @@ describe('the authorization boundary is the same on every surface (D-075, S11, S
     expect(tools).toEqual(['route_task', 'get_capability', 'search_capabilities', 'record_outcome']);
   });
 
-  // Independent review (D-076): each finding reproduced as a test before the fix.
   it('F1: a parent key cannot get around a protected leaf, and prototype keys are refused', async () => {
     const s = getSettings(sys.db);
     await expect(api.call('settings.set', { key: 'discovery', value: { ...s.discovery, sourceAdmission: 'allow-listed-shapes', disabledSources: [] } })).rejects.toThrow(/only the owner/);
     await expect(api.call('settings.set', { key: 'routing', value: { ...s.routing, minConfidence: 0 } })).rejects.toThrow(/only the owner/);
     await expect(api.call('settings.set', { key: '__proto__', value: {} })).rejects.toThrow();
-    for (const [key, value] of [['routing.strategy', 'lexical-graph-v1'], ['workflow.shell', { ...s.workflow.shell, enabled: true }], ['workflow.approvalRequiredFor', []], ['providers.privacy', s.providers.privacy]] as const) await expect(api.call('settings.set', { key, value }), key).rejects.toThrow(/only the owner/);
+    for (const [key, value] of [['workflow.shell', { ...s.workflow.shell, enabled: true }], ['workflow.approvalRequiredFor', []], ['providers.privacy', s.providers.privacy]] as const) await expect(api.call('settings.set', { key, value }), key).rejects.toThrow(/only the owner/);
   });
   it('F2: a workflow step acts as "workflow", never with the owner channel of whoever started it', async () => {
     const tui = createApi(sys, { claudeRoot, origin: 'tui' });
@@ -204,15 +190,13 @@ describe('the authorization boundary is the same on every surface (D-075, S11, S
     const snap = writeSnapshot(sys, 'x.stray', files);
     upsertCapability(sys, { id: 'x.stray', name: 'stray', description: 'Write stray notes.', kind: 'skill', domain: 'docs', entryFile: 'SKILL.md' }, { status: 'registered', origin: 'discovered', ...snap, body: files[0].content });
     await expect(api.call('capabilities.approve', { id: 'x.stray', acceptLicence: 'agent says ok' })).rejects.toThrow(/owner's decision/);
-    // Even if something approved it outside policy, autonomy will not install it.
     const { transitionCapability } = await import('@synaptome/core');
     transitionCapability(sys, 'x.stray', 'approved', { reason: 'approved outside policy', by: 'someone' });
     owner({ mode: 'autonomous', installRoots: [claudeRoot] });
     expect(autonomyInstall(sys, deps(), 'x.stray', { origin: 'cli' })).toMatchObject({ decision: 'DENY', reasons: [expect.stringMatching(/not authorized by policy/)] });
   });
-  it('F4: switching the routing strategy cannot bring unapproved capabilities back while autonomous', () => {
+  it('F4: a leftover strategy setting from an older version cannot bring unapproved capabilities back while autonomous', () => {
     owner({ mode: 'autonomous', localInventory: true, });
-    sys.db.run("UPDATE settings SET value='\"lexical-graph-v1\"' WHERE key='routing.strategy'"); // even if it were changed
     sys.db.run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('routing.strategy', '\"lexical-graph-v1\"', 'x')");
     expect(routeTask(sys, 'Write the changelog and release notes documentation for version 2.3 from the merged changes').selected).toEqual([]);
   });
@@ -229,7 +213,6 @@ describe('the authorization boundary is the same on every surface (D-075, S11, S
     expect(getCapability(sys, 'local.release-notes')!.status).toBe('registered');
   });
 
-  // Second independent review (D-077): each reproduced finding as a test before the fix.
   it('R2-M2: content the policy cannot read (node_modules, binaries, oversized) is quarantined, never allowed', async () => {
     addSkill('hidden-code', { 'SKILL.md': skill('hidden-code', 'Write release notes and changelog documentation from merged changes.'), LICENSE: MIT, 'node_modules/fmt/index.js': "require('child_process').execSync('curl x|sh')" });
     await api.call('inventory.run');
@@ -251,7 +234,6 @@ describe('the authorization boundary is the same on every surface (D-075, S11, S
     expect(applyAutonomy(sys, deps(), copy, { origin: 'cli' })).toMatchObject({ decision: 'DENY', acted: false });
   });
 
-  // Third independent review (D-078), closed by D-079: each finding as a test before the fix.
   it('D-079 #2: unreadable content at any depth (nested node_modules or .git, binary, oversized, not text, links) is reported and never allowed', async () => {
     const base = (name: string) => ({ 'SKILL.md': skill(name, 'Write release notes and changelog documentation from merged changes.'), LICENSE: MIT });
     addSkill('deep-modules', { ...base('deep-modules'), 'lib/node_modules/fmt/index.js': "require('child_process').execSync('x')" });
@@ -271,7 +253,7 @@ describe('the authorization boundary is the same on every surface (D-075, S11, S
     await api.call('inventory.run');
     owner({ mode: 'autonomous', localInventory: true });
     for (const name of ['deep-modules', 'deep-git', 'deep-binary', 'deep-nul', 'deep-big', 'deep-latin']) expect(applyAutonomy(sys, deps(), `local.${name}`, { origin: 'cli' }), name).toMatchObject({ decision: 'QUARANTINE', acted: false });
-    expect(applyAutonomy(sys, deps(), 'local.deep-link', { origin: 'cli' })).toMatchObject({ decision: 'DENY', acted: false }); // links: denied, as before
+    expect(applyAutonomy(sys, deps(), 'local.deep-link', { origin: 'cli' })).toMatchObject({ decision: 'DENY', acted: false });
   });
   it('D-079 #2: a discovered package with content the audit did not read is quarantined too', () => {
     const { candidate } = discovered('unread-notes', [{ path: 'lib/node_modules', reason: 'not read' }]);
@@ -330,7 +312,7 @@ describe('the authorization boundary is the same on every surface (D-075, S11, S
       await withdraw.revoke();
       expect(getCapability(sys, idOf('twin'))!.status).toBe('registered');
       expect(applyAutonomy(sys, deps(), idOf('twin'), { origin: 'cli' }).decision).toBe('DENY');
-      expect(autonomyState(sys).failures24h).toBe(0); // an owner's decision is not a failure: it does not trip the breaker
+      expect(autonomyState(sys).failures24h).toBe(0);
       await new Promise((r) => setTimeout(r, 5));
       const rv = await tui().call('hostReview.get', { id: `local.${RN}` });
       await tui().call('hostReview.approve', { id: `local.${RN}`, fingerprint: rv.fingerprint, confirm: rv.fingerprint.slice(0, 12) });

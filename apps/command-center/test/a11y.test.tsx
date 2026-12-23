@@ -1,8 +1,3 @@
-/**
- * Accessibility audit of every screen with axe-core, on markup rendered from real API data (a seeded throwaway
- * registry, the same service the dashboard calls). Colour contrast is not measurable without a browser's CSS engine;
- * it is covered by the ui-tokens contrast test instead.
- */
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { JSDOM } from 'jsdom';
@@ -44,7 +39,6 @@ let runId: string;
 beforeAll(() => {
   sys = tempSystem();
   seedBenchmark(sys);
-  // A disposable Claude home: the host map must not read the developer's real configuration.
   const claudeRoot = fs.mkdtempSync(`${sys.home}/claude-`);
   fs.writeFileSync(`${claudeRoot}/settings.json`, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'missing-program-xyz' }] }] } }));
   api = createApi(sys, { origin: 'audit', claudeRoot });
@@ -54,7 +48,6 @@ beforeAll(() => {
 });
 afterAll(() => sys.dispose());
 
-/** Renders until every query the screen asks for has an answer from the real API. */
 async function render(el: ReturnType<typeof createElement>): Promise<string> {
   for (let pass = 0; pass < 4; pass++) {
     h.asked.clear();
@@ -107,9 +100,7 @@ describe('truthful source state (M3)', () => {
     expect(html).toContain('Connectivity');
     expect(html).toContain('never scanned');
     expect(html).not.toContain('>Health<');
-    // Continuous discovery (M4.5): the same status the CLI and TUI show, here never started.
     expect(html).toContain('Continuous discovery has never run. Start it in a terminal: synaptome discover watch');
-    // Every other place that lists sources says the same thing.
     for (const screen of [views.Discovery]) {
       const page = await render(createElement(screen));
       expect(page).toContain('Connectivity');
@@ -129,7 +120,6 @@ describe('truthful source state (M3)', () => {
   }, 30_000);
 
   it('Activity shows each event with its evidence class: a host load is OBSERVED, Synaptome actions RECORDED', async () => {
-    // The seeded session spooled a skill load; listing sessions collects it into the event log.
     await api.call('sessions.list');
     const html = await render(createElement(views.Activity));
     expect(html).toContain('Evidence');
@@ -144,7 +134,7 @@ describe('source sync fields (M3.3)', () => {
     h.store.clear();
     const html = await render(createElement(screens.SourceInspector, { id: 'github' }));
     for (const label of ['Last run', 'Continues from', 'Rate limit', 'Next scan', 'Update rate']) expect(html).toContain(label);
-    expect(html).toContain('never run'); // a fresh home: nothing invented
+    expect(html).toContain('never run');
     expect(await audit(html)).toEqual([]);
   }, 30_000);
 });

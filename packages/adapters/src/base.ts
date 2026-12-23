@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HostAdapter } from '@synaptome/core';
 
-/** The parts of this package that the per-prompt hook reaches through acquisition: no file formats, no manifests. */
-
 const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
+
+export class TargetTaken extends Error {}
 
 export class AdapterRegistry {
   private map = new Map<string, HostAdapter>();
@@ -23,7 +23,6 @@ export class AdapterRegistry {
   }
 }
 
-/** Fingerprint of a directory: every file's relative path and bytes (marker included). Null when it does not exist. */
 export function treeDigest(dir: string): string | null {
   if (!fs.existsSync(dir)) return null;
   if (fs.statSync(dir).isFile()) return sha(`\0file\0${sha(fs.readFileSync(dir))}`);
@@ -41,11 +40,6 @@ export function treeDigest(dir: string): string | null {
   return sha(parts.join('\n'));
 }
 
-/**
- * Repeats a file operation that failed with an error Windows raises transiently while another process (often an
- * antivirus scan) holds a just-written file: EIO, EPERM, EBUSY, EACCES. Up to 5 tries over about 0.75 s; any other
- * error, or the last failure, is thrown unchanged. Seen in the six-process stress test under load.
- */
 export function retryTransient<T>(fn: () => T): T {
   const wait = new Int32Array(new SharedArrayBuffer(4));
   for (let attempt = 1; ; attempt++) {

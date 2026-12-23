@@ -11,9 +11,6 @@ import { autonomyForTask } from '@synaptome/router';
 import { auditPackage } from '@synaptome/security';
 import { createApi } from '../src/index';
 
-/* D-078 item 6 (review F7), closed by D-079: the decision log is signed and anchored outside the database. Every attack
- * here is made from a second connection, as another process that does not hold the key would. */
-
 const MIT = 'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software';
 const NAMES = ['release-notes', 'meeting-minutes', 'garden-plan', 'recipe-cards'];
 const TEXT: Record<string, string> = {
@@ -27,7 +24,6 @@ let claudeRoot: string;
 const deps = () => ({ connectors: buildConnectorRegistry(sys, { claudeRoot }), adapters: buildAdapterRegistry({ claudeRoot }) });
 const owner = (patch: Record<string, unknown>) => setAutonomyProfile(sys, patch as any, { origin: 'owner-cli' });
 const decide = (name: string, o: object = {}) => applyAutonomy(sys, deps(), `local.${name}`, { origin: 'cli', ...o });
-/** Another process writing the database. */
 const attack = (...sql: string[]) => {
   const db = new DatabaseSync(sys.paths.db);
   for (const q of sql) db.exec(q);
@@ -54,7 +50,6 @@ afterEach(() => {
   fs.rmSync(claudeRoot, { recursive: true, force: true });
 });
 
-/** After tampering: detected, nothing authorized, the reason given, and only the owner can accept the log as it is. */
 function expectFailClosed(name = 'garden-plan', why = /./) {
   const v = verifyAutonomyLog(sys);
   expect(v.ok).toBe(false);
@@ -64,9 +59,9 @@ function expectFailClosed(name = 'garden-plan', why = /./) {
   expect(d.acted).toBe(false);
   expect(d.reasons.join(' ')).toMatch(/decision log/);
   expect(getCapability(sys, `local.${name}`)!.status).toBe('registered');
-  expect(verifyAutonomyLog(sys).ok).toBe(false); // recording a refusal does not heal the log
+  expect(verifyAutonomyLog(sys).ok).toBe(false);
   owner({ dailyBudget: 30 });
-  expect(verifyAutonomyLog(sys).ok).toBe(false); // neither does an ordinary owner action
+  expect(verifyAutonomyLog(sys).ok).toBe(false);
   for (const origin of ['cli', 'web', 'workflow', 'mcp']) expect(() => reanchorAutonomyLog(sys, { origin, reason: 'x' })).toThrow(/owner's decision/);
   reanchorAutonomyLog(sys, { origin: 'owner-cli', reason: 'checked by hand' });
   expect(verifyAutonomyLog(sys)).toMatchObject({ ok: true });
@@ -113,7 +108,6 @@ describe('the anchored decision log (D-079)', () => {
     const at = new Date().toISOString();
     attack(`INSERT INTO autonomy_log (at, capability_id, action, decision, mode, actor, origin, task_id, reasons, evidence, prev_hash, hash) SELECT '${at}','acme.pr-notes','authorize','ALLOW','autonomous','policy:autonomy','cli',NULL,'[]','{"contentHash":"${snap.contentHash}","acted":1}', hash, '${'a'.repeat(64)}' FROM autonomy_log ORDER BY id DESC LIMIT 1`);
     expect(autonomyInstall(sys, deps(), 'acme.pr-notes', { origin: 'cli' })).toMatchObject({ decision: 'DENY', installed: false, reasons: [expect.stringMatching(/log-untrusted/)] });
-    // The owner accepting the log as history does not turn the forged row into an authorization.
     reanchorAutonomyLog(sys, { origin: 'owner-cli', reason: 'checked' });
     expect(autonomyInstall(sys, deps(), 'acme.pr-notes', { origin: 'cli' })).toMatchObject({ decision: 'DENY', reasons: [expect.stringMatching(/not authorized by policy/)] });
   });
@@ -139,7 +133,7 @@ describe('the anchored decision log (D-079)', () => {
   it('detects the profile widened by writing the settings table directly', () => {
     attack(`INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('autonomy.installRoots', '${JSON.stringify([claudeRoot]).replace(/'/g, "''")}', 'x')`);
     expect(verifyAutonomyLog(sys)).toMatchObject({ ok: false, reason: expect.stringMatching(/settings/) });
-    emergencyStop(sys, { origin: 'web' }); // a stop still works, and does not launder the change
+    emergencyStop(sys, { origin: 'web' });
     expect(getSettings(sys.db).autonomy.emergencyStop).toBe(true);
     expect(verifyAutonomyLog(sys).ok).toBe(false);
   });
@@ -148,7 +142,7 @@ describe('the anchored decision log (D-079)', () => {
     attack('DELETE FROM autonomy_log');
     expect(runAutonomy(sys, deps(), { origin: 'cli' }).authorized).toBe(0);
     reanchorAutonomyLog(sys, { origin: 'owner-cli', reason: 'checked' });
-    expect(autonomyState(sys).allowedToday).toBe(2); // from the signed head, not from the rows that are gone
+    expect(autonomyState(sys).allowedToday).toBe(2);
     expect(decide('garden-plan')).toMatchObject({ decision: 'RETRY', acted: false });
   });
   it('survives an interrupted write: a head written for a row that was never committed, or not yet finished', () => {
@@ -157,7 +151,7 @@ describe('the anchored decision log (D-079)', () => {
       logAutonomy(sys, { action: 'proposal', decision: 'RECORDED', actor: 'router', origin: 'cli', reasons: ['x'] });
       throw new Error('the process stopped here');
     })).toThrow(/stopped here/);
-    expect(fs.readFileSync(file(HEAD))).not.toEqual(before); // the intended head is on disk, the row is not
+    expect(fs.readFileSync(file(HEAD))).not.toEqual(before);
     expect(verifyAutonomyLog(sys)).toMatchObject({ ok: true, entries: 3 });
     expect(decide('garden-plan').acted).toBe(true);
     expect(verifyAutonomyLog(sys)).toMatchObject({ ok: true, entries: 4 });
@@ -177,7 +171,7 @@ describe('the anchored decision log (D-079)', () => {
 describe('a home whose log was never anchored', () => {
   it('starts an anchor with the owner\'s first profile; a log or an acting mode without one is not trusted', () => {
     expect(verifyAutonomyLog(sys)).toMatchObject({ ok: true, entries: 0 });
-    setSetting(sys.db, 'autonomy.mode', 'autonomous'); // written without the profile function
+    setSetting(sys.db, 'autonomy.mode', 'autonomous');
     setSetting(sys.db, 'autonomy.localInventory', true);
     expect(autonomyState(sys)).toMatchObject({ acting: false });
     expect(decide('release-notes').acted).toBe(false);
@@ -190,7 +184,6 @@ describe('per-task budget', () => {
     const task = 'Write the changelog and release notes documentation for version 2.3 from the merged changes';
     const a = autonomyForTask(sys, deps(), task, { origin: 'cli' });
     expect(a.decisions.filter((d) => d.acted)).toHaveLength(1);
-    // The approved one is out of the way, so the same task would propose another.
     const b = autonomyForTask(sys, deps(), `  ${task.toUpperCase()}\n`, { origin: 'mcp' });
     expect(b.taskId).toBe(a.taskId);
     expect(decide('garden-plan', { taskId: b.taskId })).toMatchObject({ decision: 'RETRY', acted: false });
@@ -218,7 +211,6 @@ describe('install roots and the mode (D-078 item 5, D-079)', () => {
       approveDiscovered();
       const d = { connectors: buildConnectorRegistry(sys, { claudeRoot: realRoot }), adapters: buildAdapterRegistry({ claudeRoot: realRoot }) };
       expect(autonomyInstall(sys, d, 'acme.pr-notes', { origin: 'cli', dryRun: true }).decision).toBe('ALLOW');
-      // The authorized folder is swapped for a junction to another one.
       const elsewhere = path.join(base, 'elsewhere');
       fs.renameSync(realRoot, elsewhere);
       fs.symlinkSync(elsewhere, realRoot, 'junction');
@@ -241,7 +233,7 @@ describe('install roots and the mode (D-078 item 5, D-079)', () => {
     owner({ mode: 'extended', localInventory: true });
     const web = createApi(sys, { claudeRoot, origin: 'web' });
     for (const value of ['off', 'observe']) await expect(web.call('settings.set', { key: 'autonomy.mode', value })).rejects.toThrow(/only the owner/);
-    await web.call('settings.set', { key: 'autonomy.mode', value: 'autonomous' }); // less than extended, still approved-only
+    await web.call('settings.set', { key: 'autonomy.mode', value: 'autonomous' });
     await web.call('autonomy.stop', {});
     expect(autonomyState(sys)).toMatchObject({ mode: 'autonomous', effective: 'stopped', acting: false });
     owner({ mode: 'observe' });
@@ -250,7 +242,6 @@ describe('install roots and the mode (D-078 item 5, D-079)', () => {
 });
 
 describe('reinstating and self-approval (D-079)', () => {
-  /** A real install at v1, then v2 over it, both approved by the owner. */
   function twoVersions() {
     owner({ mode: 'off' });
     setSetting(sys.db, 'hosts.realInstallBudget', 5);

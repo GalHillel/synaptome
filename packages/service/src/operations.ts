@@ -1,25 +1,42 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { PRODUCT, type Sys, emit, pruneHostEvents } from '@synaptome/core';
+import { DatabaseSync } from 'node:sqlite';
+import { PRODUCT, type Sys, emit, pruneHostEvents, samePlace } from '@synaptome/core';
+import { windowsPowerShell } from '@synaptome/core/powershell';
 import type { PeriodicJob } from '@synaptome/discovery';
-
-/* =====================================================================
- * Operations (plan NG M8): the maintenance `synaptome service run` does on its own cadence, next to discovery.
- * Backups are copies made with SQLite's VACUUM INTO (consistent while the database is in use) and are never restored
- * automatically; retention removes only host events past the window and cache files past the budget.
- * ===================================================================== */
+import { launcherPath } from './hosts';
 
 const BACKUP = /^synaptome-daily-(\d{4}-\d{2}-\d{2})\.db$/;
+const UNFINISHED = /^synaptome-daily-.*\.part$/;
 
-/** One consistent copy of the database per day in <home>/backups; keeps the newest `keep`, removes older daily copies only. */
+function isWhole(file: string): boolean {
+  let copy: DatabaseSync | undefined;
+  try {
+    copy = new DatabaseSync(file, { readOnly: true });
+    return (copy.prepare('PRAGMA quick_check').get() as { quick_check?: string })?.quick_check === 'ok' && !!copy.prepare("SELECT 1 FROM sqlite_master WHERE name='schema_migrations'").get();
+  } catch {
+    return false;
+  } finally {
+    copy?.close();
+  }
+}
+
 export function backupDatabase(sys: Sys, now = new Date()): { file: string | null; removed: string[]; note: string } {
   const dir = sys.paths.backups;
   fs.mkdirSync(dir, { recursive: true });
   const day = now.toISOString().slice(0, 10);
   const file = path.join(dir, `synaptome-daily-${day}.db`);
-  if (fs.existsSync(file)) return { file: null, removed: [], note: `today's backup exists (${path.basename(file)})` };
-  sys.db.raw.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
-  const keep = sys.settings().service.backupsKept;
+  if (fs.existsSync(file) && isWhole(file)) return { file: null, removed: [], note: `today's backup exists (${path.basename(file)})` };
+  for (const f of fs.readdirSync(dir)) if (UNFINISHED.test(f)) fs.rmSync(path.join(dir, f));
+  const part = `${file}.part`;
+  sys.db.raw.exec(`VACUUM INTO '${part.replace(/'/g, "''")}'`);
+  if (!isWhole(part)) {
+    fs.rmSync(part, { force: true });
+    throw new Error(`the new copy of the database did not pass its check; the earlier copies in ${dir} were kept`);
+  }
+  fs.renameSync(part, file);
+  const keep = Math.max(1, sys.settings().service.backupsKept);
   const daily = fs.readdirSync(dir).filter((f) => BACKUP.test(f)).sort();
   const removed = daily.slice(0, Math.max(0, daily.length - keep));
   for (const f of removed) fs.rmSync(path.join(dir, f));
@@ -39,8 +56,11 @@ function filesOf(dir: string): { file: string; size: number; mtime: number }[] {
       const p = path.join(d, e.name);
       if (e.isDirectory()) walk(p);
       else if (e.isFile()) {
-        const st = fs.statSync(p);
-        out.push({ file: p, size: st.size, mtime: st.mtimeMs });
+        try {
+          const st = fs.statSync(p);
+          out.push({ file: p, size: st.size, mtime: st.mtimeMs });
+        } catch {
+        }
       }
     }
   };
@@ -48,7 +68,6 @@ function filesOf(dir: string): { file: string; size: number; mtime: number }[] {
   return out;
 }
 
-/** Keeps the cache under its budget by removing the least recently written files down to 80 % of it. */
 export function enforceCacheBudget(sys: Sys): { sizeMb: number; removed: number } {
   const budget = sys.settings().service.cacheBudgetMb * 1024 * 1024;
   const files = filesOf(sys.paths.cache).sort((a, b) => a.mtime - b.mtime);
@@ -62,17 +81,12 @@ export function enforceCacheBudget(sys: Sys): { sizeMb: number; removed: number 
         total -= f.size;
         removed++;
       } catch {
-        /* in use: try the next */
       }
     }
   }
   return { sizeMb: Math.round((total / 1024 / 1024) * 10) / 10, removed };
 }
 
-/**
- * How long it took for entries to be found after their source published them (plan M8 freshness): per source, over
- * the entries first seen in the last `days` that carry a publication date.
- */
 export function freshnessReport(sys: Sys, days = 7, now = new Date()): { sourceId: string; entries: number; medianHours: number; p90Hours: number }[] {
   const since = new Date(now.getTime() - days * 864e5).toISOString();
   const rows = sys.db.all<{ source_id: string; first_seen_at: string; published_at: string }>('SELECT source_id, first_seen_at, published_at FROM candidates WHERE first_seen_at >= ? AND published_at IS NOT NULL', since);
@@ -91,7 +105,6 @@ export function freshnessReport(sys: Sys, days = 7, now = new Date()): { sourceI
     .sort((a, b) => b.entries - a.entries);
 }
 
-/** The maintenance jobs `service run` adds to the watcher's pass. */
 export function maintenanceJobs(sys: Sys): PeriodicJob[] {
   return [
     {
@@ -116,12 +129,63 @@ export function maintenanceJobs(sys: Sys): PeriodicJob[] {
   ];
 }
 
-/** The command that would register `service run` at logon with Windows Task Scheduler. Printed, never run here. */
+const quoted = (s: string) => `'${s.replace(/'/g, "''")}'`;
+const forCron = (s: string) => `'${s.replace(/'/g, "'\\''")}'`.replace(/%/g, '\\%');
+
+export function schedulePlan(home: string) {
+  const name = `${PRODUCT.name} Scheduler`;
+  const args = 'scheduler run --once';
+  return [
+    {
+      name, schedule: 'hourly', args,
+      windows: {
+        create: [
+          `Register-ScheduledTask -Force -ErrorAction Stop -TaskName ${quoted(name)}`,
+          '-Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Hours 1))',
+          `-Action (New-ScheduledTaskAction -Execute ${quoted(process.execPath)} -Argument ${quoted(`"${launcherPath()}" --home "${home}" ${args}`)})`,
+          '-Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew)',
+        ].join(' '),
+        remove: `Unregister-ScheduledTask -ErrorAction Stop -TaskName ${quoted(name)} -Confirm:$false`,
+      },
+      cron: `0 * * * * ${[process.execPath, launcherPath(), '--home', home].map((p) => (p === '--home' ? p : forCron(p))).join(' ')} ${args}`,
+    },
+  ];
+}
+
+const powershell = (command: string) => new Promise<{ ok: boolean; out: string; error: string }>((resolve) =>
+  execFile(windowsPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', windowsHide: true, timeout: 60_000 }, (e, out, err) => resolve({ ok: !e, out, error: (err || e?.message || '').trim() })),
+);
+
+const LIST_TASKS = "$t = @(Get-ScheduledTask -ErrorAction SilentlyContinue -TaskPath '\\' -TaskName 'Synaptome *' | ForEach-Object { @{ name = $_.TaskName; arguments = [string]$_.Actions[0].Arguments } }); [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $t)))";
+
+export async function registeredTasks(home: string): Promise<string[]> {
+  if (process.platform !== 'win32') return [];
+  const { out } = await powershell(LIST_TASKS);
+  try {
+    const tasks: { name: string; arguments: string }[] = JSON.parse(Buffer.from(out.trim(), 'base64').toString('utf8'));
+    const homeOf = (args: string) => / --home "([^"]+)"/.exec(args)?.[1];
+    return tasks.filter((t) => homeOf(t.arguments) && samePlace(homeOf(t.arguments)!, home)).map((t) => t.name).sort();
+  } catch {
+    return [];
+  }
+}
+
+export async function removeTask(name: string): Promise<string> {
+  const r = await powershell(`Unregister-ScheduledTask -ErrorAction Stop -TaskName ${quoted(name)} -Confirm:$false`);
+  return r.ok ? 'removed' : `kept: ${r.error}`;
+}
+
 export function serviceInstallPlan(home: string): { create: string; remove: string; note: string } {
-  const run = `${PRODUCT.bin} --home "${home}" service run`;
+  const task = quoted(`${PRODUCT.name} Service`);
+  const run = `"${launcherPath()}" --home "${home}" service run`;
   return {
-    create: `schtasks /Create /TN "Synaptome Service" /SC ONLOGON /RL LIMITED /TR "${run.replace(/"/g, '\\"')}"`,
-    remove: 'schtasks /Delete /TN "Synaptome Service" /F',
-    note: "Registering an operating-system task needs the owner's approval (plan G-2). Synaptome prints the command and does not run it; removal touches only this task.",
+    create: [
+      `Register-ScheduledTask -TaskName ${task}`,
+      '-Trigger (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME)',
+      `-Action (New-ScheduledTaskAction -Execute ${quoted(process.execPath)} -Argument ${quoted(run)})`,
+      '-Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1))',
+    ].join(' '),
+    remove: `Unregister-ScheduledTask -TaskName ${task} -Confirm:$false`,
+    note: "Registering an operating-system task needs the owner's approval. Synaptome prints the commands and does not run them. Run them in PowerShell; Windows usually asks for a PowerShell window opened as administrator to add a task that starts at logon. The task has no time limit and also runs on battery. Removal touches only this task.",
   };
 }

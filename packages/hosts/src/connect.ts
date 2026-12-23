@@ -1,47 +1,31 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { OwnershipError, Transaction, jsonText, readText, removeEmptyDirs, renameRetry, sha256, stableJson, valueSha } from '@synaptome/ownership';
+import { changedByShell, comparablePath } from '@synaptome/core';
+import { OwnershipError, Transaction, jsonText, readText, removeEmptyDirs, renameRetry, sha256, stableJson, valueSha, withUnrestored } from '@synaptome/ownership';
 import { addBlock, readBlock, removeBlock } from './block';
-import { type ConfigFormat, addEntry, addItem, hasItem, parseConfig, readEntry, removeEntry, removeItem } from './config';
-import { INSTRUCTION_BLOCK, bridgeSkill } from './content';
+import { type ConfigFormat, type TextEdit, addEntry, addItem, editBetween, existingLevels, hasItem, listItems, parseConfig, readEntry, removeEntry, removeItem, undoEdit, undoEntry, undoItem } from './config';
+import { bridgeSkill, instructionBlock } from './content';
 import { type HostEnv, type HostManifest, type HostScope, type ServerLaunch, configFile, fill, resolveLocation, stdioEntry } from './manifest';
-
-/**
- * Connecting a host: Synaptome's MCP server, its one bridge skill and, where the host supports them, a prompt hook and
- * an instruction block. The same four steps for every host, whatever its manifest says:
- *
- *   plan     read-only; every file it would touch, with the exact added lines and a fingerprint of the result
- *   apply    only a plan whose files have not changed since; journalled, all or nothing, read back afterwards
- *   inspect  what is in place now: ok, changed by the person, or missing
- *   remove   takes out what still is as written; keeps and reports what the person changed
- *
- * Several hosts read the same files (.agents/skills, AGENTS.md, .mcp.json). What one connection wrote is shared by the
- * next, and leaves with the last connection that uses it.
- */
 
 export const SERVER_NAME = 'synaptome';
 export type PartKind = 'mcp' | 'skill' | 'hook' | 'instructions';
-type Address = { kind: 'mcp'; format: ConfigFormat; key: string[] } | { kind: 'hook'; format: 'json' | 'jsonc'; key: string[]; /** What a file made for this hook alone starts with. */ create?: Record<string, unknown> } | { kind: 'skill' } | { kind: 'instructions' };
-export interface Artifact { part: PartKind; file: string; address: Address; value: unknown; sha: string; created: boolean }
+type Address = { kind: 'mcp'; format: ConfigFormat; key: string[] } | { kind: 'hook'; format: 'json' | 'jsonc'; key: string[]; create?: Record<string, unknown> } | { kind: 'skill' } | { kind: 'instructions' };
+export interface Artifact { part: PartKind; file: string; address: Address; value: unknown; sha: string; created: boolean; keep?: number; edit?: TextEdit; foreign?: boolean; leftover?: boolean }
 export interface ConnectionRecord {
-  format: 1; id: string; host: string; scope: HostScope; project: string | null; status: 'applying' | 'connected'; at: string; home: string; launcher: string | null;
-  artifacts: Artifact[]; dirs: string[];
-  /** Only while status is "applying": what every file held before, so an interrupted run can be undone. */
+  format: 1; id: string; host: string; scope: HostScope; project: string | null; status: 'applying' | 'connected' | 'left'; at: string; home: string; launcher: string | null;
+  artifacts: Artifact[]; dirs: string[]; options?: Pick<ConnectOptions, 'parts' | 'observe'>;
   journal?: { file: string; before: string | null; afterSha: string }[];
 }
-/** One file of a plan: which parts go into it, and exactly which lines that adds. */
 export interface PlannedChange { parts: PartKind[]; file: string; action: 'create' | 'add' | 'shared'; added: { line: number; text: string }[]; unchangedLines: number }
 export interface ConnectionPlan { id: string; host: string; title: string; scope: HostScope; project: string | null; changes: PlannedChange[]; notes: string[]; fingerprint: string }
-export interface ConnectOptions { scope: HostScope; parts?: Partial<Record<PartKind, boolean>>; server: ServerLaunch; cli: string; launcher?: string | null; /** Session observation where the host supports it (default yes). */ observe?: boolean }
-export interface ConnectContext { home: string; env: HostEnv; /** Serialises changes to one host across processes. */ lock?: <T>(target: string, fn: () => T) => T }
+export interface ConnectOptions { scope: HostScope; parts?: Partial<Record<PartKind, boolean>>; server: ServerLaunch; cli: string; launcher?: string | null; observe?: boolean }
+export interface ConnectContext { home: string; env: HostEnv; lock?: <T>(target: string, fn: () => T) => T }
 
 export class HostError extends Error {
   constructor(readonly code: 'unsupported' | 'conflict' | 'changed' | 'not-connected' | 'already-connected' | 'invalid', message: string, readonly hint?: string) {
     super(message);
   }
 }
-
-/* ---------- records ---------- */
 
 const recordsDir = (home: string) => path.join(home, 'connections');
 export const connectionId = (host: string, scope: HostScope, project: string | null) => `${host}--${scope}${project ? `--${sha256(process.platform === 'win32' ? path.resolve(project).toLowerCase() : path.resolve(project)).slice(0, 12)}` : ''}`;
@@ -53,67 +37,88 @@ function writeRecord(home: string, r: ConnectionRecord) {
   const fd = fs.openSync(tmp, 'w', 0o600);
   try {
     fs.writeFileSync(fd, jsonText(r));
-    fs.fsyncSync(fd); // the journal must be on disk before the first host file changes
+    fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);
   }
   renameRetry(tmp, file);
 }
-export function listConnections(home: string): ConnectionRecord[] {
+function readRecords(home: string): { id: string; file: string; record: ConnectionRecord | null }[] {
   if (!fs.existsSync(recordsDir(home))) return [];
-  return fs.readdirSync(recordsDir(home)).filter((f) => f.endsWith('.json')).sort().flatMap((f) => {
+  return fs.readdirSync(recordsDir(home)).filter((f) => f.endsWith('.json')).sort().map((f) => {
+    const file = path.join(recordsDir(home), f);
+    let record: ConnectionRecord | null = null;
     try {
-      const r = JSON.parse(fs.readFileSync(path.join(recordsDir(home), f), 'utf8'));
-      return r?.format === 1 ? [r as ConnectionRecord] : [];
+      const r = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (r?.format === 1 && Array.isArray(r.artifacts)) record = r;
     } catch {
-      return [];
+      record = null;
     }
+    return { id: f.slice(0, -5), file, record };
   });
 }
+export const listConnections = (home: string): ConnectionRecord[] => readRecords(home).flatMap((r) => r.record ?? []);
+export const damagedConnections = (home: string): { id: string; file: string }[] => readRecords(home).filter((r) => !r.record).map(({ id, file }) => ({ id, file }));
+const missing = (home: string, id: string) =>
+  damagedConnections(home).some((d) => d.id === id)
+    ? new HostError('invalid', `the record of the connection "${id}" is damaged, so what it wrote is not known`, 'connect the host again: entries that are still as Synaptome writes them are taken over, and can then be disconnected')
+    : new HostError('not-connected', `there is no connection "${id}"`, 'see "hosts status"');
 
-/* ---------- one part of a connection, in any kind of file ---------- */
-
-const artifactKey = (a: Pick<Artifact, 'file' | 'address' | 'part'>) => stableJson([path.resolve(a.file), a.part, 'key' in a.address ? a.address.key : null]);
-/** The part as it is in this text: undefined when absent. */
+const placeOf = (a: Pick<Artifact, 'file'>) => comparablePath(path.resolve(a.file));
+const artifactKey = (a: Pick<Artifact, 'file' | 'address' | 'part'>) => stableJson([placeOf(a), a.part, 'key' in a.address ? a.address.key : null]);
+const HANDLER = /^(.*?) hook (user-prompt --host [\w-]+|observe)\b/;
+const strings = (v: unknown): string[] => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(strings) : []);
+function editedHandler(items: unknown[], ours: unknown): unknown {
+  const mine = strings(ours).flatMap((s) => HANDLER.exec(s) ?? []);
+  return items.find((x) => strings(x).some((s) => {
+    const m = HANDLER.exec(s);
+    return m && m[2] === mine[2] && (m[1] === mine[1] || /synaptome/i.test(m[1]));
+  }));
+}
 function current(a: Pick<Artifact, 'file' | 'address' | 'value'>, text: string | null): unknown {
   if (text == null) return undefined;
   if (a.address.kind === 'mcp') return readEntry(text, { ...a.address, name: SERVER_NAME }, a.file);
-  if (a.address.kind === 'hook') return hasItem(text, a.address, a.value, a.file) ? a.value : undefined;
+  if (a.address.kind === 'hook') return hasItem(text, a.address, a.value, a.file) ? a.value : editedHandler(listItems(text, a.address, a.file), a.value);
   if (a.address.kind === 'instructions') return readBlock(text, a.file)?.replace(/\r\n/g, '\n') ?? undefined;
-  return text;
+  return text.replace(/\r\n/g, '\n');
 }
+const read = readText;
 const shaOf = (v: unknown) => (typeof v === 'string' ? sha256(v) : valueSha(v));
+function changedByPerson(a: Artifact): boolean {
+  try {
+    const v = current(a, read(a.file));
+    return v !== undefined && shaOf(v) !== a.sha;
+  } catch {
+    return false;
+  }
+}
 function withPart(a: Pick<Artifact, 'file' | 'address' | 'value'>, text: string | null): string {
   if (a.address.kind === 'mcp') return addEntry(text ?? '', { ...a.address, name: SERVER_NAME }, a.value as Record<string, unknown>, a.file);
   if (a.address.kind === 'hook') return addItem(text ?? (a.address.create ? jsonText(a.address.create) : ''), a.address, a.value as Record<string, unknown>, a.file);
-  if (a.address.kind === 'instructions') return addBlock(text ?? '', INSTRUCTION_BLOCK, a.file);
+  if (a.address.kind === 'instructions') return addBlock(text ?? '', (a.value as string).split('\n').slice(1, -1).join('\n'), a.file);
   return a.value as string;
 }
-/** The text without the part; null when nothing is left that anyone but Synaptome put there. */
 function withoutPart(a: Artifact, text: string): string | null {
   if (a.address.kind === 'skill') return null;
-  const next = a.address.kind === 'mcp' ? removeEntry(text, { ...a.address, name: SERVER_NAME }, a.file) : a.address.kind === 'hook' ? removeItem(text, a.address, a.value, a.file) : removeBlock(text, a.file);
+  const next =
+    a.address.kind === 'mcp' ? ((a.edit && undoEntry(text, a.edit, { ...a.address, name: SERVER_NAME }, a.file)) ?? removeEntry(text, { ...a.address, name: SERVER_NAME }, a.file, a.keep))
+    : a.address.kind === 'hook' ? ((a.edit && undoItem(text, a.edit, a.address, a.value, a.file)) ?? removeItem(text, a.address, a.value, a.file, a.keep))
+    : ((a.edit && undoEdit(text, a.edit)) ?? removeBlock(text, a.file));
   const empty = a.address.kind === 'instructions' ? !next.trim() : stableJson(parseConfig(next, a.address.format, a.file)) === stableJson((a.address.kind === 'hook' && a.address.create) || {}) && !/\/\/|\/\*|#/.test(next);
   return a.created && empty ? null : next;
 }
-const read = readText;
 
-/**
- * What an edit inserts, character by character, never whole lines: a configuration written on one line, or an entry next
- * to a token, must not put the person's secret on a screen or in a log.
- */
 function addedLines(before: string | null, after: string): { added: PlannedChange['added']; unchangedLines: number } {
   const a = before ?? '';
-  let head = 0;
-  while (head < a.length && a[head] === after[head]) head++;
-  let tail = 0;
-  while (tail < a.length - head && a[a.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
-  const inserted = after.slice(head, after.length - tail).replace(/^\r?\n/, '').replace(/\s+$/, '');
-  const first = after.slice(0, head).split('\n').length;
-  return { added: head + tail < a.length ? [] : inserted.split(/\r?\n/).map((text, i) => ({ line: first + i, text })), unchangedLines: before == null ? 0 : a.split('\n').length };
+  const e = editBetween(a, after);
+  const end = e.at + e.removed.length;
+  const between = (!e.at || a[e.at - 1] === '\n' || /^\r?\n/.test(e.inserted)) && !e.removed.trim() && (end === a.length || a[end - 1] === '\n' || /^\r?\n/.test(a.slice(end)) || /\n$/.test(e.inserted));
+  const touched = between ? 0 : a.slice(e.at, end).split('\n').length;
+  const lead = /^\r?\n/.exec(e.inserted)?.[0] ?? '';
+  const first = after.slice(0, e.at + lead.length).split('\n').length;
+  return { added: e.inserted.slice(lead.length).trimEnd().split(/\r?\n/).map((text, i) => ({ line: first + i, text })), unchangedLines: before == null ? 0 : a.split('\n').length - touched };
 }
 
-/** Where a write to this path would really land: links in the path and the file itself are followed. */
 export function landsAt(file: string): string {
   const missing: string[] = [];
   let p = file;
@@ -121,9 +126,8 @@ export function landsAt(file: string): string {
     missing.unshift(path.basename(p));
     p = path.dirname(p);
   }
-  return path.join(fs.realpathSync(p), ...missing); // a link to nothing throws: it is never written through
+  return path.join(fs.realpathSync(p), ...missing);
 }
-/** A path inside the project must really be inside it, checked right before every write and removal. */
 function assertInside(project: string | null, file: string) {
   if (!project) return;
   let real: string;
@@ -135,12 +139,44 @@ function assertInside(project: string | null, file: string) {
   const rel = path.relative(fs.realpathSync(project), real);
   if (rel.startsWith('..') || path.isAbsolute(rel)) throw new HostError('invalid', `${file} leads outside the project through a link; nothing was changed`);
 }
-/** One change to host files at a time for this home: several hosts share files, so a lock per host is not enough. */
+function textEdit(before: string, after: string): TextEdit {
+  const { at: _, ...edit } = editBetween(before, after);
+  return edit;
+}
 const LOCK = 'host-connections';
 
 const sameServer = (a: any, b: any) => !!a?.command && a.command === b?.command && stableJson(a.args ?? []) === stableJson(b?.args ?? []) && stableJson(a.env ?? {}) === stableJson(b?.env ?? {});
 
-/* ---------- plan ---------- */
+type Wanted = Pick<Artifact, 'part' | 'file' | 'address' | 'value'>;
+function wantedParts(m: HostManifest, o: ConnectOptions, env: HostEnv): { parts: Wanted[]; notes: string[] } {
+  const { scope } = o;
+  const notes: string[] = [];
+  const wanted = (p: PartKind, byDefault: boolean) => o.parts?.[p] ?? byDefault;
+  const parts: Wanted[] = [];
+  const mcp = m.mcp?.[scope];
+  if (mcp && wanted('mcp', true)) {
+    const file = configFile(m, mcp, env);
+    if (file) parts.push({ part: 'mcp', file, address: { kind: 'mcp', format: mcp.format, key: mcp.key }, value: stdioEntry(mcp, SERVER_NAME, o.server) });
+    if (mcp.trust) notes.push(mcp.trust);
+  }
+  const skillDir = wanted('skill', true) ? resolveLocation(m, m.skills?.[scope]?.dir, env) : null;
+  if (skillDir) parts.push({ part: 'skill', file: path.join(skillDir, SERVER_NAME, 'SKILL.md'), address: { kind: 'skill' }, value: bridgeSkill(o.cli) });
+  const hook = m.hooks?.[scope];
+  const hooked = !!hook && wanted('hook', true);
+  if (hook && hooked) {
+    const file = resolveLocation(m, hook.file, env);
+    if (file) parts.push({ part: 'hook', file, address: { kind: 'hook', format: 'json', key: hook.key, ...(hook.create ? { create: hook.create } : {}) }, value: fill(hook.item, { hook: `${o.cli} hook user-prompt --host ${m.id}${hook.contract === 'plain-stdout' ? ' --plain' : ''}` }) });
+    if (file && o.observe !== false) for (const ob of hook.observe ?? []) parts.push({ part: 'hook', file, address: { kind: 'hook', format: 'json', key: ob.key }, value: fill(ob.item, { observe: `${o.cli} hook observe` }) });
+    if (hook.trust) notes.push(hook.trust);
+  }
+  const instructions = m.instructions?.[scope];
+  if (instructions && wanted('instructions', !hooked && scope === 'project')) {
+    const file = configFile(m, instructions, env);
+    if (file) parts.push({ part: 'instructions', file, address: { kind: 'instructions' }, value: readBlock(addBlock('', instructionBlock(o.cli)))! });
+    if (instructions.note) notes.push(instructions.note);
+  }
+  return { parts, notes };
+}
 
 interface Built { plan: ConnectionPlan; artifacts: Artifact[]; writes: Map<string, { before: string | null; after: string }> }
 
@@ -148,38 +184,19 @@ function build(ctx: ConnectContext, m: HostManifest, o: ConnectOptions): Built {
   const { scope } = o;
   const project = scope === 'project' ? (ctx.env.project ?? null) : null;
   if (m.lifecycle === 'discontinued') throw new HostError('unsupported', `${m.title} is discontinued${m.note ? `: ${m.note}` : ''}`);
+  const unsafe = o.launcher ? [o.launcher, ctx.home].find(changedByShell) : undefined;
+  if (unsafe) throw new HostError('invalid', `${unsafe} has a character that a shell replaces, so the commands written for ${m.title} would not start`, 'move it to a path without $, `, ", % and \\');
   if (scope === 'project' && !project) throw new HostError('invalid', 'a project connection needs a project folder');
   if (project && !fs.statSync(project, { throwIfNoEntry: false })?.isDirectory()) throw new HostError('invalid', `${project} is not a folder`);
   const id = connectionId(m.id, scope, project);
-  const others = listConnections(ctx.home).filter((r) => r.id !== id && r.status === 'connected');
-  const notes: string[] = [];
-  const wanted = (p: PartKind, byDefault: boolean) => o.parts?.[p] ?? byDefault;
-  const parts: Pick<Artifact, 'part' | 'file' | 'address' | 'value'>[] = [];
-
-  const mcp = m.mcp?.[scope];
-  if (mcp && wanted('mcp', true)) {
-    const file = configFile(m, mcp, ctx.env);
-    if (file) parts.push({ part: 'mcp', file, address: { kind: 'mcp', format: mcp.format, key: mcp.key }, value: stdioEntry(mcp, SERVER_NAME, o.server) });
-    if (mcp.trust) notes.push(mcp.trust);
-  }
-  const skillDir = wanted('skill', true) ? resolveLocation(m, m.skills?.[scope]?.dir, ctx.env) : null;
-  if (skillDir) parts.push({ part: 'skill', file: path.join(skillDir, SERVER_NAME, 'SKILL.md'), address: { kind: 'skill' }, value: bridgeSkill(o.cli) });
-  const hook = m.hooks?.[scope];
-  const hooked = !!hook && wanted('hook', true);
-  if (hook && hooked) {
-    const file = resolveLocation(m, hook.file, ctx.env);
-    if (file) parts.push({ part: 'hook', file, address: { kind: 'hook', format: 'json', key: hook.key, ...(hook.create ? { create: hook.create } : {}) }, value: fill(hook.item, { hook: `${o.cli} hook user-prompt --host ${m.id}${hook.contract === 'plain-stdout' ? ' --plain' : ''}` }) });
-    if (file && o.observe !== false) for (const ob of hook.observe ?? []) parts.push({ part: 'hook', file, address: { kind: 'hook', format: 'json', key: ob.key }, value: fill(ob.item, { observe: `${o.cli} hook observe` }) });
-    if (hook.trust) notes.push(hook.trust);
-  }
-  // Without a prompt hook, the host's own instruction file is the documented way to make routing part of every task.
-  const instructions = m.instructions?.[scope];
-  if (instructions && wanted('instructions', !hooked && scope === 'project')) {
-    const file = configFile(m, instructions, ctx.env);
-    if (file) parts.push({ part: 'instructions', file, address: { kind: 'instructions' }, value: readBlock(addBlock('', INSTRUCTION_BLOCK))! });
-    if (instructions.note) notes.push(instructions.note);
-  }
+  const records = readRecords(ctx.home);
+  const others = records.flatMap((r) => (r.record && r.id !== id && r.record.status === 'connected' ? r.record : []));
+  const lost = records.some((r) => r.id === id && !r.record);
+  const { parts, notes } = wantedParts(m, o, ctx.env);
   if (!parts.length) throw new HostError('unsupported', `${m.title} has no ${scope}-level place Synaptome can connect to`, m.mcp || m.skills ? `try --scope ${scope === 'project' ? 'user' : 'project'}` : undefined);
+  const has = (k: PartKind) => parts.some((p) => p.part === k);
+  if (!has('mcp') && o.parts?.mcp !== false) notes.push(`No MCP entry is written ${scope === 'project' ? 'in a project' : 'for the account'} for ${m.title}; there the agent runs the command instead.${m.mcp?.[scope === 'project' ? 'user' : 'project'] ? ` For MCP, also connect ${scope === 'project' ? 'with --user' : 'a project'}.` : ''}`);
+  if (scope === 'user' && !has('hook') && !has('instructions') && m.instructions?.user && o.parts?.instructions === undefined) notes.push('Nothing reminds the agent of Synaptome when a task starts; --instructions adds a block for that to your account-wide instruction file.');
   if (m.afterConnect) notes.push(m.afterConnect);
 
   const writes: Built['writes'] = new Map();
@@ -193,17 +210,18 @@ function build(ctx: ConnectContext, m: HostManifest, o: ConnectOptions): Built {
     const found = current(p, text);
     const twin = others.flatMap((r) => r.artifacts).find((a) => artifactKey(a) === artifactKey(p));
     if (found !== undefined) {
-      // Two hosts may read one file and differ only in optional fields ("type", "tools"): the same server is shared.
       const same = shaOf(found) === shaOf(p.value) || (p.part === 'mcp' && sameServer(found, p.value));
-      if (twin && same && shaOf(found) === twin.sha) {
-        artifacts.push({ ...p, value: twin.value, sha: twin.sha, created: false });
+      const prose = p.part === 'skill' || p.part === 'instructions';
+      if (twin ? (same || prose) && shaOf(found) === twin.sha : same) {
+        artifacts.push({ ...p, value: twin?.value ?? found, sha: shaOf(found), created: false, ...(twin ? (twin.foreign ? { foreign: true } : { keep: twin.keep }) : lost ? {} : { foreign: true }) });
+        if (!same) notes.push(`${p.file} holds the text of an earlier version, written for another host; disconnect and connect that host to renew it`);
         if (!changes.some((c) => c.file === p.file)) changes.push({ parts: [p.part], file: p.file, action: 'shared', added: [], unchangedLines: text!.split('\n').length });
         continue;
       }
       throw new HostError('conflict', `${p.file} already has a ${p.part === 'mcp' ? `"${SERVER_NAME}" server` : p.part === 'skill' ? `"${SERVER_NAME}" skill` : `Synaptome ${p.part}`} that ${twin ? 'another connection wrote with different settings' : 'this connection did not write'}; it was left as it is`, 'remove or rename it, then connect again');
     }
     const after = withPart(p, text);
-    const art: Artifact = { ...p, sha: shaOf(p.value), created: text == null && !pending };
+    const art: Artifact = { ...p, sha: shaOf(p.value), created: text == null && !pending, ...(p.address.kind === 'skill' ? {} : { edit: textEdit(text ?? '', after) }), ...('key' in p.address ? { keep: existingLevels(text ?? '', p.address.format, p.address.key, p.file) } : {}) };
     artifacts.push(art);
     const before = pending ? pending.before : text;
     writes.set(p.file, { before, after });
@@ -218,19 +236,19 @@ function build(ctx: ConnectContext, m: HostManifest, o: ConnectOptions): Built {
 
 export const planConnection = (ctx: ConnectContext, m: HostManifest, o: ConnectOptions): ConnectionPlan => build(ctx, m, o).plan;
 
-/* ---------- apply ---------- */
-
-/** `failAt` is for crash tests only: stop dead after that many host files were written. */
 export function connect(ctx: ConnectContext, m: HostManifest, o: ConnectOptions & { expect?: string; failAt?: number }): { plan: ConnectionPlan; record: ConnectionRecord } {
   const lock = ctx.lock ?? ((_t, fn) => fn());
   return lock(LOCK, () => {
     const id = connectionId(m.id, o.scope, o.scope === 'project' ? (ctx.env.project ?? null) : null);
     const existing = listConnections(ctx.home).find((r) => r.id === id);
+    if (existing?.status === 'connected') throw new HostError('already-connected', `${m.title} is already connected here`, 'disconnect it first, or check it with "hosts status"');
     if (existing?.status === 'applying') recover(ctx, existing);
-    else if (existing) throw new HostError('already-connected', `${m.title} is already connected here`, 'disconnect it first, or check it with "hosts status"');
+    recoverConnections({ ...ctx, lock: undefined }, id);
+    const behind = listConnections(ctx.home).find((r) => r.id === id);
     const { plan, artifacts, writes } = build(ctx, m, o);
     if (o.expect && o.expect !== plan.fingerprint) throw new HostError('changed', 'a file changed since the preview, so nothing was written', 'look at the new preview and confirm again');
-    const record: ConnectionRecord = { format: 1, id, host: m.id, scope: o.scope, project: plan.project, status: 'applying', at: new Date().toISOString(), home: ctx.home, launcher: o.launcher ?? null, artifacts, dirs: [], journal: [...writes].map(([file, w]) => ({ file, before: w.before == null ? null : Buffer.from(w.before).toString('base64'), afterSha: sha256(w.after) })) };
+    const left = (behind?.artifacts ?? []).filter((a) => !artifacts.some((b) => artifactKey(a) === artifactKey(b)) && changedByPerson(a)).map((a) => ({ ...a, leftover: true }));
+    const record: ConnectionRecord = { format: 1, id, host: m.id, scope: o.scope, project: plan.project, status: 'applying', at: new Date().toISOString(), home: ctx.home, launcher: o.launcher ?? null, artifacts: [...artifacts, ...left], dirs: [], options: { parts: o.parts, observe: o.observe }, journal: [...writes].map(([file, w]) => ({ file, before: w.before == null ? null : Buffer.from(w.before).toString('base64'), afterSha: sha256(w.after) })) };
     writeRecord(ctx.home, record);
     const txn = new Transaction();
     try {
@@ -243,21 +261,31 @@ export function connect(ctx: ConnectContext, m: HostManifest, o: ConnectOptions 
       }
       for (const a of artifacts) if (shaOf(current(a, read(a.file))) !== a.sha) throw new OwnershipError(`${a.file} does not read back as written`, a.file);
     } catch (e) {
-      txn.rollback();
-      fs.rmSync(recordFile(ctx.home, id), { force: true });
-      throw e;
+      const unrestored = txn.rollback();
+      if (!unrestored.length && behind) writeRecord(ctx.home, behind);
+      else if (!unrestored.length) fs.rmSync(recordFile(ctx.home, id), { force: true });
+      throw withUnrestored(e, unrestored);
     }
     record.dirs = txn.createdDirs().filter((d) => d !== plan.project);
     record.status = 'connected';
-    delete record.journal; // the copies of the person's files are needed only until the change is complete
+    delete record.journal;
     writeRecord(ctx.home, record);
     return { plan, record };
   });
 }
 
-/** Undoes an interrupted run: files still as it left them go back, files changed since lose only Synaptome's part. */
+function projectGone(r: ConnectionRecord): boolean {
+  if (!r.project || fs.existsSync(r.project)) return false;
+  if (!fs.existsSync(path.parse(r.project).root)) throw new HostError('invalid', `${r.project} is on a drive that is not here now`, 'attach the drive and run this again');
+  return true;
+}
+
 function recover(ctx: ConnectContext, r: ConnectionRecord): { file: string; result: 'restored' | 'untouched' | 'part-removed' | 'kept' }[] {
   const out: ReturnType<typeof recover> = [];
+  if (projectGone(r)) {
+    fs.rmSync(recordFile(ctx.home, r.id), { force: true });
+    return out;
+  }
   for (const j of r.journal ?? []) {
     assertInside(r.project, j.file);
     const now = read(j.file);
@@ -270,7 +298,10 @@ function recover(ctx: ConnectContext, r: ConnectionRecord): { file: string; resu
       out.push({ file: j.file, result: 'restored' });
     } else if (now != null) {
       let next: string | null = now;
-      for (const a of r.artifacts.filter((x) => x.file === j.file)) if (next != null && shaOf(current(a, next)) === a.sha) next = withoutPart(a, next);
+      for (const a of r.artifacts.filter((x) => x.file === j.file && !x.foreign).reverse()) {
+        const part = next == null ? undefined : current(a, next);
+        if (part !== undefined && shaOf(part) === a.sha) next = withoutPart(a, next!);
+      }
       if (next === now) out.push({ file: j.file, result: 'kept' });
       else {
         if (next == null) txn.remove(j.file);
@@ -282,18 +313,74 @@ function recover(ctx: ConnectContext, r: ConnectionRecord): { file: string; resu
   const dirs = new Set<string>();
   for (const j of r.journal ?? []) if (j.before == null) for (let d = path.dirname(j.file), i = 0; i < 4 && d !== r.project && d !== ctx.env.home; d = path.dirname(d), i++) dirs.add(d);
   removeEmptyDirs([...dirs]);
-  fs.rmSync(recordFile(ctx.home, r.id), { force: true });
+  const left = r.artifacts.filter((a) => !a.foreign && changedByPerson(a));
+  if (left.length) writeRecord(ctx.home, { ...r, status: 'left', artifacts: left, journal: undefined });
+  else fs.rmSync(recordFile(ctx.home, r.id), { force: true });
   return out;
 }
-/** Finishes the undo of every interrupted connection. Safe to run at any time. */
-export function recoverConnections(ctx: ConnectContext) {
+export function recoverConnections(ctx: ConnectContext, except?: string) {
   const lock = ctx.lock ?? ((_t, fn) => fn());
-  return listConnections(ctx.home).filter((r) => r.status === 'applying').map((r) => lock(LOCK, () => ({ id: r.id, host: r.host, files: recover(ctx, r) })));
+  return listConnections(ctx.home).filter((r) => r.status === 'applying' && r.id !== except).map((r) => {
+    try {
+      return { id: r.id, host: r.host, files: lock(LOCK, () => (listConnections(ctx.home).find((x) => x.id === r.id)?.status === 'applying' ? recover(ctx, r) : [])), error: null };
+    } catch (e: any) {
+      return { id: r.id, host: r.host, files: [], error: String(e.message) };
+    }
+  });
 }
 
-/* ---------- status and removal ---------- */
+type Launch = Pick<ConnectOptions, 'server' | 'cli' | 'launcher'>;
+function choicesOf(r: ConnectionRecord): Pick<ConnectOptions, 'scope' | 'parts' | 'observe'> {
+  if (r.options) return { scope: r.scope, ...r.options };
+  const has = (k: PartKind) => r.artifacts.some((a) => a.part === k);
+  return { scope: r.scope, parts: { mcp: has('mcp'), skill: has('skill'), hook: has('hook'), instructions: has('instructions') }, observe: r.artifacts.some((a) => a.part === 'hook' && strings(a.value).some((s) => HANDLER.exec(s)?.[2] === 'observe')) };
+}
+export function isOutdated(m: HostManifest, r: ConnectionRecord, launch: Launch, env: HostEnv): boolean {
+  if (r.status !== 'connected' || (r.project && !fs.existsSync(r.project))) return false;
+  const theirs = new Set(r.artifacts.filter((a) => a.foreign).map(artifactKey));
+  const mine = r.artifacts.filter((a) => !a.foreign && !a.leftover);
+  const wanted = wantedParts(m, { ...choicesOf(r), ...launch }, env).parts.filter((p) => !theirs.has(artifactKey(p)));
+  const same = (a: Artifact, w: Wanted) => artifactKey(a) === artifactKey(w) && (a.sha === shaOf(w.value) || (a.part === 'mcp' && sameServer(a.value, w.value)));
+  return mine.length !== wanted.length || !wanted.every((w) => mine.some((a) => same(a, w)));
+}
 
-export interface PartState { part: PartKind; file: string; state: 'ok' | 'changed' | 'missing' | 'unreadable'; shared: boolean; /** How many entries of this part the file holds. */ count: number }
+export interface Renewal { id: string; manifest: HostManifest; env: HostEnv; launch: Launch }
+export function renewConnections(ctx: ConnectContext, renewals: Renewal[]): void {
+  const lock = ctx.lock ?? ((_t, fn) => fn());
+  lock(LOCK, () => {
+    const records = listConnections(ctx.home);
+    const todo = renewals.map((x) => ({ ...x, record: records.find((r) => r.id === x.id) })).flatMap((x) => (x.record?.status === 'connected' ? [{ ...x, record: x.record }] : []));
+    const edited = todo.flatMap((x) => x.record.artifacts.filter((a) => !a.foreign && !a.leftover && changedByPerson(a)));
+    if (edited.length) throw new HostError('conflict', `${edited[0].file} was changed since Synaptome wrote it, so it was left as it is`, 'disconnect that host and connect it again');
+    const within = (x: (typeof todo)[number]): ConnectContext => ({ home: ctx.home, env: x.env });
+    const before = new Map<string, Buffer | null>();
+    const recordFiles = () => (fs.existsSync(recordsDir(ctx.home)) ? fs.readdirSync(recordsDir(ctx.home)).filter((f) => f.endsWith('.json')).map((f) => path.join(recordsDir(ctx.home), f)) : []);
+    const touched = todo.flatMap((x) => [...x.record.artifacts, ...wantedParts(x.manifest, { ...choicesOf(x.record), ...x.launch }, x.env).parts].map((a) => a.file));
+    for (const file of [...touched, ...recordFiles()]) before.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
+    try {
+      for (const x of todo) disconnect(within(x), x.id);
+      for (const x of todo) {
+        const choices = choicesOf(x.record);
+        const theirs = x.record.artifacts.filter((a) => a.foreign && !x.record.artifacts.some((b) => b.part === a.part && !b.foreign));
+        const parts = { ...choices.parts, ...Object.fromEntries(theirs.map((a) => [a.part, false])) };
+        const { record } = connect(within(x), x.manifest, { ...choices, ...x.launch, parts });
+        writeRecord(ctx.home, { ...record, artifacts: [...theirs, ...record.artifacts], options: x.record.options });
+      }
+    } catch (e) {
+      for (const file of recordFiles()) if (!before.has(file)) fs.rmSync(file, { force: true });
+      for (const [file, was] of before) {
+        if (was == null) fs.rmSync(file, { force: true });
+        else {
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, was);
+        }
+      }
+      throw e;
+    }
+  });
+}
+
+export interface PartState { part: PartKind; file: string; state: 'ok' | 'changed' | 'missing' | 'unreadable'; shared: boolean; count: number }
 export function connectionState(home: string, r: ConnectionRecord): PartState[] {
   const others = listConnections(home).filter((x) => x.id !== r.id);
   const each = r.artifacts.map((a) => {
@@ -305,7 +392,6 @@ export function connectionState(home: string, r: ConnectionRecord): PartState[] 
       return { part: a.part, file: a.file, shared, count: 1, state: 'unreadable' as const };
     }
   });
-  // Ten handlers in one file are one line for a person; the worst state among them is the one that matters.
   const rank = { ok: 0, changed: 1, missing: 2, unreadable: 3 };
   const out: PartState[] = [];
   for (const p of each) {
@@ -316,18 +402,25 @@ export function connectionState(home: string, r: ConnectionRecord): PartState[] 
   return out;
 }
 
-export function disconnect(ctx: ConnectContext, id: string, m?: HostManifest): { id: string; removed: string[]; kept: string[]; stillUsed: string[] } {
+export function disconnect(ctx: ConnectContext, id: string, m?: HostManifest): { id: string; removed: string[]; kept: string[]; stillUsed: string[]; before: string[]; gone: string | null } {
   const lock = ctx.lock ?? ((_t, fn) => fn());
   const first = listConnections(ctx.home).find((r) => r.id === id);
-  if (!first) throw new HostError('not-connected', `there is no connection "${id}"`, 'see "hosts status"');
+  if (!first) throw missing(ctx.home, id);
   return lock(LOCK, () => {
+    recoverConnections({ ...ctx, lock: undefined }, id);
     const all = listConnections(ctx.home);
     const r = all.find((x) => x.id === id);
-    if (!r) throw new HostError('not-connected', `there is no connection "${id}"`);
-    if (r.status === 'applying') return { id, removed: recover(ctx, r).filter((f) => f.result !== 'untouched').map((f) => f.file), kept: [], stillUsed: [] };
+    if (!r) throw missing(ctx.home, id);
+    if (projectGone(r)) {
+      fs.rmSync(recordFile(ctx.home, id), { force: true });
+      return { id, removed: [], kept: [], stillUsed: [], before: [], gone: r.project };
+    }
+    if (r.status === 'applying') return { id, removed: recover(ctx, r).filter((f) => f.result !== 'untouched').map((f) => f.file), kept: [], stillUsed: [], before: [], gone: null };
     const removed: string[] = [];
     const kept: string[] = [];
     const stillUsed: string[] = [];
+    const before: string[] = [];
+    const left: Artifact[] = [];
     const txn = new Transaction();
     const heirs: ConnectionRecord[] = [];
     try {
@@ -335,11 +428,16 @@ export function disconnect(ctx: ConnectContext, id: string, m?: HostManifest): {
       const was = new Map<string, string | null>();
       const remove = new Set<string>();
       for (const a of [...r.artifacts].reverse()) {
-        const heir = all.find((x) => x.id !== id && x.artifacts.some((y) => artifactKey(y) === artifactKey(a)));
+        if (a.foreign) {
+          before.push(a.file);
+          continue;
+        }
+        const heir = all.find((x) => x.id !== id && x.status !== 'left' && x.artifacts.some((y) => artifactKey(y) === artifactKey(a)));
         if (heir) {
-          // The next connection inherits the duty to clean up.
           const b = heir.artifacts.find((y) => artifactKey(y) === artifactKey(a))!;
           b.created ||= a.created;
+          b.edit ??= a.edit;
+          b.keep = a.keep;
           heir.dirs = [...new Set([...heir.dirs, ...r.dirs.filter((d) => a.file.startsWith(d))])];
           heirs.push(heir);
           stillUsed.push(a.file);
@@ -349,19 +447,30 @@ export function disconnect(ctx: ConnectContext, id: string, m?: HostManifest): {
         const text = texts.has(a.file) ? texts.get(a.file)! : read(a.file);
         if (!was.has(a.file)) was.set(a.file, text);
         const v = current(a, text);
-        if (v === undefined || text == null) continue; // already gone
+        if (v === undefined || text == null) continue;
         if (shaOf(v) !== a.sha) {
           kept.push(`${a.file} (${a.part} changed since it was added)`);
+          left.unshift(a);
           continue;
         }
         const next = withoutPart(a, text);
         texts.set(a.file, next);
         if (next == null) remove.add(a.file);
+        for (const x of all) {
+          for (const b of x.id === id || x.status === 'left' ? [] : x.artifacts.filter((y) => placeOf(y) === placeOf(a))) {
+            b.created ||= a.created;
+            if ('key' in a.address && 'key' in b.address && a.keep! < b.keep! && stableJson(a.address.key.slice(0, a.keep! + 1)) === stableJson(b.address.key.slice(0, a.keep! + 1))) {
+              b.keep = a.keep;
+              delete b.edit;
+            }
+            x.dirs = [...new Set([...x.dirs, ...r.dirs.filter((d) => a.file.startsWith(d))])];
+            heirs.push(x);
+          }
+        }
         removed.push(a.address.kind === 'skill' ? a.file : `${a.file} (${a.part})`);
       }
-      // The host's own note that the person approved "synaptome" would silently approve any later server of that name.
       const ours = r.artifacts.find((a) => a.part === 'mcp');
-      const leaving = ours && !stillUsed.includes(ours.file) && !kept.some((k) => k.startsWith(`${ours.file} (mcp`));
+      const leaving = ours && !ours.foreign && !stillUsed.includes(ours.file) && !kept.some((k) => k.startsWith(`${ours.file} (mcp`));
       for (const ap of leaving ? (m?.approvals ?? []) : []) {
         const file = resolveLocation(m!, ap.file, { ...ctx.env, project: r.project ?? undefined });
         const text = file && (texts.has(file) ? texts.get(file)! : read(file));
@@ -380,12 +489,12 @@ export function disconnect(ctx: ConnectContext, id: string, m?: HostManifest): {
       for (const [file, text] of texts) if (text == null && remove.has(file)) txn.remove(file); else if (text != null && text !== read(file)) txn.write(file, text);
       for (const h of heirs) writeRecord(ctx.home, h);
     } catch (e) {
-      txn.rollback();
-      throw e;
+      throw withUnrestored(e, txn.rollback());
     }
-    removeEmptyDirs(r.dirs);
-    fs.rmSync(recordFile(ctx.home, id), { force: true });
-    return { id, removed: [...new Set(removed)], kept: [...new Set(kept)], stillUsed: [...new Set(stillUsed)] };
+    removeEmptyDirs([...r.dirs, ...r.artifacts.filter((a) => a.part === 'skill' && removed.includes(a.file)).map((a) => path.dirname(a.file))]);
+    if (left.length) writeRecord(ctx.home, { ...r, status: 'left', artifacts: left });
+    else fs.rmSync(recordFile(ctx.home, id), { force: true });
+    return { id, removed: [...new Set(removed)], kept: [...new Set(kept)], stillUsed: [...new Set(stillUsed)], before: [...new Set(before)], gone: null };
   });
 }
 

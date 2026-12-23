@@ -3,9 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { tempSystem } from '@synaptome/core';
-import { type FetchLike, buildConnectorRegistry, createGitHubConnector, createLocalClaudeConnector, createMcpRegistryConnector, createNpmConnector, createPypiRssConnector, createRepoListConnector, createSkillsShConnector, createBlockedConnector, createMarketplaceConnector, entryLocation, createDockerCatalogConnector, parseYamlLite, createCollectiveBrainConnector, detectUnits, repositoryLinks } from '../src/index';
+import { type FetchLike, buildConnectorRegistry, createGitHubConnector, createLocalClaudeConnector, createMcpRegistryConnector, createNpmConnector, createPypiRssConnector, createRepoListConnector, createSkillsShConnector, createBlockedConnector, createMarketplaceConnector, entryLocation, createDockerCatalogConnector, createCollectiveBrainConnector, detectUnits, repositoryLinks } from '../src/index';
 
-/** Fake HTTP: ordered [pattern, responder] routes; records every requested URL. */
 function fakeFetch(routes: [RegExp, (url: string, headers: Record<string, string>) => { status?: number; body: unknown; headers?: Record<string, string> }][]) {
   const calls: string[] = [];
   const impl: FetchLike = async (url, init) => {
@@ -101,7 +100,7 @@ describe('GitHub connector', () => {
     const r = await gh.search({ mode: 'broad', limit: 50 });
     expect(r.drafts.length).toBeGreaterThan(0);
     expect(r.notes!.join(' ')).toMatch(/stopped early: GitHub search rate limit/);
-    expect(calls.filter((u) => u.includes('/search/')).length).toBe(1); // the floor prevented a second search call
+    expect(calls.filter((u) => u.includes('/search/')).length).toBe(1);
   });
 
   it('reuses ETag-cached responses', async () => {
@@ -128,22 +127,21 @@ describe('GitHub connector', () => {
 describe('MCP registry connector', () => {
   const entry = (name: string, status = 'active') => ({ server: { name, description: 'd', version: '1.2.0', repository: { url: 'https://github.com/o/r' }, remotes: [{ type: 'streamable-http', url: 'https://x', headers: [{ isSecret: true }] }] }, _meta: { 'io.modelcontextprotocol.registry/official': { status, updatedAt: '2026-10-01T00:00:00Z' } } });
   it('normalizes active entries, walks the registry by cursor and treats records as metadata only', async () => {
-    // Two pages, then the end. One scan with room for both walks both; a scan with room for one stops at the cursor.
     const { impl, calls } = fakeFetch([
       [/cursor=CUR/, () => ({ body: { servers: [entry('io.acme/db')], metadata: {} } })],
       [/\/v0\.1\/servers/, () => ({ body: { servers: [entry('io.acme/files'), entry('io.gone/x', 'deleted')], metadata: { nextCursor: 'CUR' } } })],
     ]);
     const c = createMcpRegistryConnector({ fetchImpl: impl });
     const all = await c.search({ mode: 'broad', limit: 10 });
-    // Inactive entries come back labelled (the scan decides: never added when new, status updated when known).
     expect(all.drafts.map((d) => [d.externalId, d.upstreamStatus])).toEqual([['io.acme/files', 'active'], ['io.gone/x', 'deleted'], ['io.acme/db', 'active']]);
-    expect(all.cursor.next).toBe(''); // reached the end
+    expect(all.cursor.next).toBe('');
     expect(all.requests).toBe(2);
     expect(calls.every((u) => u.includes('/v0.1/'))).toBe(true);
     const r = await c.search({ mode: 'broad', limit: 1 });
     expect(r.drafts.filter((d) => d.upstreamStatus === 'active')).toHaveLength(1);
-    expect(r.drafts[0]).toMatchObject({ kind: 'mcp-server', externalId: 'io.acme/files', repo: 'o/r', upstreamVersion: '1.2.0', publisher: 'io.acme' });
-    expect(r.drafts[0].signals).toMatchObject({ needsSecret: true, remotes: 1 });
+    expect(r.drafts[0]).toMatchObject({ kind: 'mcp-server', externalId: 'io.acme/files', upstreamVersion: '1.2.0', publisher: 'io.acme' });
+    expect(r.drafts[0].signals).toMatchObject({ needsSecret: true, remotes: 1, statedRepo: 'o/r' });
+    expect(r.drafts[0].repo).toBeUndefined();
     expect(r.cursor.next).toBe('CUR');
     await c.search({ mode: 'broad', limit: 10, cursor: r.cursor });
     expect(calls.at(-1)).toMatch(/cursor=CUR/);
@@ -163,10 +161,9 @@ describe('MCP registry connector', () => {
     expect(c.supportsFullSync).toBe(true);
     const r = await c.search({ mode: 'full', limit: 1_000_000, cursor: { next: 'P3', lastIncremental: '' } });
     expect(r.drafts).toHaveLength(300);
-    expect(calls[0]).not.toMatch(/cursor=/); // started at the beginning, not at the stored broad cursor
+    expect(calls[0]).not.toMatch(/cursor=/);
     expect(r.stoppedEarly).toBeUndefined();
-    expect(r.cursor.next).toBe('P3'); // the broad walk's own position is left alone
-    // With too small a request budget the full sync is reported as not finished.
+    expect(r.cursor.next).toBe('P3');
     const short = await createMcpRegistryConnector({ fetchImpl: impl, fullSyncMaxRequests: 2 }).search({ mode: 'full', limit: 1_000_000 });
     expect(short.drafts).toHaveLength(200);
     expect(short.stoppedEarly).toMatch(/request budget/);
@@ -198,14 +195,11 @@ describe('local and policy-blocked sources', () => {
   it('registers all default sources through the composition root', () => {
     sys = tempSystem();
     const reg = buildConnectorRegistry(sys, { token: null });
-    expect(reg.list().map((c) => c.id)).toEqual(['github', 'mcp-registry', 'local-claude', 'official-skills', 'curated-lists', 'anthropic-marketplaces', 'ruflo-marketplace', 'docker-mcp-catalog', 'collective-brain', 'npm', 'skills-sh', 'gitlab', 'pypi', 'crates-io', 'mcpservers-org', 'glama', 'smithery', 'pulsemcp', 'agensi', 'cursor-directory']);
-    // every policy-blocked source states why, and the open ones that make their own HTTP requests declare their basis
+    expect(reg.list().map((c) => c.id)).toEqual(['github', 'mcp-registry', 'local-claude', 'official-skills', 'curated-lists', 'anthropic-marketplaces', 'docker-mcp-catalog', 'collective-brain', 'npm', 'skills-sh', 'gitlab', 'pypi', 'crates-io', 'mcpservers-org', 'glama', 'smithery', 'pulsemcp', 'agensi', 'cursor-directory']);
     expect(reg.get('gitlab').terms).toMatchObject({ allowed: false, basis: expect.stringMatching(/robots\.txt/) });
-    // skills.sh is open through its sitemap only (D-045).
     expect(reg.get('skills-sh').terms).toMatchObject({ allowed: true, basis: expect.stringMatching(/robots\.txt allows/) });
     expect(reg.get('skills-sh').supportsFullSync).toBe(true);
     expect(reg.get('npm').terms).toMatchObject({ allowed: true });
-    // PyPI is open again, through its RSS feeds only, and says so (plan NG §3).
     expect(reg.get('pypi').terms).toMatchObject({ allowed: true, basis: expect.stringMatching(/robots\.txt allows \/rss\//) });
   });
 });
@@ -228,7 +222,7 @@ describe('PyPI RSS connector (M4)', () => {
     ]);
     const c = createPypiRssConnector({ fetchImpl: impl });
     const r = await c.search({ mode: 'broad', limit: 50 });
-    expect(r.drafts.map((d) => [d.externalId, d.kind])).toEqual([['weather-mcp', 'mcp-server'], ['docs-bridge', 'mcp-server']]); // numpy-extras and mcpe-tools are not MCP servers
+    expect(r.drafts.map((d) => [d.externalId, d.kind])).toEqual([['weather-mcp', 'mcp-server'], ['docs-bridge', 'mcp-server']]);
     expect(r.drafts[1].description).toBe('Model Context Protocol bridge for docs & wikis');
     expect(JSON.stringify(r.drafts)).not.toMatch(/@example\.com/);
     expect(calls.every((u) => /^https:\/\/pypi\.org\/rss\/(packages|updates)\.xml$/.test(u))).toBe(true);
@@ -261,12 +255,12 @@ describe('npm registry source', () => {
     const npm = createNpmConnector({ fetchImpl: impl });
     const r = await npm.search({ mode: 'broad', limit: 2 });
     expect(r.requests).toBe(1);
-    expect(r.drafts[0]).toMatchObject({ externalId: '@acme/weather', kind: 'mcp-server', repo: 'acme/weather', publisher: 'acme', licenseSpdx: 'MIT', upstreamVersion: '1.2.0', signals: { monthlyDownloads: 1200, dependents: 3 } });
+    expect(r.drafts[0]).toMatchObject({ externalId: '@acme/weather', kind: 'mcp-server', publisher: 'acme', licenseSpdx: 'MIT', upstreamVersion: '1.2.0', signals: { monthlyDownloads: 1200, dependents: 3, statedRepo: 'acme/weather' } });
+    expect(r.drafts[0].repo).toBeUndefined();
     expect(r.drafts[1].licenseSpdx).toBeUndefined();
     expect(r.drafts[1].licenseEvidence).toMatch(/does not state a licence/);
     expect(r.cursor).toEqual({ from: 2 });
     expect(calls[0]).toContain('text=keywords%3Amcp-server');
-    // need-driven scans search the query and do not move the broad cursor
     const need = await npm.search({ mode: 'need', query: 'weather', limit: 5, cursor: { from: 2 } });
     expect(need.cursor).toEqual({ from: 2 });
     expect(calls[1]).toContain('text=weather+keywords%3Amcp');
@@ -274,7 +268,6 @@ describe('npm registry source', () => {
 
   it('fetches only the manifest and README, never the package code, and detects new versions', async () => {
     const doc = { 'dist-tags': { latest: '1.3.0' }, readme: '# Weather\nUse it.', versions: { '1.2.0': { name: '@acme/weather', version: '1.2.0', license: 'MIT', bin: { weather: 'dist/index.js' }, dependencies: { zod: '^3' } } } };
-    // the registry accepts the scoped name with the slash encoded (verified live 2026-11-12)
     const { impl, calls } = fakeFetch([[/registry\.npmjs\.org\/@acme%2Fweather$/, () => ({ body: doc })]]);
     const npm = createNpmConnector({ fetchImpl: impl });
     const p = await npm.fetchPackage({ externalId: '@acme/weather', raw: { name: '@acme/weather', version: '1.2.0' } });
@@ -315,9 +308,9 @@ describe('repository-list sources', () => {
     const list = createRepoListConnector({ id: 'list', title: 'List', description: 'd', official: true, github, repos: async () => ({ repos: ['a/one', 'a/two', 'a/three', 'A/One'], requests: 1, notes: [] }) });
     const first = await list.search({ mode: 'broad', limit: 2 });
     expect(first.drafts.map((d) => d.repo)).toEqual(['a/one', 'a/two']);
-    expect(first.requests).toBe(7); // the list read plus three per repository
+    expect(first.requests).toBe(7);
     const second = await list.search({ mode: 'broad', limit: 2, cursor: first.cursor });
-    expect(second.drafts.map((d) => d.repo)).toEqual(['a/three', 'a/one']); // continues, wraps, and never repeats a duplicate entry
+    expect(second.drafts.map((d) => d.repo)).toEqual(['a/three', 'a/one']);
     const need = await list.search({ mode: 'need', query: 'three', limit: 5, cursor: second.cursor });
     expect(need.drafts.map((d) => d.repo)).toEqual(['a/three']);
     expect(need.cursor).toEqual(second.cursor);
@@ -352,7 +345,6 @@ describe('skills.sh sitemap connector (M4, D-045)', () => {
       ['zed/tools/lint-fix', 'skill', 'zed/tools', 'zed', 3],
     ]);
     expect(r.drafts.every((d) => d.description === '' && !d.ref)).toBe(true);
-    // only the index and the two skill sitemaps; never the API, the search, an owner or a skill page
     expect(calls).toEqual([`${B}/sitemap.xml`, `${B}/sitemap-skills-1.xml`, `${B}/sitemap-skills-2.xml`]);
     expect(r.notes!.join(' ')).toMatch(/full sync reached the end/);
   });
@@ -366,8 +358,8 @@ describe('skills.sh sitemap connector (M4, D-045)', () => {
     calls.length = 0;
     const b = await c.search({ mode: 'broad', limit: 2, cursor: a.cursor });
     expect(b.drafts.map((d) => d.externalId)).toEqual(['zed/tools/lint-fix']);
-    expect(calls.filter((u) => /skills-1/.test(u))).toEqual([]); // known count, skipped
-    expect(b.cursor.offset).toBe(0); // end reached, starts over
+    expect(calls.filter((u) => /skills-1/.test(u))).toEqual([]);
+    expect(b.cursor.offset).toBe(0);
   });
 
   it('incremental scans return new listings and mark removed ones as withdrawn; need scans filter locally', async () => {
@@ -390,9 +382,9 @@ describe('skills.sh sitemap connector (M4, D-045)', () => {
 
   it('fetches a listed skill from its GitHub repository at a pinned commit, through the GitHub connector', async () => {
     const github = {
-      async search(req: { query?: string }) {
-        expect(req.query).toBe('repo:acme/skills');
-        return { drafts: [{ externalId: 'acme/skills:pdf#skill', kind: 'skill', name: 'pdf', description: '', repo: 'acme/skills', ref: COMMIT, path: 'pdf', raw: { isDir: true } }] };
+      async findSkill(repo: string, wanted: { name: string }) {
+        expect(repo).toBe('acme/skills');
+        return wanted.name === 'pdf' ? { externalId: 'acme/skills:pdf#skill', kind: 'skill', name: 'pdf', description: '', repo: 'acme/skills', ref: COMMIT, path: 'pdf', raw: { isDir: true } } : null;
       },
       async fetchPackage(c: any) {
         return { files: [], ref: c.ref, skipped: [], provenance: { url: `https://github.com/${c.repo}/tree/${c.ref}/${c.path}`, method: 'github-api', verified: true } };
@@ -462,9 +454,9 @@ describe('marketplace manifest connector (M4, D-047)', () => {
     expect(local.signals).toMatchObject({ marketplaces: 'acme/one,acme/two', sourceType: 'local', pinned: true, author: 'Acme', formerNames: 'old-local' });
     expect(by['vendor/plugins:plugins/ext#plugin']).toMatchObject({ repo: 'vendor/plugins', path: 'plugins/ext', ref: PIN, upstreamVersion: PIN, publisher: 'vendor' });
     expect(by['vendor/whole:.#plugin']).toMatchObject({ path: '', ref: PIN, signals: { marketplaces: 'acme/one', aliases: 'whole-alias' } });
-    expect(by['acme/one:.@docs-bundle#plugin'].path).toBeUndefined(); // a skill selection, not the root unit
+    expect(by['acme/one:.@docs-bundle#plugin'].path).toBeUndefined();
     expect(by['acme/one#xcode#command'].signals).toMatchObject({ sourceType: 'command', installCommand: 'xcrun agent plugin path' });
-    expect(r.notes!.join(' ')).toMatch(/1 with a source outside GitHub/);
+    expect(r.notes!.join(' ')).toMatch(/1 without a GitHub source/);
     await expect(c.fetchPackage({ externalId: 'acme/one#xcode#command', raw: by['acme/one#xcode#command'].raw })).rejects.toThrow(/local command/);
     await c.fetchPackage({ externalId: local.externalId, repo: local.repo, ref: local.ref, path: local.path, raw: local.raw });
     expect(fetched[0]).toMatchObject({ repo: 'acme/one', ref: SHA_A, path: 'plugins/local-one' });
@@ -483,7 +475,6 @@ describe('marketplace manifest connector (M4, D-047)', () => {
     state.manifest1 = { plugins: m1().plugins.filter((p: any) => !p.name.startsWith('whole') && p.name !== 'local-one') };
     const next = await c.search({ mode: 'incremental', limit: 50, cursor: same.cursor });
     const gone = next.drafts.filter((d) => d.upstreamStatus === 'deleted').map((d) => d.externalId);
-    // local-one is still listed by acme/two, so only "whole" left every marketplace
     expect(gone).toEqual(['vendor/whole:.#plugin']);
   });
 
@@ -492,61 +483,13 @@ describe('marketplace manifest connector (M4, D-047)', () => {
     await expect(connector(github).search({ mode: 'full', limit: Infinity })).rejects.toThrow(/has no plugins list/);
   });
 
-  it('entryLocation reads the four source forms', () => {
+  it('entryLocation reads every documented source form, with a URL or as owner/name', () => {
     expect(entryLocation({ name: 'a', source: './p/a' }, 'm/r', SHA_A)).toEqual({ repo: 'm/r', path: 'p/a', ref: SHA_A, sourceType: 'local' });
     expect(entryLocation({ name: 'a', source: 'https://example.com/x' }, 'm/r', SHA_A)).toBeNull();
-    expect(entryLocation({ name: 'a', source: { source: 'github', url: 'https://github.com/o/n', ref: 'main' } }, 'm/r', SHA_A)).toEqual({ repo: 'o/n', path: '', ref: 'main', sourceType: 'github' });
-  });
-});
-
-describe('YAML reader for catalog files (M4)', () => {
-  it('reads nested maps, lists of scalars and of maps, quoted and flow values, block scalars and comments', () => {
-    const y = [
-      '# catalog entry',
-      'name: temporal',
-      'type: server',
-      'meta:',
-      '  category: devops',
-      '  tags:',
-      '    - temporal',
-      '    - "work flow"',
-      'about:',
-      '  title: Temporal',
-      '  description: Use host.docker.internal:7233 for a local service # trailing comment',
-      'source:',
-      '  project: https://github.com/acme/temporal-mcp',
-      '  commit: 1965fe11',
-      'config:',
-      '  secrets:',
-      '    - name: temporal.api_key',
-      '      env: TEMPORAL_API_KEY',
-      '      example: <KEY>',
-      '    - name: second',
-      '      env: SECOND',
-      '  env:',
-      '  - name: HOST',
-      '    value: "{{temporal.host}}"',
-      '  notes: |',
-      '    line one',
-      '',
-      '    line three',
-      'flags: [a, "b c"]',
-      'empty:',
-      'enabled: true',
-    ].join('\n');
-    expect(parseYamlLite(y)).toEqual({
-      name: 'temporal', type: 'server',
-      meta: { category: 'devops', tags: ['temporal', 'work flow'] },
-      about: { title: 'Temporal', description: 'Use host.docker.internal:7233 for a local service' },
-      source: { project: 'https://github.com/acme/temporal-mcp', commit: '1965fe11' },
-      config: { secrets: [{ name: 'temporal.api_key', env: 'TEMPORAL_API_KEY', example: '<KEY>' }, { name: 'second', env: 'SECOND' }], env: [{ name: 'HOST', value: '{{temporal.host}}' }], notes: 'line one\n\nline three' },
-      flags: ['a', 'b c'], empty: null, enabled: true,
-    });
-  });
-
-  it('never throws on odd input', () => {
-    for (const odd of ['', '---', ':::', '- a\n- b', '  indented: x\nback: y', 'a: "unterminated', '- - nested']) expect(() => parseYamlLite(odd)).not.toThrow();
-    expect(parseYamlLite('- a\n- b')).toEqual(['a', 'b']);
+    expect(entryLocation({ name: 'a', source: { source: 'github', repo: 'o/n', ref: 'main' } }, 'm/r', SHA_A)).toEqual({ repo: 'o/n', path: '', ref: 'main', sourceType: 'github' });
+    expect(entryLocation({ name: 'a', source: { source: 'git-subdir', url: 'o/n', path: 'tools/a', sha: PIN } }, 'm/r', SHA_A)).toEqual({ repo: 'o/n', path: 'tools/a', ref: PIN, sourceType: 'git-subdir' });
+    expect(entryLocation({ name: 'a', source: { source: 'url', url: 'https://github.com/o/n.git', sha: PIN } }, 'm/r', SHA_A)).toEqual({ repo: 'o/n', path: '', ref: PIN, sourceType: 'url' });
+    for (const url of ['https://gitlab.com/o/n.git', 'https://evilgithub.com/o/n', 'https://example.com/github.com/o/n']) expect(entryLocation({ name: 'a', source: { source: 'url', url } }, 'm/r', SHA_A), url).toBeNull();
   });
 });
 
@@ -575,12 +518,12 @@ describe('Docker MCP catalog connector (M4, D-048)', () => {
     const r = await c.search({ mode: 'full', limit: Infinity });
     expect(r.drafts.map((d) => d.externalId).sort()).toEqual(['docker:aws-terraform', 'docker:notion-remote']);
     const aws = r.drafts.find((d) => d.externalId === 'docker:aws-terraform')!;
-    expect(aws).toMatchObject({ kind: 'mcp-server', name: 'AWS-TERRAFORM', repo: 'acme/aws-terraform', ref: 'c'.repeat(40), publisher: 'acme', upstreamVersion: 'c'.repeat(40) });
-    expect(aws.signals).toMatchObject({ dockerType: 'image', image: 'mcp/aws-terraform', needsSecret: true, secrets: 1 });
+    expect(aws).toMatchObject({ kind: 'mcp-server', name: 'AWS-TERRAFORM', ref: 'c'.repeat(40), publisher: 'acme', upstreamVersion: 'c'.repeat(40) });
+    expect(aws.signals).toMatchObject({ statedRepo: 'acme/aws-terraform', dockerType: 'image', image: 'mcp/aws-terraform', needsSecret: true, secrets: 1 });
     const notion = r.drafts.find((d) => d.externalId === 'docker:notion-remote')!;
     expect(notion.repo).toBeUndefined();
     expect(notion.signals).toMatchObject({ dockerType: 'remote', remoteUrl: 'https://mcp.example.com/mcp', needsSecret: true, oauth: true });
-    expect(r.notes!.join(' ')).toMatch(/1 unreadable/);
+    expect(r.notes!.join(' ')).toMatch(/1 unreadable \(broken\)/);
     expect(calls.every((u) => u.startsWith('/repos/docker/mcp-registry/'))).toBe(true);
     const pkg = await c.fetchPackage({ externalId: aws.externalId, ref: aws.ref, raw: aws.raw });
     expect(pkg.skipped[0].reason).toMatch(/not pulled/);
@@ -593,7 +536,7 @@ describe('Docker MCP catalog connector (M4, D-048)', () => {
     const first = await c.search({ mode: 'incremental', limit: 2 });
     expect(first.drafts).toHaveLength(2);
     expect(first.stoppedEarly).toMatch(/left for the next scan/);
-    expect(first.cursor.head).toBeUndefined(); // not complete: the next scan does not skip
+    expect(first.cursor.head).toBeUndefined();
     const second = await c.search({ mode: 'incremental', limit: 2, cursor: first.cursor });
     expect(second.drafts.map((d) => d.externalId)).toEqual(['docker:c']);
     expect(second.cursor.head).toBe(HEAD);
@@ -644,7 +587,7 @@ describe('Collective Brain connector (M4, D-049)', () => {
     const same = await c.search({ mode: 'incremental', limit: 50, cursor: first.cursor });
     expect(same.drafts).toEqual([]);
     expect(seen[1]).toMatchObject({ 'If-Modified-Since': state.lastModified });
-    expect(seen[1]['If-None-Match']).toBeUndefined(); // it would take precedence and never match on this server
+    expect(seen[1]['If-None-Match']).toBeUndefined();
     state.lastModified = 'Wed, 18 Nov 2026 05:00:00 GMT';
     state.body = entries.filter((e) => e.slug !== 'whole-repo');
     const next = await c.search({ mode: 'incremental', limit: 50, cursor: same.cursor });
@@ -653,8 +596,8 @@ describe('Collective Brain connector (M4, D-049)', () => {
 
   it('fetches the original from GitHub when it resolves, else the labelled catalog copy', async () => {
     const github = {
-      async search() {
-        return { drafts: [{ externalId: 'anthropics/skills:skills/algorithmic-art#skill', kind: 'skill', name: 'algorithmic-art', description: '', repo: 'anthropics/skills', ref: COMMIT, path: 'skills/algorithmic-art', raw: { isDir: true } }] };
+      async findSkill() {
+        return { externalId: 'anthropics/skills:skills/algorithmic-art#skill', kind: 'skill', name: 'algorithmic-art', description: '', repo: 'anthropics/skills', ref: COMMIT, path: 'skills/algorithmic-art', raw: { isDir: true } };
       },
       async fetchPackage(c: any) {
         return { files: [], ref: c.ref, skipped: [], provenance: { url: 'u', method: 'github-api', verified: true } };
@@ -692,7 +635,7 @@ describe('MCP Registry incremental window (M4 acceptance)', () => {
     }]]);
     const c = createMcpRegistryConnector({ fetchImpl: impl });
     const r = await c.search({ mode: 'incremental', limit: 15, cursor: { lastIncremental: '2026-11-16T00:00:00.000Z' } });
-    expect(r.drafts).toHaveLength(230); // not cut at the per-query limit of 15
+    expect(r.drafts).toHaveLength(230);
     expect(r.stoppedEarly).toBeUndefined();
     expect(r.cursor.lastIncremental > '2026-11-16T00:00:00.000Z').toBe(true);
     expect(seen.every((s) => s === '2026-11-16T00:00:00.000Z')).toBe(true);

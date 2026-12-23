@@ -48,7 +48,6 @@ const CASES = [
   { id: 'variants', prompt: 'Best way to switch product colours in three.js?', must: ['material'], mustNot: ['reload the page'] },
 ];
 
-/** Fake model: answers well only when the skill text is in the system prompt. */
 const fakeProvider = (mode: 'skill-helps' | 'no-difference' | 'unavailable'): ModelProvider => ({
   id: 'fake',
   title: 'Fake model',
@@ -56,7 +55,6 @@ const fakeProvider = (mode: 'skill-helps' | 'no-difference' | 'unavailable'): Mo
   complete: async (req) => ({ ok: true, ms: 1, text: mode === 'skill-helps' && req.system ? 'Use KTX2 textures, limit draw calls, swap the material, add keyboard controls and a static fallback.' : 'Make it fast and nice.' }),
 });
 
-/** Held-out cases, written by hand separately from the skill (a person, not the run that wrote it). */
 const HELDOUT = [
   { id: 'h-textures', prompt: 'Which texture format keeps a phone-friendly three.js scene small?', must: ['KTX2'] },
   { id: 'h-calls', prompt: 'What should I count to know if my WebGL scene is too heavy for mobile?', must: ['draw calls'] },
@@ -117,7 +115,6 @@ describe('skill forge', () => {
     expect(checked.record.audit).toMatchObject({ tier: 'A', critical: 0 });
     expect(checked.record.activation).toMatchObject({ positiveRate: 1, negativeRate: 1 });
     expect(getCapability(sys, checked.capabilityId)).toMatchObject({ origin: 'forge', status: 'registered', trust: 'EXPERIMENTAL' });
-    // Not approved yet, so live routing must not serve it.
     expect(routeTask(sys, GAP_TASK).selected.map((s) => s.capabilityId)).not.toContain(checked.capabilityId);
     expect(listEvals(sys, checked.capabilityId).map((e) => e.suite)).toContain('activation');
   });

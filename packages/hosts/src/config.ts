@@ -1,21 +1,11 @@
-import { type Node, type ParseError, findNodeAtLocation, parse as parseJsonc, parseTree } from 'jsonc-parser';
+import { type Node, type ParseError, findNodeAtLocation, parse as parseJsonc, parseTree, stripComments } from 'jsonc-parser';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
-import { parseDocument, stringify as stringifyYaml } from 'yaml';
+import { type YAMLMap, isMap, isScalar, parseDocument, stringify as stringifyYaml } from 'yaml';
 import { OwnershipError, stableJson } from '@synaptome/ownership';
-
-/**
- * Adding, reading and removing ONE entry in a host's configuration file, in the file's own format, without disturbing
- * anything else in it: comments, key order, indentation and line endings stay as the person wrote them.
- *
- * The safety rule is checked, not assumed: after every edit the file is parsed again, and the edit is refused unless
- * everything except the one entry is exactly what it was (`assertOnlyEntryChanged`). A format library with a defect, or
- * a file shape nobody thought of, therefore ends in an error and an untouched file, never in lost configuration.
- */
 
 export type ConfigFormat = 'json' | 'jsonc' | 'toml' | 'yaml';
 export interface EntryAddress {
   format: ConfigFormat;
-  /** Path of the table that holds the entries, for example ["mcpServers"] or ["mcp", "servers"]. */
   key: string[];
   name: string;
 }
@@ -23,10 +13,9 @@ export interface EntryAddress {
 const BOM = '﻿';
 const isTable = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);
 
-/** The file as plain data. An empty file is an empty table; anything that does not parse, or is not a table, is an error. */
 export function parseConfig(text: string, format: ConfigFormat, file = 'configuration'): Record<string, unknown> {
   const body = text.startsWith(BOM) ? text.slice(1) : text;
-  if (!body.trim()) return {};
+  if (!body.trim() || (format === 'jsonc' && !stripComments(body).trim())) return {};
   let value: unknown;
   try {
     if (format === 'toml') value = parseToml(body);
@@ -38,7 +27,7 @@ export function parseConfig(text: string, format: ConfigFormat, file = 'configur
       const errors: ParseError[] = [];
       value = parseJsonc(body, errors, { allowTrailingComma: format === 'jsonc', disallowComments: format === 'json' });
       if (errors.length) throw new Error(`syntax error at character ${errors[0].offset}`);
-      if (value === undefined) value = {}; // only comments
+      if (value === undefined) value = {};
     }
   } catch (e: any) {
     throw new OwnershipError(`${file} is not valid ${format.toUpperCase()} (${String(e?.message ?? e).split('\n')[0]}); it was left exactly as it is`, file);
@@ -64,7 +53,6 @@ export function readEntry(text: string, a: EntryAddress, file?: string): unknown
   return table && Object.hasOwn(table, a.name) ? table[a.name] : undefined;
 }
 
-/** The data without the entry, and without parent tables that are empty once it is gone. */
 function without(root: Record<string, unknown>, a: EntryAddress): Record<string, unknown> {
   const copy = structuredClone(root);
   const trail: Record<string, unknown>[] = [copy];
@@ -89,17 +77,12 @@ function assertOnlyEntryChanged(before: string, after: string, a: EntryAddress, 
   if (stableJson(entry ?? null) !== stableJson(expected ?? null)) throw new OwnershipError(`${file}: the entry would not read back as written, so nothing was written`, file);
 }
 
-/** One level of indentation as the file already uses it. */
 const indentUnit = (text: string) => /^([ \t]+)\S/m.exec(text)?.[1] ?? '  ';
-
-/* JSON and JSONC are edited as text at positions taken from the syntax tree. A formatter would re-indent the
- * neighbouring entries and move the person's comments; here no byte outside the inserted property changes. */
 
 const propsOf = (n: Node) => (n.children ?? []).filter((c) => c.type === 'property');
 const treeOf = (body: string) => parseTree(body, [], { allowTrailingComma: true })!;
 const lineIndent = (body: string, offset: number) => /[ \t]*$/.exec(/^[ \t]*/.exec(body.slice(body.lastIndexOf('\n', offset - 1) + 1))![0])![0];
 
-/** Inserts `"name": value` as the first property of an object, so whatever follows (comments included) stays put. */
 function insertProperty(body: string, object: Node, name: string, value: unknown, eol: string): string {
   const unit = indentUnit(body);
   const own = lineIndent(body, object.offset);
@@ -111,13 +94,11 @@ function insertProperty(body: string, object: Node, name: string, value: unknown
     const inside = body.slice(open, object.offset + object.length - 1);
     return inside.trim() ? `${body.slice(0, open)}${eol}${prop}${inside.startsWith('\n') || inside.startsWith('\r') ? '' : eol}${body.slice(open)}` : `${body.slice(0, open)}${eol}${prop}${eol}${own}${body.slice(open + inside.length)}`;
   }
-  // After the rest of the opening line when that holds only a comment, else right after the brace.
   const rest = /^[ \t]*(\/\/[^\n]*|\/\*[^\n]*?\*\/[ \t]*)?\r?\n/.exec(body.slice(open));
   if (rest) return `${body.slice(0, open + rest[0].length)}${prop},${eol}${body.slice(open + rest[0].length)}`;
-  return `${body.slice(0, open)}${JSON.stringify(name)}:${JSON.stringify(value)},${body.slice(open)}`; // written on one line: stay on it
+  return `${body.slice(0, open)}${JSON.stringify(name)}:${JSON.stringify(value)},${body.slice(open)}`;
 }
 
-/** Takes one property out again, with the comma and the line it occupied. */
 function deleteProperty(body: string, object: Node, name: string): string {
   const props = propsOf(object);
   const i = props.findIndex((p) => p.children?.[0]?.value === name);
@@ -132,7 +113,7 @@ function deleteProperty(body: string, object: Node, name: string): string {
   let end = p.offset + p.length;
   const comma = /^\s*,/.exec(body.slice(end));
   if (comma) end += comma[0].length;
-  else start = props[i - 1].offset + props[i - 1].length; // last of several: its separator is the comma before it
+  else start = props[i - 1].offset + props[i - 1].length;
   const lead = /[ \t]*$/.exec(body.slice(0, start))![0];
   const tail = /^[ \t]*\r?\n/.exec(body.slice(end));
   if (comma && tail && (start - lead.length === 0 || body[start - lead.length - 1] === '\n')) {
@@ -145,103 +126,197 @@ function deleteProperty(body: string, object: Node, name: string): string {
 const tomlBlock = (a: EntryAddress, value: unknown) => {
   let nested: any = { [a.name]: value };
   for (const k of [...a.key].reverse()) nested = { [k]: nested };
-  // Headers for tables that hold nothing but our entry are left out, so an existing [parent] table is never repeated.
   return stringifyToml(nested).replace(/^(\[[^\]\n]+\]\n)+(?=\[)/, '').trim();
 };
 
-/** The entry as text under its table, for block-style YAML: inserted and removed as lines, so nothing else is re-written. */
 function yamlLines(name: string, value: unknown, indent: string, eol: string): string {
   return stringifyYaml({ [name]: value }, { lineWidth: 0, indent: 2 }).trimEnd().split('\n').map((l) => (l ? indent + l : l)).join(eol) + eol;
 }
-/** Where the lines under a top-level key begin, and their indentation; null for any other shape (flow style, anchors). */
-function yamlTable(body: string, key: string[]): { at: number; indent: string } | null {
-  if (key.length !== 1) return null;
-  const m = new RegExp(`^${key[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:[ \\t]*(#[^\\n]*)?\\r?\\n`, 'm').exec(body);
-  if (!m) return null;
-  const at = m.index + m[0].length;
-  const next = /^([ \t]*)[^\s#]/m.exec(body.slice(at));
-  return { at, indent: next?.[1] || '  ' };
+const lineStart = (body: string, at: number) => body.lastIndexOf('\n', at - 1) + 1;
+const nextLine = (body: string, at: number) => (body.indexOf('\n', at) < 0 ? body.length : body.indexOf('\n', at) + 1);
+const rangeOf = (n: any): [number, number] => [n.range[0], n.range[1]];
+const pairAt = (map: YAMLMap, key: string): any => map.items.find((i: any) => String(i.key?.value ?? i.key) === key);
+const nest = (path: string[], value: unknown) => path.reduceRight<unknown>((v, k) => ({ [k]: v }), value);
+
+function insertYaml(body: string, path: string[], value: unknown, eol: string): string {
+  const root = parseDocument(body).contents;
+  const atEnd = (indent: string) => `${body}${body && !body.endsWith('\n') ? eol : ''}${yamlLines(path[0], nest(path.slice(1), value), indent, eol)}`;
+  if (root == null || (isScalar(root) && root.value === null)) return atEnd('');
+  let map: unknown = root;
+  let below = -1;
+  for (let depth = 0; isMap(map); depth++) {
+    const pair = pairAt(map as YAMLMap, path[depth]);
+    const rest = nest(path.slice(depth + 1), value);
+    if (!pair && map.flow) {
+      const open = map.range![0] + 1;
+      return `${body.slice(0, open)}${JSON.stringify(path[depth])}: ${JSON.stringify(rest)}${map.items.length ? ', ' : ''}${body.slice(open)}`;
+    }
+    if (!pair) {
+      const first = rangeOf((map.items[0] as any).key)[0];
+      const indent = body.slice(lineStart(body, first), first);
+      if (indent.trim()) break;
+      return depth ? body.slice(0, below) + yamlLines(path[depth], rest, indent, eol) + body.slice(below) : atEnd(indent);
+    }
+    const [start, end] = rangeOf(pair.key);
+    below = nextLine(body, end);
+    if (pair.value == null || (isScalar(pair.value) && pair.value.value === null && pair.value.range![0] === pair.value.range![1])) {
+      const lead = body.slice(0, below).endsWith('\n') ? '' : eol;
+      return body.slice(0, below) + lead + yamlLines(path[depth + 1], nest(path.slice(depth + 2), value), `${' '.repeat(start - lineStart(body, start))}  `, eol) + body.slice(below);
+    }
+    map = pair.value;
+  }
+  throw new Error(`"${path.slice(0, -1).join('.')}" is not a block or a { } table`);
 }
+
+function removeYaml(body: string, path: string[], keep: number): string {
+  const maps: YAMLMap[] = [parseDocument(body).contents as YAMLMap];
+  for (const k of path.slice(0, -1)) maps.push(pairAt(maps.at(-1)!, k).value);
+  const span = (depth: number): [number, number] => {
+    const map = maps[depth];
+    const i = map.items.indexOf(pairAt(map, path[depth]));
+    const pair: any = map.items[i];
+    const [start] = rangeOf(pair.key);
+    const end = pair.value ? rangeOf(pair.value)[1] : rangeOf(pair.key)[1];
+    if (!map.flow) return [lineStart(body, start), nextLine(body, start + body.slice(start, end).trimEnd().length)];
+    if (i + 1 < map.items.length) return [start, rangeOf((map.items[i + 1] as any).key)[0]];
+    return i ? [rangeOf((map.items[i - 1] as any).value ?? (map.items[i - 1] as any).key)[1], end] : [start, end];
+  };
+  let depth = path.length - 1;
+  while (depth > keep && maps[depth].items.length === 1) {
+    const [from, to] = span(depth);
+    const parent: any = pairAt(maps[depth - 1], path[depth - 1]);
+    if (/#/.test(body.slice(rangeOf(parent.key)[1], from) + body.slice(to, Math.max(to, parent.value.range[2])))) break;
+    depth--;
+  }
+  const [from, to] = span(depth);
+  return body.slice(0, from) + body.slice(to);
+}
+
+function tomlHeader(line: string): string[] | null {
+  if (!/^\s*\[/.test(line)) return null;
+  const path: string[] = [];
+  try {
+    for (let at: any = parseToml(line); isTable(at) && Object.keys(at).length; ) {
+      const [k] = Object.keys(at);
+      path.push(k);
+      at = Array.isArray(at[k]) ? (at[k] as unknown[])[0] : at[k];
+    }
+  } catch {
+    return null;
+  }
+  return path;
+}
+
+function removeToml(body: string, path: string[]): string | null {
+  const lines = body.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const out: string[] = [];
+  let found = false;
+  for (let i = 0; i < lines.length; ) {
+    const header = tomlHeader(lines[i]);
+    if (!header || path.some((k, n) => header[n] !== k)) {
+      out.push(lines[i++]);
+      continue;
+    }
+    found = true;
+    let end = i + 1;
+    while (end < lines.length && !tomlHeader(lines[end])) end++;
+    while (end < lines.length ? /^\s*(#.*)?\s*$/.test(lines[end - 1]) : /^\s*#/.test(lines[end - 1])) end--;
+    if (out.length && !out.at(-1)!.trim()) out.pop();
+    i = end;
+  }
+  return found ? out.join('') : null;
+}
+
+export interface TextEdit { removed: string; inserted: string; atEnd: boolean }
+export function editBetween(before: string, after: string): TextEdit & { at: number } {
+  let head = 0;
+  while (head < before.length && before[head] === after[head]) head++;
+  let tail = 0;
+  while (tail < before.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  return { at: head, removed: before.slice(head, before.length - tail), inserted: after.slice(head, after.length - tail), atEnd: !tail };
+}
+export function undoEdit(text: string, e: TextEdit): string | null {
+  const at = text.indexOf(e.inserted);
+  if (at < 0 || text.indexOf(e.inserted, at + 1) >= 0) return null;
+  const tail = text.slice(at + e.inserted.length);
+  return e.atEnd === !tail ? text.slice(0, at) + e.removed + tail : null;
+}
+
+export function existingLevels(text: string, format: ConfigFormat, key: string[], file?: string): number {
+  let at: unknown = parseConfig(text, format, file);
+  let n = 0;
+  for (const k of key) {
+    if (!isTable(at) || !Object.hasOwn(at, k) || at[k] === null) break;
+    at = at[k];
+    n++;
+  }
+  return n;
+}
+
+const byHand = (a: EntryAddress, value: unknown) => (a.format === 'toml' ? tomlBlock(a, value) : a.format === 'yaml' ? yamlLines(a.key[0] ?? a.name, nest([...a.key, a.name].slice(1), value), '', '\n').trimEnd() : JSON.stringify(nest([...a.key, a.name], value), null, 2));
 
 export function addEntry(text: string, a: EntryAddress, value: Record<string, unknown>, file = 'configuration'): string {
   if (readEntry(text, a, file) !== undefined) throw new OwnershipError(`${file} already has an entry "${a.name}"; it was left as it is`, file);
   const bom = text.startsWith(BOM) ? BOM : '';
   const body = text.slice(bom.length);
   const eol = body.includes('\r\n') ? '\r\n' : '\n';
-  let next: string;
-  if (a.format === 'toml') {
-    const sep = !body.trim() ? '' : body.endsWith('\n') ? eol : eol + eol;
-    next = body + sep + tomlBlock(a, value).replace(/\n/g, eol) + eol;
-  } else if (a.format === 'yaml') {
-    const table = yamlTable(body, a.key);
-    const has = !!tableAt(parseConfig(body, 'yaml', file), a.key, file);
-    if (table) next = body.slice(0, table.at) + yamlLines(a.name, value, table.indent, eol) + body.slice(table.at);
-    else if (!has && a.key.length === 1) next = `${body}${body && !body.endsWith('\n') ? eol : ''}${a.key[0]}:${eol}${yamlLines(a.name, value, '  ', eol)}`;
+  const path = [...a.key, a.name];
+  try {
+    let next: string;
+    if (a.format === 'toml') next = body + (!body.trim() ? '' : body.endsWith('\n') ? eol : eol + eol) + tomlBlock(a, value).replace(/\n/g, eol) + eol;
+    else if (a.format === 'yaml') next = insertYaml(body, path, value, eol);
     else {
-    const doc = parseDocument(body);
-    if (doc.contents == null) doc.contents = doc.createNode({}) as any;
-    doc.setIn([...a.key, a.name], doc.createNode(value));
-    next = doc.toString({ lineWidth: 0, indent: Math.max(2, Math.min(8, indentUnit(body).length)) }).replace(/\r?\n/g, eol);
+      const source = parseTree(body, [], { allowTrailingComma: true }) ? body : `${body.trim() ? body.replace(/\r?\n?$/, eol) : ''}{}${eol}`;
+      let depth = a.key.length;
+      while (depth > 0 && findNodeAtLocation(treeOf(source), path.slice(0, depth))?.type !== 'object') depth--;
+      const object = depth ? findNodeAtLocation(treeOf(source), path.slice(0, depth))! : treeOf(source);
+      if (propsOf(object).some((p) => p.children?.[0]?.value === path[depth])) throw new Error(`"${path.slice(0, depth + 1).join('.')}" is not a table`);
+      next = insertProperty(source, object, path[depth], nest(path.slice(depth + 1), value), eol);
     }
-  } else {
-    // A file with only comments keeps them; the object goes after them.
-    const source = parseTree(body, [], { allowTrailingComma: true }) ? body : `${body.trim() ? body.replace(/\r?\n?$/, eol) : ''}{}${eol}`;
-    const path = [...a.key, a.name];
-    let depth = a.key.length;
-    while (depth > 0 && findNodeAtLocation(treeOf(source), path.slice(0, depth))?.type !== 'object') depth--;
-    const object = depth ? findNodeAtLocation(treeOf(source), path.slice(0, depth))! : treeOf(source);
-    const nested = path.slice(depth + 1).reduceRight<unknown>((v, k) => ({ [k]: v }), value);
-    if (propsOf(object).some((p) => p.children?.[0]?.value === path[depth])) throw new OwnershipError(`${file}: "${path.slice(0, depth + 1).join('.')}" is not a table, so no entry can be added to it`, file);
-    next = insertProperty(source, object, path[depth], nested, eol);
+    next = bom + next;
+    assertOnlyEntryChanged(text, next, a, value, file);
+    return next;
+  } catch {
+    throw new OwnershipError(`${file}: Synaptome cannot add to "${a.key.join('.')}" in the form it is written here. The file is valid and was left exactly as it is. Add this by hand, then connect again:\n${byHand(a, value)}`, file);
   }
-  next = bom + next;
-  assertOnlyEntryChanged(text, next, a, value, file);
-  return next;
 }
 
-export function removeEntry(text: string, a: EntryAddress, file = 'configuration'): string {
-  const current = readEntry(text, a, file);
-  if (current === undefined) return text;
+export function removeEntry(text: string, a: EntryAddress, file = 'configuration', keep = 0): string {
+  if (readEntry(text, a, file) === undefined) return text;
   const bom = text.startsWith(BOM) ? BOM : '';
   const body = text.slice(bom.length);
-  const eol = body.includes('\r\n') ? '\r\n' : '\n';
-  let next: string;
-  if (a.format === 'toml') {
-    // The block as Synaptome writes it, with the blank line before it; a hand-edited block is never guessed at.
-    const block = tomlBlock(a, current).replace(/\n/g, eol);
-    const at = body.lastIndexOf(block);
-    if (at < 0) throw new OwnershipError(`${file}: the entry "${a.name}" was reformatted since it was added; remove it by hand`, file);
-    const head = body.slice(0, at);
-    const tail = body.slice(at + block.length).replace(/^\r?\n/, '');
-    next = (head.trim() ? head.replace(/(\r?\n)\r?\n$/, '$1') : '') + tail;
-  } else if (a.format === 'yaml' && yamlTable(body, a.key) && body.includes(yamlLines(a.name, current, yamlTable(body, a.key)!.indent, eol))) {
-    const table = yamlTable(body, a.key)!;
-    const lines = yamlLines(a.name, current, table.indent, eol);
-    next = body.replace(lines, () => '');
-    const left = tableAt(parseConfig(next, 'yaml', file) as any, [], file) as any;
-    if (left[a.key[0]] === null) next = next.replace(`${a.key[0]}:${eol}`, () => ''); // the table was made for this entry
-  } else if (a.format === 'yaml') {
-    const doc = parseDocument(body);
-    doc.deleteIn([...a.key, a.name]);
-    for (let n = a.key.length; n > 0; n--) {
-      const node: any = doc.getIn(a.key.slice(0, n));
-      if (node?.items && !node.items.length) doc.deleteIn(a.key.slice(0, n));
+  const path = [...a.key, a.name];
+  let next: string | null = null;
+  try {
+    if (a.format === 'toml') next = removeToml(body, path);
+    else if (a.format === 'yaml') next = removeYaml(body, path, keep);
+    else {
+      const nodeAt = (n: number) => (n ? findNodeAtLocation(treeOf(body), a.key.slice(0, n))! : treeOf(body));
+      const onlyOurs = (n: Node) => {
+        const [p, more] = propsOf(n);
+        return !more && !/[^\s,]/.test(body.slice(n.offset + 1, p.offset) + body.slice(p.offset + p.length, n.offset + n.length - 1));
+      };
+      let depth = a.key.length;
+      while (depth > keep && onlyOurs(nodeAt(depth))) depth--;
+      next = deleteProperty(body, nodeAt(depth), path[depth]);
     }
-    const empty = !Object.keys((doc.toJS() as object) ?? {}).length;
-    next = empty ? (doc.commentBefore ? `${doc.commentBefore.split('\n').map((l) => `#${l}`).join(eol)}${eol}` : '') : doc.toString({ lineWidth: 0, indent: Math.max(2, Math.min(8, indentUnit(body).length)) }).replace(/\r?\n/g, eol);
-  } else {
-    // The highest table that holds nothing but this entry goes with it.
-    let depth = a.key.length;
-    const nodeAt = (n: number) => (n ? findNodeAtLocation(treeOf(body), a.key.slice(0, n))! : treeOf(body));
-    while (depth > 0 && propsOf(nodeAt(depth)).length === 1) depth--;
-    next = deleteProperty(body, nodeAt(depth), [...a.key, a.name][depth]);
+    if (next != null) assertOnlyEntryChanged(text, bom + next, a, undefined, file);
+  } catch {
+    next = null;
   }
-  next = bom + next;
-  assertOnlyEntryChanged(text, next, a, undefined, file);
-  return next;
+  if (next == null) throw new OwnershipError(`${file}: the entry "${a.name}" was rewritten since it was added, in a form Synaptome cannot take out; remove it by hand`, file);
+  return bom + next;
 }
 
-/* Lists (hook files keep a list of handlers per event): one item is appended, and removed again by its exact value. */
+export function undoEntry(text: string, e: TextEdit, a: EntryAddress, file = 'configuration'): string | null {
+  const next = undoEdit(text, e);
+  try {
+    if (next != null) assertOnlyEntryChanged(text, next, a, undefined, file);
+    return next;
+  } catch {
+    return null;
+  }
+}
 
 export interface ListAddress { format: 'json' | 'jsonc'; key: string[] }
 
@@ -252,19 +327,15 @@ function listAt(root: Record<string, unknown>, key: string[], file: string): unk
   if (!Array.isArray(v)) throw new OwnershipError(`${file}: "${key.join('.')}" is not a list, so nothing can be added to it`, file);
   return v;
 }
-export function hasItem(text: string, a: ListAddress, item: unknown, file = 'configuration'): boolean {
-  return !!listAt(parseConfig(text, a.format, file), a.key, file)?.some((x) => stableJson(x) === stableJson(item));
-}
+export const listItems = (text: string, a: ListAddress, file = 'configuration'): unknown[] => listAt(parseConfig(text, a.format, file), a.key, file) ?? [];
+export const hasItem = (text: string, a: ListAddress, item: unknown, file?: string): boolean => listItems(text, a, file).some((x) => stableJson(x) === stableJson(item));
 
 export function addItem(text: string, a: ListAddress, item: Record<string, unknown>, file = 'configuration'): string {
   if (hasItem(text, a, item, file)) throw new OwnershipError(`${file} already has this handler`, file);
   const name = a.key.at(-1)!;
   const table = { format: a.format, key: a.key.slice(0, -1), name } as EntryAddress;
   const current = listAt(parseConfig(text, a.format, file), a.key, file);
-  if (!current) {
-    // No list yet: the list is an entry of its own.
-    return addListEntry(text, table, [item], file);
-  }
+  if (!current) return addEntry(text, table, [item] as any, file);
   const bom = text.startsWith(BOM) ? BOM : '';
   const body = text.slice(bom.length);
   const eol = body.includes('\r\n') ? '\r\n' : '\n';
@@ -275,25 +346,36 @@ export function addItem(text: string, a: ListAddress, item: Record<string, unkno
   const open = node.offset + 1;
   const inner = last && body.slice(node.offset, last.offset).includes('\n') ? lineIndent(body, last.offset) : own + unit;
   const lines = `${inner}${JSON.stringify(item, null, unit).replace(/\n/g, eol + inner)}`;
-  // After the last item, so handlers the person already has keep running first.
   const next = last ? `${body.slice(0, last.offset + last.length)},${eol}${lines}${body.slice(last.offset + last.length)}` : `${body.slice(0, open)}${eol}${lines}${eol}${own}${body.slice(node.offset + node.length - 1)}`;
   return checkedList(text, bom + next, a, [...current, item], file);
 }
 
-function addListEntry(text: string, a: EntryAddress, value: unknown[], file: string) {
-  return addEntry(text, a, value as any, file);
-}
-
-export function removeItem(text: string, a: ListAddress, item: unknown, file = 'configuration'): string {
-  const current = listAt(parseConfig(text, a.format, file), a.key, file);
-  const i = current?.findIndex((x) => stableJson(x) === stableJson(item)) ?? -1;
-  if (!current || i < 0) return text;
-  if (current.length === 1) return removeEntry(text, { format: a.format, key: a.key.slice(0, -1), name: a.key.at(-1)! }, file);
+export function removeItem(text: string, a: ListAddress, item: unknown, file = 'configuration', keep = 0): string {
+  const current = listItems(text, a, file);
+  const i = current.findIndex((x) => stableJson(x) === stableJson(item));
+  if (i < 0) return text;
   const bom = text.startsWith(BOM) ? BOM : '';
   const body = text.slice(bom.length);
-  const items = findNodeAtLocation(treeOf(body), a.key)!.children!;
-  const [from, to] = i > 0 ? [items[i - 1].offset + items[i - 1].length, items[i].offset + items[i].length] : [items[0].offset, items[1].offset];
+  const list = findNodeAtLocation(treeOf(body), a.key)!;
+  const items = list.children!;
+  const around = body.slice(list.offset + 1, items[0].offset) + body.slice(items.at(-1)!.offset + items.at(-1)!.length, list.offset + list.length - 1);
+  if (current.length === 1 && keep < a.key.length && !/[^\s,]/.test(around)) return removeEntry(text, { format: a.format, key: a.key.slice(0, -1), name: a.key.at(-1)! }, file, keep);
+  const alone: [number, number] = [items[0].offset, items[0].offset + items[0].length + (/^\s*,/.exec(body.slice(items[0].offset + items[0].length))?.[0].length ?? 0)];
+  const [from, to] = i > 0 ? [items[i - 1].offset + items[i - 1].length, items[i].offset + items[i].length] : items[1] ? [items[0].offset, items[1].offset] : /\S/.test(around.replace(/,/g, '')) ? alone : [list.offset + 1, list.offset + list.length - 1];
   return checkedList(text, bom + body.slice(0, from) + body.slice(to), a, current.filter((_, n) => n !== i), file);
+}
+
+export function undoItem(text: string, e: TextEdit, a: ListAddress, item: unknown, file = 'configuration'): string | null {
+  const next = undoEdit(text, e);
+  const left = listItems(text, a, file).filter((x) => stableJson(x) !== stableJson(item));
+  try {
+    if (next == null || stableJson(listItems(next, a, file)) !== stableJson(left)) return null;
+    const table: EntryAddress = { format: a.format, key: a.key.slice(0, -1), name: a.key.at(-1)! };
+    assertOnlyEntryChanged(text, next, table, readEntry(next, table, file), file);
+    return next;
+  } catch {
+    return null;
+  }
 }
 
 function checkedList(before: string, after: string, a: ListAddress, expected: unknown[], file: string) {

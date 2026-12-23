@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type ModelProvider, classifyProviderFailure, retryAfterMs, setSetting, tempSystem } from '@synaptome/core';
+import { type ModelProvider, classifyProviderFailure, retryAfterMs, setSetting, settingProblems, tempSystem } from '@synaptome/core';
 import { claudeCliProvider } from '@synaptome/evaluation';
 import { anthropicProvider, buildProviders, checkProvider, costOf, geminiProvider, openAICompatibleProvider, providerStatus, selectProvider } from '../src/index';
 
@@ -11,7 +11,6 @@ beforeEach(() => {
 afterEach(() => sys.dispose());
 
 const SECRET = 'sk-test-0123456789abcdef';
-/** A fake HTTP transport that records each request and answers with a fixed body. */
 function fakeFetch(status: number, body: unknown) {
   const calls: { url: string; headers: Record<string, string>; body: any }[] = [];
   const f = (async (url: any, init: any) => {
@@ -90,7 +89,7 @@ describe('failure classes (M11)', () => {
     expect(classifyProviderFailure({ text: 'Invalid API key · Please run /login' })).toEqual({ class: 'auth', retryable: false });
     expect(classifyProviderFailure({ text: 'something odd happened' })).toEqual({ class: 'unknown', retryable: true });
     expect(retryAfterMs('Wed, 18 Nov 2026 10:00:30 GMT', Date.parse('2026-11-18T10:00:00Z'))).toBe(30_000);
-    expect(retryAfterMs('99999')).toBe(3_600_000); // capped at an hour
+    expect(retryAfterMs('99999')).toBe(3_600_000);
     expect(retryAfterMs('soon')).toBeNull();
   });
 });
@@ -152,6 +151,14 @@ describe('registry, verification and selection', () => {
     expect(await checkProvider(sys, entries[0])).toMatchObject({ ok: false, detail: expect.stringMatching(/not as asked/) });
   });
 
+  it('a damaged privacy setting keeps everything on this machine, and is reported', async () => {
+    sys.db.run("INSERT INTO settings (key, value, updated_at) VALUES ('providers.privacy', '\"local\"', 't')");
+    const picked = await selectProvider(sys, buildProviders(sys, { env: {}, claude: fakeClaude('OK') }));
+    expect(picked.entry).toBeNull();
+    expect(picked.considered.find((c) => c.id === 'claude-code-headless')!.why).toMatch(/local-only/);
+    expect(settingProblems(sys.db)).toEqual([expect.stringMatching(/^providers\.privacy /)]);
+  });
+
   it('selects by preference and availability, explains each skip, and never leaves the machine under local-only', async () => {
     const entries = buildProviders(sys, { env: {}, claude: fakeClaude('OK') });
     expect((await selectProvider(sys, entries)).entry!.spec.id).toBe('claude-code-headless');
@@ -162,7 +169,7 @@ describe('registry, verification and selection', () => {
     setSetting(sys.db, 'providers.disabled', []);
     setSetting(sys.db, 'providers.privacy', 'local-only');
     const local = await selectProvider(sys, entries);
-    expect(local.entry).toBeNull(); // only Ollama is local, and it has no model configured here
+    expect(local.entry).toBeNull();
     expect(local.considered.find((c) => c.id === 'claude-code-headless')!.why).toMatch(/local-only/);
   });
 

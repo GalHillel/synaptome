@@ -1,9 +1,9 @@
 import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { type CandidateDraft, type DiscoveryConnector, type FetchedFile, parseFrontmatter, tokenize } from '@synaptome/core';
+import { type CandidateDraft, type DiscoveryConnector, type FetchedFile, defaultClaudeRoot, parseFrontmatter, tokenize, LICENCE_FILE } from '@synaptome/core';
 import { BINARY_EXT } from './github-api';
+import { inReadOrder } from './read-order';
 
 const MAX_FILES = 60;
 const MAX_BYTES = 256 * 1024;
@@ -13,8 +13,7 @@ export interface LocalSkill {
   origin: string;
 }
 
-/** Read-only inventory of skills already present for Claude Code on this machine. Nothing is modified. */
-export function findLocalClaudeSkills(claudeRoot = path.join(os.homedir(), '.claude')): LocalSkill[] {
+export function findLocalClaudeSkills(claudeRoot = defaultClaudeRoot()): LocalSkill[] {
   const out: LocalSkill[] = [];
   const skillsDir = path.join(claudeRoot, 'skills');
   const collect = (root: string, origin: string) => {
@@ -33,16 +32,14 @@ export function findLocalClaudeSkills(claudeRoot = path.join(os.homedir(), '.cla
       for (const ent of Array.isArray(entries) ? entries : []) if (ent?.installPath) collect(path.join(ent.installPath, 'skills'), `plugin:${name}`);
     }
   } catch {
-    /* no plugins manifest */
   }
   return out;
 }
 
-/** Reads a package folder. Whatever is not read as text, at any depth, is named in `skipped`: a reader of this package
- *  must never take "nothing skipped" for "nothing there" (D-079). Links are reported, never followed. */
 export function readDirPackage(dir: string): { files: FetchedFile[]; skipped: { path: string; reason: string }[] } {
   const files: FetchedFile[] = [];
   const skipped: { path: string; reason: string }[] = [];
+  const found: { full: string; rel: string }[] = [];
   const walk = (d: string) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const full = path.join(d, e.name);
@@ -51,24 +48,24 @@ export function readDirPackage(dir: string): { files: FetchedFile[]; skipped: { 
         if (/^(node_modules|\.git)$/i.test(e.name)) skipped.push({ path: rel, reason: `${e.name} folder not read` });
         else walk(full);
       } else if (!e.isFile()) skipped.push({ path: rel, reason: e.isSymbolicLink() ? 'symbolic link not followed' : 'not a regular file' });
-      else {
-        if (files.length >= MAX_FILES) skipped.push({ path: rel, reason: `file limit (${MAX_FILES}) reached` });
-        else if (BINARY_EXT.test(rel)) skipped.push({ path: rel, reason: 'binary file not read' });
-        else if (fs.statSync(full).size > MAX_BYTES) skipped.push({ path: rel, reason: `larger than ${MAX_BYTES} bytes` });
-        else {
-          const bytes = fs.readFileSync(full);
-          const content = bytes.toString('utf8');
-          if (bytes.includes(0)) skipped.push({ path: rel, reason: 'binary content' });
-          else {
-            files.push({ path: rel, content, size: Buffer.byteLength(content) });
-            // Audited as far as it can be read, and reported: the bytes are not what the audit saw.
-            if (!isUtf8(bytes)) skipped.push({ path: rel, reason: 'not valid UTF-8; read with replacement characters' });
-          }
-        }
-      }
+      else found.push({ full, rel });
     }
   };
   walk(dir);
+  for (const { full, rel } of inReadOrder(found, (f) => f.rel)) {
+    if (BINARY_EXT.test(rel)) skipped.push({ path: rel, reason: 'binary file not read' });
+    else if (files.length >= MAX_FILES) skipped.push({ path: rel, reason: `file limit (${MAX_FILES}) reached` });
+    else if (fs.statSync(full).size > MAX_BYTES) skipped.push({ path: rel, reason: `larger than ${MAX_BYTES} bytes` });
+    else {
+      const bytes = fs.readFileSync(full);
+      const content = bytes.toString('utf8');
+      if (bytes.includes(0)) skipped.push({ path: rel, reason: 'binary content' });
+      else {
+        files.push({ path: rel, content, size: Buffer.byteLength(content) });
+        if (!isUtf8(bytes)) skipped.push({ path: rel, reason: 'not valid UTF-8; read with replacement characters' });
+      }
+    }
+  }
   return { files, skipped };
 }
 
@@ -80,10 +77,6 @@ export interface PluginManifest {
   licence: string | null;
   author: string | null;
 }
-/**
- * The plugin a skill folder belongs to (<plugin>/skills/<skill>, with <plugin>/.claude-plugin/plugin.json), or null for
- * a personal skill. What the manifest says is a claim of the plugin's author, not a verified identity.
- */
 export function pluginOf(skillDir: string): PluginManifest | null {
   const root = path.dirname(path.dirname(skillDir));
   if (path.basename(path.dirname(skillDir)) !== 'skills') return null;
@@ -93,33 +86,28 @@ export function pluginOf(skillDir: string): PluginManifest | null {
   try {
     m = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
-    /* unreadable manifest: still a plugin, nothing declared */
   }
   const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 300) : null);
   const repo = typeof m.repository === 'object' && m.repository ? s(m.repository.url) : s(m.repository);
   return { root, name: s(m.name), version: s(m.version), repository: repo, licence: s(m.license), author: typeof m.author === 'object' && m.author ? s(m.author.name) : s(m.author) };
 }
 
-/**
- * A host skill's package as Synaptome audits it: its own files, plus, for a plugin skill, the plugin's licence file as
- * repository-level evidence under `.upstream/` (the convention the other connectors use; the auditor reads it there).
- * Reads only.
- */
 export function readHostPackage(skillDir: string): { files: FetchedFile[]; skipped: { path: string; reason: string }[]; plugin: PluginManifest | null } {
   const pkg = readDirPackage(skillDir);
   const plugin = pluginOf(skillDir);
   if (plugin) {
-    const lic = fs.readdirSync(plugin.root, { withFileTypes: true }).find((e) => e.isFile() && /^(licen[cs]e|copying)(\.(md|txt))?$/i.test(e.name));
+    const lic = fs.readdirSync(plugin.root, { withFileTypes: true }).find((e) => e.isFile() && LICENCE_FILE.test(e.name));
     if (lic && fs.statSync(path.join(plugin.root, lic.name)).size <= MAX_BYTES) {
       const content = fs.readFileSync(path.join(plugin.root, lic.name), 'utf8');
-      pkg.files.push({ path: `.upstream/${lic.name}`, content, size: Buffer.byteLength(content) });
+      const at = `.upstream/${lic.name}`;
+      pkg.files = [...pkg.files.filter((f) => f.path.toLowerCase() !== at.toLowerCase()), { path: at, content, size: Buffer.byteLength(content) }];
     }
   }
   return { ...pkg, plugin };
 }
 
 export function createLocalClaudeConnector(opts: { claudeRoot?: string } = {}): DiscoveryConnector {
-  const root = opts.claudeRoot ?? path.join(os.homedir(), '.claude');
+  const root = opts.claudeRoot ?? defaultClaudeRoot();
   return {
     id: 'local-claude',
     kind: 'host-inventory',
@@ -144,9 +132,8 @@ export function createLocalClaudeConnector(opts: { claudeRoot?: string } = {}): 
         const description = typeof fm.description === 'string' ? fm.description : '';
         if (q.length && !q.some((t) => `${name} ${description}`.toLowerCase().includes(t))) continue;
         const st = fs.statSync(path.join(s.dir, 'SKILL.md'));
-        // A plugin skill's licence evidence is the plugin's LICENSE (readHostPackage): a change to it is a new version.
         const plugin = pluginOf(s.dir);
-        const licName = plugin ? fs.readdirSync(plugin.root).find((n) => /^(licen[cs]e|copying)(\.(md|txt))?$/i.test(n)) : undefined;
+        const licName = plugin ? fs.readdirSync(plugin.root).find((n) => LICENCE_FILE.test(n)) : undefined;
         const lic = plugin && licName ? fs.statSync(path.join(plugin.root, licName)) : null;
         drafts.push({
           externalId: s.dir,

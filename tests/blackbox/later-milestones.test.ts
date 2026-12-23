@@ -4,14 +4,11 @@ import path from 'node:path';
 import { describe, expect, inject, it } from 'vitest';
 import { fakeClaudeRoot, syn, tempDir } from './harness';
 
-// Plan NG M9–M12 from the outside: the built package's documented commands (docs/INSTALL.md, docs/PRIVACY_AND_RISKS.md,
-// CHANGELOG.md), driven only through its command line and the files it writes.
-
 const SKILLS = [
   { name: 'release-notes-writer', description: 'Write clear release notes and changelog entries from merged pull requests. Use when preparing a release.' },
   { name: 'sql-query-tuning', description: 'Tune slow SQL queries with indexes and query plans. Use when a database query is slow.' },
 ];
-const OFFLINE = { npm_config_registry: 'http://127.0.0.1:9/' }; // nothing listens there: no request leaves the machine
+const OFFLINE = { npm_config_registry: 'http://127.0.0.1:9/' };
 
 describe('privacy (M12)', () => {
   it('reports what is kept, and a purge removes routed task text from the database file itself', () => {
@@ -22,7 +19,6 @@ describe('privacy (M12)', () => {
     const report = syn(home, ['--json', 'privacy']).json;
     expect(report.categories.find((c: any) => c.kind === 'routing').rows).toBeGreaterThan(0);
     expect(report.leaves.join(' ')).toMatch(/never task text/);
-    // Without --yes nothing changes.
     expect(syn(home, ['--json', 'privacy', 'purge', '--routing']).json.dryRun).toBe(true);
     expect(syn(home, ['--json', 'decisions']).out).toContain('ZEBRA-CONFIDENTIAL-913');
     const purged = syn(home, ['--json', 'privacy', 'purge', '--routing', '--yes']);

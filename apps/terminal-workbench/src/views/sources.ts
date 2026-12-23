@@ -1,16 +1,13 @@
 import { type ViewDef, type Line, mark, dim, mid, strong, when, H, P, KV, BLANK } from '../kit';
 
-/** What the scan history says (not the connectivity probe): a source that answers a probe may never have been scanned. */
 export const scanText = (s: any): string => (s.scanState === 'never-scanned' ? 'NEVER SCANNED' : s.scanState === 'failed-only' ? `failed (${s.scans} attempt${s.scans === 1 ? '' : 's'})` : s.scanState === 'partial-only' ? `partial only, ${when(s.lastPartialAt)}` : `complete, ${when(s.lastCompleteAt)}`);
 const scanTone = (s: any) => (s.scanState === 'complete' ? ('ok' as const) : s.scanState === 'partial-only' ? ('mid' as const) : ('warn' as const));
 
-/** Sources: where capabilities are discovered, with connectivity, what was actually scanned, access terms, budgets and recent checks. */
 export const view: ViewDef = {
   id: 'sources', title: 'Sources', filterHint: 'filter by source name', empty: 'No discovery sources are registered.',
-  columns: [{ title: 'Source', width: 0 }, { title: 'Connectivity', width: 13 }, { title: 'Scanned', width: 24 }, { title: 'May scan now', width: 26, optional: true }, { title: 'Found', width: 6, right: true }, { title: 'Last attempt', width: 12, optional: true }],
+  columns: [{ title: 'Source', width: 0 }, { title: 'Connectivity', width: 13 }, { title: 'Scanned', width: 26 }, { title: 'May scan now', width: 26, optional: true }, { title: 'Found', width: 6, right: true }, { title: 'Last attempt', width: 12, optional: true }],
   async load(api, f) {
     const q = f.toLowerCase();
-    // The first row is `synaptome discover watch`: running since when, or stopped since when and why (same query as the Web).
     const st = await api.call('watch.status');
     const watchRow = {
       id: '__watch', raw: { watch: st },
@@ -46,7 +43,6 @@ export const view: ViewDef = {
       [strong(s.title)], P(s.id, 'dim'), BLANK, P(s.description ?? '', 'mid'), BLANK,
       [{ t: 'connectivity  ', c: 'dim' }, mark(s.health), { t: s.healthDetail ? `  ${s.healthDetail}` : '', c: 'mid' }],
       KV('scanned', scanText(s), scanTone(s)),
-      // Plan §3 sync fields (M3.3), the same the Web inspector shows.
       ...(s.sync
         ? [
             KV('last run', s.sync.lastRun ? `${s.sync.lastRun.mode} ${s.sync.lastRun.status} ${when(s.sync.lastRun.at)}: ${s.sync.lastRun.found} found, ${s.sync.lastRun.added} new, ${s.sync.lastRun.updated} updated` : 'never run'),

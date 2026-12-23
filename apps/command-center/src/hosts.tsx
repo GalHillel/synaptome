@@ -1,10 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button, Empty, KV, Loaded, PageHeader, ago, useApp, useQuery } from './lib';
 
-/**
- * Agents: what is on this machine, what is connected, what is proven and how. Connecting changes files of another
- * program, so it stays with the person at a terminal; here they see the exact change and get the command.
- */
 const FEATURE: Record<string, string> = { mcp: 'MCP server', skills: 'Skills', instructions: 'Instructions', hooks: 'Prompt hook', agents: 'Agents', commands: 'Commands' };
 const STRENGTH: Record<string, number> = { 'end-to-end verified': 4, 'native verified': 3, 'configuration verified': 2, 'contract tested': 1, 'protocol compatible': 1, experimental: 1, blocked: 0, unsupported: 0 };
 const SAY: Record<string, string> = { 'end-to-end verified': 'a model used it', 'native verified': 'the real host loaded it', 'configuration verified': 'the host read it', 'contract tested': 'file tests only', 'protocol compatible': 'from the documentation', experimental: 'from the documentation', blocked: 'blocked', unsupported: 'not offered by this host' };
@@ -51,8 +47,13 @@ function Detail({ h }: { h: any }) {
       {h.note ? <p className="note">{h.note}</p> : null}
       {h.connections.map((c: any) => (
         <section className="conn" key={c.id}>
-          <div><b>Connected</b> <span className="muted">{c.scope === 'user' ? 'for your account' : c.project}</span>{c.parts.some((p: any) => p.state !== 'ok') ? <p className="note warn">{c.parts.filter((p: any) => p.state !== 'ok').map((p: any) => `${p.part}: ${p.state}`).join(', ')}</p> : null}</div>
-          <Button kind="danger" onClick={async () => { if (await confirm({ title: `Disconnect ${h.title}?`, consequences: ['Everything Synaptome wrote and you did not change is removed', 'Anything you changed since stays, and is listed'], confirmLabel: 'Disconnect', danger: true })) await run('hosts.disconnect', { id: c.id }, (r: any) => `Disconnected; ${r.removed.length} removed, ${r.kept.length} kept`); }}>Disconnect</Button>
+          <div><b>{c.status === 'applying' ? 'Interrupted while connecting' : 'Connected'}</b> <span className="muted">{c.scope === 'user' ? 'for your account' : c.project}</span>{c.parts.some((p: any) => p.state !== 'ok') ? <p className="note warn">{c.parts.filter((p: any) => p.state !== 'ok').map((p: any) => `${p.part}: ${p.state}`).join(', ')}</p> : null}{c.outdated ? <p className="note warn">{c.outdated}. Renew it with <span className="mono">synaptome repair --fix</span>.</p> : null}</div>
+          <Button kind="danger" onClick={async () => { if (await confirm({ title: `Disconnect ${h.title}?`, consequences: ['Everything Synaptome wrote and you did not change is removed', 'Anything you changed since stays, and is listed'], confirmLabel: 'Disconnect', danger: true })) await run('hosts.disconnect', { id: c.id }, (r: any) => (r.gone ? `${r.gone} no longer exists; the connection was forgotten` : `Disconnected; ${r.removed.length} removed, ${r.kept.length} kept`)); }}>Disconnect</Button>
+        </section>
+      ))}
+      {h.leftovers.map((c: any) => (
+        <section className="conn" key={c.id}>
+          <div><b>Still there after disconnecting</b> <span className="muted">You changed these, so they were not removed. Take them out by hand if you do not want them.</span>{c.parts.filter((p: any) => p.state !== 'missing').map((p: any) => <p className="mono" key={p.file + p.part}>{p.file}</p>)}</div>
         </section>
       ))}
       <h3>What is proven</h3>

@@ -8,7 +8,6 @@ beforeEach(() => {
 });
 afterEach(() => sys.dispose());
 
-/** A source whose availability the test controls. Counts every call so "no request was made" is checkable. */
 function controllable(id: string, over: Partial<DiscoveryConnector> = {}) {
   const state = { up: true, healthCalls: 0, searchCalls: 0, lastLimit: 0 };
   const c: DiscoveryConnector = {
@@ -52,23 +51,19 @@ describe('failure backoff', () => {
     expect(failed.status).toBe('failed');
     expect(sourceGate(sys, c, at('2026-11-12T10:01:00Z'))).toMatchObject({ ok: false, failures: 1, backoffUntil: '2026-11-12T10:05:00.000Z' });
 
-    // during backoff: skipped with the reason, and the source is not contacted
     const calls = state.healthCalls;
     const skipped = await scan(sys, c, { mode: 'broad', now: at('2026-11-12T10:02:00Z') });
     expect(skipped.status).toBe('skipped');
     expect(skipped.notes[0]).toMatch(/backing off after 1 consecutive failure/);
     expect(state.healthCalls).toBe(calls);
 
-    // a second failure after the window doubles the wait
     await scan(sys, c, { mode: 'broad', now: at('2026-11-12T10:06:00Z') });
     expect(sourceGate(sys, c, at('2026-11-12T10:07:00Z')).backoffUntil).toBe('2026-11-12T10:16:00.000Z');
 
-    // force overrides backoff only
     state.up = true;
     const forced = await scan(sys, c, { mode: 'broad', force: true, limit: 2, now: at('2026-11-12T10:08:00Z') });
     expect(forced.status).toBe('completed');
     expect(sourceGate(sys, c, at('2026-11-12T10:09:00Z'))).toMatchObject({ ok: true, failures: 0, backoffUntil: null });
-    // newest first: scan ok, health ok, then the two failed health checks
     expect(sourceChecks(sys, 'flaky').map((x) => x.ok)).toEqual([true, true, false, false]);
   });
 
@@ -109,7 +104,6 @@ describe('budgets and terms', () => {
     expect(third.notes[0]).toMatch(/daily scan budget spent \(2\/2\)/);
     expect((await scan(sys, c, { mode: 'broad', now: at('2026-11-13T00:30:00Z') })).status).toBe('completed');
 
-    // requests: health (1) + search (3 reported) = 4 per scan
     setSourceBudget(sys, 'metered', { requestsPerDay: 6 });
     expect((await scan(sys, c, { mode: 'broad', limit: 1, now: at('2026-11-14T08:00:00Z') })).status).toBe('completed');
     expect((await scan(sys, c, { mode: 'broad', limit: 1, now: at('2026-11-14T09:00:00Z') })).status).toBe('completed');

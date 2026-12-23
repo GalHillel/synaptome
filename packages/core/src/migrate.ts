@@ -3,25 +3,13 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Db, migrate } from './db';
 import { LEGACY, PRODUCT } from './identity';
-
-/**
- * Home-directory migration (previous product name -> Synaptome).
- *
- * Guarantees:
- *  - The source home is never written, checkpointed, vacuumed, renamed or deleted, and no file is created in it.
- *  - The database is copied as one consistent snapshot: byte copy when the source is quiescent, SQLite's
- *    online backup API when another process holds uncheckpointed writes (see `copyDatabase`).
- *  - Everything is assembled in a staging directory next to the destination and moved into place with one
- *    rename, so an interrupted run never leaves a half-written destination.
- *  - A marker makes a repeated run a no-op.
- *  - Rollback never silently destroys data created after the migration.
- */
+import { comparablePath, isInside, realPathOf, renameWithRetry, samePlace } from './paths';
 
 export const MIGRATION_MARKER = '.migration.json';
 const STAGING_TAG = '.migrating-';
-/** Append-only history keeps the paths it recorded at the time. */
-const PATH_REWRITE_SKIP = new Set(['events', 'schema_migrations']);
+const PATH_REWRITE_SKIP = new Set(['events', 'schema_migrations', 'autonomy_log']);
 
 export type MigrationErrorCode =
   | 'source-missing'
@@ -36,6 +24,7 @@ export type MigrationErrorCode =
   | 'source-gone'
   | 'post-migration-data'
   | 'confirmation-required'
+  | 'in-use'
   | 'interrupted';
 
 export class MigrationError extends Error {
@@ -54,7 +43,8 @@ export interface MigrationMarker {
   sourceHashes: Record<string, string | null>;
   tables: Record<string, number>;
   maxRowid: Record<string, number>;
-  treeDigest: string;
+  tableDigests?: Record<string, string>;
+  fileHashes?: Record<string, string>;
   files: number;
 }
 
@@ -68,15 +58,14 @@ export interface MigrationReport {
   files: number;
   snapshotsVerified: number;
   renamedFiles: number;
+  skippedLinks: string[];
   rewrittenPathValues: number;
   integrity: string;
   source: {
     dbFile: string;
     hashesBefore: Record<string, string | null>;
     hashesAfter: Record<string, string | null>;
-    /** Database and WAL bytes identical before and after (the -shm lock index is transient and excluded). */
     untouched: boolean;
-    /** Another process committed to the source while it was being copied; the copy is still one consistent snapshot. */
     concurrentWrites: boolean;
   };
 }
@@ -85,7 +74,6 @@ export interface MigrateOptions {
   from: string;
   to: string;
   dryRun?: boolean;
-  /** Test seam: throws at the named point to simulate a crash. */
   interruptAt?: 'after-db-copy' | 'after-files' | 'before-rename';
 }
 
@@ -124,13 +112,11 @@ function maxRowids(db: DatabaseSync): Record<string, number> {
     try {
       out[t] = Number((db.prepare(`SELECT COALESCE(MAX(rowid),0) m FROM ${q(t)}`).get() as { m: number }).m);
     } catch {
-      /* WITHOUT ROWID table: row counts still cover it */
     }
   }
   return out;
 }
 
-/** Relative paths (forward slashes) of every non-database file under a home. */
 function listFiles(root: string): string[] {
   const out: string[] = [];
   const walk = (d: string) => {
@@ -148,7 +134,13 @@ function listFiles(root: string): string[] {
   return out.sort();
 }
 
-/** Legacy file names are renamed in the copy; the content of everything except install markers is unchanged. */
+function listLinks(root: string): string[] {
+  return fs.readdirSync(root, { withFileTypes: true }).flatMap((e) => {
+    const full = path.join(root, e.name);
+    return e.isSymbolicLink() ? [full] : e.isDirectory() ? listLinks(full) : [];
+  });
+}
+
 function renamedRel(rel: string): string {
   const base = path.posix.basename(rel);
   const dir = path.posix.dirname(rel);
@@ -156,32 +148,45 @@ function renamedRel(rel: string): string {
   return dir === '.' ? next : `${dir}/${next}`;
 }
 
-/** Digest of the data directories that hold user-visible state; `backups` and `cache` are working space. */
-function treeDigest(home: string): { digest: string; files: number } {
-  const files = listFiles(home).filter((r) => !/^(backups|cache)\//.test(r));
-  const h = createHash('sha256');
-  for (const r of files) h.update(`${r}\0${fs.statSync(path.join(home, r)).size}\n`);
-  return { digest: h.digest('hex'), files: files.length };
+const LOCATION = '.location';
+
+function contentHashes(home: string): Record<string, string> {
+  const files = listFiles(home).filter((r) => r !== LOCATION && !/^(backups|cache)\//.test(r));
+  return Object.fromEntries(files.map((r) => [r, fileHash(path.join(home, r))!]));
 }
+const digestOf = (hashes: Record<string, string>) => sha(Object.entries(hashes).map(([file, hash]) => `${file}\0${hash}\n`).join(''));
+
+const cell = (_key: string, v: unknown) => (typeof v === 'bigint' ? `${v}n` : v instanceof Uint8Array ? `x${Buffer.from(v).toString('hex')}` : v);
+
+function tableDigest(db: DatabaseSync, table: string, upTo?: number): string {
+  const query = db.prepare(`SELECT * FROM ${q(table)}${upTo === undefined ? '' : ' WHERE rowid <= ?'}`);
+  query.setReadBigInts(true);
+  const rows: string[] = [];
+  for (const row of query.iterate(...(upTo === undefined ? [] : [upTo]))) rows.push(sha(JSON.stringify(row, cell)));
+  return sha(rows.sort().join('\n'));
+}
+const tableDigests = (db: DatabaseSync) => Object.fromEntries(plainTables(db).map((t) => [t, tableDigest(db, t)]));
 
 function pathVariants(p: string): string[] {
   const native = path.resolve(p);
-  return [...new Set([native.replace(/\\/g, '\\\\'), native, native.replace(/\\/g, '/')])];
+  return [native.replace(/\\/g, '\\\\'), native, native.replace(/\\/g, '/')];
 }
 
 function rewritePaths(db: DatabaseSync, from: string, to: string): number {
   const a = pathVariants(from);
   const b = pathVariants(to);
+  const same = (p: string) => comparablePath(p);
+  const mentions = new RegExp(`(?<![\\p{L}\\p{N}._~-])(?:${a.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?=[\\\\/"]|$)`, process.platform === 'linux' ? 'gu' : 'giu');
+  const moved = (text: string) => text.replace(mentions, (found) => b[a.findIndex((p) => same(p) === same(found))]);
+  db.function('moved_paths', { deterministic: true }, (v) => (typeof v === 'string' ? moved(v) : v));
   let changed = 0;
   for (const t of plainTables(db)) {
     if (PATH_REWRITE_SKIP.has(t)) continue;
     const cols = (db.prepare(`PRAGMA table_info(${q(t)})`).all() as { name: string; type: string }[]).filter((c) => /TEXT|CHAR|CLOB|^$/i.test(c.type ?? ''));
+    const rows = t === 'settings' ? " AND key <> 'autonomy' AND key NOT LIKE 'autonomy.%'" : '';
     for (const c of cols) {
-      for (let i = 0; i < a.length; i++) {
-        if (a[i] === b[i]) continue;
-        const r = db.prepare(`UPDATE ${q(t)} SET ${q(c.name)} = REPLACE(${q(c.name)}, ?, ?) WHERE typeof(${q(c.name)}) = 'text' AND instr(${q(c.name)}, ?) > 0`).run(a[i], b[i], a[i]);
-        changed += Number(r.changes);
-      }
+      const r = db.prepare(`UPDATE ${q(t)} SET ${q(c.name)} = moved_paths(${q(c.name)}) WHERE typeof(${q(c.name)}) = 'text' AND moved_paths(${q(c.name)}) <> ${q(c.name)}${rows}`).run();
+      changed += Number(r.changes);
     }
   }
   return changed;
@@ -209,20 +214,6 @@ function cleanStaleStaging(to: string) {
   for (const e of fs.readdirSync(parent)) if (e.startsWith(`${path.basename(to)}${STAGING_TAG}`)) fs.rmSync(path.join(parent, e), { recursive: true, force: true });
 }
 
-function renameWithRetry(a: string, b: string) {
-  let last: unknown;
-  for (let i = 0; i < 6; i++) {
-    try {
-      fs.renameSync(a, b);
-      return;
-    } catch (e) {
-      last = e;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150 * (i + 1));
-    }
-  }
-  throw last;
-}
-
 export function readMigrationMarker(home: string): MigrationMarker | null {
   const p = path.join(home, MIGRATION_MARKER);
   if (!fs.existsSync(p)) return null;
@@ -239,21 +230,21 @@ export async function migrateHome(opts: MigrateOptions): Promise<MigrationReport
   const at = new Date().toISOString();
 
   const existing = readMigrationMarker(to);
-  if (existing && path.resolve(existing.migratedFrom) === from) {
-    return { status: 'already-migrated', from, to, at: existing.at, tables: existing.tables, rows: Object.values(existing.tables).reduce((s, n) => s + n, 0), files: existing.files, snapshotsVerified: 0, renamedFiles: 0, rewrittenPathValues: 0, integrity: 'ok', source: { dbFile: existing.sourceDbFile, hashesBefore: existing.sourceHashes, hashesAfter: existing.sourceHashes, untouched: true, concurrentWrites: false } };
+  if (existing && samePlace(existing.migratedFrom, from)) {
+    return { status: 'already-migrated', from, to, at: existing.at, tables: existing.tables, rows: Object.values(existing.tables).reduce((s, n) => s + n, 0), files: existing.files, snapshotsVerified: 0, renamedFiles: 0, skippedLinks: [], rewrittenPathValues: 0, integrity: 'ok', source: { dbFile: existing.sourceDbFile, hashesBefore: existing.sourceHashes, hashesAfter: existing.sourceHashes, untouched: true, concurrentWrites: false } };
   }
   if (!fs.existsSync(from)) throw new MigrationError(`Source ${from} does not exist`, 'source-missing');
   const dbName = sourceDbName(from);
   if (!dbName) throw new MigrationError(`${from} does not contain a ${LEGACY.dbFile} or ${PRODUCT.dbFile} database`, 'source-not-a-home');
-  if (to === from || to.startsWith(from + path.sep)) throw new MigrationError('The destination must be outside the source directory', 'destination-inside-source');
+  if (isInside(realPathOf(to), realPathOf(from))) throw new MigrationError('The destination must be outside the source directory', 'destination-inside-source');
   if (fs.existsSync(to) && fs.readdirSync(to).length) throw new MigrationError(`Destination ${to} already exists and is not empty`, 'destination-not-empty');
 
   const hashesBefore = dbFileHashes(from, dbName);
   const sourceFiles = listFiles(from);
+  const skippedLinks = listLinks(from).map((p) => path.relative(from, p));
   let staging = '';
   try {
     if (opts.dryRun) {
-      // Inspect a throw-away copy in the system temp directory; nothing is created near the source or destination.
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `${PRODUCT.bin}-dryrun-`));
       try {
         const tmpDb = path.join(tmp, PRODUCT.dbFile);
@@ -262,7 +253,7 @@ export async function migrateHome(opts: MigrateOptions): Promise<MigrationReport
         try {
           const integrity = (probe.prepare('PRAGMA integrity_check').get() as Record<string, string>)['integrity_check'];
           const tables = tableCounts(probe);
-          return { status: 'dry-run', from, to, at, tables, rows: Object.values(tables).reduce((s, n) => s + n, 0), files: sourceFiles.length, snapshotsVerified: 0, renamedFiles: sourceFiles.filter((r) => renamedRel(r) !== r).length, rewrittenPathValues: 0, integrity, source: { dbFile: dbName, hashesBefore, hashesAfter: dbFileHashes(from, dbName), untouched: true, concurrentWrites: false } };
+          return { status: 'dry-run', from, to, at, tables, rows: Object.values(tables).reduce((s, n) => s + n, 0), files: sourceFiles.length, snapshotsVerified: 0, renamedFiles: sourceFiles.filter((r) => renamedRel(r) !== r).length, skippedLinks, rewrittenPathValues: 0, integrity, source: { dbFile: dbName, hashesBefore, hashesAfter: dbFileHashes(from, dbName), untouched: true, concurrentWrites: false } };
         } finally {
           probe.close();
         }
@@ -276,38 +267,38 @@ export async function migrateHome(opts: MigrateOptions): Promise<MigrationReport
     staging = `${to}${STAGING_TAG}${process.pid}-${Date.now()}`;
     fs.mkdirSync(staging, { recursive: true });
 
-    // 1. Consistent database copy (see copyDatabase for how the source is left untouched).
     const destDb = path.join(staging, PRODUCT.dbFile);
     const { countsBefore, countsAfter } = await copyDatabase(from, dbName, destDb);
     if (opts.interruptAt === 'after-db-copy') throw new MigrationError('interrupted (test)', 'interrupted');
 
-    // 2. Verify the copy.
     const copy = new DatabaseSync(destDb);
     let integrity = '';
     let rewritten = 0;
-    let copyCounts: Record<string, number> = {};
-    let rowids: Record<string, number> = {};
     try {
       integrity = (copy.prepare('PRAGMA integrity_check').get() as Record<string, string>)['integrity_check'];
       if (integrity !== 'ok') throw new MigrationError(`Copied database failed its integrity check: ${integrity}`, 'integrity-failed');
       const fk = copy.prepare('PRAGMA foreign_key_check').all();
       if (fk.length) throw new MigrationError(`Copied database has ${fk.length} foreign-key violation(s)`, 'integrity-failed', fk.slice(0, 20));
-      copyCounts = tableCounts(copy);
-      // A byte-identical file copy needs no count comparison; an online backup is checked against the source.
+      const copyCounts = tableCounts(copy);
       for (const t of Object.keys(countsBefore ?? {})) {
         const lo = Math.min(countsBefore![t], countsAfter?.[t] ?? countsBefore![t]);
         const hi = Math.max(countsBefore![t], countsAfter?.[t] ?? countsBefore![t]);
         if (copyCounts[t] === undefined || copyCounts[t] < lo || copyCounts[t] > hi) throw new MigrationError(`Row count mismatch in ${t}: source ${lo}${hi !== lo ? `–${hi}` : ''}, copy ${copyCounts[t]}`, 'row-count-mismatch');
       }
-      // 3. Absolute paths that pointed inside the old home now point inside the new one.
-      rewritten = rewritePaths(copy, from, to);
-      rowids = maxRowids(copy);
-      copy.exec('PRAGMA journal_mode = DELETE');
     } finally {
       copy.close();
     }
+    const current = new Db(destDb);
+    let content: Pick<MigrationMarker, 'tables' | 'maxRowid' | 'tableDigests'>;
+    try {
+      migrate(current);
+      rewritten = rewritePaths(current.raw, from, to);
+      content = { tables: tableCounts(current.raw), maxRowid: maxRowids(current.raw), tableDigests: tableDigests(current.raw) };
+      current.raw.exec('PRAGMA journal_mode = DELETE');
+    } finally {
+      current.close();
+    }
 
-    // 4. Files: copied byte for byte; legacy manifest and marker file names are renamed.
     let renamed = 0;
     for (const rel of sourceFiles) {
       const dst = path.join(staging, renamedRel(rel));
@@ -319,7 +310,6 @@ export async function migrateHome(opts: MigrateOptions): Promise<MigrationReport
           if (m && m.managedBy === LEGACY.managedBy) m.managedBy = PRODUCT.managedBy;
           text = JSON.stringify(m, null, 2);
         } catch {
-          /* not JSON: copy as is */
         }
         fs.writeFileSync(dst, text);
       } else {
@@ -333,25 +323,23 @@ export async function migrateHome(opts: MigrateOptions): Promise<MigrationReport
     for (const d of ['store', 'quarantine', 'sandbox-hosts', 'forge', 'backups', 'cache']) fs.mkdirSync(path.join(staging, d), { recursive: true });
     if (opts.interruptAt === 'after-files') throw new MigrationError('interrupted (test)', 'interrupted');
 
-    // 5. Every snapshot still matches its manifest.
     const snapshotsVerified = verifySnapshots(staging);
 
-    // 6. The source was not modified by this run.
     const hashesAfter = dbFileHashes(from, dbName);
     const concurrentWrites = JSON.stringify(countsBefore ?? null) !== JSON.stringify(countsAfter ?? null) || hashesBefore.wal !== hashesAfter.wal || hashesBefore.db !== hashesAfter.db;
     if (listFiles(from).length !== sourceFiles.length && !concurrentWrites) throw new MigrationError('The source directory changed during the migration', 'file-mismatch');
 
-    const tree = treeDigest(staging);
-    const marker: MigrationMarker = { product: PRODUCT.name, migratedFrom: from, sourceProduct: dbName === LEGACY.dbFile ? LEGACY.name : PRODUCT.name, at, sourceDbFile: dbName, sourceHashes: hashesAfter, tables: copyCounts, maxRowid: rowids, treeDigest: tree.digest, files: tree.files };
+    fs.writeFileSync(path.join(staging, LOCATION), to);
+    const fileHashes = contentHashes(staging);
+    const marker: MigrationMarker = { product: PRODUCT.name, migratedFrom: from, sourceProduct: dbName === LEGACY.dbFile ? LEGACY.name : PRODUCT.name, at, sourceDbFile: dbName, sourceHashes: hashesAfter, ...content, fileHashes, files: Object.keys(fileHashes).length };
     fs.writeFileSync(path.join(staging, MIGRATION_MARKER), JSON.stringify(marker, null, 2));
     if (opts.interruptAt === 'before-rename') throw new MigrationError('interrupted (test)', 'interrupted');
 
-    // 7. One rename puts the finished home in place.
     if (fs.existsSync(to)) fs.rmdirSync(to);
     renameWithRetry(staging, to);
     staging = '';
 
-    return { status: 'migrated', from, to, at, tables: copyCounts, rows: Object.values(copyCounts).reduce((s, n) => s + n, 0), files: sourceFiles.length, snapshotsVerified, renamedFiles: renamed, rewrittenPathValues: rewritten, integrity, source: { dbFile: dbName, hashesBefore, hashesAfter, untouched: !concurrentWrites, concurrentWrites } };
+    return { status: 'migrated', from, to, at, tables: content.tables, rows: Object.values(content.tables).reduce((s, n) => s + n, 0), files: sourceFiles.length, snapshotsVerified, renamedFiles: renamed, skippedLinks, rewrittenPathValues: rewritten, integrity, source: { dbFile: dbName, hashesBefore, hashesAfter, untouched: !concurrentWrites, concurrentWrites } };
   } catch (e) {
     if (staging && !(e instanceof MigrationError && e.code === 'interrupted')) fs.rmSync(staging, { recursive: true, force: true });
     throw e;
@@ -364,18 +352,6 @@ const walHasContent = (home: string, dbName: string) => {
 };
 const journalPresent = (home: string, dbName: string) => fs.existsSync(path.join(home, `${dbName}-journal`));
 
-/**
- * Copies the source database to `dest` as one consistent snapshot without modifying the source.
- *
- * Quiescent source (no write-ahead log content, no rollback journal): the database file is the whole
- * database, so its bytes are copied and compared. No SQLite connection is opened on the source at all, which
- * matters because even a read-only connection to a WAL-mode database creates `-wal` and `-shm` sidecar files
- * next to it. If the file changes or a log appears while copying, the attempt is discarded.
- *
- * Live source (another process has uncheckpointed writes): SQLite's online backup API through a read-only
- * connection. It reads the database through the existing log without checkpointing or rewriting anything;
- * the sidecar files already exist, so none are created.
- */
 async function copyDatabase(from: string, dbName: string, dest: string): Promise<{ mode: 'file-copy' | 'online-backup'; countsBefore?: Record<string, number>; countsAfter?: Record<string, number> }> {
   const srcPath = path.join(from, dbName);
   for (let attempt = 0; attempt < 3 && !walHasContent(from, dbName) && !journalPresent(from, dbName); attempt++) {
@@ -402,9 +378,9 @@ export interface PostMigrationDelta {
   filesAtMigration: number;
   filesNow: number;
   treeChanged: boolean;
+  recorded: boolean;
 }
 
-/** What has been created or changed in a migrated home since the migration. */
 export function postMigrationDelta(to: string): PostMigrationDelta {
   const marker = readMigrationMarker(to);
   if (!marker) throw new MigrationError(`${to} was not created by a migration`, 'not-migrated');
@@ -413,16 +389,17 @@ export function postMigrationDelta(to: string): PostMigrationDelta {
     const now = tableCounts(db);
     const tables: PostMigrationDelta['tables'] = {};
     for (const t of new Set([...Object.keys(now), ...Object.keys(marker.tables)])) if ((now[t] ?? 0) !== (marker.tables[t] ?? 0)) tables[t] = { atMigration: marker.tables[t] ?? 0, now: now[t] ?? 0 };
-    const tree = treeDigest(to);
-    const treeChanged = tree.digest !== marker.treeDigest;
-    return { changed: Object.keys(tables).length > 0 || treeChanged, tables, filesAtMigration: marker.files, filesNow: tree.files, treeChanged };
+    for (const [t, digest] of Object.entries(marker.tableDigests ? tableDigests(db) : {})) if (digest !== marker.tableDigests![t]) tables[t] ??= { atMigration: marker.tables[t] ?? 0, now: now[t] ?? 0 };
+    const files = contentHashes(to);
+    const recorded = !!marker.tableDigests && !!marker.fileHashes;
+    const treeChanged = !marker.fileHashes || digestOf(files) !== digestOf(marker.fileHashes);
+    return { changed: !recorded || Object.keys(tables).length > 0 || treeChanged, tables, filesAtMigration: marker.files, filesNow: Object.keys(files).length, treeChanged, recorded };
   } finally {
     db.close();
   }
 }
 
-/** Writes the rows added since the migration to a JSON file inside the migrated home's backups directory. */
-export function exportPostMigrationDelta(to: string): { file: string; rows: number } {
+export function exportPostMigrationDelta(to: string): { file: string; rows: number; files: number } {
   const marker = readMigrationMarker(to);
   if (!marker) throw new MigrationError(`${to} was not created by a migration`, 'not-migrated');
   const db = new DatabaseSync(path.join(to, PRODUCT.dbFile), { readOnly: true });
@@ -431,18 +408,26 @@ export function exportPostMigrationDelta(to: string): { file: string; rows: numb
     let rows = 0;
     for (const t of plainTables(db)) {
       const since = marker.maxRowid[t];
-      if (since === undefined) continue;
-      const added = db.prepare(`SELECT rowid AS _rowid, * FROM ${q(t)} WHERE rowid > ? ORDER BY rowid`).all(since);
-      if (added.length) {
-        out[t] = added;
-        rows += added.length;
-      }
+      const known = marker.tableDigests?.[t];
+      const kept = since !== undefined && known !== undefined && tableDigest(db, t, since) === known;
+      if (since === undefined && known !== undefined && tableDigest(db, t) === known) continue;
+      const found = kept ? db.prepare(`SELECT * FROM ${q(t)} WHERE rowid > ? ORDER BY rowid`).all(since) : db.prepare(`SELECT * FROM ${q(t)}`).all();
+      if (kept && !found.length) continue;
+      out[t] = found;
+      rows += found.length;
     }
+    const now = contentHashes(to);
+    const files = Object.keys(now).filter((f) => now[f] !== marker.fileHashes?.[f]).map((f) => {
+      const raw = fs.readFileSync(path.join(to, f));
+      const text = raw.toString('utf8');
+      return Buffer.from(text, 'utf8').equals(raw) ? { path: f, text } : { path: f, base64: raw.toString('base64') };
+    });
+    const removedFiles = Object.keys(marker.fileHashes ?? {}).filter((f) => !(f in now));
     const dir = path.join(to, 'backups');
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `post-migration-delta-${Date.now()}.json`);
-    fs.writeFileSync(file, JSON.stringify({ exportedAt: new Date().toISOString(), migratedAt: marker.at, tables: out }, null, 2));
-    return { file, rows };
+    fs.writeFileSync(file, JSON.stringify({ exportedAt: new Date().toISOString(), migratedAt: marker.at, tables: out, files, removedFiles }, null, 2));
+    return { file, rows, files: files.length };
   } finally {
     db.close();
   }
@@ -452,15 +437,9 @@ export interface RollbackResult {
   status: 'rolled-back' | 'discarded-preserved';
   to: string;
   source: string;
-  /** Where the discarded home was kept. Nothing is deleted when post-migration data exists. */
   preservedAt?: string;
 }
 
-/**
- * Undoes a migration. If nothing changed since the migration the new home is removed (the source is intact and
- * identical). If anything changed, it refuses unless the caller explicitly chooses to discard, and even then
- * the home is renamed aside, not deleted.
- */
 export function rollbackMigration(to: string, opts: { discardNewData?: boolean; confirm?: string } = {}): RollbackResult {
   const home = path.resolve(to);
   const marker = readMigrationMarker(home);
@@ -468,13 +447,22 @@ export function rollbackMigration(to: string, opts: { discardNewData?: boolean; 
   const source = marker.migratedFrom;
   if (!fs.existsSync(path.join(source, marker.sourceDbFile))) throw new MigrationError(`The original home ${source} no longer exists; refusing to remove the only copy of the data`, 'source-gone');
   const delta = postMigrationDelta(home);
+  const setAside = (name: string) => {
+    try {
+      renameWithRetry(home, name);
+    } catch (e) {
+      throw new MigrationError(`${home} is in use by another program, so nothing was changed: ${e instanceof Error ? e.message : e}`, 'in-use');
+    }
+  };
   if (!delta.changed) {
-    fs.rmSync(home, { recursive: true, force: true });
+    const removing = `${home}.removing-${Date.now()}`;
+    setAside(removing);
+    fs.rmSync(removing, { recursive: true, force: true, maxRetries: 5 });
     return { status: 'rolled-back', to: home, source };
   }
-  if (!opts.discardNewData) throw new MigrationError(`${home} contains data created after the migration. Nothing was changed. Choose explicitly: keep using it, export the new rows, or discard it.`, 'post-migration-data', delta);
+  if (!opts.discardNewData) throw new MigrationError(`${home} ${delta.recorded ? 'contains data created or changed after the migration' : 'was migrated by an older version that did not record its contents, so changes made since cannot be ruled out'}. Nothing was changed. Choose explicitly: keep using it, export the new rows, or discard it.`, 'post-migration-data', delta);
   if (opts.confirm !== path.basename(home)) throw new MigrationError(`Discarding needs the confirmation value "${path.basename(home)}"`, 'confirmation-required', delta);
   const preservedAt = `${home}.discarded-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-  renameWithRetry(home, preservedAt);
+  setAside(preservedAt);
   return { status: 'discarded-preserved', to: home, source, preservedAt };
 }

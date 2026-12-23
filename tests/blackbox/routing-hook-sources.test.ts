@@ -4,10 +4,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { fakeClaudeRoot, syn, tempDir } from './harness';
 
-// The prompt hook must never get in the way of the host; routing must pick what fits; source status must be truthful.
-// `it.fails` marks a confirmed defect (see bridge.test.ts for the convention).
-
 const hookPayload = (prompt: string) => JSON.stringify({ session_id: 'bb-session', hook_event_name: 'UserPromptSubmit', cwd: process.cwd(), prompt });
+
+it('the built program cannot reach the network in these tests', () => {
+  const r = syn(tempDir('home'), ['--json', 'scan', '--repo', 'example/skills']);
+  expect(r.code).not.toBe(0);
+  expect(r.out + r.err).toContain('a test must not use the network: api.github.com');
+});
 
 describe('prompt hook', () => {
   it('stays silent and exits 0 for a trivial prompt', () => {
@@ -17,7 +20,7 @@ describe('prompt hook', () => {
     expect(r.out).toBe('');
   });
 
-  it('H4 fixed: exits 0 and prints nothing when the data was written by a newer version', () => {
+  it('H4 fixed: exits 0, adds nothing to the prompt and says why once when the data was written by a newer version', () => {
     const home = tempDir('home');
     expect(syn(home, ['status']).code).toBe(0);
     const db = new DatabaseSync(path.join(home, 'synaptome.db'));
@@ -25,21 +28,28 @@ describe('prompt hook', () => {
     db.close();
     const r = syn(home, ['hook', 'user-prompt'], { input: hookPayload('Write integration tests for the payment webhook handler') });
     expect(r.code).toBe(0);
-    expect(r.out).toBe('');
+    expect(Object.keys(JSON.parse(r.out))).toEqual(['systemMessage']);
+    expect(r.out).toMatch(/newer version/);
+    expect(syn(home, ['hook', 'user-prompt'], { input: hookPayload('Write integration tests for the payment webhook handler') })).toMatchObject({ code: 0, out: '' });
   });
 
-  it('never creates a home: with none, it exits 0, prints nothing and leaves the folder absent', () => {
+  it('never creates a home: with none, it exits 0, says why once and leaves the folder absent', () => {
     const home = path.join(tempDir('parent'), 'not-there');
     const r = syn(home, ['hook', 'user-prompt'], { input: hookPayload('Write integration tests for the payment webhook handler') });
     expect(r.code).toBe(0);
-    expect(r.out).toBe('');
+    expect(Object.keys(JSON.parse(r.out))).toEqual(['systemMessage']);
+    expect(r.out).toMatch(/is missing/);
     expect(fs.existsSync(home)).toBe(false);
   });
 
-  it('exits 0 for malformed input and for an event it does not know', () => {
+  it('exits 0 for input it cannot read, says so without adding context, and is silent for an event it does not know', () => {
     const home = tempDir('home');
     expect(syn(home, ['status']).code).toBe(0);
-    expect(syn(home, ['hook', 'user-prompt'], { input: 'not json' })).toMatchObject({ code: 0, out: '' });
+    const unreadable = syn(home, ['hook', 'user-prompt'], { input: 'not json' });
+    expect(unreadable.code).toBe(0);
+    const said = JSON.parse(unreadable.out);
+    expect(Object.keys(said)).toEqual(['systemMessage']);
+    expect(said.systemMessage).toContain('could not be read');
     expect(syn(home, ['hook', 'session-start'], { input: '{}' })).toMatchObject({ code: 0, out: '' });
   });
 });
@@ -54,9 +64,6 @@ describe('source status is truthful', () => {
   });
 });
 
-// Permanent regression case from the owner's real Claude Code test (Claude Code 2.1.323, 2026-11-13): the task below
-// selected a client-SDK generator and a generic clean-code skill, excluded the JavaScript testing skill because the
-// task said "TypeScript", and missed the Node.js backend skill. Descriptions here are written for this test.
 const SKILLS = [
   { name: 'api-sdk-generator', description: 'Generates client SDKs and API wrapper libraries for an existing REST API: request and response models and language-specific client usage. Use when asked to generate an SDK or a client library.' },
   { name: 'clean-code', description: 'Readable, maintainable code: naming, small functions, clean error handling. Use for code review, naming conventions, code smells and refactoring for readability.' },
@@ -88,8 +95,6 @@ function routed(task: string) {
 }
 
 describe('routing regression: the TypeScript REST API task', () => {
-  // Observed during M0: with fewer skills in the registry the SDK generator *is* selected ("matched on api with rest"),
-  // and the testing skill is excluded as "built for javascript, which the task does not mention".
   it('R1 fixed: offers the testing and Node.js backend skills, not the client-SDK generator', () => {
     const picked = routed(REST_TASK);
     expect(picked).toContain('javascript-testing-patterns');
@@ -102,7 +107,9 @@ describe('routing regression: the TypeScript REST API task', () => {
     const claudeRoot = fakeClaudeRoot(SKILLS.filter((s) => ['api-sdk-generator', 'clean-code', 'javascript-testing-patterns', 'nodejs-backend-patterns'].includes(s.name)));
     syn(home, ['--json', 'inventory'], { claudeRoot });
     const r = syn(home, ['--json', 'route', REST_TASK], { claudeRoot });
-    expect((r.json.selected as any[]).map((s) => String(s.capabilityId).split('.').pop())).not.toContain('api-sdk-generator');
+    const picked = (r.json.selected as any[]).map((s) => String(s.capabilityId).split('.').pop());
+    expect(picked).toContain('nodejs-backend-patterns');
+    expect(picked).not.toContain('api-sdk-generator');
   });
 });
 

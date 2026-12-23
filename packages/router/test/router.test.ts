@@ -116,3 +116,22 @@ describe('activation', () => {
     expect(() => activate(sys, { capabilityId: 'nope', host: 'claude-code' })).toThrow(/No capability/);
   });
 });
+
+it('stores the text of a request once, and only the start of how it was read', () => {
+  const sys = tempSystem();
+  const task = 'תקן את בסיס הנתונים שנכשל '.repeat(400).trim();
+  const d = routeTask(sys, task, {});
+  const row = sys.db.get<{ task: string; analysis: string }>('SELECT task, analysis FROM route_decisions WHERE id=?', d.id)!;
+  expect(row.task).toBe(task);
+  expect(row.analysis.length).toBeLessThan(4000);
+  expect(getDecision(sys, d.id)!.analysis.task).toBe(task);
+  sys.close();
+});
+
+it('stores a decision together with its gaps or not at all', () => {
+  const sys = tempSystem();
+  sys.db.raw.exec("CREATE TRIGGER no_gaps BEFORE INSERT ON gaps BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+  expect(() => routeTask(sys, 'Build an advanced interactive WebGL product configurator with three.js')).toThrow(/disk is full/);
+  expect(sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM route_decisions')!.n).toBe(0);
+  sys.close();
+});

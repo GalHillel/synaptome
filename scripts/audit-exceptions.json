@@ -1,4 +1,4 @@
 {
-  "_comment": "High or critical advisories accepted in development-only tooling (never in the shipped package). Each entry needs a reason and an expiry; an expired entry fails CI again. Runtime dependencies have no exceptions (npm audit --omit=dev must be clean). See D-046.",
+  "about": "High or critical advisories accepted in development-only tooling (never in the shipped package). Each entry needs a reason and an expiry; an expired entry fails CI again. Runtime dependencies have no exceptions (npm audit --omit=dev must be clean). See D-046.",
   "exceptions": []
 }

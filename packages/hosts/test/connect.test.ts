@@ -5,9 +5,6 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type ConnectContext, type ConnectOptions, type HostManifest, type HostScope, connect, connectionState, disconnect, featureStatus, hostEnv, listConnections, loadHosts, parseManifest, planConnection, readEntry, recoverConnections, resolveLocation } from '../src/index';
 
-/* Every host manifest goes through the same lifecycle in a disposable home and project, next to configuration a person
- * already had. A new manifest is covered by adding its JSON file; nothing here names a host except the special cases. */
-
 const roots: string[] = [];
 afterAll(() => roots.forEach((r) => fs.rmSync(r, { recursive: true, force: true })));
 const { hosts } = loadHosts();
@@ -58,8 +55,8 @@ describe.each(active.flatMap((m) => scopes(m).map((s) => [m.id, s, m] as const))
     }
     const before = snapshot(root);
     const plan = planConnection(ctx, m, opts(scope));
-    expect(snapshot(root)).toEqual(before); // a preview writes nothing
-    expect(JSON.stringify(plan)).not.toContain('keep-me'); // and shows nothing of the person's values
+    expect(snapshot(root)).toEqual(before);
+    expect(JSON.stringify(plan)).not.toContain('keep-me');
     const { record } = connect(ctx, m, { ...opts(scope), expect: plan.fingerprint });
     expect(record.journal).toBeUndefined();
     expect(connectionState(ctx.home, record).every((p) => p.state === 'ok')).toBe(true);
@@ -114,7 +111,7 @@ describe('connections', () => {
     const { record } = connect(ctx, m, opts('project'));
     const f = path.join(project, '.claude', 'settings.local.json');
     const s = JSON.parse(fs.readFileSync(f, 'utf8'));
-    fs.writeFileSync(f, JSON.stringify({ ...s, enabledMcpjsonServers: ['mine', 'synaptome'], theme: 'x' }, null, 2)); // as Claude Code rewrites it
+    fs.writeFileSync(f, JSON.stringify({ ...s, enabledMcpjsonServers: ['mine', 'synaptome'], theme: 'x' }, null, 2));
     disconnect(ctx, record.id, m);
     expect(JSON.parse(fs.readFileSync(f, 'utf8'))).toEqual({ enabledMcpjsonServers: ['mine'], theme: 'x' });
     const again = connect(ctx, m, opts('project')).record;

@@ -1,9 +1,5 @@
 import { OwnershipError } from '@synaptome/ownership';
 
-/**
- * Synaptome's section in an instruction file such as AGENTS.md: one block between two marker comments. Everything
- * outside the markers belongs to the project and is never read as configuration, rewritten or removed.
- */
 export const BLOCK_BEGIN = '<!-- synaptome:begin (managed block; remove with "synaptome hosts disconnect") -->';
 export const BLOCK_END = '<!-- synaptome:end -->';
 const BEGIN = /^<!-- synaptome:begin\b[^\n]*-->[ \t]*\r?$/m;

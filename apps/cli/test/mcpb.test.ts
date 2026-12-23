@@ -24,8 +24,8 @@ const fakePackage = (dir: string, name: string = PRODUCT.bin) => {
 describe('Claude Desktop bundle (M11)', () => {
   it('writes zips that read back byte for byte (deflated and stored entries, UTF-8 names, CRC checked)', () => {
     const entries = [
-      { name: 'a.txt', data: Buffer.from('hello '.repeat(1000)) }, // compresses
-      { name: 'dir/b.bin', data: Buffer.from([0, 1, 2, 3, 255]) }, // stored (deflate would not shrink it)
+      { name: 'a.txt', data: Buffer.from('hello '.repeat(1000)) },
+      { name: 'dir/b.bin', data: Buffer.from([0, 1, 2, 3, 255]) },
       { name: 'ünïcode.md', data: Buffer.from('ok') },
       { name: 'empty', data: Buffer.alloc(0) },
     ];
@@ -34,9 +34,9 @@ describe('Claude Desktop bundle (M11)', () => {
     expect([...back.keys()]).toEqual(entries.map((e) => e.name));
     for (const e of entries) expect(back.get(e.name)!.equals(e.data)).toBe(true);
     const corrupt = Buffer.from(zip);
-    corrupt[40] ^= 0xff; // inside the first entry's compressed data
+    corrupt[40] ^= 0xff;
     expect(() => readZip(corrupt)).toThrow();
-    expect(writeZip(entries).equals(zip)).toBe(true); // reproducible
+    expect(writeZip(entries).equals(zip)).toBe(true);
   });
 
   it('has the manifest fields MCPB 0.3 requires, runs the MCP server, and lets the data folder default', () => {
@@ -46,7 +46,6 @@ describe('Claude Desktop bundle (M11)', () => {
     expect(m.server.mcp_config.args).toEqual(['${__dirname}/server/synaptome.mjs', 'mcp', '--host', 'claude-desktop']);
     expect(m.server.mcp_config.env).toEqual({ [`${PRODUCT.envPrefix}_HOME`]: '${user_config.home}' });
     expect(m.user_config.home).toMatchObject({ type: 'directory', required: false, default: '' });
-    // Claude Desktop substitutes an empty value when the user leaves the folder unset: that must mean the default folder.
     const key = `${PRODUCT.envPrefix}_HOME`;
     const saved = process.env[key];
     try {
@@ -68,7 +67,6 @@ describe('Claude Desktop bundle (M11)', () => {
     expect([...files.keys()]).toEqual(['manifest.json', 'server/synaptome.mjs', 'server/cli.mjs', 'server/package.json', 'LICENSE']);
     expect(JSON.parse(files.get('manifest.json')!.toString()).version).toBe('9.8.7');
     expect(files.get('server/cli.mjs')!.equals(fs.readFileSync(path.join(from, 'cli.mjs')))).toBe(true);
-    // An independent reader (bsdtar, shipped with Windows) lists the same files.
     const bsdtar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
     if (process.platform === 'win32' && fs.existsSync(bsdtar)) {
       const t = spawnSync(bsdtar, ['-tf', r.file], { encoding: 'utf8' });

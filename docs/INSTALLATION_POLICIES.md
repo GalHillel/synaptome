@@ -9,11 +9,11 @@ verification, security tier and trust, quality dimensions with evidence, context
 alternatives, install locations, update status, last audit.
 
 Kinds: skill, agent, subagent, mcp-server, tool, hook, workflow, plugin, extension, prompt, template, knowledge,
-model, memory-provider, eval-suite, connector. Discovery currently produces skill, agent, plugin, prompt, workflow,
+model, memory-provider, eval-suite, connector. Discovery produces skill, agent, plugin, prompt, workflow,
 hook, mcp-server and tool. Installable into Claude Code: **skill** (`skills/<name>/`), **agent/subagent**
 (`agents/<name>.md`), **prompt** as a command (`commands/<name>.md`) and **mcp-server** (one entry in a project's
-`.mcp.json`; never user-scope `~/.claude.json`). OpenCode: skills, staged only. Hooks, plugins and workflows are not
-installed into hosts.
+`.mcp.json`; never user-scope `~/.claude.json`). Other hosts take the kinds their manifest describes
+([HOSTS.md](HOSTS.md)). Hooks, plugins and workflows are not installed into hosts.
 
 Install lifecycle (D-021, D-022): every change to a host location is serialised by a lock, fingerprinted, preceded by
 a copy of what it replaces, and reverted exactly on failure. Rollback and uninstall refuse when the installed files
@@ -46,19 +46,23 @@ without a task benchmark.
 
 ## Promotion gate
 
-All eleven must be `pass` for automatic promotion. `unknown` is not a pass.
+All fifteen must be `pass` for automatic promotion. `unknown` is not a pass.
 
 1. No explicit deny rule matches
-2. Quality score ≥ `policy.autoInstallThreshold` (default 88)
+2. Quality score at or above `policy.autoInstallThreshold` (default 88)
 3. Verified provenance
-4. Compatible licence (established from licence text)
-5. No unresolved critical or high security findings
-6. Tier A
-7. All package content reviewed
-8. No permission escalation (versus the installed version, or any permission at all on first install)
-9. Compatible target platform
-10. No conflicting installed capability (same name on the host, or an existing unmanaged directory)
-11. Functional tests passed and a known rollback path (verified snapshot)
+4. The publisher is the one that was approved last
+5. Compatible licence, established from licence text
+6. No unresolved critical or high security findings
+7. Tier A
+8. All package content reviewed
+9. No permission escalation: against the installed version, or any permission at all on a first install
+10. Compatible target host
+11. No conflicting installed capability: the same name on the host, or something there that Synaptome does not manage
+12. Functional tests passed
+13. A known way back, from a verified snapshot
+14. No program in it. Synaptome has no test that runs a package in isolation, so a package with programs never passes
+15. No policy rule asks for a person
 
 Outcomes: `auto-promote` → approved, and staged in the sandbox host when `policy.autoInstall` is `sandbox`;
 `needs-approval` → waits in the queue; `blocked` → cannot be approved (deny rule, critical finding, Tier C, or a
@@ -91,11 +95,3 @@ unless the gate auto-promotes it, and the previous installation is backed up for
 
 `synaptome rollback <installation-id>` removes the installed directory and restores the previous version when one
 existed. `uninstall` removes without restoring.
-
-## Evidence from this machine (2026-11-11)
-
-- 20 GitHub candidates evaluated: 7 auto-promoted and staged; the rest held for a stated reason (name already
-  present on the host, licence unknown, executables, score below threshold); 1 plugin blocked for a script that
-  runs the host with `bypassPermissions`.
-- `anthropics.internal-comms` installed for real, listed by the running Claude Code session, then rolled back; the
-  host returned to 538 skills. A second real install was refused: "Real-install budget reached (1/1)".

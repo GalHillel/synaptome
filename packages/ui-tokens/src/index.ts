@@ -1,8 +1,3 @@
-/**
- * Synaptome design tokens: the single source for the Web Command Center (as CSS custom properties) and the Terminal
- * Workbench (as its colour palette). "Signal path": cool paper and deep petrol, with one warm colour kept for a live signal.
- */
-
 export type ThemeName = 'light' | 'dark';
 
 export interface Palette {
@@ -18,7 +13,6 @@ export interface Palette {
   accent: string;
   accentInk: string;
   accentWash: string;
-  /** The live signal: drawn shapes only, never text. */
   signal: string;
   ok: string;
   warn: string;
@@ -63,11 +57,9 @@ export const FONTS = {
   mono: '"Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, monospace',
 };
 
-/** paper -> --paper, ink2 -> --ink-2, ruleStrong -> --rule-strong, accentInk -> --accent-ink */
 export const cssName = (k: string) => `--${k.replace(/([a-z])([A-Z0-9])/g, '$1-$2').toLowerCase()}`;
 const varsOf = (p: Palette) => Object.entries(p).map(([k, v]) => `${cssName(k)}: ${v};`).join(' ');
 
-/** CSS custom properties for both themes: explicit choice via data-theme, otherwise the system preference. */
 export function tokensCss(): string {
   return [
     `:root { --font-display: ${FONTS.display}; --font-ui: ${FONTS.ui}; --font-mono: ${FONTS.mono}; ${Object.entries(SPACE).map(([k, v]) => `--${k}: ${v}px;`).join(' ')} ${Object.entries(TYPE).map(([k, v]) => `--t-${k}: ${v}px;`).join(' ')} --radius: 7px; --row: 36px; --ease: cubic-bezier(.2,.7,.2,1); }`,
@@ -77,13 +69,10 @@ export function tokensCss(): string {
   ].join('\n');
 }
 
-/** The terminal palette is a projection of the same tokens. */
 export function terminalPalette(theme: ThemeName) {
   const p = PALETTES[theme];
   return { bg: p.paper, fg: p.ink, mid: p.ink2, dim: p.ink3, accent: p.accent, ok: p.ok, warn: p.warn, danger: p.danger, sel: p.select, rule: p.ruleStrong };
 }
-
-/* ---------- contrast (WCAG 2.x) ---------- */
 
 function luminance(hex: string): number {
   const n = hex.replace('#', '');
@@ -95,7 +84,6 @@ export function contrast(a: string, b: string): number {
   return (l1 + 0.05) / (l2 + 0.05);
 }
 
-/** Every text colour on every background it is drawn on, against the WCAG AA minimum for normal text (4.5:1). */
 export function contrastReport(theme: ThemeName) {
   const p = PALETTES[theme];
   const texts: (keyof Palette)[] = ['ink', 'ink2', 'ink3', 'accent', 'accentInk', 'ok', 'warn', 'danger', 'info'];

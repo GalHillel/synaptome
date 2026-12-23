@@ -4,13 +4,13 @@
 
 - **Node.js 24 or later.** Synaptome uses the SQLite engine built into Node (`node:sqlite`). Check with `node --version`.
   An older Node is refused with a message before anything runs.
-- **Windows 10 or 11** is the tested platform (Windows Terminal, PowerShell and cmd). macOS and Linux are expected to
-  work and are not yet verified.
+- **Windows, macOS or Linux.** The automated checks of version 1.0.0 passed on all three. The terminal interface was tried by
+  hand on Windows only (Windows Terminal, PowerShell and cmd).
 - **GitHub access (recommended).** Discovery and evaluation read GitHub's API. Without credentials GitHub allows 60
   requests an hour, which one scan and an evaluation or two can use up; a scan stopped that way is reported as
   partial with the reset time. With the GitHub CLI signed in (`gh auth login`) or `GITHUB_TOKEN` set, the limit is
   5,000. The token is read when a request is made and never stored.
-- About 2 MB for the program. The data folder grows with what you index (about 35 MB for 1,000 capabilities).
+- About 4 MB for the program. The data folder grows with what you index (about 35 MB for 1,000 capabilities).
 
 ## Install
 
@@ -24,7 +24,7 @@ To install a build of your own instead, make a package file
 from this repository (`npm run build`, then `npm pack` inside `dist/`):
 
 ```
-npm install -g ./synaptome-1.0.0.tgz
+npm install -g ./synaptome-<version>.tgz
 ```
 
 Then set it up:
@@ -95,8 +95,7 @@ synaptome desktop bundle --out .        # writes synaptome-<version>.mcpb
 ```
 
 Then in Claude Desktop: Settings, Extensions, install the file. Leave the data folder empty to use the default one.
-Synaptome never edits Claude Desktop's configuration itself. Claude.ai (web) cannot reach a program on your computer;
-a read-only remote connector is designed (`docs/history/REMOTE_CONNECTOR_DESIGN.md`) but not available.
+Synaptome never edits Claude Desktop's configuration itself. Claude.ai (web) cannot reach a program on your computer.
 
 ## Upgrade
 
@@ -105,7 +104,7 @@ synaptome versions                        # this copy, database, npm, service, c
 synaptome self-update check               # is a newer version published? (installs nothing; --channel beta)
 synaptome self-update apply               # download, verify against the published integrity, then upgrade
 synaptome self-update rollback            # back to the version before the last upgrade
-synaptome self-update launchers --fix     # point connected projects at this copy
+synaptome repair --fix                    # renew what an earlier version wrote in connected projects and hosts
 synaptome upgrade synaptome@<version>     # a specific version, or a package file
 synaptome upgrade --status                # history (also: self-update history)
 ```
@@ -113,6 +112,10 @@ synaptome upgrade --status                # history (also: self-update history)
 Claude Code sessions that were already open keep the version they started with until they are restarted;
 `synaptome versions` lists them. Stop `synaptome service run` before applying an update. A copy run from a source
 checkout is never updated this way (use git).
+
+An upgrade does not touch your projects. Until `synaptome repair --fix` has run, a connected project or host keeps the
+hooks, texts and pinned version that the earlier copy wrote. `synaptome versions` and `synaptome hosts status` name
+them. The renewal keeps your choices, and a file whose Synaptome part you edited is left as it is and named.
 
 Before upgrading, Synaptome keeps the running version as a package file in `<data>/versions/` and a copy of the
 database in `<data>/backups/`. The new version must start and pass `doctor` on your data, or the previous version (and
@@ -124,10 +127,11 @@ earlier copy replaces it only if nothing was recorded after the upgrade, or when
 
 ```
 synaptome uninstall --everything               # lists what would be undone; changes nothing
-synaptome uninstall --everything --yes         # rolls back every install it made, disconnects every project
+synaptome uninstall --everything --yes         # rolls back every install, disconnects every project and host, removes the scheduled task
 synaptome uninstall --everything --yes --delete-data    # and deletes the data folder
 npm uninstall -g synaptome
 ```
 
 Installs you edited after Synaptome installed them are kept (add `--force` to remove them; the edited files are copied
-to the backups first). The data folder is deleted only with `--delete-data`, and only when everything else was undone.
+to the backups first). The data folder is deleted only with `--delete-data`, only when everything else was undone, and
+only when it holds nothing that Synaptome did not put there.

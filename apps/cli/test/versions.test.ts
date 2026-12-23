@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PRODUCT, emit, listNotifications, tempSystem } from '@synaptome/core';
 import { damagedDatabase } from '../src/ctx';
-import { compareVersions, downloadVerified, isBreaking, launcherStaleness, launcherVersion, selfUpdateJob, updateCheck, versionPanel } from '../src/versions';
+import { cachedVersionPanel, compareVersions, downloadVerified, isBreaking, launcherStaleness, launcherVersion, selfUpdateJob, updateCheck, versionPanel } from '../src/versions';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 let sys: ReturnType<typeof tempSystem>;
@@ -34,7 +34,6 @@ const fakeFetch = (doc: unknown, status = 200) => {
   };
   return Object.assign(f, { urls });
 };
-/** A launcher inside a package folder that says it is `version`. */
 const fakeLauncher = (name: string, version: string) => {
   const dir = path.join(work, name);
   fs.mkdirSync(dir, { recursive: true });
@@ -47,7 +46,7 @@ describe('a damaged database', () => {
   it('is reported with its path and a safe next step, and nothing is written to it', () => {
     const home = path.join(work, 'damaged-home');
     fs.mkdirSync(home);
-    const garbage = Buffer.concat([Buffer.from('SQLite format 3\0'), Buffer.alloc(4080, 7)]); // a header, then nonsense
+    const garbage = Buffer.concat([Buffer.from('SQLite format 3\0'), Buffer.alloc(4080, 7)]);
     fs.writeFileSync(path.join(home, PRODUCT.dbFile), garbage);
     const r = spawnSync(process.execPath, [path.join(ROOT, 'apps', 'cli', 'bin', `${PRODUCT.bin}.mjs`), '--home', home, '--json', 'status'], { encoding: 'utf8' });
     expect(r.status).toBe(1);
@@ -63,7 +62,6 @@ describe('a damaged database', () => {
     expect(e.message).toMatch(/mix of two .* data folders/);
     expect(e.message).not.toContain('is damaged');
     expect(e.hint).toContain('"Claude"');
-    // A file that is not a database at all is not explained by a second copy.
     expect(damagedDatabase({ code: 'ERR_SQLITE_ERROR', errcode: 26, errstr: 'file is not a database' }, work, copies)!.message).toContain('is damaged');
   });
   it('leaves other errors alone', () => {
@@ -79,6 +77,8 @@ describe('version order and breaking changes', () => {
     expect(compareVersions('0.3.0-beta.2', '0.3.0')).toBeLessThan(0);
     expect(compareVersions('0.3.0-beta.10', '0.3.0-beta.2')).toBeGreaterThan(0);
     expect(compareVersions('1.0.0', '1.0.0')).toBe(0);
+    expect(compareVersions('2.0.0-rc-1.2', '2.0.0-rc-1.1')).toBeGreaterThan(0);
+    expect(compareVersions('2.0.0+build-1', '2.0.0')).toBe(0);
   });
   it('treats a major change, or a 0.x minor change, as breaking', () => {
     expect(isBreaking('0.2.1', '0.2.5')).toBe(false);
@@ -91,7 +91,6 @@ describe('version order and breaking changes', () => {
 describe('launchers of connected projects', () => {
   it('reads the version of the package a launcher belongs to, skipping workspace packages', () => {
     expect(launcherVersion(fakeLauncher('a', '0.1.9'))).toBe('0.1.9');
-    // A checkout: apps/cli/bin/<launcher>, with apps/cli/package.json (a workspace package) and the product at the root.
     const root = path.join(work, 'checkout');
     fs.mkdirSync(path.join(root, 'apps', 'cli', 'bin'), { recursive: true });
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: PRODUCT.bin, version: '0.2.7' }));
@@ -101,19 +100,20 @@ describe('launchers of connected projects', () => {
 
   it('marks a bridge stale when its launcher is gone, unrecorded, or another version; current when it is this copy', () => {
     const running = fakeLauncher('running', PRODUCT.version);
-    expect(launcherStaleness({ present: true, launcher: running }, running)).toBeNull();
-    expect(launcherStaleness({ present: true, launcher: fakeLauncher('same', PRODUCT.version) }, running)).toBeNull();
-    expect(launcherStaleness({ present: true, launcher: fakeLauncher('old', '0.1.0') }, running)).toMatch(/starts version 0\.1\.0/);
-    expect(launcherStaleness({ present: true, launcher: path.join(work, 'deleted', 'x.mjs') }, running)).toMatch(/no longer exists/);
-    expect(launcherStaleness({ present: true, launcher: null }, running)).toMatch(/no launcher recorded/);
-    expect(launcherStaleness({ present: false, launcher: null }, running)).toMatch(/record is gone/);
+    expect(launcherStaleness({ present: true, launcher: running, old: false }, running)).toBeNull();
+    expect(launcherStaleness({ present: true, launcher: fakeLauncher('same', PRODUCT.version), old: false }, running)).toBeNull();
+    expect(launcherStaleness({ present: true, launcher: fakeLauncher('old', '0.1.0'), old: false }, running)).toMatch(/starts version 0\.1\.0/);
+    expect(launcherStaleness({ present: true, launcher: path.join(work, 'deleted', 'x.mjs'), old: false }, running)).toMatch(/no longer exists/);
+    expect(launcherStaleness({ present: true, launcher: null, old: false }, running)).toMatch(/no launcher recorded/);
+    expect(launcherStaleness({ present: false, launcher: null, old: false }, running)).toMatch(/record is gone/);
+    const older = fakeLauncher('older', '0.1.0');
+    if (process.platform !== 'linux') expect(launcherStaleness({ present: true, launcher: older.toUpperCase(), old: false }, older)).toBeNull();
   });
 });
 
 describe('version panel', () => {
   it('shows npm tags with integrity, the schema, the service version and sessions started before the last upgrade', async () => {
     const f = fakeFetch(npmDoc('0.2.5', '0.3.0-beta.1'));
-    // The service recorded its version when it started (watch.started), and an upgrade happened at 12:00.
     sys.db.run("INSERT INTO watch_state (id, owner, pid, started_at, heartbeat_at) VALUES ('discover', 'o', 1, '2026-11-18T09:00:00Z', '2026-11-18T09:00:00Z')");
     emit(sys.db, 'watch.started', 'discover', { pid: 1, version: '0.2.0' }, 'watch');
     fs.writeFileSync(path.join(sys.home, 'upgrades.json'), JSON.stringify([{ from: '0.2.0', to: PRODUCT.version, spec: 'x', at: '2026-11-18T12:00:00.000Z', status: 'completed' }]));
@@ -122,10 +122,8 @@ describe('version panel', () => {
     session('before-upgrade', '2026-11-18T11:00:00.000Z');
     session('after-upgrade', '2026-11-18T13:00:00.000Z');
     session('ended', '2026-11-18T10:00:00.000Z', now);
-    // No SessionStart recorded, but its first prompt was observed before the upgrade.
     sys.db.run('INSERT INTO host_sessions (id, host, project, started_at, last_seen_at) VALUES (?,?,?,?,?)', 'no-start-recorded', 'claude-code', 'p', null, now);
     sys.db.run("INSERT INTO host_events (session_id, ts, event) VALUES ('no-start-recorded', '2026-11-18T11:30:00.000Z', 'UserPromptSubmit')");
-    // A project connected earlier whose bridge record has since been deleted.
     emit(sys.db, 'bridge.initialised', path.join(work, 'gone-project'), {});
 
     const p = await versionPanel(sys, { fetchImpl: f, launcher: fakeLauncher('running', PRODUCT.version) });
@@ -141,7 +139,7 @@ describe('version panel', () => {
     expect(p.service).toMatchObject({ state: 'running', version: '0.2.0' });
     expect(p.lastUpgrade).toMatchObject({ from: '0.2.0', to: PRODUCT.version });
     const notes = Object.fromEntries(p.sessions.map((s) => [s.id, s.note]));
-    expect(Object.keys(notes).sort()).toEqual(['after-upgrade', 'before-upgrade', 'no-start-recorded']); // ended sessions are not listed
+    expect(Object.keys(notes).sort()).toEqual(['after-upgrade', 'before-upgrade', 'no-start-recorded']);
     expect(notes['before-upgrade']).toMatch(/^started before the upgrade .*runs 0\.2\.0 until restarted/);
     expect(notes['no-start-recorded']).toMatch(/^seen before the upgrade .*runs 0\.2\.0 until restarted/);
     expect(notes['after-upgrade']).toBeNull();
@@ -153,17 +151,42 @@ describe('version panel', () => {
     expect(p.npm).toMatchObject({ latest: null, error: 'the npm registry answered 503' });
     expect(updateCheck(sys, p).note).toMatch(/could not read the npm registry/);
   });
+
+  it('asks again soon after the registry could not be reached, and not again while it holds an answer', async () => {
+    let up = false;
+    let asked = 0;
+    const panel = cachedVersionPanel(sys, 600_000, async () => {
+      asked++;
+      return { ok: up, status: up ? 200 : 503, text: async () => JSON.stringify(npmDoc('9.0.0')) };
+    });
+    expect((await panel()).npm.error).toMatch(/503/);
+    up = true;
+    expect((await panel()).npm.latest).toBe('9.0.0');
+    await panel();
+    expect(asked).toBe(2);
+  });
+
+  it('an update check without the registry ends as unavailable, and a damaged history is named without hiding the rest', () => {
+    fs.writeFileSync(path.join(sys.home, 'upgrades.json'), '[{"from": "1.0');
+    const cli = (...args: string[]) => {
+      const r = spawnSync(process.execPath, [path.join(ROOT, 'apps', 'cli', 'bin', `${PRODUCT.bin}.mjs`), '--home', sys.home, '--json', ...args], { encoding: 'utf8', env: { ...process.env, npm_config_registry: 'http://127.0.0.1:9/' } });
+      return { code: r.status, json: JSON.parse(r.stdout) };
+    };
+    expect(cli('self-update', 'check')).toMatchObject({ code: 5, json: { ok: false, available: null } });
+    expect(cli('versions')).toMatchObject({ code: 0, json: { running: { version: PRODUCT.version }, lastUpgrade: null, historyProblem: expect.stringContaining('upgrades.json') } });
+    expect(cli('upgrade', '--status')).toMatchObject({ code: 1, json: { error: { message: expect.stringContaining('upgrades.json'), hint: expect.stringMatching(/rename/) } } });
+  });
 });
 
 describe('update check', () => {
   it('notifies once per newer version, flags breaking versions, and installs nothing', async () => {
     const [maj, min, patch] = PRODUCT.version.replace(/-.*/, '').split('.').map(Number);
     const compatible = `${maj}.${min}.${patch + 1}`;
-    const breaking = maj === 0 ? `0.${min + 1}.0` : `${maj + 1}.0.0`; // semver: a minor breaks only in 0.x
+    const breaking = maj === 0 ? `0.${min + 1}.0` : `${maj + 1}.0.0`;
     const r1 = updateCheck(sys, await versionPanel(sys, { fetchImpl: fakeFetch(npmDoc(compatible)) }));
     expect(r1).toMatchObject({ available: compatible, newer: true, breaking: false, integrity: `sha512-fake-${compatible}` });
     updateCheck(sys, await versionPanel(sys, { fetchImpl: fakeFetch(npmDoc(compatible)) }));
-    expect(listNotifications(sys).filter((n) => n.kind === 'update')).toHaveLength(1); // deduplicated while unread
+    expect(listNotifications(sys).filter((n) => n.kind === 'update')).toHaveLength(1);
     const r2 = updateCheck(sys, await versionPanel(sys, { fetchImpl: fakeFetch(npmDoc(breaking)) }));
     expect(r2).toMatchObject({ newer: true, breaking: true });
     expect(listNotifications(sys).find((n) => n.title.includes(breaking))?.level).toBe('action');
@@ -186,7 +209,6 @@ describe('update check', () => {
     const file = await downloadVerified('https://registry.example/-/pkg-1.0.0.tgz', sri, dir, serve(bytes));
     expect(fs.readFileSync(file).equals(bytes)).toBe(true);
     expect(path.basename(file)).toBe('pkg-1.0.0.tgz');
-    // An SRI list is accepted when any entry matches (npm publishes sha512; old packages may list sha1 too).
     const sha1 = `sha1-${crypto.createHash('sha1').update(bytes).digest('base64')}`;
     await expect(downloadVerified('https://registry.example/-/pkg-1.0.1.tgz', `sha512-bm9wZQ== ${sha1}`, dir, serve(bytes))).resolves.toMatch(/pkg-1\.0\.1\.tgz$/);
     await expect(downloadVerified('https://registry.example/-/pkg-2.0.0.tgz', sri, dir, serve(Buffer.from('other bytes')))).rejects.toThrow(/does not match its published integrity/);

@@ -1,4 +1,3 @@
-/** Writes the autonomy results into docs/BENCHMARKS.md from docs/evidence/autonomy-*.json. `npx tsx scripts/autonomy-doc.ts` */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -1,8 +1,3 @@
-/**
- * Built-in connector documents (plan NG M4.2). Plain data, validated by `ConnectorDocSchema` exactly like a document a
- * person or Loop B adds under `<home>/connectors/`; nothing here is code. Access facts were checked live on the date in
- * each document (robots.txt, published policies, API responses); see docs/evidence/ng-4/connector-documents.md.
- */
 export const BUILTIN_CONNECTOR_DOCS: unknown[] = [
   {
     schema: 'synaptome.connector/v1',

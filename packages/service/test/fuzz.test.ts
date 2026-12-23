@@ -6,8 +6,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { tempSystem } from '@synaptome/core';
 import { type ServerHandle, createApi, startServer } from '../src/index';
 
-// The local HTTP API under random and hostile requests (Phase 11, T-13/T-14/T-17). Seeded, so a failure reproduces.
-// Commands that would reach the network or a model are left out: random arguments must not start a real scan.
 const NETWORKED = new Set(['scan.run', 'sources.check', 'updates.check', 'updates.inspect', 'updates.apply', 'providers.test', 'forge.author', 'candidates.evaluate', 'queue.evaluateNext', 'workflows.start', 'workflows.resume', 'workflows.approve']);
 function prng(seed: number) {
   let s = seed >>> 0;
@@ -64,8 +62,6 @@ describe('HTTP API fuzzing', () => {
       if (token) headers['x-synaptome-token'] = token;
       const body = r() < 0.2 ? '{not json' : JSON.stringify(randomArgs(r));
       const res = await raw(server, pick(r, ['POST', 'GET', 'PUT', 'DELETE', 'OPTIONS']), pick(r, [`/api/call/${name}`, `/api/${name}`, `/${name}`, '/api/events', `/api/call/${name}?token=${server.token}`]), headers, body);
-      // A request without a Host header is rejected by Node's HTTP parser itself (HTTP/1.1 requires one): the connection
-      // is reset before the application sees it. That is a refusal too, and only allowed in that case.
       if (res.status === -1 && headers.host === '') continue;
       expect(res.status, `request ${i}: ${name} ${JSON.stringify(headers)} -> ${res.body.slice(0, 200)}`).toBeGreaterThanOrEqual(300);
       expect(res.status, `request ${i}: ${name} ${res.body.slice(0, 200)}`).toBeLessThan(500);

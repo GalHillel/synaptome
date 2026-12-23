@@ -1,19 +1,11 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { type CandidateDraft, type DiscoveryConnector, KINDS, PRODUCT, type SearchRequest, type SearchResult, z } from '@synaptome/core';
-import type { FetchLike, GitHubClient } from './github-api';
-import { parseFeed } from './pypi-rss';
-import { sitemapLocs } from './skills-sh';
-
-/* =====================================================================
- * Connectors as data (plan NG §2, M4.2). A connector is a JSON document validated against the schema below. It can
- * only make GET requests to its own host (or read one file from a GitHub repository through the GitHub API), every
- * request is checked against the host's live robots.txt, it reads no files and no credentials, and it contains no
- * code: field paths, URL templates, path patterns and word filters only (no regular expressions, so a document cannot
- * cause catastrophic matching). A document that needs authentication or whose access is not allowed becomes a
- * registered source that makes no request and says why.
- * ===================================================================== */
+import { type FetchLike, type GitHubClient, githubRepoOf } from './github-api';
+import { readFeed } from './pypi-rss';
+import { readSitemap } from './skills-sh';
+import { countedFetch } from './network';
+import { listingSnapshots } from './snapshots';
 
 const NAME = /^[a-z0-9][a-z0-9-]{1,40}$/;
 const FIELD = /^[A-Za-z0-9_$@:-]+(\.[A-Za-z0-9_$@:-]+)*$/;
@@ -40,7 +32,6 @@ const filter: z.ZodType<Filter> = z.lazy(() =>
     z.object({ field: z.enum(['name', 'description', 'topics', 'externalId']), tokens: words.optional(), phrases: words.optional(), equals: words.optional() }).strict().refine((f) => !!(f.tokens || f.phrases || f.equals), 'a field test needs tokens, phrases or equals'),
   ]),
 ) as z.ZodType<Filter>;
-/** A URL path pattern: literal segments and `{name}` segments that capture one path segment each. */
 const pattern = z.string().max(200).regex(/^\/([A-Za-z0-9._~-]+|\{[a-z][a-zA-Z0-9]*\})(\/([A-Za-z0-9._~-]+|\{[a-z][a-zA-Z0-9]*\}))*\/?$/, 'path pattern: literal segments and {name} captures');
 
 const strategy = z.discriminatedUnion('type', [
@@ -48,7 +39,6 @@ const strategy = z.discriminatedUnion('type', [
     type: z.literal('json'),
     path: reqPath,
     query: z.record(z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/), template).optional(),
-    /** Query parameter that carries the user's words in need-driven scans; without it they filter locally. */
     searchParam: z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/).optional(),
     items: z.union([field, z.literal('$root')]),
     pagination: z.discriminatedUnion('type', [
@@ -61,7 +51,6 @@ const strategy = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('sitemap'),
     path: reqPath,
-    /** Sub-sitemaps listed by an index to read as well: those matching a path pattern and/or containing a plain text. */
     follow: z.object({ pattern: pattern.optional(), containing: z.string().min(1).max(80).optional() }).strict().refine((x) => !!(x.pattern || x.containing), 'follow needs a pattern or a text').optional(),
     match: pattern,
   }).strict(),
@@ -76,7 +65,6 @@ export const ConnectorDocSchema = z
     title: z.string().min(1).max(80),
     description: z.string().min(1).max(400),
     kind: z.enum(['registry', 'marketplace', 'package-registry', 'list', 'feed', 'code-host']),
-    /** capabilities: entries are candidate capabilities. reference: entries point at capabilities hosted elsewhere (Loop B). */
     role: z.enum(['capabilities', 'reference']),
     host: httpsOrigin,
     access: z
@@ -119,21 +107,16 @@ export const ConnectorDocSchema = z
   });
 export type ConnectorDoc = z.infer<typeof ConnectorDocSchema>;
 
-/** Validates a document; never throws. */
 export function parseConnectorDoc(input: unknown): { ok: true; doc: ConnectorDoc } | { ok: false; errors: string[] } {
   const r = ConnectorDocSchema.safeParse(input);
   return r.success ? { ok: true, doc: r.data } : { ok: false, errors: r.error.issues.map((i) => `${i.path.join('.') || '(document)'}: ${i.message}`) };
 }
 
-/* ---------- robots.txt (RFC 9309) ---------- */
-
 export interface RobotsPolicy { allowed(pathAndQuery: string): boolean; source: string }
 
-/** Wildcard match without regular expressions: `*` any run of characters, `$` at the end anchors. */
 function globMatch(pattern: string, text: string): boolean {
   const anchored = pattern.endsWith('$');
   const p = anchored ? pattern.slice(0, -1) : pattern;
-  // dp over pattern prefix: positions in text reachable
   let states = new Set<number>([0]);
   for (const ch of p) {
     const next = new Set<number>();
@@ -168,14 +151,14 @@ export function parseRobots(text: string, agent = PRODUCT.userAgent): RobotsPoli
     if (cur && (key === 'allow' || key === 'disallow') && val.length <= 500) cur.rules.push({ allow: key === 'allow', path: val });
   }
   const token = agent.toLowerCase().split(/[\s/]/)[0];
-  const mine = groups.filter((g) => g.agents.some((a) => a !== '*' && token.startsWith(a)));
+  const mine = groups.filter((g) => g.agents.some((a) => a && a !== '*' && token.startsWith(a)));
   const rules = (mine.length ? mine : groups.filter((g) => g.agents.includes('*'))).flatMap((g) => g.rules);
   return {
     source: 'robots.txt',
     allowed(p: string) {
       let best: { allow: boolean; len: number } | null = null;
       for (const r of rules) {
-        if (r.path === '') continue; // "Disallow:" with no path allows everything
+        if (r.path === '') continue;
         if (!globMatch(r.path, p)) continue;
         const len = r.path.length;
         if (!best || len > best.len || (len === best.len && r.allow)) best = { allow: r.allow, len };
@@ -184,8 +167,6 @@ export function parseRobots(text: string, agent = PRODUCT.userAgent): RobotsPoli
     },
   };
 }
-
-/* ---------- reading values from data ---------- */
 
 export function getField(obj: unknown, p: string): unknown {
   if (p === '$root') return obj;
@@ -197,9 +178,11 @@ export function getField(obj: unknown, p: string): unknown {
   return cur;
 }
 const text = (v: unknown): string | undefined => (v == null ? undefined : Array.isArray(v) ? v.map(String).join(', ') : typeof v === 'object' ? undefined : String(v));
+const PLACE = /\{([A-Za-z0-9_$@:.-]+)\}/g;
 export function fillTemplate(t: string, item: unknown): string {
-  return t.replace(/\{([A-Za-z0-9_$@:.-]+)\}/g, (_m, k) => text(getField(item, k)) ?? '');
+  return t.replace(PLACE, (_m, k) => text(getField(item, k)) ?? '');
 }
+const complete = (v: Value | undefined, item: unknown) => !v || !('template' in v) || [...v.template.matchAll(PLACE)].every((m) => text(getField(item, m[1])));
 function valueOf(v: Value | undefined, item: unknown): unknown {
   if (!v) return undefined;
   if ('const' in v) return v.const;
@@ -214,7 +197,8 @@ export function filterMatches(f: Filter | undefined, d: CandidateDraft): boolean
   if ('not' in f) return !filterMatches(f.not, d);
   const raw = f.field === 'topics' ? (d.topics ?? []).join(' ') : String((d as any)[f.field] ?? '');
   const low = raw.toLowerCase();
-  if (f.equals?.some((w) => low === w.toLowerCase())) return true;
+  const values = f.field === 'topics' ? (d.topics ?? []).map((x) => x.toLowerCase()) : [low];
+  if (f.equals?.some((w) => values.includes(w.toLowerCase()))) return true;
   if (f.phrases?.some((w) => low.includes(w.toLowerCase()))) return true;
   if (f.tokens) {
     const t = new Set(tokensOf(raw));
@@ -223,7 +207,14 @@ export function filterMatches(f: Filter | undefined, d: CandidateDraft): boolean
   return false;
 }
 
-/** A path pattern's captures for a URL on the document's host, or null (exact segment count; query strings never match). */
+function decoded(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
 export function matchPattern(p: string, url: string, host: string): Record<string, string> | null {
   if (!url.startsWith(`${host}/`) || url.includes('?')) return null;
   const want = p.replace(/\/$/, '').split('/').slice(1);
@@ -233,29 +224,26 @@ export function matchPattern(p: string, url: string, host: string): Record<strin
   for (let i = 0; i < want.length; i++) {
     const cap = /^\{(.+)\}$/.exec(want[i]);
     if (cap) {
-      if (!got[i]) return null;
-      out[cap[1]] = decodeURIComponent(got[i]);
+      const segment = decoded(got[i]);
+      if (!segment) return null;
+      out[cap[1]] = segment;
     } else if (want[i] !== got[i]) return null;
   }
   return out;
 }
 
-const GH_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?(?:\/.*)?$/;
-
-/* ---------- the connector ---------- */
-
 export interface DslRuntime {
   fetchImpl?: FetchLike;
+  fetch?: FetchLike;
   github?: DiscoveryConnector & { client: GitHubClient };
   cacheDir?: string;
-  /** Trust is assigned by whoever registers the document, never by the document. */
   official?: boolean;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }
 
 export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): DiscoveryConnector {
-  const f = rt.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+  const f = rt.fetch ?? countedFetch(rt.fetchImpl);
   const sleep = rt.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const clock = rt.now ?? (() => Date.now());
   const open = doc.access.allowed && doc.access.auth === 'none';
@@ -288,7 +276,9 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
   const map = doc.map;
 
   class BudgetReached extends Error {}
-  let robots: RobotsPolicy | null = null;
+  const REDIRECTS = 3;
+  const ROBOTS_MS = 86_400_000;
+  let robots: { policy: RobotsPolicy; until: number } | null = null;
   let requests = 0;
   let lastAt = 0;
   async function politeFetch(url: string, headers: Record<string, string>) {
@@ -297,7 +287,7 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
       if (wait > 0) await sleep(wait);
       lastAt = clock();
       requests++;
-      const res = await f(url, { headers: { 'User-Agent': PRODUCT.userAgent, ...headers } });
+      const res = await f(url, { headers: { 'User-Agent': PRODUCT.userAgent, ...headers }, redirect: 'manual' });
       if ((res.status === 429 || res.status === 503) && attempt < 2) {
         const after = Number(res.headers.get('retry-after'));
         await sleep(Math.min(30_000, Number.isFinite(after) && after > 0 ? after * 1000 : 1000 * 2 ** attempt));
@@ -306,25 +296,36 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
       return res;
     }
   }
-  async function robotsFor(): Promise<RobotsPolicy> {
-    if (robots) return robots;
-    const res = await politeFetch(`${doc.host}/robots.txt`, { Accept: 'text/plain' });
-    // RFC 9309: a missing robots.txt allows everything; a server error means assume everything is disallowed.
-    if (res.status >= 400 && res.status < 500) robots = { source: 'robots.txt missing', allowed: () => true };
-    else if (!res.ok) throw new Error(`${doc.host}/robots.txt answered ${res.status}; nothing is requested until it can be read`);
-    else robots = parseRobots(await res.text());
-    return robots;
+  async function onHost(url: string, headers: Record<string, string>, check: (u: URL) => Promise<void> | void) {
+    for (let hop = 0; ; hop++) {
+      const u = new URL(url);
+      if (u.origin !== doc.host) throw new Error(`refused: ${url} is not on the document's host ${doc.host}`);
+      await check(u);
+      const res = await politeFetch(url, headers);
+      const next = res.status !== 304 && res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
+      if (!next) return res;
+      if (hop >= REDIRECTS) throw new Error(`${url}: more than ${REDIRECTS} redirects`);
+      url = new URL(next, url).href;
+    }
   }
-  /** One GET to the document's host, after the robots check; conditional when validators are known. */
+  async function robotsFor(): Promise<RobotsPolicy> {
+    if (robots && clock() < robots.until) return robots.policy;
+    const res = await onHost(`${doc.host}/robots.txt`, { Accept: 'text/plain' }, () => {});
+    const missing = res.status >= 400 && res.status < 500 && res.status !== 429;
+    if (!missing && !res.ok) throw new Error(`${doc.host}/robots.txt answered ${res.status}; nothing is requested until it can be read`);
+    const policy = missing ? { source: 'robots.txt missing', allowed: () => true } : parseRobots(await res.text());
+    robots = { policy, until: clock() + ROBOTS_MS };
+    return policy;
+  }
   async function get(url: string, validators?: { etag?: string; lastModified?: string }): Promise<{ status: 'fresh' | 'unchanged'; body: string; etag?: string; lastModified?: string }> {
     const u = new URL(url);
-    if (u.origin !== doc.host) throw new Error(`refused: ${url} is not on the document's host ${doc.host}`);
-    if (!(await robotsFor()).allowed(u.pathname + u.search)) throw new Error(`refused: robots.txt of ${doc.host} disallows ${u.pathname}${u.search}`);
-    if (requests >= doc.rate.maxRequests) throw new BudgetReached();
     const headers: Record<string, string> = { Accept: st.type === 'json' ? 'application/json' : 'application/xml, text/xml, application/rss+xml, application/atom+xml' };
     if (validators?.lastModified) headers['If-Modified-Since'] = validators.lastModified;
     else if (validators?.etag) headers['If-None-Match'] = validators.etag;
-    const res = await politeFetch(url, headers);
+    const res = await onHost(url, headers, async (at) => {
+      if (!(await robotsFor()).allowed(at.pathname + at.search)) throw new Error(`refused: robots.txt of ${doc.host} disallows ${at.pathname}${at.search}`);
+      if (requests >= doc.rate.maxRequests) throw new BudgetReached();
+    });
     if (res.status === 304) return { status: 'unchanged', body: '', ...validators };
     if (res.status === 401 || res.status === 403) throw new Error(`${doc.title} refused the request (${res.status}); the source may need authentication`);
     if (res.status === 429) throw new Error(`${doc.title} rate limit reached; try again later`);
@@ -335,11 +336,11 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
   }
 
   const toDraft = (item: unknown): CandidateDraft | null => {
-    const externalId = text(valueOf(map.externalId, item));
+    const externalId = complete(map.externalId, item) ? text(valueOf(map.externalId, item)) : undefined;
     const name = text(valueOf(map.name, item));
     if (!externalId || !name) return null;
     const repoRaw = text(valueOf(map.repo, item));
-    const gh = repoRaw ? GH_URL.exec(repoRaw) ?? (/^[\w.-]+\/[\w.-]+$/.test(repoRaw) ? [repoRaw, repoRaw] : null) : null;
+    const statedRepo = githubRepoOf(repoRaw) ?? (repoRaw && /^[\w.-]+\/[\w.-]+$/.test(repoRaw) ? repoRaw : undefined);
     const updated = text(valueOf(map.updatedAt, item));
     const statusRaw = map.status ? text(getField(item, map.status.field))?.toLowerCase() : undefined;
     const upstreamStatus = statusRaw && map.status!.deleted.map((s) => s.toLowerCase()).includes(statusRaw) ? 'deleted' : statusRaw && map.status!.deprecated.map((s) => s.toLowerCase()).includes(statusRaw) ? 'deprecated' : 'active';
@@ -349,6 +350,7 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
       const x = valueOf(v, item);
       if (typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean') signals[k] = typeof x === 'string' ? x.slice(0, 300) : x;
     }
+    if (statedRepo) signals.statedRepo = statedRepo;
     const license = text(valueOf(map.license, item));
     if (license) signals.declaredLicense = license.slice(0, 80);
     return {
@@ -357,9 +359,8 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
       name: name.slice(0, 200),
       description: (text(valueOf(map.description, item)) ?? '').slice(0, 2000),
       url: text(valueOf(map.url, item)),
-      repo: gh?.[1],
       path: text(valueOf(map.path, item)),
-      publisher: text(valueOf(map.publisher, item)) ?? gh?.[1].split('/')[0],
+      publisher: text(valueOf(map.publisher, item)) ?? statedRepo?.split('/')[0],
       upstreamVersion: text(valueOf(map.version, item)) ?? updated,
       upstreamStatus,
       pushedAt: updated && !Number.isNaN(Date.parse(updated)) ? new Date(updated).toISOString() : undefined,
@@ -371,19 +372,23 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
     };
   };
 
-  /** Items of the source, walked per strategy; `complete` only when the walk reached the end. */
   async function walk(req: SearchRequest, cursor: any): Promise<{ items: unknown[]; complete: boolean; unchanged: boolean; notes: string[] }> {
     const notes: string[] = [];
     const items: unknown[] = [];
     const incremental = req.mode === 'incremental';
     cursor.validators ??= {};
+    const fresh: Record<string, { etag?: string; lastModified?: string }> = {};
+    const whole = <T>(result: T): T => {
+      Object.assign(cursor.validators, fresh);
+      return result;
+    };
     const cond = (url: string) => (incremental ? cursor.validators[url] : undefined);
     const keep = (url: string, r: { etag?: string; lastModified?: string }) => {
-      if (r.etag || r.lastModified) cursor.validators[url] = { etag: r.etag, lastModified: r.lastModified };
+      if (r.etag || r.lastModified) fresh[url] = { etag: r.etag, lastModified: r.lastModified };
     };
     try {
       if (st.type === 'json') {
-        const wantAll = req.mode === 'full' || req.mode === 'incremental';
+        const most = req.mode === 'full' || req.mode === 'incremental' ? req.budget ?? Number.POSITIVE_INFINITY : req.limit;
         let page = st.pagination.type === 'page' ? (req.mode === 'broad' ? cursor.page ?? st.pagination.start : st.pagination.start) : 0;
         let next: string | undefined = st.pagination.type === 'cursor' && req.mode === 'broad' ? cursor.next : undefined;
         for (let first = true; ; first = false) {
@@ -408,16 +413,15 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
           items.push(...list);
           const lastSync = cursor.lastSync ? Date.parse(cursor.lastSync) : NaN;
           const olderThanLastSync = incremental && map.updatedAt && Number.isFinite(lastSync) && list.length > 0 && list.every((it) => Date.parse(text(valueOf(map.updatedAt, it)) ?? '') <= lastSync);
-          if (st.pagination.type === 'none' || !list.length) return { items, complete: true, unchanged: false, notes };
-          if (olderThanLastSync) return { items, complete: true, unchanged: false, notes: [...notes, 'reached entries older than the last incremental sync'] };
+          if (st.pagination.type === 'none' || !list.length) return whole({ items, complete: true, unchanged: false, notes });
+          if (olderThanLastSync) return whole({ items, complete: true, unchanged: false, notes: [...notes, 'reached entries older than the last incremental sync'] });
           if (st.pagination.type === 'page') page++;
           if (st.pagination.type === 'cursor') {
             next = text(getField(body, st.pagination.next));
-            if (!next) return { items, complete: true, unchanged: false, notes };
+            if (!next) return whole({ items, complete: true, unchanged: false, notes });
           }
-          if (!wantAll && items.length >= req.limit) {
-            if (st.pagination.type === 'page') cursor.page = page;
-            if (st.pagination.type === 'cursor') cursor.next = next;
+          if (req.mode === 'broad') Object.assign(cursor, st.pagination.type === 'page' ? { page } : { next });
+          if (items.length >= most) {
             return { items, complete: false, unchanged: false, notes };
           }
         }
@@ -430,9 +434,9 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
           if (r.status === 'unchanged') continue;
           allUnchanged = false;
           keep(url, r);
-          items.push(...parseFeed(r.body), ...parseAtom(r.body));
+          items.push(...readFeed(r.body, `${doc.title} ${p}`));
         }
-        return { items, complete: false, unchanged: allUnchanged && incremental, notes: allUnchanged && incremental ? ['feeds unchanged since the last scan'] : notes };
+        return whole({ items, complete: false, unchanged: allUnchanged && incremental, notes: allUnchanged && incremental ? ['feeds unchanged since the last scan'] : notes });
       }
       if (st.type === 'sitemap') {
         const root = `${doc.host}${st.path}`;
@@ -440,8 +444,6 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
         const select = (locs: string[]) => (fo ? locs.filter((u) => u.startsWith(`${doc.host}/`) && u !== root && (!fo.pattern || !!matchPattern(fo.pattern, u, doc.host)) && (!fo.containing || u.includes(fo.containing))) : []);
         let r = await get(root, cond(root));
         if (r.status === 'unchanged') {
-          // An unchanged index says nothing about the sitemaps it lists: each is checked (conditionally) before
-          // the source is called unchanged. Any change means the whole listing is read again, so removals are exact.
           let changed = false;
           for (const sub of (cursor.subs as string[] | undefined) ?? []) {
             if ((await get(sub, cond(sub))).status === 'fresh') {
@@ -453,7 +455,7 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
           r = await get(root);
         }
         keep(root, r);
-        const locs = sitemapLocs(r.body);
+        const locs = readSitemap(r.body, `${doc.title} ${st.path}`);
         const subs = select(locs);
         cursor.subs = subs;
         const collect = (list: string[]) => {
@@ -466,11 +468,10 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
         for (const sub of subs) {
           const x = await get(sub);
           keep(sub, x);
-          collect(sitemapLocs(x.body));
+          collect(readSitemap(x.body, `${doc.title} ${new URL(sub).pathname}`));
         }
-        return { items, complete: true, unchanged: false, notes };
+        return whole({ items, complete: true, unchanged: false, notes });
       }
-      // github-file
       if (!rt.github) throw new Error(`${doc.title} reads a GitHub file; no GitHub connector is configured`);
       const gh = rt.github.client;
       const head = String(await gh.get<string>(`/repos/${st.repo}/commits/HEAD`, { accept: 'application/vnd.github.sha' })).trim();
@@ -488,22 +489,7 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
     }
   }
 
-  const snapshot = {
-    path: (hash: string) => (rt.cacheDir ? path.join(rt.cacheDir, doc.id, `ids-${hash}.txt`) : null),
-    read(hash?: string): Set<string> | null {
-      const p = hash ? this.path(hash) : null;
-      return p && fs.existsSync(p) ? new Set(fs.readFileSync(p, 'utf8').split('\n').filter(Boolean)) : null;
-    },
-    write(ids: string[]): string | undefined {
-      const t = [...ids].sort().join('\n');
-      const hash = crypto.createHash('sha256').update(t).digest('hex').slice(0, 16);
-      const p = this.path(hash);
-      if (!p) return undefined;
-      fs.mkdirSync(path.dirname(p), { recursive: true });
-      if (!fs.existsSync(p)) fs.writeFileSync(p, t);
-      return hash;
-    },
-  };
+  const snapshots = listingSnapshots(rt.cacheDir ? path.join(rt.cacheDir, doc.id) : undefined, 'ids');
 
   return {
     ...base,
@@ -511,7 +497,8 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
       try {
         const r = await robotsFor();
         const probe = st.type === 'json' ? st.path : st.type === 'feed' ? st.paths[0] : st.type === 'sitemap' ? st.path : '/';
-        return { ok: st.type === 'github-file' || r.allowed(probe.split('?')[0]), authenticated: false, detail: st.type === 'github-file' ? 'read through the GitHub API' : `${r.source} allows ${probe}` };
+        const ok = st.type === 'github-file' || r.allowed(probe);
+        return { ok, authenticated: false, detail: st.type === 'github-file' ? 'read through the GitHub API' : `${r.source} ${ok ? 'allows' : 'disallows'} ${probe}` };
       } catch (e: any) {
         return { ok: false, authenticated: false, detail: e?.message ?? String(e) };
       }
@@ -538,14 +525,13 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
           unreadable++;
           continue;
         }
-        // Incremental: only what changed since the last completed sync (when the source dates its entries).
+        if (!filterMatches(doc.filter, d)) {
+          filtered++;
+          continue;
+        }
         if (Number.isFinite(lastSync) && d.pushedAt && Date.parse(d.pushedAt) <= lastSync) {
           older++;
           seen.add(d.externalId);
-          continue;
-        }
-        if (!filterMatches(doc.filter, d)) {
-          filtered++;
           continue;
         }
         if (seen.has(d.externalId)) continue;
@@ -553,24 +539,33 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
         seen.add(d.externalId);
         drafts.push(d);
       }
-      // Entries that left a complete listing are withdrawn upstream (only after a full, complete walk).
-      if (w.complete && req.mode !== 'need' && !q.length && (req.mode === 'full' || st.type === 'sitemap' || st.type === 'github-file' || (st.type === 'json' && st.pagination.type === 'none'))) {
-        const before = snapshot.read(prev.snapshot);
+      if (req.mode === 'need') drafts.splice(req.limit);
+      const paged = st.type === 'json' && st.pagination.type !== 'none';
+      const listed = w.complete && req.mode !== 'need' && !q.length && (req.mode === 'full' || st.type === 'sitemap' || st.type === 'github-file' || (st.type === 'json' && st.pagination.type === 'none'));
+      const before = listed ? snapshots.read(prev.snapshot) : undefined;
+      const over = !paged && req.budget != null && drafts.length > req.budget;
+      if (over) {
+        const known = (d: CandidateDraft) => Number(!!before?.has(d.externalId));
+        for (const d of drafts.sort((a, b) => known(a) - known(b)).splice(req.budget!)) if (!known(d)) seen.delete(d.externalId);
+        cursor.validators = prev.validators ?? {};
+        cursor.head = prev.head;
+      }
+      if (listed) {
+        if (before?.size && !w.items.length) throw new Error(`${doc.title} listed ${before.size} entr${before.size === 1 ? 'y' : 'ies'} before and none now; the listing was not read`);
         if (before) {
-          // A listing without dates (a sitemap): an incremental scan reports only what is new and what left.
           if (req.mode === 'incremental' && st.type === 'sitemap') for (let k = drafts.length - 1; k >= 0; k--) if (before.has(drafts[k].externalId)) drafts.splice(k, 1);
           for (const id of before) if (!seen.has(id)) drafts.push({ externalId: id, kind: map.kind, name: id.split(/[/:]/).pop() ?? id, description: '', upstreamStatus: 'deleted' });
         }
-        cursor.snapshot = snapshot.write([...seen]) ?? cursor.snapshot;
+        cursor.snapshot = snapshots.write([...seen], prev.snapshot) ?? cursor.snapshot;
       }
       if (older) notes.push(`${older} entr${older === 1 ? 'y' : 'ies'} not changed since the last sync`);
-      if ((req.mode === 'incremental' || req.mode === 'full') && w.complete) cursor.lastSync = startedAt;
+      if ((req.mode === 'incremental' || req.mode === 'full') && w.complete && !over) cursor.lastSync = startedAt;
       if (req.mode === 'broad' && w.complete) {
         delete cursor.page;
         delete cursor.next;
       }
       notes.push(`${requests} request(s); ${w.items.length} item(s) read, ${drafts.filter((d) => d.upstreamStatus !== 'deleted').length} kept${filtered ? `, ${filtered} outside the document's filter` : ''}${unreadable ? `, ${unreadable} without an id or name` : ''}; connector document ${doc.id}@${doc.version}${doc.role === 'reference' ? ' (reference source: entries point at capabilities hosted elsewhere)' : ''}`);
-      const stoppedEarly = !w.complete && (req.mode === 'full' || req.mode === 'incremental') && !(st.type === 'feed') ? `the walk stopped before the end of ${doc.title}` : undefined;
+      const stoppedEarly = over ? `source budget of ${req.budget} item(s) reached; the next scan goes on with the rest` : !w.complete && (req.mode === 'full' || req.mode === 'incremental') && !(st.type === 'feed') ? `the walk stopped before the end of ${doc.title}` : undefined;
       if (req.mode === 'full') notes.push(stoppedEarly ? 'full sync not finished' : `full sync reached the end of ${doc.title}`);
       return { drafts, cursor: req.mode === 'need' ? req.cursor : cursor, notes, requests, stoppedEarly };
     },
@@ -586,18 +581,6 @@ export function createDslConnector(doc: ConnectorDoc, rt: DslRuntime = {}): Disc
   };
 }
 
-/** Atom entries (title, link href, summary or content, updated) in the same shape as RSS items. */
-export function parseAtom(xml: string): { title: string; link: string; description: string; pubDate: string }[] {
-  const tag = (s: string, n: string) => (new RegExp(`<${n}[^>]*>([\\s\\S]*?)</${n}>`).exec(s)?.[1] ?? '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim();
-  return [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map((m) => ({
-    title: tag(m[1], 'title'),
-    link: /<link[^>]*href="([^"]+)"/.exec(m[1])?.[1] ?? '',
-    description: tag(m[1], 'summary') || tag(m[1], 'content'),
-    pubDate: tag(m[1], 'updated') || tag(m[1], 'published'),
-  }));
-}
-
-/** Documents a person or Loop B placed in `<home>/connectors/*.json`: validated, never trusted as official. */
 export function loadConnectorDocs(dir: string): { docs: ConnectorDoc[]; problems: string[] } {
   const docs: ConnectorDoc[] = [];
   const problems: string[] = [];

@@ -1,7 +1,5 @@
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
-/* ---------- API client: every screen talks to the same command surface as the CLI and TUI ---------- */
-
 const TOKEN = typeof document === 'undefined' ? '' : (document.querySelector('meta[name="synaptome-token"]')?.getAttribute('content') ?? '');
 
 export class CallError extends Error {
@@ -22,8 +20,6 @@ export async function call<T = any>(name: string, args: unknown = {}): Promise<T
   return body.data as T;
 }
 
-/* ---------- live events ---------- */
-
 const RELOAD_FLAG = 'synaptome-reloaded-for-token';
 const session = {
   get: (k: string) => {
@@ -38,23 +34,15 @@ const session = {
       if (v === null) sessionStorage.removeItem(k);
       else sessionStorage.setItem(k, v);
     } catch {
-      /* storage unavailable: the page simply does not auto-reload */
     }
   },
 };
 
-/**
- * Subscribes to the shared event stream. It is a fetch stream, not an EventSource, so the session token can
- * travel in a header like every other request and never in the URL. Reconnects with the last seen event id.
- * Returns a function that closes the stream.
- */
 export function openEventStream(handlers: { onEvent(e: LiveEvent): void; onStatus(online: boolean): void; onAuthLost?(): void }): () => void {
   let closed = false;
   let lastId = '';
   let ctrl: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  // Reconnect with exponential backoff (2 s doubling to 30 s), reset after a successful connection, so a page left
-  // open while the service is stopped does not hammer the port.
   let failures = 0;
   const retryIn = () => Math.min(30_000, 2000 * 2 ** Math.min(failures, 4));
 
@@ -66,12 +54,11 @@ export function openEventStream(handlers: { onEvent(e: LiveEvent): void; onStatu
       if (lastId) headers['last-event-id'] = lastId;
       const res = await fetch('/api/events/stream', { headers, signal: ctrl.signal, cache: 'no-store' });
       if (res.status === 401) {
-        // The service was restarted and this page still holds the previous start's token. Reload once to get the new one.
         handlers.onStatus(false);
         if (!session.get(RELOAD_FLAG)) {
           session.set(RELOAD_FLAG, '1');
           location.reload();
-        } else handlers.onAuthLost?.(); // a reload did not help: stop and tell the person, do not retry forever
+        } else handlers.onAuthLost?.();
         return;
       }
       if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
@@ -102,12 +89,10 @@ export function openEventStream(handlers: { onEvent(e: LiveEvent): void; onStatu
           try {
             handlers.onEvent(JSON.parse(data) as LiveEvent);
           } catch {
-            /* a malformed event is skipped, the stream continues */
           }
         }
       }
     } catch {
-      /* network error or abort: handled below */
     }
     if (closed) return;
     handlers.onStatus(false);
@@ -122,8 +107,6 @@ export function openEventStream(handlers: { onEvent(e: LiveEvent): void; onStatu
     clearTimeout(timer);
   };
 }
-
-/* ---------- app context ---------- */
 
 export type Selection = { type: 'capability' | 'candidate' | 'decision' | 'forge' | 'run' | 'source' | 'evalset' | 'session'; id: string } | null;
 export interface LiveEvent {
@@ -146,7 +129,6 @@ export interface AppContext {
   rev: number;
   events: LiveEvent[];
   online: boolean;
-  /** ISO time the live connection was lost, or null while connected. */
   offlineSince?: string | null;
   view: string;
   params: Record<string, string>;
@@ -155,13 +137,11 @@ export interface AppContext {
   open(sel: Selection): void;
   toast(message: string, detail?: string, error?: boolean): void;
   confirm(o: ConfirmOptions): Promise<false | { input: string }>;
-  /** Runs an action, reports the result, and returns it (or undefined on failure). */
   run<T = any>(name: string, args: unknown, ok: string | ((r: T) => string)): Promise<T | undefined>;
 }
 export const Ctx = createContext<AppContext>(null as any);
 export const useApp = () => useContext(Ctx);
 
-/** Fetches a query and refetches whenever live events arrive. Keeps the previous data on screen while reloading. */
 export function useQuery<T = any>(name: string | null, args: unknown = {}, opts: { live?: boolean } = {}) {
   const { rev } = useApp();
   const [state, setState] = useState<{ data?: T; error?: CallError; loading: boolean }>({ loading: !!name });
@@ -178,7 +158,6 @@ export function useQuery<T = any>(name: string | null, args: unknown = {}, opts:
     return () => {
       dead = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, liveRev, tick]);
   return { ...state, reload: useCallback(() => setTick((t) => t + 1), []) };
 }
@@ -191,8 +170,6 @@ export function useDebounced<T>(value: T, ms = 220): T {
   }, [value, ms]);
   return v;
 }
-
-/* ---------- primitives ---------- */
 
 const MARKS: Record<string, [glyph: string, tone: string, label?: string]> = {
   approved: ['●', 'ok'], registered: ['◐', 'info'], blocked: ['✕', 'danger'], rejected: ['⊘', 'idle'], deprecated: ['⊘', 'idle'],
@@ -207,7 +184,6 @@ const MARKS: Record<string, [glyph: string, tone: string, label?: string]> = {
   VERIFIED: ['●', 'ok'], PARTIALLY_VERIFIED: ['◐', 'warn', 'partially verified'], EXPERIMENTAL: ['◔', 'warn', 'experimental'], UNSUPPORTED: ['○', 'idle', 'unsupported'],
   OFFICIAL_VERIFIED: ['●', 'ok', 'official, verified'], VERIFIED_PUBLISHER: ['●', 'ok', 'verified publisher'], REVIEWED_COMMUNITY: ['◐', 'info', 'reviewed'], UNKNOWN: ['?', 'idle', 'unknown'], QUARANTINED: ['◍', 'warn', 'quarantined'], BLOCKED: ['✕', 'danger', 'blocked'],
 };
-/** Status as glyph + word. Colour reinforces it but is never the only signal. */
 export function Mark({ s, label }: { s: string | null | undefined; label?: string }) {
   const m = MARKS[s ?? ''] ?? ['·', 'idle'];
   return (
@@ -273,7 +249,6 @@ export interface Col<R> {
   cls?: string;
   render(row: R): ReactNode;
 }
-/** Dense table with keyboard movement (j/k or arrows) and Enter to open. */
 export function DataTable<R>({ rows, cols, rowKey, selected, onOpen, label }: { rows: R[]; cols: Col<R>[]; rowKey(r: R): string; selected?: string | null; onOpen?(r: R): void; label: string }) {
   const move = (e: React.KeyboardEvent<HTMLTableRowElement>, r: R) => {
     const el = e.currentTarget;
@@ -342,7 +317,6 @@ export function Failure({ error, retry }: { error: CallError; retry?: () => void
     </div>
   );
 }
-/** Standard query wrapper: skeleton, failure with retry, or content. */
 export function Loaded<T>({ q, children, rows }: { q: { data?: T; error?: CallError; loading: boolean; reload(): void }; children(data: T): ReactNode; rows?: number }) {
   if (q.data === undefined && q.error) return <Failure error={q.error} retry={q.reload} />;
   if (q.data === undefined) return <Skeleton rows={rows} />;

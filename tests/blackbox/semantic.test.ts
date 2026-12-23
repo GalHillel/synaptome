@@ -3,11 +3,6 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeClaudeRoot, syn, tempDir } from './harness';
 
-// Optional meaning check (plan NG, M2, D-039). Expectations: nothing is downloaded without an explicit --yes, and the
-// confirmation says exactly what would be; with the add-on enabled, selections below the similarity threshold are
-// dropped and the decision records why; without a usable add-on the hook and `route` behave exactly as before.
-// SYNAPTOME_SEMANTIC_TEST_EMBEDDER=1 replaces the model with a deterministic word-hash embedder (no runtime, no model).
-
 const SKILLS = [
   { name: 'fastapi-patterns', description: 'Patterns for FastAPI services: routers, dependencies, response models and validation for Python web APIs.' },
   { name: 'python-testing-patterns', description: 'Testing Python code with pytest: fixtures, parametrisation, mocking and coverage.' },
@@ -40,7 +35,6 @@ describe('meaning check (semantic add-on)', () => {
     expect(e.code, e.err).toBe(0);
     expect(e.json).toMatchObject({ enabled: true });
     expect(e.json.indexed).toBe(e.json.routable);
-    // By default only prompts of 60+ words are checked: a short request keeps its selections untouched.
     const short = syn(home, ['--json', 'route', TASK], { env: test, claudeRoot });
     expect(short.json.selected.length).toBeGreaterThan(0);
     expect(short.json.selected.every((s: any) => !s.reasons.some((r: string) => /meaning check/.test(r)))).toBe(true);
@@ -55,7 +49,6 @@ describe('meaning check (semantic add-on)', () => {
     expect(strict.json.selected).toEqual([]);
     expect(strict.json.excluded.some((x: any) => /meaning check: similarity .* is below 0\.99/.test(x.reason))).toBe(true);
 
-    // The prompt hook applies the same check.
     const hook = syn(home, ['hook', 'user-prompt'], { input: JSON.stringify({ session_id: 's', prompt: TASK }), env: test, claudeRoot });
     expect(hook.code).toBe(0);
     expect(hook.out).toBe('');
@@ -65,7 +58,6 @@ describe('meaning check (semantic add-on)', () => {
     const { home, claudeRoot } = setup();
     const before = syn(home, ['--json', 'route', TASK], { claudeRoot }).json.selected.map((s: any) => s.capabilityId);
     expect(before.length).toBeGreaterThan(0);
-    // Turned on, but no runtime and no model installed (no test embedder): fail open.
     expect(syn(home, ['config', 'set', 'routing.semanticGate.enabled', 'true']).code).toBe(0);
     expect(syn(home, ['config', 'set', 'routing.semanticGate.minWords', '1']).code).toBe(0);
     const after = syn(home, ['--json', 'route', TASK], { claudeRoot });

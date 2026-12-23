@@ -1,62 +1,48 @@
-# Skill Forge and evaluation
+# Skill Forge
 
-## Lifecycle
+A task that nothing fits becomes a gap. The Skill Forge turns a gap into a skill and approves it only on recorded evidence.
 
 ```
-gap -> draft -> checked -> evaluated -> promoted | rejected | held -> (revise) -> draft …
+gap -> draft -> checked -> evaluated -> promoted | rejected | held -> revised -> draft
 ```
 
 | Step | Command | What happens |
 |---|---|---|
-| Open | `synaptome forge new "<gap>" --name <name>` | Creates a workspace with `BRIEF.md`: the gap, the tasks that hit it, and existing alternatives found in the registry and among discovered candidates (search before create). |
-| Author | write `SKILL.md`, `evals/activation.json`, `evals/cases.json` | By the host agent or a person. `forge author <id>` asks the model provider instead and reports *blocked* when it is unavailable. |
-| Check | `synaptome forge check <id>` | Structural lint (not just "parses": description says when to use it, ≥ 800 characters of body, sections, when-not-to-use, licence, no TODO); security audit identical to imported packages; registers the capability as `registered` (not approved); positive and negative activation tests through the router. |
-| Evaluate | `synaptome forge eval <id>` | Same cases with and without the skill, graded by regex (`must` / `mustNot`). Runner: headless model, or `--from <dir>` to grade transcripts produced elsewhere. A blocked runner is recorded as blocked. |
-| Decide | `synaptome forge decide <id>` | Applies fixed rules to the recorded evidence. |
-| Revise | `synaptome forge revise <id> -r "<reason>"` | Reopens a decided candidate. A promoted skill leaves routing until it passes again; the previous snapshot is kept. |
+| Open | `synaptome forge new "<gap>" --name <name>` | writes `BRIEF.md` with the gap, the tasks that hit it and what already exists |
+| Write | `synaptome forge author <id>` | a model you chose writes `SKILL.md` and training cases; you can also write them yourself |
+| Check | `synaptome forge check <id>` | structure, the same security audit as for a download, and activation tests through the real router |
+| Hold out | `synaptome forge heldout <id>` | a separate model run, which never sees the skill, writes other cases |
+| Evaluate | `synaptome forge eval <id>` | answers the same cases with and without the skill and grades them by fixed rules |
+| Decide | `synaptome forge decide <id>` | applies the rules below |
+| Change | `synaptome forge revise <id> --reason "<reason>"` | reopens it; the skill leaves routing until it passes again. Reopening a skill that was blocked, deprecated or rejected in the registry is for the owner |
+| Go back | `synaptome forge rollback <id>` | returns to the version that was promoted before, or, after an unfinished or rejected revision, to the last promoted one; text that was never promoted is kept in `evals/replaced/` |
+| Retire | `synaptome forge deprecate <id>` | takes it out of routing and keeps its record |
 
-## Decision rules (`FORGE_RULES`)
+## Rules
 
-- Reject: Tier C; fewer than 80% of positive activation prompts route to it; **any** negative prompt routes to it;
-  with-skill pass rate below 70%; no improvement over the baseline.
-- Hold: lint, screening, activation or baseline missing; baseline blocked.
-- Promote: everything above passes. Promotion then goes through the same eleven-check promotion gate as an
-  imported capability, with the evaluation as its effectiveness evidence. The forge cannot bypass the gate.
+The numbers are `FORGE_RULES` in `packages/forge/src/index.ts`.
 
-## Runners
+**Rejected** when one of these holds:
+- the audit found something critical;
+- fewer than 80% of the prompts that should activate it do, or any other prompt activates it;
+- fewer than 70% of the held-out cases pass with it;
+- it is not better than the same model without it;
+- it passes its training cases by over 25 points more than the held-out ones;
+- it is over 5 points worse than the version promoted before.
 
-- `model:claude-code-headless` — uses the existing Claude Code login; Synaptome stores no credentials.
-- `imported:<label>` — grades files at `<dir>/<variant>/<caseId>.md`. `forge export-evals <id> <dir>` writes the
-  prompts. The label is stored so imported results are never mistaken for results Synaptome produced itself.
+**Held** when a part of the evidence is missing: structure, audit, activation, evaluation, or five held-out cases written by
+someone other than the run that wrote the skill.
 
-## Worked example on this machine
+**Promoted** otherwise. It then passes the same gate as a downloaded capability ([INSTALLATION_POLICIES.md](INSTALLATION_POLICIES.md)).
 
-Gap `webgl three.js interactive` (recorded by routing, 3 hits) → `forge.webgl-product-configurator`.
+## Who answers the cases
 
-1. Brief listed five registry alternatives, including the general `3d-web-experience` skill.
-2. Authored by the host agent (the Claude Code session doing this work).
-3. Check: structure pass; Tier A, 0 findings; activation 4/4 positive, 5/5 negative.
-4. Baseline with the headless runner: **blocked** ("OAuth session expired and could not be refreshed"), recorded.
-5. Baseline with imported transcripts from two fresh-context Claude Code subagents (Haiku), one per variant:
-   without the skill 4/5, with it 5/5. The baseline answer on accessibility omitted the static fallback.
-6. Decision: promote; gate auto-promote (score 96.5); staged in the sandbox host.
-7. **Defect found afterwards:** the demo task for a generic SaaS application selected this skill for "Frontend".
-   Cause: generic tags and no generic-frontend negative test. Revised: tags tightened, two negative prompts added,
-   checks re-run (4/4, 7/7), re-evaluated, re-promoted. The SaaS task no longer selects it.
+- `synaptome forge eval` uses a provider you chose with `synaptome providers select`.
+- `synaptome forge export-evals <id> <folder>` writes the prompts, and `forge eval <id> --from <folder>` grades answers that
+  were produced elsewhere. Such results are marked as imported.
 
-Evidence is in `docs/internal/milestone-1-evidence/forge-webgl-product-configurator/` (skill, brief, cases, both transcript sets).
+## Limits
 
-## Read this before trusting the numbers
-
-- n = 5 cases per variant. That shows direction, not significance.
-- The cases were written by the same author as the skill and check for practices the skill teaches. This favours
-  the skill. An independent case set is the obvious next improvement.
-- The transcripts came from subagents inside a Claude Code session, which carry that session's system context;
-  they are not clean API calls.
-- After the revision the same transcripts were re-graded; the skill text changed only in its tags line.
-
-## Self-improvement memory
-
-Routing gaps (`gaps`), activation outcomes (`activations.outcome`) and evaluation runs (`eval_runs`) are the
-recorded signals. Turning repeated corrections and failed executions into forge candidates automatically is not
-built. Conversations are not stored.
+- Few cases show a direction, not a proof. Every decision states how many there were.
+- The grading looks for required and forbidden text. It does not judge style.
+- Conversations are not stored, and a failed task does not start the Forge by itself.

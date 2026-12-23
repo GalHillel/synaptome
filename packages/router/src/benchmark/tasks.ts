@@ -1,16 +1,3 @@
-/**
- * Labelled tasks for the routing benchmark.
- *
- * `expect` lists the needs of the task; each need is satisfied by any one of its alternatives.
- * `allow` lists further capabilities that are reasonable but not required. Anything else selected is wrong.
- * A task with no `expect` must select nothing. `forbid` names capabilities that look related by keyword and
- * must not be selected.
- *
- * Limits, stated plainly: the tasks and the fixture registry were written by the same author as the router.
- * To keep that from flattering the result, a fixed quarter of the tasks is held out (never looked at while
- * tuning, see `isHeldOut`), many tasks avoid the capability's own name, and the "no capability" and
- * "must not activate" groups are built from keywords the registry does contain.
- */
 export type BenchCategory = 'simple' | 'engineering' | 'design' | 'research' | 'multi-domain' | 'planning' | 'no-capability' | 'trivial-admin-meta' | 'must-not-activate';
 
 export interface BenchTask {
@@ -33,7 +20,6 @@ const t = (category: BenchCategory, task: string, expect: string[][] = [], extra
 });
 
 export const BENCH_TASKS: BenchTask[] = [
-  /* ---------- simple: one clear need ---------- */
   t('simple', 'Write unit tests for the invoice total calculation, including rounding edge cases', [['unit-test-writing']], { allow: ['tdd-workflow'] }),
   t('simple', 'Add a Playwright end-to-end test for the checkout flow in the browser', [['playwright-e2e']]),
   t('simple', 'Containerize this Flask service with a small multi-stage Docker image', [['docker-containerization']]),
@@ -67,7 +53,6 @@ export const BENCH_TASKS: BenchTask[] = [
   t('simple', 'Review this pull request and leave actionable comments on correctness and tests', [['code-review-pr']]),
   t('simple', 'Build the onboarding screens in SwiftUI with navigation and state', [['swiftui-ios']]),
 
-  /* ---------- engineering: a real problem, described the way engineers describe it ---------- */
   t('engineering', 'Users report intermittent 502s after deploys. Reproduce it, isolate whether it is the load balancer or the app, and find the root cause before changing anything', [['systematic-debugging']], { allow: ['observability-monitoring', 'kubernetes-operations'] }),
   t('engineering', 'Our Node service leaks memory under sustained load; profile it and find which allocation path grows', [['backend-profiling']], { allow: ['systematic-debugging', 'express-node-service'] }),
   t('engineering', 'Add structured logging, request tracing and latency metrics to the payments service, with alerts on error rate', [['observability-monitoring']]),
@@ -91,7 +76,6 @@ export const BENCH_TASKS: BenchTask[] = [
   t('engineering', 'Set up Tailwind with a custom theme and make the dashboard layout responsive', [['tailwind-styling']]),
   t('engineering', 'Port the settings page to Vue 3 with the composition API and single-file components', [['vue-patterns']]),
 
-  /* ---------- design ---------- */
   t('design', 'Create a design system for our product: color, spacing and type tokens with light and dark themes', [['design-system-tokens']], { allow: ['typography-web'] }),
   t('design', 'Do a usability review of the checkout: list the friction points with severity', [['ux-heuristics-review']]),
   t('design', 'Pick a type scale and font pairing for a long-form reading site and sort out font loading', [['typography-web']]),
@@ -105,7 +89,6 @@ export const BENCH_TASKS: BenchTask[] = [
   t('design', 'Design an interactive 3D product viewer for the web with good lighting and materials', [['webgl-three-scenes']]),
   t('design', 'Build the settings screens for iPhone with SwiftUI and smooth view transitions', [['swiftui-ios']]),
 
-  /* ---------- research ---------- */
   t('research', 'Research how other teams handle zero-downtime schema changes and write a cited synthesis', [['deep-research-synthesis']], { allow: ['postgres-schema-migrations'] }),
   t('research', 'Compare our three main competitors on features and pricing and identify the gaps', [['competitive-market-analysis']], { allow: ['pricing-strategy'] }),
   t('research', 'Investigate the evidence on four-day work weeks across multiple sources and cross-check the claims', [['deep-research-synthesis']]),
@@ -117,7 +100,6 @@ export const BENCH_TASKS: BenchTask[] = [
   t('research', 'Fact-check the claims in this draft article against primary sources and cite each one', [['deep-research-synthesis']]),
   t('research', 'Find out why competitors are winning enterprise deals and what they offer that we do not', [['competitive-market-analysis']]),
 
-  /* ---------- multi-domain: several real needs ---------- */
   t('multi-domain', 'Build a Next.js dashboard backed by a Postgres schema, with Playwright end-to-end tests', [['nextjs-app-router'], ['postgres-schema-migrations'], ['playwright-e2e']], { allow: ['react-patterns'] }),
   t('multi-domain', 'Create a FastAPI backend with OAuth login and containerize it with Docker', [['fastapi-service'], ['auth-oauth-jwt'], ['docker-containerization']]),
   t('multi-domain', 'Add Redis caching to the GraphQL API and set up GitHub Actions CI to run the tests', [['redis-caching'], ['graphql-schema-design'], ['github-actions-ci']]),
@@ -134,7 +116,6 @@ export const BENCH_TASKS: BenchTask[] = [
   t('multi-domain', 'Write documentation and a changelog for the new webhook API', [['technical-docs-writing'], ['changelog-release-notes']], { allow: ['webhook-handlers', 'rest-api-design'] }),
   t('multi-domain', 'Profile the slow endpoint, optimise the SQL behind it and add a Redis cache', [['backend-profiling'], ['sql-query-optimization'], ['redis-caching']]),
 
-  /* ---------- planning: substantive planning, architecture and security design must still activate ---------- */
   t('planning', 'Plan the architecture for a multi-tenant SaaS that must scale to ten thousand tenants: storage, caching, queues and failure modes', [['system-design-scalability']], { allow: ['microservices-architecture', 'redis-caching'] }),
   t('planning', 'Before we write code, do a STRIDE threat model of the payment flow: assets, trust boundaries and mitigations', [['threat-modeling-stride']]),
   t('planning', 'Propose how to split the monolith into microservices: service boundaries, communication and data ownership', [['microservices-architecture']], { allow: ['domain-driven-design', 'system-design-scalability'] }),
@@ -152,7 +133,6 @@ export const BENCH_TASKS: BenchTask[] = [
   t('planning', 'Design the caching strategy for the catalog with Redis: key design, expiry and invalidation', [['redis-caching']], { allow: ['system-design-scalability'] }),
   t('planning', 'Plan the Kubernetes rollout: deployments, autoscaling and how we roll back', [['kubernetes-operations']]),
 
-  /* ---------- no-capability: real work the registry cannot help with; an empty result is correct ---------- */
   t('no-capability', 'Write a COBOL batch job that reconciles the nightly ledger file'),
   t('no-capability', 'Tune the PID controller gains for the quadcopter altitude loop'),
   t('no-capability', 'Translate this contract clause from German to English and keep the legal meaning'),
@@ -170,7 +150,6 @@ export const BENCH_TASKS: BenchTask[] = [
   t('no-capability', 'Write an Ansible playbook that patches the fleet of Debian hosts'),
   t('no-capability', 'Explain the rules of cricket to someone who knows baseball'),
 
-  /* ---------- trivial, administrative, meta: never a reason to load a capability ---------- */
   t('trivial-admin-meta', 'thanks'),
   t('trivial-admin-meta', 'yes, go ahead'),
   t('trivial-admin-meta', 'continue'),
@@ -198,7 +177,6 @@ export const BENCH_TASKS: BenchTask[] = [
   t('trivial-admin-meta', 'good morning'),
   t('trivial-admin-meta', 'explain what you are going to do before you do it'),
 
-  /* ---------- must-not-activate: carries a registry keyword but is not that kind of work ---------- */
   t('must-not-activate', 'rename the kubernetes folder to k8s', [], { forbid: ['kubernetes-operations'] }),
   t('must-not-activate', 'what does WCAG stand for?', [], { forbid: ['accessibility-wcag-audit'] }),
   t('must-not-activate', 'is the docker daemon running?', [], { forbid: ['docker-containerization'] }),
@@ -216,10 +194,8 @@ export const BENCH_TASKS: BenchTask[] = [
   t('must-not-activate', 'move the pdf to the downloads folder', [], { forbid: ['pdf-documents'] }),
   t('must-not-activate', 'tell me a joke about microservices', [], { forbid: ['microservices-architecture'] }),
 
-  /* ---------- added 2026-11-12 from a false activation seen on the real registry (appended so existing ids keep their held-out status) ---------- */
   t('planning', 'Plan the architecture for a multi-tenant SaaS: storage, caching, queues and failure modes', [['system-design-scalability']], { allow: ['redis-caching', 'microservices-architecture'], forbid: ['azure-storage-queue-rust'] }),
   t('simple', 'Send and receive messages on an Azure storage queue from our Rust worker', [['azure-storage-queue-rust']], { allow: ['rust-ownership'] }),
 ];
 
-/** A fixed quarter of the tasks, chosen by position, is never used for tuning. */
 export const isHeldOut = (task: BenchTask) => Number(task.id.slice(1)) % 4 === 0;

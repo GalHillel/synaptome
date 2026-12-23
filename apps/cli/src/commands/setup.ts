@@ -2,34 +2,42 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Command } from 'commander';
-import { PRODUCT, type Sys, cliOrigin, emit, pathsFor, privacyReport, purgeHistory } from '@synaptome/core';
+import { PRODUCT, type Sys, cliOrigin, emit, isInside, localTime, pathsFor, privacyReport, purgeHistory, samePlace } from '@synaptome/core';
 import { checkInstallations, listInstallations, restoreMissingInstall, rollback } from '@synaptome/acquisition';
-import { createApi, disconnectHost, listHostConnections, listHosts, recoverHosts, runDiagnostics } from '@synaptome/service';
+import { createApi, disconnectHost, listHostConnections, listHosts, recoverHosts, registeredTasks, renewHosts, removeTask, runDiagnostics } from '@synaptome/service';
 import { snapshotProvider } from '@synaptome/core';
-import { CliError, type Ctx, EXIT, action, kv } from '../ctx';
+import { CliError, type Ctx, EXIT, action, kv, whole } from '../ctx';
 import { depsFor } from './acquisition';
-import { applyBootstrap, bootstrapFromLock, planBootstrap, rollbackBootstrap } from '../bootstrap';
+import { applyBootstrap, bootstrapFromLock, bootstrappedProjects, planBootstrap, rollbackBootstrap } from '../bootstrap';
 import { buildDesktopBundle } from '../mcpb';
 import { bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate, bridgedProjects, launcherPath } from './routing';
-
-/**
- * Installation lifecycle on this machine (Phase 10): `init` sets up and verifies, `repair` finds and fixes what drifted,
- * `uninstall --everything` removes what Synaptome created. None of them changes a host or a project the user did not
- * name, and data is deleted only when asked by name.
- */
 
 const INSTALL_RECORD = 'install.json';
 export const installRecordPath = (sys: Sys) => path.join(sys.home, INSTALL_RECORD);
 
+export function newestBackup(dir: string): string | null {
+  if (!fs.existsSync(dir)) return null;
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.db')).map((f) => path.join(dir, f));
+  return files.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0] ?? null;
+}
+
+function readInstallRecord(sys: Sys): { initialisedAt?: string } | null {
+  try {
+    const r = JSON.parse(fs.readFileSync(installRecordPath(sys), 'utf8'));
+    return r && typeof r === 'object' ? r : null;
+  } catch {
+    return null;
+  }
+}
+
 function writeInstallRecord(sys: Sys, extra: Record<string, unknown> = {}) {
   const file = installRecordPath(sys);
-  const prev = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  const prev = readInstallRecord(sys) ?? {};
   const rec = { product: PRODUCT.name, version: PRODUCT.version, initialisedAt: prev.initialisedAt ?? new Date().toISOString(), updatedAt: new Date().toISOString(), launcher: launcherPath(), platform: `${process.platform}-${process.arch}`, node: process.versions.node, ...extra };
   fs.writeFileSync(file, JSON.stringify(rec, null, 2) + '\n');
   return rec;
 }
 
-/** What Synaptome promises before it is used; printed by init. */
 export const PERMISSIONS = [
   'Discovery reads public sources within each source\'s terms and daily budget; downloads go to quarantine and are never executed.',
   'Nothing is installed into an AI host unless you run install; installs go to a sandbox copy first, and a real install needs --real --yes.',
@@ -47,13 +55,14 @@ export function registerSetup(program: Command) {
     .action(
       action((ctx) => {
         const r = privacyReport(ctx.sys);
-        const when = (s: string | null) => (s ? s.slice(0, 10) : '—');
+        const when = (s: string | null) => localTime(s).slice(0, 10) || '—';
         ctx.out(r, () =>
           [
             'stored in this home (never sent anywhere):',
             ...r.categories.map((c) => `  ${c.title.padEnd(22)} ${String(c.rows).padStart(7)} rows since ${when(c.oldest)}  (${c.kind}; ${c.retention})\n      ${c.holds}`),
             `  spool files waiting to be collected: ${r.spoolFiles}`,
             `  backups: ${r.backups.files} file(s): ${r.backups.note}`,
+            `  automatic decisions: ${r.autonomyLog.rows} entries, ${r.autonomyLog.withTaskText} with task text: ${r.autonomyLog.note}`,
             '',
             'what leaves the machine:',
             ...r.leaves.map((l) => `  ${l}`),
@@ -65,9 +74,9 @@ export function registerSetup(program: Command) {
     );
   privacy
     .command('purge')
-    .description('remove routed tasks, Claude Code session records and/or finished workflow runs (all, or older than --before); capabilities, audits, policy decisions and your verdicts stay')
+    .description('remove routed tasks, agent session records and/or finished workflow runs (all, or older than --before); capabilities, audits, policy decisions and your verdicts stay')
     .option('--routing', 'routed task text, served capabilities and gap samples')
-    .option('--sessions', 'Claude Code session records and the signals derived from them')
+    .option('--sessions', 'agent session records and the signals derived from them')
     .option('--workflows', 'finished workflow runs with their steps, notes and model call records')
     .option('--before <date>', 'only records older than this date')
     .option('--backups', 'also delete the database copies in backups/ (they hold the same history)')
@@ -76,6 +85,7 @@ export function registerSetup(program: Command) {
       action((ctx, opts: { routing?: boolean; sessions?: boolean; workflows?: boolean; before?: string; backups?: boolean; yes?: boolean }) => {
         const kinds = (['routing', 'sessions', 'workflows'] as const).filter((k) => opts[k]);
         if (!kinds.length) throw new CliError('Name what to purge', EXIT.usage, '--routing, --sessions and/or --workflows');
+        if (opts.before && Number.isNaN(Date.parse(opts.before))) throw new CliError(`not a date: ${opts.before}`, EXIT.usage, 'write it as YYYY-MM-DD');
         if (!opts.yes) {
           const r = privacyReport(ctx.sys);
           const sel = r.categories.filter((c) => kinds.includes(c.kind));
@@ -88,7 +98,10 @@ export function registerSetup(program: Command) {
         } catch (e) {
           throw new CliError((e as Error).message, EXIT.usage);
         }
-        ctx.out({ ok: true, ...res }, () => [`removed:`, ...Object.entries(res.removed).map(([t, n]) => `  ${t.padEnd(20)} ${n}`), ...(res.spoolFiles ? [`  spool files          ${res.spoolFiles}`] : []), ...(res.backups ? [`  backup files         ${res.backups}`] : []), 'deleted text is overwritten in the database file'].join('\n'));
+        ctx.out({ ok: true, ...res }, () => [`removed:`, ...Object.entries(res.removed).map(([t, n]) => `  ${t.padEnd(20)} ${n}`), ...(res.spoolFiles ? [`  spool files          ${res.spoolFiles}`] : []), ...(res.backups ? [`  backup files         ${res.backups}`] : []), ...(res.briefs ? [`  tasks in forge briefs ${res.briefs}`] : []),
+          ...(res.unfinishedRuns ? [`kept: ${res.unfinishedRuns} workflow run(s) that are not finished; cancel them and purge again to remove them`] : []),
+          res.overwritten ? 'deleted text is overwritten in the database file' : 'another program is reading this database, so the deleted text is still in its log file: close other Synaptome windows and servers, then run the same purge again',
+        ].join('\n'));
       }),
     );
   const desktop = program.command('desktop').description('Claude Desktop: build an extension bundle you can install yourself');
@@ -126,16 +139,23 @@ export function registerSetup(program: Command) {
         if (!fs.existsSync(dir)) throw new CliError(`Directory does not exist: ${dir}`, EXIT.notFound);
         if (opts.rollback) {
           const r = rollbackBootstrap(ctx.sys, dir);
-          ctx.out(r, () => [`removed ${r.removed.length} file(s) or entr(ies)`, ...r.kept.map((k) => `kept (changed after bootstrap): ${k}`)].join('\n'));
+          if (!r.removed.length && !r.kept.length) throw new CliError(`Nothing to roll back in ${dir}: ${PRODUCT.bin} did not set it up`, EXIT.notFound);
+          ctx.out(r, () => [`removed ${r.removed.length} file(s) or entr(ies)`, ...r.kept.map((k) => `kept: ${k}`)].join('\n'));
           return;
         }
         const deps = depsFor(ctx.sys, { project: dir });
         if (opts.fromLock) {
-          const r = await bootstrapFromLock(ctx.sys, deps, dir, path.resolve(opts.fromLock), { approve: opts.approve, origin: cliOrigin(ctx.json) });
-          ctx.out(r, () => [`placed ${r.placed.length} capabilit(ies) from the lockfile`, ...r.problems.map((p) => `problem: ${p}`), ...r.claims.map((c) => `the lockfile says ${c.capabilityId} was approved by "${c.approvedBy}": a claim, not checked and not used`), ...r.skipped.map((s) => `not placed: ${s.capabilityId} (${s.reason})`)].join('\n'));
+          let r: Awaited<ReturnType<typeof bootstrapFromLock>>;
+          try {
+            r = await bootstrapFromLock(ctx.sys, deps, dir, path.resolve(opts.fromLock), { approve: opts.approve, origin: cliOrigin(ctx.json) });
+          } catch (e) {
+            throw e instanceof CliError ? e : new CliError((e as Error).message, EXIT.blocked);
+          }
+          ctx.out(r, () => [`placed ${r.placed.length} capabilit(ies) from the lockfile`, ...r.notes.map((n) => `note: ${n}`), ...r.problems.map((p) => `problem: ${p}`), ...r.claims.map((c) => `the lockfile says ${c.capabilityId} was approved by "${c.approvedBy}": a claim, not checked and not used`), ...r.skipped.map((s) => `not placed: ${s.capabilityId} (${s.reason})`)].join('\n'));
+          if (!r.ok) process.exitCode = EXIT.error;
           return;
         }
-        const plan = planBootstrap(ctx.sys, dir, { max: Number(opts.max) });
+        const plan = planBootstrap(ctx.sys, dir, { max: whole(opts.max, '--max', { max: 12 }) });
         const text = () =>
           [
             `project: ${dir}`,
@@ -166,10 +186,11 @@ export function registerSetup(program: Command) {
     .command('init')
     .description('set up Synaptome on this machine: system check, storage, hosts (read only), optional project connection, verification')
     .option('--project <dir>', "connect this project's Claude Code to Synaptome (writes only into that project)")
-    .option('--no-hook', 'with --project: no prompt hook, only the MCP server and the bridge skill')
+    .option('--no-hook', 'with --project: no prompt hook, only the MCP server, the bridge skill and the observer hooks')
+    .option('--no-observe', 'with --project: no observer hooks (session start and end, skill use, permission requests, subagents)')
     .option('--inventory', 'index and audit the skills already installed for Claude Code (read only)')
     .action(
-      action(async (ctx, opts: { project?: string; hook: boolean; inventory?: boolean }) => {
+      action(async (ctx, opts: { project?: string; hook: boolean; observe: boolean; inventory?: boolean }) => {
         const sys = ctx.sys;
         const api = createApi(sys, { origin: 'cli' });
         const firstTime = !fs.existsSync(installRecordPath(sys));
@@ -178,7 +199,9 @@ export function registerSetup(program: Command) {
         const schema = sys.db.get<{ v: number }>('SELECT MAX(version) v FROM schema_migrations')!.v;
         const hosts = listHosts(sys).hosts.filter((h) => h.lifecycle !== 'discontinued');
         const inventory = opts.inventory ? await api.call('inventory.run') : null;
-        const project = opts.project ? bridgeInit(sys, opts.project, { hook: opts.hook }) : null;
+        const before = opts.project ? bridgeStatus(opts.project, sys.home) : null;
+        const already = before?.connected && before.home && samePlace(before.home, sys.home) ? before : null;
+        const project = already ? { dir: already.dir, already: true, parts: already.parts } : opts.project ? { ...bridgeInit(sys, opts.project, { hook: opts.hook, observe: opts.observe }), already: false, parts: bridgeStatus(opts.project, sys.home).parts } : null;
         const checks = runDiagnostics(sys);
         const failing = checks.filter((c) => c.status === 'fail');
         const record = writeInstallRecord(sys);
@@ -207,7 +230,7 @@ export function registerSetup(program: Command) {
             'WHAT SYNAPTOME WILL AND WILL NOT DO',
             ...PERMISSIONS.map((p) => `  - ${p}`),
             ...(inventory ? ['', 'EXISTING SKILLS', `  ${inventory.indexed} indexed, ${inventory.flagged.length} flagged by the audit`] : []),
-            ...(project ? ['', 'PROJECT', `  connected ${project.dir}${project.hook ? ' (MCP server, bridge skill, prompt hook)' : ' (MCP server, bridge skill)'}`, `  undo: ${PRODUCT.bin} bridge remove "${project.dir}"`] : []),
+            ...(project ? ['', 'PROJECT', `  ${project.already ? 'was already connected' : 'connected'}: ${project.dir} (${project.parts.map((p) => `${p.name}${p.state === 'ok' ? '' : ` ${p.state}`}`).join(', ')})`, `  undo: ${PRODUCT.bin} bridge remove "${project.dir}"`] : []),
             '',
             'VERIFICATION',
             `  ${checks.length - failing.length} of ${checks.length} checks pass${failing.length ? `; failing: ${failing.map((f) => `${f.label} (${f.detail})`).join('; ')}` : ''}`,
@@ -246,20 +269,17 @@ async function repair(ctx: Ctx, fix: boolean) {
     found.push({ ...f, fixed });
   };
 
-  // 1. Home folder layout.
   const p = pathsFor(sys.home);
   for (const [name, dir] of Object.entries(p).filter(([k]) => !['home', 'db'].includes(k))) if (!fs.existsSync(dir)) add({ area: 'home', item: name, problem: `${dir} is missing`, fix: 'recreate the empty folder' }, () => fs.mkdirSync(dir, { recursive: true }));
-  if (!fs.existsSync(installRecordPath(sys))) add({ area: 'home', item: INSTALL_RECORD, problem: 'no installation record (init never ran here, or it was deleted)', fix: 'write it' }, () => writeInstallRecord(sys));
+  if (!readInstallRecord(sys)) add({ area: 'home', item: INSTALL_RECORD, problem: fs.existsSync(installRecordPath(sys)) ? 'the installation record is damaged' : 'no installation record (init never ran here, or it was deleted)', fix: 'write it' }, () => writeInstallRecord(sys));
 
-  // 2. Database: an integrity failure is reported, never "fixed" by rewriting data.
   const integrity = sys.db.get<{ integrity_check: string }>('PRAGMA integrity_check')?.integrity_check;
   if (integrity !== 'ok') {
-    const backups = fs.existsSync(p.backups) ? fs.readdirSync(p.backups).filter((f) => f.endsWith('.db')).sort() : [];
+    const backup = newestBackup(p.backups);
     add({ area: 'database', item: PRODUCT.dbFile, problem: `integrity check: ${integrity}`, fix: null });
-    if (backups.length) found[found.length - 1].problem += `; latest backup: ${path.join(p.backups, backups[backups.length - 1])}`;
+    if (backup) found[found.length - 1].problem += `; latest backup: ${backup}`;
   }
 
-  // 3. Stored snapshots: each one is re-hashed against its recorded content hash.
   const snaps = sys.db.all<{ id: string; snapshot_path: string }>('SELECT id, snapshot_path FROM capabilities WHERE snapshot_path IS NOT NULL');
   const store = snapshotProvider(sys);
   for (const s of snaps) {
@@ -272,30 +292,37 @@ async function repair(ctx: Ctx, fix: boolean) {
     if (problem) add({ area: 'snapshot', item: s.id, problem, fix: null });
   }
 
-  // 4. Installed files against the fingerprint taken at install time.
   for (const c of checkInstallations(sys, deps)) {
     if (c.state === 'ok') continue;
     add({ area: 'install', item: `${c.id} ${c.capabilityId} (${c.scope})`, problem: `${c.target}: ${c.detail}`, fix: c.state === 'missing' ? 'put it back from the stored version' : null }, c.state === 'missing' ? () => void restoreMissingInstall(sys, deps, c.id) : undefined);
   }
 
-  // 5. Connected projects: record gone, files gone, or pointing at a launcher that no longer exists.
-  for (const c of listHostConnections(sys)) {
+  const connections = listHostConnections(sys);
+  const old = connections.filter((c) => c.outdated && !c.parts.some((p) => p.state === 'changed'));
+  let renewed: ReturnType<typeof renewHosts> | undefined;
+  const renew = (id: string) => {
+    renewed ??= renewHosts(sys, old.map((c) => c.id));
+    const error = renewed.find((r) => r.id === id)?.error;
+    if (error) throw new Error(error);
+  };
+  for (const c of connections) {
+    if (c.outdated) add({ area: 'host', item: c.id, problem: c.outdated, fix: old.includes(c) ? 'write the files of this version' : null }, old.includes(c) ? () => renew(c.id) : undefined);
     if (c.status === 'applying') add({ area: 'host', item: c.id, problem: 'connecting this host was interrupted halfway', fix: 'put its files back as they were' }, () => void recoverHosts(sys));
     else for (const p of c.parts.filter((x) => x.state !== 'ok')) add({ area: 'host', item: c.id, problem: `${p.part} in ${p.file} is ${p.state}`, fix: null });
   }
   for (const b of bridgedProjects(sys)) {
     if (!b.present) {
-      add({ area: 'project', item: b.dir, problem: 'the bridge record is gone from the project (removed by hand?)', fix: 'forget the project' }, () => void emit(sys.db, 'bridge.removed', b.dir, { by: 'repair' }));
+      add({ area: 'project', item: b.dir, problem: fs.existsSync(b.dir) ? 'the bridge record is gone from the project (removed by hand?)' : 'the folder is not there: deleted, moved, or on a drive that is not connected now', fix: fs.existsSync(b.dir) ? 'forget the project' : 'forget the project; connect its drive first if you still use it' }, () => void emit(sys.db, 'bridge.removed', b.dir, { by: 'repair' }));
       continue;
     }
     const state = bridgeStatus(b.dir, sys.home);
     const problems = [
       ...state.parts.filter((p) => p.state === 'missing').map((p) => `${p.name} missing`),
       b.launcher && !fs.existsSync(b.launcher) && `launcher ${b.launcher} no longer exists`,
-      b.launcher && path.resolve(b.launcher) !== path.resolve(launcherPath()) && fs.existsSync(launcherPath()) && `points at another installation (${b.launcher})`,
+      b.old && 'its files were written by another version',
+      b.launcher && !samePlace(b.launcher, launcherPath()) && fs.existsSync(launcherPath()) && `points at another installation (${b.launcher})`,
       state.format === 1 && 'recorded in the old format (no ownership hashes)',
     ].filter(Boolean) as string[];
-    // Updated in place, part by part: anything the user changed in the project is kept (never remove-then-add).
     if (problems.length) add({ area: 'project', item: b.dir, problem: problems.join('; '), fix: 'update the bridge in place for this installation (parts you changed are kept)' }, () => void bridgeUpdate(sys, b.dir));
   }
 
@@ -312,26 +339,52 @@ async function repair(ctx: Ctx, fix: boolean) {
   if (open.length) process.exitCode = EXIT.error;
 }
 
-/**
- * Everything Synaptome created outside its home folder, undone: every live managed installation is rolled back
- * (newest first, so each puts back exactly what it replaced) and every connected project is disconnected. Without
- * --yes it only lists what it would do. The home folder (registry, history, backups) is kept unless --delete-data
- * is given too. Edited installs are left in place unless --force (then the edits are copied to the backups first,
- * which --delete-data would remove, so the two are refused together).
- */
+const DATA_NAMES = new Set([
+  ...Object.values(pathsFor('.')).map((p) => path.basename(p)),
+  ...['addons', 'connections', 'connectors', 'hosts', 'logs', 'models', 'spool', 'versions', 'workflows'],
+  ...['.location', '.migration.json', 'autonomy.key', 'autonomy-head.json', 'autonomy-head.copy.json', INSTALL_RECORD, 'project.key', 'upgrades.json'],
+  ...['.ds_store', 'desktop.ini', 'thumbs.db'],
+]);
+
+export function notOurs(names: string[]): string[] {
+  const ours = (name: string) => DATA_NAMES.has(name.toLowerCase()) || name.startsWith(PRODUCT.dbFile) || name.startsWith('.write-probe-') || (name.endsWith('.tmp') && [...DATA_NAMES].some((n) => name.startsWith(`${n}.`)));
+  return names.filter((name) => !ours(name)).sort();
+}
+
+function deleteFolder(dir: string) {
+  const doomed = process.platform === 'win32' ? `${dir}.deleting-${process.pid}` : dir;
+  if (doomed !== dir) {
+    try {
+      fs.renameSync(dir, doomed);
+    } catch (e) {
+      throw new CliError(`${dir} is in use by another program, so nothing in it was deleted (${(e as NodeJS.ErrnoException).code})`, EXIT.unavailable, 'close the programs and windows that use this folder and run it again');
+    }
+  }
+  fs.rmSync(doomed, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
 export async function uninstallEverything(ctx: Ctx, opts: { yes?: boolean; deleteData?: boolean; force?: boolean }) {
   const sys = ctx.sys;
   const deps = depsFor(sys);
   if (opts.deleteData && opts.force) throw new CliError('--force keeps copies of edited files in the home folder, which --delete-data would delete', EXIT.usage, 'run uninstall --everything --force --yes first, move the copies you want, then --delete-data');
   const installs = listInstallations(sys, { managedOnly: true, status: 'installed', limit: 10_000 });
-  const projects = bridgedProjects(sys).filter((b) => b.present);
+  const bridged = bridgedProjects(sys);
+  const connected = bridged.filter((b) => b.present).map((b) => b.dir);
+  const projects = [...connected, ...bootstrappedProjects(sys).filter((d) => !connected.some((c) => samePlace(c, d)))];
+  const missing = bridged.filter((b) => !b.present).map((b) => b.dir);
+  const missingText = missing.length ? [`  not found, so not disconnected: ${missing.length} project(s). If one was moved, run this for its new folder before you remove the program: ${PRODUCT.bin} bridge remove "<folder>"`, ...missing.map((d) => `    ${d}`)] : [];
   const connections = listHostConnections(sys);
   const home = sys.home;
+  const tasks = await registeredTasks(home);
+  const cronText = process.platform === 'win32' ? [] : [`  if you added the cron line of "${PRODUCT.bin} schedule", remove it with: crontab -e`];
   const plan = {
     installs: installs.map((i) => ({ id: i.id, capabilityId: i.capabilityId, scope: i.scope, target: i.targetPath })),
-    projects: projects.map((b) => b.dir),
+    projects,
+    missingProjects: missing,
     hosts: connections.map((c) => c.id),
+    tasks,
     deleteData: !!opts.deleteData,
+    notOurs: opts.deleteData ? notOurs(fs.readdirSync(home)) : [],
     home,
   };
   if (!opts.yes) {
@@ -341,10 +394,13 @@ export async function uninstallEverything(ctx: Ctx, opts: { yes?: boolean; delet
         `  roll back ${installs.length} installation(s)${installs.some((i) => i.scope === 'real') ? `, ${installs.filter((i) => i.scope === 'real').length} of them in real host folders` : ''}`,
         ...installs.map((i) => `    ${i.id}  ${i.capabilityId}  (${i.scope})  ${i.targetPath}`),
         `  disconnect ${projects.length} project(s)`,
-        ...projects.map((b) => `    ${b.dir}`),
+        ...projects.map((d) => `    ${d}`),
+        ...missingText,
         `  disconnect ${connections.length} host connection(s)`,
         ...connections.map((c) => `    ${c.host}  ${c.project ?? 'user account'}`),
-        opts.deleteData ? `  then DELETE the home folder ${home} (registry, history, backups)` : `  keep the home folder ${home} (add --delete-data to delete it)`,
+        ...(tasks.length ? [`  remove ${tasks.length} task(s) from Windows Task Scheduler`, ...tasks.map((t) => `    ${t}`)] : []),
+        ...cronText,
+        opts.deleteData ? plan.notOurs.length ? `  NOT delete the home folder ${home}: it also holds ${plan.notOurs.join(', ')}` : `  then DELETE the home folder ${home} (registry, history, backups)` : `  keep the home folder ${home} (add --delete-data to delete it)`,
         '',
         `Then remove the program itself with: npm uninstall -g ${PRODUCT.bin}`,
       ].join('\n'),
@@ -352,8 +408,15 @@ export async function uninstallEverything(ctx: Ctx, opts: { yes?: boolean; delet
     return;
   }
 
-  const done: { installs: { id: string; result: string }[]; projects: { dir: string; result: string }[]; dataDeleted: boolean } = { installs: [], projects: [], dataDeleted: false };
-  // Newest first; a rollback can bring back an older installation, which the loop then rolls back too.
+  const resolved = path.resolve(home);
+  if (opts.deleteData) {
+    if (!fs.existsSync(path.join(resolved, PRODUCT.dbFile)) || resolved === path.parse(resolved).root || isInside(os.homedir(), resolved)) throw new CliError(`${resolved} does not look like a ${PRODUCT.name} home folder; not deleting it`, EXIT.blocked);
+    if (plan.notOurs.length) throw new CliError(`${resolved} also holds files that ${PRODUCT.name} did not put there, so nothing was changed: ${plan.notOurs.join(', ')}`, EXIT.blocked, 'move them somewhere else and run it again, or leave out --delete-data');
+    if (!sys.db.seize()) throw new CliError('Another program is using this home, so nothing was changed', EXIT.unavailable, `close the agent sessions, dashboards and services that use ${PRODUCT.name}, then run it again`);
+    sys.db.release();
+  }
+
+  const done: { installs: { id: string; result: string }[]; projects: { dir: string; result: string }[]; tasks: { name: string; result: string }[]; missingProjects: string[]; dataDeleted: boolean } = { installs: [], projects: [], tasks: [], missingProjects: missing, dataDeleted: false };
   for (let guard = 0; guard < 10_000; guard++) {
     const next = listInstallations(sys, { managedOnly: true, status: 'installed', limit: 10_000 }).find((i) => !done.installs.some((d) => d.id === i.id && d.result !== 'rolled back'));
     if (!next) break;
@@ -364,37 +427,37 @@ export async function uninstallEverything(ctx: Ctx, opts: { yes?: boolean; delet
       done.installs.push({ id: next.id, result: `kept: ${e.message}` });
     }
   }
-  for (const b of projects) {
+  for (const dir of projects) {
     try {
-      const r = bridgeRemove(sys, b.dir);
-      done.projects.push({ dir: b.dir, result: r.kept.length ? `disconnected; kept what you changed: ${r.kept.join(', ')}` : 'disconnected' });
+      const r = rollbackBootstrap(sys, dir);
+      done.projects.push({ dir, result: r.kept.length ? `disconnected; kept: ${r.kept.join(', ')}` : 'disconnected' });
     } catch (e: any) {
-      done.projects.push({ dir: b.dir, result: `kept: ${e.message}` });
+      done.projects.push({ dir, result: `kept: ${e.message}` });
     }
   }
   for (const c of connections) {
     try {
       const r = disconnectHost(sys, c.id);
-      done.projects.push({ dir: `${c.host}: ${c.project ?? 'user account'}`, result: r.kept.length ? `disconnected; kept what you changed: ${r.kept.join(', ')}` : 'disconnected' });
+      done.projects.push({ dir: `${c.host}: ${c.project ?? 'user account'}`, result: r.kept.length ? `disconnected; kept: ${r.kept.join(', ')}` : 'disconnected' });
     } catch (e: any) {
       done.projects.push({ dir: c.id, result: `kept: ${e.message}` });
     }
   }
-  const kept = [...done.installs, ...done.projects].filter((x) => x.result.startsWith('kept'));
+  for (const name of tasks) done.tasks.push({ name, result: await removeTask(name) });
+  const kept = [...done.installs, ...done.projects, ...done.tasks].filter((x) => x.result.startsWith('kept'));
   emit(sys.db, 'system.uninstalled', PRODUCT.version, { installs: done.installs.length, projects: done.projects.length, kept: kept.length, deleteData: !!opts.deleteData });
   if (opts.deleteData) {
-    if (kept.length) throw new CliError(`${kept.length} item(s) could not be undone, so the home folder (which records them) was kept`, EXIT.blocked, 'resolve them (see above) and run again');
-    // Only a folder that is a Synaptome home, and never a drive root or the user's own home folder.
-    const resolved = path.resolve(home);
-    if (!fs.existsSync(path.join(resolved, PRODUCT.dbFile)) || resolved === path.parse(resolved).root || resolved === path.resolve(os.homedir())) throw new CliError(`${resolved} does not look like a ${PRODUCT.name} home folder; not deleting it`, EXIT.blocked);
+    if (kept.length) throw new CliError(`${kept.length} item(s) could not be undone, so the home folder (which records them) was kept:\n${kept.map((k) => `  ${'id' in k ? k.id : 'dir' in k ? k.dir : k.name}: ${k.result}`).join('\n')}`, EXIT.blocked, 'resolve them and run again', done);
     sys.close();
-    fs.rmSync(resolved, { recursive: true, force: true });
+    deleteFolder(resolved);
     done.dataDeleted = true;
   }
   ctx.out({ ok: !kept.length, ...done, home }, () =>
     [
       ...done.installs.map((d) => `${d.result.startsWith('kept') ? 'kept   ' : 'removed'}  installation ${d.id}: ${d.result}`),
       ...done.projects.map((d) => `${d.result.startsWith('kept') ? 'kept   ' : 'removed'}  project ${d.dir}: ${d.result}`),
+      ...done.tasks.map((d) => `${d.result.startsWith('kept') ? 'kept   ' : 'removed'}  scheduled task ${d.name}: ${d.result}`),
+      ...[...missingText, ...cronText].map((l) => l.replace(/^ {2}/, '')),
       done.dataDeleted ? `deleted  ${home}` : `kept     ${home} (your registry and history; delete it with --delete-data)`,
       '',
       `Remove the program itself with: npm uninstall -g ${PRODUCT.bin}`,

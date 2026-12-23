@@ -1,6 +1,6 @@
+import { localTime } from '@synaptome/core';
 import { type ViewDef, P, KV, BLANK, H, dim, strong, when } from '../kit';
 
-/** Standing grants (M6): what may be approved without asking; inspecting one shows its rules and its recent decisions. */
 export const view: ViewDef = {
   id: 'grants', title: 'Grants', filterHint: 'filter by grant or publisher', empty: 'No standing grants: nothing is approved automatically. Create one with: synaptome policy grant',
   columns: [{ title: 'Grant', width: 0 }, { title: 'Preset', width: 13 }, { title: 'Publishers', width: 28 }, { title: 'Expires', width: 11 }, { title: 'Today', width: 7, right: true }, { title: 'State', width: 9 }],
@@ -8,7 +8,7 @@ export const view: ViewDef = {
     const q = f.toLowerCase();
     return (await api.call('policy.grants'))
       .filter((g: any) => !q || `${g.id} ${g.publishers.join(' ')}`.toLowerCase().includes(q))
-      .map((g: any) => ({ id: g.id, raw: g, cells: [strong(g.id), g.preset, g.publishers.join(', '), dim(g.expiresAt.slice(0, 10)), `${g.usedToday}/${g.dailyBudget}`, g.state === 'active' ? { t: 'active', c: 'ok' as const } : dim(g.state)] }));
+      .map((g: any) => ({ id: g.id, raw: g, cells: [strong(g.id), g.preset, g.publishers.join(', '), dim(localTime(g.expiresAt).slice(0, 10)), `${g.usedToday}/${g.dailyBudget}`, g.state === 'active' ? { t: 'active', c: 'ok' as const } : dim(g.state)] }));
   },
   async inspect(api, item) {
     const g = item.raw;
@@ -16,7 +16,7 @@ export const view: ViewDef = {
     return [
       [strong(g.id)], P(`preset ${g.preset}`, 'mid'), BLANK,
       KV('permissions', g.permissions.join(', ') || 'nothing automatic'), KV('publishers', g.publishers.join(', ')), KV('risk classes', g.riskClasses.join(', ') || 'none'),
-      KV('projects', g.projects.join(', ') || 'none'), KV('budget', `${g.usedToday} of ${g.dailyBudget} today`), KV('expires', when(g.expiresAt)),
+      KV('budget', `${g.usedToday} of ${g.dailyBudget} today`), KV('expires', when(g.expiresAt)),
       KV('state', g.revokedAt ? `revoked: ${g.revokeReason}` : g.state, g.state === 'active' ? 'ok' : 'mid'), BLANK,
       H('Decisions under this grant'),
       ...(ledger.length ? ledger.map((e: any) => P(`#${e.id} ${when(e.at)}  ${e.action}  ${e.capabilityId}${e.undoneAt ? '  (undone)' : ''}`, e.undoneAt ? 'dim' : 'mid')) : [P('none yet', 'dim')]),

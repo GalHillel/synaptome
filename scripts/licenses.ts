@@ -1,19 +1,8 @@
-/**
- * Third-party licence inventory (Phase 11 S3). Reads the packages recorded in `<dist>/build-info.json` (what the build
- * actually bundled into `cli.mjs` and `web/app.js`), and for each one its declared licence and licence file from
- * `node_modules`. Writes `THIRD_PARTY_LICENSES.md` (full texts; shipped in the package and kept in the repository).
- * The build calls `writeThirdPartyLicenses`; run alone it regenerates the repository copy:
- *
- *   npx tsx scripts/licenses.ts [dist]      (after `npm run build`)
- *
- * Exit 1 (or a thrown error from the build) when a bundled package's licence is not on the allow list or unknown.
- */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-// Licences compatible with distributing Synaptome under Apache-2.0 (permissive; notices kept).
 export const ALLOWED_LICENCES = ['MIT', 'ISC', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'BlueOak-1.0.0', 'CC0-1.0', 'Unlicense', 'OFL-1.1'];
 
 export interface LicenceEntry { name: string; version: string; license: string; where: string[]; text: string | null; author: string | null; repository: string | null }
@@ -39,7 +28,6 @@ export function licenceInventory(info: { bundledPackages: Record<string, number>
   return [...entries.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Writes the inventory as markdown to `outFile`; returns the summary. Throws when a licence is not allowed. */
 export function writeThirdPartyLicenses(dist: string, outFile: string) {
   const info = JSON.parse(fs.readFileSync(path.join(dist, 'build-info.json'), 'utf8'));
   const list = licenceInventory(info);

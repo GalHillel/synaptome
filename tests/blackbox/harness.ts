@@ -2,14 +2,10 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, inject } from 'vitest';
 
-/**
- * Black-box harness. Rules for every test in this folder (see README.md):
- * - run only the built package (`synaptome.mjs` from the build), never import product source;
- * - expectations come from the documented behaviour and the plan, not from reading the implementation;
- * - every home, project and Claude root is a disposable folder; the user's real ones are never touched.
- */
+const NO_NETWORK = pathToFileURL(path.join(import.meta.dirname, '..', 'setup', 'no-network.mjs')).href;
 const made: string[] = [];
 afterAll(() => {
   for (const d of made) fs.rmSync(d, { recursive: true, force: true });
@@ -21,16 +17,14 @@ export function tempDir(label: string) {
   return d;
 }
 
-/** A clean environment: none of the product's variables leak in from the developer's shell. */
 export function cleanEnv(extra: Record<string, string> = {}) {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v != null && !/^(SYNAPTOME_|DRELQAVO_|TSX)/.test(k)) env[k] = v;
-  return { ...env, ...extra };
+  for (const [k, v] of Object.entries(process.env)) if (v != null && !/^(SYNAPTOME_|DRELQAVO_|TSX|NODE_OPTIONS$)/.test(k)) env[k] = v;
+  return { ...env, NODE_OPTIONS: `--import=${NO_NETWORK}`, ...extra };
 }
 
 export interface Run { code: number; out: string; err: string; json: any }
 
-/** Runs the built CLI against a given home. */
 export function syn(home: string, args: string[], opts: { input?: string; env?: Record<string, string>; cwd?: string; claudeRoot?: string } = {}): Run {
   const bin = path.join(inject('dist'), 'synaptome.mjs');
   const env = cleanEnv({ SYNAPTOME_CLAUDE_ROOT: opts.claudeRoot ?? path.join(home, 'no-claude'), ...(opts.env ?? {}) });
@@ -39,12 +33,10 @@ export function syn(home: string, args: string[], opts: { input?: string; env?: 
   try {
     json = JSON.parse(r.stdout);
   } catch {
-    /* not JSON */
   }
   return { code: r.status ?? -1, out: r.stdout ?? '', err: r.stderr ?? '', json };
 }
 
-/** A disposable Claude Code root holding the given skills (SKILL.md with name and description only). */
 export function fakeClaudeRoot(skills: { name: string; description: string; body?: string }[]) {
   const root = tempDir('claude');
   for (const s of skills) {

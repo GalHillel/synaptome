@@ -1,6 +1,7 @@
 # Benchmarks
 
-What was measured, how, and what it does not show. Every figure here comes from a file or a command in this repository.
+What was measured, how, and what it does not show. Every figure comes from a file or a command in this repository, or, where
+it says so, in the source of version 1.0.0.
 
 ## Does an agent use the right capability without being asked?
 
@@ -25,7 +26,7 @@ second agent, Kilo Code, was weaker: it asked Synaptome in one of two tasks that
 **What it does not show.** The registry held 82 capabilities, and the skills that fit were written for the test. It is one run with each model
 for each task. It says nothing about whether the rules made the work better in general, only that they were followed.
 
-Repeat it: `npx tsx scripts/autonomy-lab/seed.ts <new home>`, then `node scripts/autonomy-lab/run.mjs --home <home>`.
+Repeat it: `npx tsx scripts/autonomy-lab/seed.ts <new home>`, then `node scripts/autonomy-lab/run.mjs --home <home> --model <provider/model>`.
 
 ## Does the agent at least see a fitting capability?
 
@@ -39,8 +40,8 @@ picks.
 | Sealed set | 4 of 16 | 9 of 16 |
 | Validation set, run once | 6 of 16 | 8 of 16 |
 
-So in a large, noisy registry a fitting skill is still missed about half the time. The registry is a private one, so
-only the script (`scripts/shortlist-eval.ts`) and the tasks can be checked here.
+So in a large, noisy registry a fitting skill is still missed about half the time. This was measured
+for 1.0.0 on a private registry; the script and the tasks are in the source of that version.
 
 ## Speed
 

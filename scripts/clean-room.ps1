@@ -1,14 +1,3 @@
-# Clean-room check (Phase 10 S6): the 15 steps of docs/QUICKSTART.md, run from the package file in a disposable profile.
-#
-# What "clean" means here: a new folder stands in for the user profile (USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP
-# all point into it), the environment has no SYNAPTOME_*, DRELQAVO_*, TSX*, NODE_OPTIONS or GitHub credentials, PATH
-# holds only Node and the Windows system folders, the working folder is outside the repository, and the package is
-# installed globally into a prefix inside the profile (never into the real npm global folder). This is not a separate
-# Windows account or Windows Sandbox (Windows 11 Home has no Sandbox; a new local account needs the owner's approval).
-#
-#   powershell -NoProfile -File scripts/clean-room.ps1 -Package dist\synaptome-0.2.0.tgz [-Out .tmp/clean-room]
-#   powershell -NoProfile -File scripts/clean-room.ps1 -Spec synaptome@0.2.0   (from the npm registry instead; the
-#     profile's own npm cache starts empty, so the package really is downloaded)
 param(
   [string]$Package,
   [string]$Spec,
@@ -16,6 +5,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'batch-file.ps1')
 if ([bool]$Package -eq [bool]$Spec) { throw 'give exactly one of -Package <file> or -Spec <name@version>' }
 if ($Spec -and $Spec -notmatch '^[a-z0-9@][a-z0-9._/@-]*$') { throw "-Spec '$Spec' is not a plain package spec" }
 $pkg = if ($Package) { (Resolve-Path $Package).Path } else { $Spec }
@@ -31,7 +21,6 @@ $nodeDir = Split-Path -Parent (Get-Command node).Source
 $realHome = Join-Path $env:LOCALAPPDATA 'synaptome'
 $realHomeBefore = if (Test-Path $realHome) { (Get-Item $realHome).LastWriteTimeUtc.Ticks } else { 'absent' }
 
-# A clean environment for every step.
 $clean = @{}
 foreach ($k in @('SystemRoot', 'SystemDrive', 'windir', 'ComSpec', 'PATHEXT', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS')) { $v = [Environment]::GetEnvironmentVariable($k); if ($v) { $clean[$k] = $v } }
 $clean['USERPROFILE'] = $profileDir; $clean['HOME'] = $profileDir
@@ -44,7 +33,6 @@ $clean['npm_config_update_notifier'] = 'false'; $clean['npm_config_fund'] = 'fal
 function Invoke-Step([int]$n, [string]$title, [string]$exe, [string[]]$argv, [scriptblock]$check) {
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $exe
-  # cmd.exe gets its command line as written (S builds it); other programs get each argument quoted when needed.
   $psi.Arguments = if ($exe -eq $cmd) { $argv -join ' ' } else { ($argv | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' ' }
   $psi.WorkingDirectory = $profileDir
   $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
@@ -69,7 +57,6 @@ $syn = Join-Path $prefix 'synaptome.cmd'
 $cmd = "$env:SystemRoot\System32\cmd.exe"
 $npmCli = Join-Path $nodeDir 'node_modules\npm\bin\npm-cli.js'
 $node = Join-Path $nodeDir 'node.exe'
-# cmd /d /s /c ""<synaptome.cmd>" args"  (with /s, cmd removes the outer quotes and runs the rest as typed)
 function S([string[]]$a) { return @('/d', '/s', '/c', ('""' + $syn + '" ' + (($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + $_ + '"' } else { $_ } }) -join ' ') + '"')) }
 
 Invoke-Step 1 'Node.js 24 or later' $node @('--version') { param($c, $o) Need ($o -match '^v(2[4-9]|[3-9]\d)\.') "node is $o"; $o.Trim() } | Out-Null
@@ -97,7 +84,6 @@ Invoke-Step 11 'Undo' $cmd (S @('--json', 'rollback', $inst.installation.id)) { 
 Invoke-Step 12 'Route a task' $cmd (S @('--json', 'route', 'write release notes from the merged changes')) { param($c, $o, $j) Need ($c -eq 0) "exit $c"; "decision $($j.id): $(@($j.selected).Count) selected" } | Out-Null
 Invoke-Step 13 'Connect a project' $cmd (S @('--json', 'init', '--project', $project)) { param($c, $o, $j) Need ($c -eq 0) "exit $c"; foreach ($f in @('.mcp.json', '.claude\skills\synaptome\SKILL.md', '.claude\settings.local.json', '.synaptome-bridge.json')) { Need (Test-Path (Join-Path $project $f)) "missing $f" }; 'MCP entry, bridge skill, hook and record in the project only' } | Out-Null
 
-# 14. Interfaces: the dashboard serves its page; the workbench opens in a real console window on Get started and quits.
 $dash = New-Object System.Diagnostics.ProcessStartInfo
 $dash.FileName = $cmd; $dash.Arguments = (S @('--json', 'dashboard', '--port', '0', '--no-open')) -join ' '
 $dash.UseShellExecute = $false; $dash.RedirectStandardOutput = $true; $dash.RedirectStandardError = $true; $dash.WorkingDirectory = $profileDir
@@ -110,8 +96,8 @@ $results += [pscustomobject]@{ step = 14; title = 'Web Command Center'; command 
 Write-Host ("14 {0,-5} {1,6} ms  Web Command Center  {2}" -f $verdict, $sw.ElapsedMilliseconds, $note)
 $report = Join-Path $box 'tui-report.json'
 $tuiCmd = Join-Path $box 'tui.cmd'
-$lines = @('@echo off') + ($clean.Keys | ForEach-Object { "set `"$_=$($clean[$_])`"" }) + @("set `"SYNAPTOME_TUI_REPORT=$report`"", 'set "SYNAPTOME_TUI_EXIT_AFTER_MS=1500"', "cd /d `"$profileDir`"", "call `"$syn`"")
-Set-Content -Encoding ascii $tuiCmd $lines
+$lines = @($clean.Keys | ForEach-Object { "set `"$_=$($clean[$_])`"" }) + @("set `"SYNAPTOME_TUI_REPORT=$report`"", 'set "SYNAPTOME_TUI_EXIT_AFTER_MS=1500"', "cd /d `"$profileDir`"", "call `"$syn`"")
+Write-BatchFile $tuiCmd $lines
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $tp = Start-Process conhost.exe -ArgumentList @('cmd.exe', '/c', $tuiCmd) -PassThru
 $deadline = (Get-Date).AddSeconds(30); while ((Get-Date) -lt $deadline -and -not ((Test-Path $report) -and (Get-Content $report -Raw) -match 'restoredMs')) { Start-Sleep -Milliseconds 200 }
@@ -120,10 +106,8 @@ try { $t = Get-Content $report -Raw | ConvertFrom-Json; Need ($t.restoredMs -gt 
 $results += [pscustomobject]@{ step = 14; title = 'Terminal Workbench'; command = 'synaptome'; exit = 0; ms = $sw.ElapsedMilliseconds; verdict = $verdict; note = $note; stderr = '' }
 Write-Host ("14 {0,-5} {1,6} ms  Terminal Workbench  {2}" -f $verdict, $sw.ElapsedMilliseconds, $note)
 
-# 15. Remove everything, then look for anything left.
 Invoke-Step 15 'Undo everything and delete the data' $cmd (S @('--json', 'uninstall', '--everything', '--yes', '--delete-data')) { param($c, $o, $j) Need ($c -eq 0) "exit $c $o"; Need ($j.dataDeleted) 'data kept'; "$(@($j.installs).Count) install(s), $(@($j.projects).Count) project(s) undone; data deleted" } | Out-Null
 Invoke-Step 15 'Remove the program' $node @($npmCli, 'uninstall', '-g', '--prefix', $prefix, 'synaptome') { param($c, $o) Need ($c -eq 0) "npm exit $c"; Need (-not (Test-Path $syn)) 'command still there'; 'program removed' } | Out-Null
-# Only the part of each path inside the profile is looked at (the clean-room folder's own name contains the product name).
 $left = Get-ChildItem -Recurse -Force $profileDir -ErrorAction SilentlyContinue | Where-Object { $rel = $_.FullName.Substring($profileDir.Length); $rel -match 'synaptome' -and $rel -notmatch '\\npm-cache\\' }
 $projectLeft = @(Get-ChildItem -Recurse -Force $project | ForEach-Object { $_.Name })
 $realHomeAfter = if (Test-Path $realHome) { (Get-Item $realHome).LastWriteTimeUtc.Ticks } else { 'absent' }

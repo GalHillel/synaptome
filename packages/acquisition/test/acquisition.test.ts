@@ -15,7 +15,6 @@ const f = (p: string, content: string): FetchedFile => ({ path: p, content, size
 let sys: ReturnType<typeof tempSystem>;
 let claudeRoot: string;
 let deps: Deps;
-/** Mutable upstream: name -> files. Tests change it to simulate new upstream versions. */
 let upstream: Record<string, { files: FetchedFile[]; ref: string; skipped?: { path: string; reason: string }[] }>;
 
 function connector(): DiscoveryConnector {
@@ -39,8 +38,6 @@ async function discover(name: string): Promise<string> {
 
 beforeEach(() => {
   sys = tempSystem();
-  // These tests are about evaluation and installation, not how approval is granted: the 0.2.x automatic approval is
-  // switched on explicitly (M6 made standing grants the default way; see grants.test.ts).
   setSetting(sys.db, 'policy.legacyAutoApprove', true);
   claudeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-claude-'));
   fs.mkdirSync(path.join(claudeRoot, 'skills'), { recursive: true });
@@ -55,7 +52,6 @@ afterEach(() => {
 
 describe('acquisition pipeline', () => {
   it('quarantines, audits, registers, tests and auto-promotes a safe declarative skill into the sandbox only', async () => {
-    // Under a standing grant (M6), not the legacy setting: the approval is written to the decision ledger.
     setSetting(sys.db, 'policy.legacyAutoApprove', false);
     createGrant(sys, { preset: 'balanced', publishers: ['acme'], by: 'test' });
     const id = await discover('release-notes');
@@ -69,7 +65,7 @@ describe('acquisition pipeline', () => {
     expect(cap.status).toBe('approved');
     expect(cap.installedHosts).toEqual(['claude-code:sandbox']);
     expect(fs.existsSync(getCandidate(sys, id)!.quarantinePath!)).toBe(true);
-    expect(fs.readdirSync(path.join(claudeRoot, 'skills'))).toEqual([]); // the real host was not touched
+    expect(fs.readdirSync(path.join(claudeRoot, 'skills'))).toEqual([]);
     expect(cap.record.provenance).toMatchObject({ verified: true, sourceId: 'fx' });
     expect(cap.record.commit).toBe('a'.repeat(40));
     expect(recentEvents(sys.db, 50).map((e) => e.type)).toEqual(expect.arrayContaining(['candidate.quarantined', 'audit.completed', 'candidate.registered', 'gate.evaluated', 'capability.approved', 'install.completed']));
@@ -149,9 +145,8 @@ describe('installation, rollback and the real-host guardrails', () => {
     expect(real.targetPath).toBe(target);
     expect(fs.existsSync(path.join(target, 'SKILL.md'))).toBe(true);
     expect(JSON.parse(fs.readFileSync(path.join(target, '.synaptome.json'), 'utf8'))).toMatchObject({ capabilityId: capId, managedBy: 'synaptome' });
-    expect(install(sys, deps, capId, { host: 'claude-code', scope: 'real', confirmReal: true }).id).toBe(real.id); // idempotent
+    expect(install(sys, deps, capId, { host: 'claude-code', scope: 'real', confirmReal: true }).id).toBe(real.id);
 
-    // Budget: a second capability may not enter the real host.
     upstream.second = { ref: '3'.repeat(40), files: [f('SKILL.md', skillMd('second')), f('LICENSE', MIT)] };
     const second = await evaluateCandidate(sys, deps, await discover('second'));
     expect(() => install(sys, deps, second.capabilityId!, { host: 'claude-code', scope: 'real', confirmReal: true })).toThrow(/budget reached \(1\/1\)/);
@@ -189,7 +184,6 @@ describe('installation, rollback and the real-host guardrails', () => {
     const first = listInstallations(sys, { managedOnly: true })[0];
     const target = first.targetPath;
 
-    // Upstream adds a script: must not be silently accepted.
     upstream['release-notes'] = { ref: 'f'.repeat(40), files: [f('SKILL.md', skillMd('release-notes', 'v2')), f('scripts/x.sh', 'echo hi'), f('LICENSE', MIT)] };
     await scan(sys, deps.connectors.get('fx'), { mode: 'incremental' });
     expect(getCandidate(sys, id)!.updateAvailable).toBe(true);
@@ -198,9 +192,8 @@ describe('installation, rollback and the real-host guardrails', () => {
     expect(insp.newExecutables).toEqual(['scripts/x.sh']);
     expect(insp.permissionsAdded).toContain('shell');
     expect(insp.tier).toEqual({ from: 'A', to: 'B' });
-    expect(getCapability(sys, r1.capabilityId!)!.contentHash).toBe(first.contentHash); // nothing applied by inspection
+    expect(getCapability(sys, r1.capabilityId!)!.contentHash).toBe(first.contentHash);
 
-    // A benign update: text only.
     upstream['release-notes'] = { ref: '9'.repeat(40), files: [f('SKILL.md', skillMd('release-notes', 'Second edition wording.')), f('LICENSE', MIT)] };
     await scan(sys, deps.connectors.get('fx'), { mode: 'incremental' });
     const r2 = await applyUpdate(sys, deps, id);

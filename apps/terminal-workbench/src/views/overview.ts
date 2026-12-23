@@ -1,10 +1,7 @@
+import { localTime } from '@synaptome/core';
 import type { Api } from '@synaptome/service';
 import { type ViewDef, type Action, type Item, GLYPH, mark, mid, strong, when, H, P, KV, section } from '../kit';
 
-/**
- * The Overview reloads on every live event, so it shows the quick diagnostics; the two slow checks (database integrity
- * scan, GitHub sign-in) run when asked (action on any diagnostics row) and their result is kept for the session.
- */
 const fullRuns = new WeakMap<object, { at: string; checks: any[] }>();
 const SLOW = new Set(['db-integrity', 'github-auth']);
 const runFull: Action = {
@@ -17,7 +14,6 @@ const runFull: Action = {
   },
 };
 
-/** The same six facts as Home in the browser. Loaded is not used, and used is not helpful. */
 const STAGES: Record<string, [string, string]> = {
   found: ['Found', 'In sources, or already on this machine.'], checked: ['Checked', 'Read by the security audit.'], approved: ['Approved', 'By you, or by a policy you signed.'],
   offered: ['Offered', 'Selected for a task.'], loaded: ['Loaded', 'An agent read the text in a session.'], helped: ['Helped', 'You, or a passing check, said so. A model cannot.'],
@@ -47,7 +43,7 @@ export const view: ViewDef = {
       { id: 'routing', cells: ['Routing decisions', strong(o.routing.decisions), mid(`${o.routing.activations} activations, ${o.routing.openGaps} open gaps`)], raw: { lines: [KV('decisions', o.routing.decisions), KV('activations', o.routing.activations), KV('open gaps', o.routing.openGaps)] } },
       { id: 'forge', cells: ['Forge candidates', strong(o.forge.candidates), mid(`${o.forge.evalRuns} evaluation runs`)], raw: { lines: [KV('candidates', o.forge.candidates), KV('eval runs', o.forge.evalRuns)] } },
       section('Discovery sources'),
-      ...scanned.map((s: any) => ({ id: `src-${s.id}`, cells: [s.title, mark(s.health), s.last_complete_at ? mid(`scanned ${s.last_complete_at.slice(0, 16)}`) : { t: 'NEVER SCANNED', c: 'warn' as const, b: true }], raw: { lines: [H(s.title), KV('connectivity', s.health), KV('detail', s.health_detail), KV('last complete scan', s.last_complete_at ?? 'never scanned'), KV('last attempt', s.last_scan_at ?? 'never')] } })),
+      ...scanned.map((s: any) => ({ id: `src-${s.id}`, cells: [s.title, mark(s.health), s.last_complete_at ? mid(`scanned ${localTime(s.last_complete_at).slice(0, 16)}`) : { t: 'NEVER SCANNED', c: 'warn' as const, b: true }], raw: { lines: [H(s.title), KV('connectivity', s.health), KV('detail', s.health_detail), KV('last complete scan', localTime(s.last_complete_at) || 'never scanned'), KV('last attempt', localTime(s.last_scan_at) || 'never')] } })),
       ...(never.length ? [{ id: 'src-never', cells: [`${never.length} more`, { t: 'NEVER SCANNED', c: 'warn' as const }, mid('listed in the Sources view')], raw: { lines: [H('Never scanned'), ...never.map((x: any) => P(x.title, 'mid'))] } }] : []),
       section('Diagnostics'),
       ...diag.map((d: any) => ({ id: `diag-${d.id}`, cells: [d.label, mark(d.status, d.status === 'ok' ? 'ok' : d.status === 'warn' ? 'notice' : d.status === 'unknown' ? 'not run' : 'FAILED'), mid(d.detail)], raw: { diag: true, lines: [H(d.label), KV('result', d.status === 'unknown' ? 'not run' : d.status), P(d.detail)] } })),

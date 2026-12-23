@@ -4,8 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import type { TestProject } from 'vitest/node';
 
-// Builds the package once for the whole black-box run (or uses SYNAPTOME_DIST, e.g. an unpacked published tarball),
-// and hands its folder to the tests. The tests then only run `node <dist>/synaptome.mjs …`.
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 
 declare module 'vitest' {
@@ -15,7 +13,7 @@ declare module 'vitest' {
 }
 
 export default function setup(project: TestProject) {
-  let dist = process.env.SYNAPTOME_DIST;
+  let dist = process.env.SYNAPTOME_DIST && path.resolve(process.env.SYNAPTOME_DIST);
   let built: string | null = null;
   if (!dist) {
     built = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-bb-dist-'));

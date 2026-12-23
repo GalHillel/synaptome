@@ -2,6 +2,7 @@ export * from './db';
 export * from './proc';
 export * from './host-events';
 export * from './signals';
+export * from './verdicts';
 export * from './failures';
 export * from './privacy';
 export * from './schema';
@@ -11,8 +12,10 @@ export * from './testing';
 export * from './taxonomy';
 
 export * from './identity';
+export * from './paths';
 export * from './migrate';
 export * from './lifecycle';
+export * from './audit-rules';
 export * from './authority';
 export * from './seal';
 export * from './notify';

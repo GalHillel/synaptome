@@ -53,7 +53,7 @@ describe('command surface', () => {
     await expect(api.call('nope')).rejects.toMatchObject({ status: 404, code: 'unknown-command' });
     await expect(api.call('capabilities.get', { id: 'missing' })).rejects.toMatchObject({ status: 404 });
     await expect(api.call('capabilities.install', { id: 'a.pending' })).rejects.toMatchObject({ status: 409, code: 'not-approved' });
-    await expect(api.call('capabilities.install', { id: 'a.release-notes', real: true })).rejects.toMatchObject({ code: 'owner-only' }) // D-077 (review 2, M4);
+    await expect(api.call('capabilities.install', { id: 'a.release-notes', real: true })).rejects.toMatchObject({ code: 'owner-only' })
     await expect(api.call('settings.set', { key: 'policy.nope', value: 1 })).rejects.toBeInstanceOf(ApiError);
     await expect(api.call('scan.run', { mode: 'need' })).rejects.toMatchObject({ status: 400 });
   });
@@ -73,7 +73,7 @@ describe('local server', () => {
     const bad = await post(server, 'capabilities.get', { id: 'missing' });
     expect(bad.status).toBe(404);
     expect((await bad.json()).error.code).toBe('not-found');
-    expect((await fetch(`${server.url}api/call/system.overview`)).status).toBe(404); // GET is not a command route
+    expect((await fetch(`${server.url}api/call/system.overview`)).status).toBe(404);
   });
 
   const stream = (s: ServerHandle, headers: Record<string, string> = {}, query = '') => fetch(`${s.url}api/events/stream${query}`, { headers });
@@ -99,8 +99,8 @@ describe('local server', () => {
     const deadline = Date.now() + 5000;
     while (!text.includes('test.live') && Date.now() < deadline) text += new TextDecoder().decode((await reader.read()).value);
     await reader.cancel();
-    expect(text).toContain('test.missed'); // replayed after the last seen id
-    expect(text).toContain('test.live'); // delivered live
+    expect(text).toContain('test.missed');
+    expect(text).toContain('test.live');
     expect(text).not.toContain('test.before');
   });
 
@@ -108,7 +108,6 @@ describe('local server', () => {
     server = await startServer(sys, { port: 0, claudeRoot });
     const res = await stream(server, { 'x-synaptome-token': server.token });
     const reader = res.body!.getReader();
-    // What the bridge's observer hook writes when Claude Code loads a skill (another process, through the spool).
     const at = Date.now();
     appendSpool(sys.home, { ts: new Date().toISOString(), sid: 'live-1', host: 'claude-code', ev: 'tool', tool: 'Skill', subject: 'release-notes' });
     let text = '';
@@ -132,7 +131,7 @@ describe('local server', () => {
     expect(r.hooks).toEqual([expect.objectContaining({ event: 'SessionStart', scope: 'user' })]);
     expect(r.findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'hook-program-missing', severity: 'error' })]));
     expect(r.project).toBe(path.resolve(project));
-    expect(fs.readFileSync(settings, 'utf8')).toBe(before); // read only
+    expect(fs.readFileSync(settings, 'utf8')).toBe(before);
     expect(fs.readdirSync(project)).toEqual([]);
     fs.rmSync(project, { recursive: true, force: true });
   });
@@ -155,18 +154,18 @@ describe('local server', () => {
   it('never accepts a credential in the URL and refuses every unauthenticated or cross-site stream request', async () => {
     server = await startServer(sys, { port: 0, claudeRoot });
     const good = { 'x-synaptome-token': server.token };
-    expect((await stream(server)).status).toBe(401); // no credential
+    expect((await stream(server)).status).toBe(401);
     expect((await stream(server, { 'x-synaptome-token': 'wrong' })).status).toBe(401);
     expect((await stream(server, { 'x-synaptome-token': server.token.slice(0, -1) + 'x' })).status).toBe(401);
-    expect((await stream(server, {}, `?token=${server.token}`)).status).toBe(400); // the old URL form, even with the right value
-    expect((await stream(server, good, `?token=${server.token}`)).status).toBe(400); // refused even alongside a valid header
-    expect((await stream(server, { ...good, cookie: `token=${server.token}` })).status).toBe(200); // cookies are ignored, not required
-    expect((await stream(server, { cookie: `token=${server.token}; x-synaptome-token=${server.token}` })).status).toBe(401); // a cookie alone is never a credential
+    expect((await stream(server, {}, `?token=${server.token}`)).status).toBe(400);
+    expect((await stream(server, good, `?token=${server.token}`)).status).toBe(400);
+    expect((await stream(server, { ...good, cookie: `token=${server.token}` })).status).toBe(200);
+    expect((await stream(server, { cookie: `token=${server.token}; x-synaptome-token=${server.token}` })).status).toBe(401);
     expect((await stream(server, { ...good, origin: 'https://evil.example' })).status).toBe(403);
-    expect((await stream(server, { ...good, origin: `http://localhost:${server.port + 1}` })).status).toBe(403); // another local port is another origin
+    expect((await stream(server, { ...good, origin: `http://localhost:${server.port + 1}` })).status).toBe(403);
     expect((await stream(server, { ...good, 'sec-fetch-site': 'cross-site' })).status).toBe(403);
     expect((await stream(server, { ...good, 'sec-fetch-site': 'same-site' })).status).toBe(403);
-    expect(await rawGet(server, '/api/events/stream', { ...good, host: 'evil.example' })).toBe(403); // DNS rebinding
+    expect(await rawGet(server, '/api/events/stream', { ...good, host: 'evil.example' })).toBe(403);
     expect(await rawGet(server, '/api/events/stream', { ...good, host: `127.0.0.1:${server.port}` })).toBe(200);
   });
 
@@ -198,6 +197,6 @@ describe('local server', () => {
       expect([name, (await post(server, name, {}, { origin: 'https://evil.example' })).status]).toEqual([name, 403]);
       expect([name, await rawPost(name, { 'x-synaptome-token': server.token, host: 'evil.example' })]).toEqual([name, 403]);
     }
-    expect(events()).toBe(before); // nothing ran
+    expect(events()).toBe(before);
   });
 });

@@ -18,10 +18,8 @@ export interface HostCatalog { hosts: HostManifest[]; evidence: HostEvidence[]; 
 let shipped: { hosts: HostManifest[]; evidence: HostEvidence[] } | null = null;
 const loadShipped = () => (shipped ??= { hosts: bundled.map((m: any) => parseManifest(m, `built-in manifest "${m?.id}"`, true)), evidence: (evidence as unknown[]).map((e) => evidenceSchema.parse(e)) });
 
-/** Folder for hosts the person adds themselves: one JSON manifest per host. */
 export const customHostsDir = (home: string) => path.join(home, 'hosts');
 
-/** The built-in hosts plus the person's own. A custom manifest adds a host; it cannot replace a built-in one. */
 export function loadHosts(home?: string): HostCatalog {
   const base = loadShipped();
   const hosts = [...base.hosts];
@@ -32,7 +30,7 @@ export function loadHosts(home?: string): HostCatalog {
     const file = path.join(dir as string, f);
     try {
       if (fs.statSync(file).size > 64_000) throw new Error('larger than 64 kB');
-      const m = parseManifest(JSON.parse(fs.readFileSync(file, 'utf8')), f);
+      const m = parseManifest(JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')), f);
       if (hosts.some((h) => h.id === m.id)) throw new Error(`the id "${m.id}" is already taken`);
       hosts.push(m);
       custom.add(m.id);
@@ -43,7 +41,6 @@ export function loadHosts(home?: string): HostCatalog {
   return { hosts, evidence: base.evidence, problems, custom };
 }
 
-/** The host behind an MCP connection, from the name its client states; null when no manifest claims that name. */
 export function hostOfClient(name: string | undefined, catalog: HostCatalog): string | null {
   if (!name) return null;
   const n = name.toLowerCase();

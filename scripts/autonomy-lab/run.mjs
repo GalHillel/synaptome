@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-/**
- * The autonomy lab: does an ordinary request make a real host find, load and use the right capability, although nobody
- * mentions Synaptome? Real host, real model, disposable containers, free models that need no account. Same tasks with
- * and without Synaptome. What happened is read from Synaptome's own records and from the finished files, never from what
- * the model says about itself.
- *
- *   npx tsx scripts/autonomy-lab/seed.ts <new home>
- *   node scripts/autonomy-lab/run.mjs --home <home> [--host opencode] [--model <id>] [--arms connected,control]
- *                                     [--resume <run folder>]   finished sessions are read, not run again
- *                                     [--only id,id] [--repeat 1] [--parallel 3] [--out <file.json>]
- *
- * Only the fixture tasks leave this machine (to the free model's provider).
- */
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,23 +8,29 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const argv = process.argv.slice(2);
 const opt = (n, d) => (argv.includes(`--${n}`) ? argv[argv.indexOf(`--${n}`) + 1] : d);
-/** `run`: one prompt, non-interactive, JSON events on stdout. The prompt arrives in $PROMPT. */
 const HOSTS = {
-  opencode: { pkg: 'opencode-ai', bin: 'opencode', model: 'opencode/big-pickle', run: 'opencode run --format json --auto -m "$MODEL" "$PROMPT"' },
-  'kilo-code': { pkg: '@kilocode/cli', bin: 'kilo', model: '', run: 'kilo run --format json --auto ${MODEL:+-m "$MODEL"} "$PROMPT"' },
+  opencode: { pkg: 'opencode-ai', bin: 'opencode', run: 'opencode run --format json --auto -m "$MODEL" "$PROMPT"' },
+  'kilo-code': { pkg: '@kilocode/cli', bin: 'kilo', run: 'kilo run --format json --auto -m "$MODEL" "$PROMPT"' },
 };
 const hostId = opt('host', 'opencode');
 const host = HOSTS[hostId];
-const model = opt('model', host.model);
+const model = opt('model');
+if (!host || !model || !opt('home')) throw new Error('usage: node scripts/autonomy-lab/run.mjs --home <seeded home> --model <provider/model> [--host opencode|kilo-code]; use a local model, or one whose provider keeps nothing and does not train on it');
 const spec = JSON.parse(fs.readFileSync(path.join(root, 'scripts/autonomy-lab/tasks.json'), 'utf8'));
 const only = opt('only')?.split(',');
 const tasks = spec.tasks.filter((t) => !only || only.includes(t.id));
 const arms = opt('arms', 'connected,control').split(',');
 const seedHome = path.resolve(opt('home'));
 const resume = opt('resume');
-const work = resume ? path.resolve(resume) : fs.mkdtempSync(path.join(root, '.tmp', 'autonomy', 'run-'));
+const runs = path.join(root, '.tmp', 'autonomy');
+fs.mkdirSync(runs, { recursive: true });
+const work = resume ? path.resolve(resume) : fs.mkdtempSync(path.join(runs, 'run-'));
 const image = `synaptome-lab-${hostId}`;
-const docker = (args, input) => spawnSync('docker', args, { encoding: 'utf8', input, env: { ...process.env, MSYS_NO_PATHCONV: '1' }, maxBuffer: 1 << 28 });
+const docker = (args, input) => {
+  const r = spawnSync('docker', args, { encoding: 'utf8', input, env: { ...process.env, MSYS_NO_PATHCONV: '1' }, maxBuffer: 1 << 28 });
+  if (r.error) throw new Error(`docker could not be started: ${r.error.message}`);
+  return r;
+};
 
 if (docker(['image', 'inspect', image]).status !== 0) {
   const b = docker(['build', '-t', image, '-'], `FROM node:24-slim\nRUN apt-get update -qq && apt-get install -y -qq git ca-certificates >/dev/null && npm install -g --no-fund --no-audit --allow-scripts=${host.pkg} ${host.pkg}\n`);
@@ -55,11 +48,10 @@ const matchFiles = (dir, pattern) => {
 };
 const marker = (dir, [file, re]) => matchFiles(dir, file).some((f) => new RegExp(re, 'm').test(fs.readFileSync(path.join(dir, f), 'utf8')));
 
-// The service's own words, not "rate limit" in general: a model that reviews an API writes about rate limits.
 const LIMIT = /Free usage limit reached|"statusCode": ?429/;
 let limited = false;
 function session(task, arm, rep) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const dir = path.join(work, `${task.id}-${arm}-${rep}`);
     const saved = path.join(dir, 'events.jsonl');
     if (fs.existsSync(saved) && !LIMIT.test(fs.readFileSync(saved, 'utf8') + fs.readFileSync(path.join(dir, 'stderr.txt'), 'utf8'))) return resolve(evaluate(dir, task, arm, rep, null));
@@ -73,14 +65,13 @@ function session(task, arm, rep) {
     const t0 = Date.now();
     const name = `synaptome-session-${path.basename(work)}-${task.id}-${arm}-${rep}`;
     const c = spawn('docker', ['run', '--rm', '--init', '--name', name, '--cpus', '1.5', '--memory', '2g', '-e', 'PROMPT', '-e', 'MODEL', '-v', `${project}:/work`, '-v', `${data}:/data`, '-v', `${dist}:/opt/synaptome:ro`, '-w', '/work', image, 'bash', '-c', `git init -q . 2>/dev/null; ${connect} ${host.run}`], { env: { ...process.env, PROMPT: task.prompt, MODEL: model, MSYS_NO_PATHCONV: '1' } });
-    // A session that hangs is ended from outside: hosts leave child processes that keep a container alive.
     const limit = setTimeout(() => docker(['kill', name]), 300_000);
     let out = '';
     let err = '';
-    // A free quota that ran out is respected: this session stops, and no new one starts.
     const watch = () => { if (!limited && LIMIT.test(out.slice(-4000) + err.slice(-4000))) { limited = true; docker(['kill', name]); } };
     c.stdout.on('data', (d) => ((out += d), watch()));
     c.stderr.on('data', (d) => ((err += d), watch()));
+    c.on('error', reject);
     c.on('close', (code) => {
       clearTimeout(limit);
       fs.writeFileSync(path.join(dir, 'events.jsonl'), out);
@@ -90,33 +81,31 @@ function session(task, arm, rep) {
   });
 }
 
-/** What happened, from Synaptome's records and the finished files. */
 function evaluate(dir, task, arm, rep, seconds) {
   const project = path.join(dir, 'project');
   const data = path.join(dir, 'home');
   const out = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8');
   const err = fs.readFileSync(path.join(dir, 'stderr.txt'), 'utf8');
-      const db = new DatabaseSync(path.join(data, 'synaptome.db'));
-      const seen = db.prepare("SELECT payload FROM events WHERE type='mcp.connected' ORDER BY id DESC LIMIT 1").get();
-      const routes = db.prepare(`SELECT origin, selected FROM route_decisions WHERE id > ${before.route}`).all().map((r) => ({ origin: r.origin, selected: JSON.parse(r.selected).map((s) => s.capabilityId) }));
-      const loaded = db.prepare(`SELECT capability_id id, host, reason FROM activations WHERE id > ${before.act} ORDER BY id`).all();
-      db.close();
-      const events = out.split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
-      const stamps = events.map((e) => e.timestamp).filter(Number.isFinite);
-      const tools = events.filter((e) => e.type === 'tool_use').map((e) => e.part?.tool).filter(Boolean);
-      const tokens = events.filter((e) => e.type === 'step_finish').reduce((n, e) => n + (e.part?.tokens?.input ?? 0) + (e.part?.tokens?.cache?.read ?? 0) + (e.part?.tokens?.output ?? 0), 0);
-      const want = task.needs && `house.${task.needs}`;
-      const marks = task.markers.map((m) => marker(project, m));
-      const r = {
-        task: task.id, arm, rep, needs: task.needs, ran: !LIMIT.test(out + err) && events.some((e) => e.type === 'text' || e.type === 'tool_use'), seconds: seconds ?? (stamps.length ? Math.round((stamps.at(-1) - stamps[0]) / 1000) : null), tokens, tools: [...new Set(tools)],
-        recognised: !!seen, routed: routes.length > 0, routedBy: [...new Set(routes.map((x) => x.origin))],
-        selectedRight: want ? routes.some((x) => x.selected[0] === want) : routes.every((x) => !x.selected.length),
-        loaded: loaded.map((l) => l.id), loadedRight: want ? loaded.some((l) => l.id === want) : !loaded.length,
-        markers: `${marks.filter(Boolean).length}/${marks.length}`, used: want ? marks.length > 0 && marks.every(Boolean) : null,
-        
-      };
-      console.log(`${r.ran ? ' ' : '!'} ${task.id.padEnd(14)} ${arm.padEnd(10)} ${String(r.seconds).padStart(4)} s  recognised ${+r.recognised} routed ${+r.routed} right ${+r.selectedRight} loaded ${+(r.loaded.length > 0)} rules ${r.markers}  ${r.tools.join(',').slice(0, 90)}`);
-      return r;
+  const db = new DatabaseSync(path.join(data, 'synaptome.db'));
+  const seen = db.prepare("SELECT payload FROM events WHERE type='mcp.connected' ORDER BY id DESC LIMIT 1").get();
+  const routes = db.prepare(`SELECT origin, selected FROM route_decisions WHERE id > ${before.route}`).all().map((r) => ({ origin: r.origin, selected: JSON.parse(r.selected).map((s) => s.capabilityId) }));
+  const loaded = db.prepare(`SELECT capability_id id, host, reason FROM activations WHERE id > ${before.act} ORDER BY id`).all();
+  db.close();
+  const events = out.split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+  const stamps = events.map((e) => e.timestamp).filter(Number.isFinite);
+  const tools = events.filter((e) => e.type === 'tool_use').map((e) => e.part?.tool).filter(Boolean);
+  const tokens = events.filter((e) => e.type === 'step_finish').reduce((n, e) => n + (e.part?.tokens?.input ?? 0) + (e.part?.tokens?.cache?.read ?? 0) + (e.part?.tokens?.output ?? 0), 0);
+  const want = task.needs && `house.${task.needs}`;
+  const marks = task.markers.map((m) => marker(project, m));
+  const r = {
+    task: task.id, arm, rep, needs: task.needs, ran: !LIMIT.test(out + err) && events.some((e) => e.type === 'text' || e.type === 'tool_use'), seconds: seconds ?? (stamps.length ? Math.round((stamps.at(-1) - stamps[0]) / 1000) : null), tokens, tools: [...new Set(tools)],
+    recognised: !!seen, routed: routes.length > 0, routedBy: [...new Set(routes.map((x) => x.origin))],
+    selectedRight: want ? routes.some((x) => x.selected[0] === want) : routes.every((x) => !x.selected.length),
+    loaded: loaded.map((l) => l.id), loadedRight: want ? loaded.some((l) => l.id === want) : !loaded.length,
+    markers: `${marks.filter(Boolean).length}/${marks.length}`, used: want ? marks.length > 0 && marks.every(Boolean) : null,
+  };
+  console.log(`${r.ran ? ' ' : '!'} ${task.id.padEnd(14)} ${arm.padEnd(10)} ${String(r.seconds).padStart(4)} s  recognised ${+r.recognised} routed ${+r.routed} right ${+r.selectedRight} loaded ${+(r.loaded.length > 0)} rules ${r.markers}  ${r.tools.join(',').slice(0, 90)}`);
+  return r;
 }
 
 const queue = tasks.flatMap((t) => arms.flatMap((a) => Array.from({ length: Number(opt('repeat', '1')) }, (_, i) => [t, a, i])));

@@ -4,9 +4,6 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { appContainerCopies } from '../src/index';
 
-// Windows packaged apps (MSIX: the Claude desktop app) keep their own copy of files their processes write under
-// AppData (Packages\<package>\LocalCache\Local\…). Found on a real machine (2026-11-18): the package's copy of the
-// home's main database file shadowed the real one, and SQLite paired it with the real write-ahead log ("malformed").
 const made: string[] = [];
 afterEach(() => {
   for (const d of made.splice(0)) fs.rmSync(d, { recursive: true, force: true });
@@ -33,7 +30,6 @@ describe('home seen through a packaged app (MSIX virtualization)', () => {
     fs.mkdirSync(shadow, { recursive: true });
     fs.writeFileSync(path.join(shadow, 'synaptome.db'), '');
     expect(appContainerCopies(home, { platform: 'win32', localAppData: local, appData })).toEqual({ redirected: false, copies: [{ package: 'Claude', path: shadow }] });
-    // A probe written "in the home" by a redirected process appears in the package's copy.
     fs.writeFileSync(path.join(shadow, '.write-probe-1'), 'x');
     expect(appContainerCopies(home, { platform: 'win32', localAppData: local, appData, probe: '.write-probe-1' }).redirected).toBe(true);
   });

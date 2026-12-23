@@ -20,8 +20,7 @@ Exact, calm, unhurried. A clear path rather than a mission-control wall. It tell
 The product is called **Synaptome**: the complete map of the synapses in a nervous system. It names what the product
 keeps, a map of every capability and the connections between them. Pronounced "sih-NAP-tome".
 
-Clearance evidence, the alternatives that were considered and the open legal items are in
-[`docs/history/NAMING_CLEARANCE.md`](../docs/history/NAMING_CLEARANCE.md). The name is not legally cleared; that is a release gate.
+The name is not legally cleared.
 
 ## Voice and copy
 

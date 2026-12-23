@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { type CandidateDraft, type DiscoveryConnector, getCandidate, listCandidates, recentEvents, setSetting, tempSystem } from '@synaptome/core';
-import { ConnectorRegistry, OverlapIndex, backfillIdentities, classifyPackage, identityGroup, lifecycleLabels, publisherIdentity, checkUpdates, findOverlap, findOverlapExhaustive, evaluationQueue, sameUnit, listSources, rankDraft, scan, scanAll, scanHistory, schedulePlan, syncSources } from '../src/index';
+import { ConnectorRegistry, OverlapIndex, backfillIdentities, classifyPackage, identityGroup, lifecycleLabels, publisherIdentity, checkUpdates, findOverlap, findOverlapExhaustive, evaluationQueue, sameUnit, listSources, rankDraft, scan, scanAll, scanHistory, syncSources } from '../src/index';
 
 let sys: ReturnType<typeof tempSystem>;
 afterEach(() => sys?.dispose());
 
-/** A connector defined entirely in this test file: proves new sources need no change to core or the engine. */
 function fixtureConnector(id: string, drafts: () => CandidateDraft[], over: Partial<DiscoveryConnector> = {}): DiscoveryConnector {
   return {
     id,
@@ -54,7 +53,7 @@ describe('discovery engine', () => {
     expect(third.updated).toBe(1);
     const c = getCandidate(sys, first.candidateIds[0])!;
     expect(c.updateAvailable).toBe(true);
-    expect(c.ref).toBe('a'.repeat(40)); // pinned audited ref is preserved
+    expect(c.ref).toBe('a'.repeat(40));
     expect(c.signals.upstreamRef).toBe('b'.repeat(40));
   });
 
@@ -71,7 +70,7 @@ describe('discovery engine', () => {
     const similar = getCandidate(sys, reports[1].candidateIds[1])!;
     expect(similar.duplicateOf).toBeNull();
     expect(similar.overlap.length).toBeGreaterThan(0);
-    expect(listCandidates(sys).total).toBe(3); // nothing merged
+    expect(listCandidates(sys).total).toBe(3);
   });
 
   it('reports a search that stopped early (a rate limit) as partial, with the reason, keeping what it found', async () => {
@@ -93,13 +92,12 @@ describe('discovery engine', () => {
     expect(await scan(sys, reg.get('plain'), { mode: 'full' })).toMatchObject({ status: 'skipped', notes: [expect.stringMatching(/cannot be walked completely/)] });
     stopped = 'request budget of 2 page(s) reached before the end of the registry';
     expect((await scan(sys, reg.get('walk'), { mode: 'full' })).status).toBe('partial');
-    expect(listSources(sys, reg).find((s) => s.id === 'walk')!.lastFullSyncAt).toBeNull(); // not finished, not claimed
+    expect(listSources(sys, reg).find((s) => s.id === 'walk')!.lastFullSyncAt).toBeNull();
     stopped = undefined;
     expect((await scan(sys, reg.get('walk'), { mode: 'full' })).status).toBe('completed');
     expect(listSources(sys, reg).find((s) => s.id === 'walk')!.lastFullSyncAt).toEqual(expect.any(String));
-    // The earlier partial run's error is history once a later scan completed (found in the live registry sync).
     expect(listSources(sys, reg).find((s) => s.id === 'walk')!.lastError).toBeNull();
-    expect(seen.at(-1)).toBe(`full:${Number.POSITIVE_INFINITY}`); // the per-query item default does not cut a full sync short
+    expect(seen.at(-1)).toBe(`full:${Number.POSITIVE_INFINITY}`);
   });
 
   it('withdrawn upstream: never added when new; a known entry is marked, leaves the queue, and an acquired one raises a notification (M4)', async () => {
@@ -108,7 +106,7 @@ describe('discovery engine', () => {
     const reg = new ConnectorRegistry().register(fixtureConnector('reg', () => [draft({ upstreamStatus: status, publishedAt: '2026-07-01T00:00:00Z' }), draft({ externalId: 'gone-before-seen', name: 'gone', upstreamStatus: 'deleted' })]));
     syncSources(sys, reg);
     const first = await scan(sys, reg.get('reg'), { mode: 'broad' });
-    expect(first.added).toBe(1); // the deleted entry nobody had seen is not added
+    expect(first.added).toBe(1);
     expect(first.notes.join(' ')).toMatch(/1 withdrawn upstream, not added/);
     const id = first.candidateIds[0];
     expect(sys.db.get<any>('SELECT upstream_status, published_at, state FROM candidates WHERE id=?', id)).toMatchObject({ upstream_status: 'active', published_at: '2026-07-01T00:00:00Z', state: 'queued' });
@@ -121,7 +119,6 @@ describe('discovery engine', () => {
     expect(evaluationQueue(sys).map((x) => x.id)).not.toContain(id);
     expect(recentEvents(sys.db, 20).map((e) => e.type)).toContain('candidate.upstream-withdrawn');
     expect(sys.db.all<any>("SELECT title FROM notifications WHERE kind='upstream'").map((n) => n.title).join(' ')).toMatch(/pdf-tools.*deprecated/);
-    // Seen again with the same status: no second notification.
     await scan(sys, reg.get('reg'), { mode: 'incremental' });
     expect(sys.db.get<any>("SELECT COUNT(*) n FROM notifications WHERE kind='upstream'").n).toBe(1);
   });
@@ -136,7 +133,6 @@ describe('discovery engine', () => {
       const pick = (n: number) => Array.from({ length: n }, () => vocab[Math.floor(rnd() * vocab.length)]);
       const drafts: CandidateDraft[] = Array.from({ length: 300 }, (_, i) => draft({
         externalId: `x${i}`, name: pick(1 + Math.floor(rnd() * 3)).join('-'), description: rnd() < 0.1 ? '' : pick(2 + Math.floor(rnd() * 6)).join(' '),
-        // Paths known ('a', the root '', a folder named like a skill) and unknown (registry or listing entries).
         repo: rnd() < 0.3 ? `org/r${Math.floor(rnd() * 15)}` : undefined, path: ((p) => (p < 0.25 ? 'a' : p < 0.4 ? '' : p < 0.55 ? `skills/${vocab[Math.floor(rnd() * 4)]}` : undefined))(rnd()), kind: rnd() < 0.8 ? 'skill' : 'agent',
       }));
       const reg = new ConnectorRegistry().register(fixtureConnector('fx', () => drafts));
@@ -155,7 +151,6 @@ describe('discovery engine', () => {
         if (reference.duplicateOf) dups++;
       }
       expect(compared).toBe(300);
-      // Not vacuous: the corpus produces many overlaps and duplicates to agree on.
       expect(hits).toBeGreaterThan(300);
       expect(dups).toBeGreaterThan(10);
     }
@@ -164,9 +159,9 @@ describe('discovery engine', () => {
   it('path-less entries of one repository are separate units unless their names match (D-045)', async () => {
     expect(sameUnit({ name: 'pdf', path: null }, { name: 'docx', path: null })).toBe(false);
     expect(sameUnit({ name: 'PDF', path: null }, { name: 'pdf', path: undefined })).toBe(true);
-    expect(sameUnit({ name: 'pdf', path: null }, { name: 'PDF Tools', path: 'skills/pdf' })).toBe(true); // folder name
-    expect(sameUnit({ name: 'weather', path: null }, { name: 'weather-mcp', path: '' })).toBe(true); // repository root
-    expect(sameUnit({ name: 'a', path: 'x' }, { name: 'a', path: 'y' })).toBe(false); // both known: paths decide
+    expect(sameUnit({ name: 'pdf', path: null }, { name: 'PDF Tools', path: 'skills/pdf' })).toBe(true);
+    expect(sameUnit({ name: 'weather', path: null }, { name: 'weather-mcp', path: '' })).toBe(true);
+    expect(sameUnit({ name: 'a', path: 'x' }, { name: 'a', path: 'y' })).toBe(false);
     sys = tempSystem();
     const drafts = ['pdf', 'docx', 'xlsx'].map((n) => draft({ externalId: `l/${n}`, name: n, description: '', repo: 'acme/skills', path: undefined }));
     drafts.push(draft({ externalId: 'gh/pdf', name: 'pdf', description: 'PDF tools', repo: 'acme/skills', path: 'skills/pdf' }));
@@ -187,8 +182,6 @@ describe('discovery engine', () => {
     const r = await scan(sys, reg.get('big'), { mode: 'broad', limit: 10_000 });
     const seconds = (performance.now() - t0) / 1000;
     expect(r.added).toBe(6000);
-    // Measured 2026-11-17 (.tmp/overlap-bench.ts): the exhaustive comparison took 25 ms per lookup against 6,000 rows,
-    // about 75 s for this scan; the index answers 300 lookups, its own build included, in 1.3 s.
     expect(seconds).toBeLessThan(30);
   }, 120_000);
 
@@ -234,13 +227,6 @@ describe('discovery engine', () => {
     expect(getCandidate(sys, r.candidateIds[0])!.updateAvailable).toBe(true);
   });
 
-  it('produces a visible schedule plan instead of registering hidden tasks', () => {
-    sys = tempSystem();
-    const plan = schedulePlan('synaptome', sys.settings());
-    expect(plan).toHaveLength(1);
-    expect(plan[0].windows.create).toMatch(/^schtasks \/Create \/TN "Synaptome Scheduler" \/SC HOURLY \/TR "synaptome scheduler run --once"/);
-    expect(plan[0].cron).toBe('0 * * * * synaptome scheduler run --once');
-  });
 });
 
 describe('identities, identity groups, labels and package classification (M4.4)', () => {
@@ -266,7 +252,6 @@ describe('identities, identity groups, labels and package classification (M4.4)'
     expect(group.canonical.sourceId).toBe('gh');
     expect(group.references.map((r) => r.sourceId).sort()).toEqual(['catalog', 'listing']);
     expect(identityGroup(sys, cid('listing', 'acme/skills/docx'))!.references).toEqual([]);
-    // every candidate has its publisher identity, and the publisher is one row
     expect(sys.db.get<any>("SELECT COUNT(*) n FROM candidates WHERE publisher_key='github:acme'").n).toBe(4);
     expect(sys.db.all<any>('SELECT key, verified FROM publishers')).toEqual([{ key: 'github:acme', verified: 0 }]);
   });
@@ -284,7 +269,6 @@ describe('identities, identity groups, labels and package classification (M4.4)'
   });
 
   it('package registries: a package for building capabilities is a library signal, never queued; popularity raises rank', async () => {
-    // Descriptions as published on crates.io (live sample, 2026-11-17).
     expect(classifyPackage({ name: 'mcp-server', description: 'Server SDK for the Model Context Protocol' })).toMatchObject({ classification: 'library' });
     expect(classifyPackage({ name: 'rmcp-macros', description: 'Rust SDK for Model Context Protocol macros library' })).toMatchObject({ classification: 'library' });
     expect(classifyPackage({ name: 'weather-mcp', description: 'An MCP server for weather forecasts' })).toMatchObject({ classification: 'capability' });

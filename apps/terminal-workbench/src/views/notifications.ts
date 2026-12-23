@@ -2,7 +2,6 @@ import { type ViewDef, type Action, mark, dim, mid, strong, when, P, KV, BLANK }
 
 const levelMark = (level: string) => mark(level === 'action' ? 'waiting' : level === 'warning' ? 'warn' : 'ok', level);
 
-/** Notifications: things that need a person, newest first. Each cause appears once however often it recurs. */
 export const view: ViewDef = {
   id: 'notifications', title: 'Notifications', filterHint: 'filter by title or text', empty: 'Nothing needs you. Notifications appear when an approval is waiting or a source, update or publisher needs attention.',
   columns: [{ title: 'Notification', width: 0 }, { title: 'Level', width: 16 }, { title: 'When', width: 12, optional: true }, { title: 'Read', width: 6 }],

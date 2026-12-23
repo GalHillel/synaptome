@@ -65,7 +65,6 @@ describe('version panel (M3.4, M9)', () => {
     const lines = (await v.inspect(withPanel, rows.find((r) => r.id === 'version:copy')!)).map((l: any) => l.map((s: any) => s.t).join('')).join('\n');
     expect(lines).toMatch(/this copy\s+0\.3\.0 \(installed package\)/);
     expect(lines).toContain('! C:/work/shop  starts version 0.2.1');
-    // Without a provider (an API not started by the CLI) the section is simply absent.
     expect((await v.load(api, '')).some((r) => r.id === '§Versions')).toBe(false);
   });
 });
@@ -100,7 +99,7 @@ describe('every view', () => {
     const ids = VIEWS.map((v) => v.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toEqual(expect.arrayContaining(['sources', 'notifications', 'integrations', 'agents', 'evals', 'start']));
-    expect(ids.slice(0, 4)).toEqual(['overview', 'discover', 'skills', 'queue']); // keys 1-4 unchanged
+    expect(ids.slice(0, 4)).toEqual(['overview', 'discover', 'skills', 'queue']);
   });
 
   it('opens on the view it is asked to start with (Get started on a first run)', async () => {
@@ -114,7 +113,7 @@ describe('every view', () => {
   it('moves one view per key even when keys arrive faster than the screen redraws', async () => {
     const r = render(<Workbench api={api} size={{ columns: 120, rows: 30 }} pollMs={0} theme="dark" />);
     await settle();
-    for (let i = 0; i < 3; i++) r.stdin.write('\t'); // no pause between keys
+    for (let i = 0; i < 3; i++) r.stdin.write('\t');
     await settle(300);
     expect(frame(r)).toMatch(/Queue\s+\d+\/\d+/);
     r.stdin.write('h');
@@ -134,8 +133,6 @@ describe('every view', () => {
     }
   });
 
-  // One test per width; views are stepped through with Tab and each is checked once its rows have loaded
-  // (the list title shows "<n>/<m>" instead of "loading…"), so the test waits only as long as loading takes.
   for (const cols of [80, 120, 200]) {
     it(`draws every view within ${cols} columns`, async () => {
       const r = render(<Workbench api={api} size={{ columns: cols, rows: 30 }} pollMs={0} theme="dark" />);
@@ -144,7 +141,7 @@ describe('every view', () => {
         const shown = new RegExp(`${v.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+\\d+/\\d+`);
         const end = Date.now() + 5000;
         while (!shown.test(frame(r)) && Date.now() < end) await settle(25);
-        await settle(120); // an empty view reads "0/0" before and after loading; let its load and inspector finish
+        await settle(120);
         const f = frame(r);
         expect(f, `${v.id} at ${cols}`).toMatch(shown);
         expect(f, `${v.id} at ${cols}`).not.toContain('Could not load');
@@ -183,7 +180,7 @@ describe('every view', () => {
 
   it('Logs: each event shows its evidence class, a host report OBSERVED and a Synaptome action RECORDED (M3)', async () => {
     appendSpool(sys.home, { ts: new Date().toISOString(), sid: 'tui-ev', host: 'claude-code', ev: 'tool', tool: 'Skill', subject: 'release-notes' });
-    await api.call('sessions.list'); // collects the spool into the event log
+    await api.call('sessions.list');
     const v = VIEWS.find((x) => x.id === 'logs')!;
     const rows = await v.load(api, '');
     const host = rows.find((r) => r.raw.type === 'host.capability-loaded')!;
@@ -218,7 +215,6 @@ describe('every view', () => {
     expect(text).toMatch(/connectivity/);
     expect(text).toMatch(/scanned\s+NEVER SCANNED/);
     expect(text).toMatch(/last attempt\s+never/);
-    // The overview's source rows say the same.
     const ov = await VIEWS.find((x) => x.id === 'overview')!.load(api, '');
     expect(ov.some((r) => String(r.id).startsWith('src-') && r.cells.some((c: any) => /NEVER SCANNED/.test(c?.t)))).toBe(true);
   });
@@ -228,7 +224,6 @@ describe('every view', () => {
     await settle();
     await goTo(r, 'Go to Sources');
     const rows = await VIEWS.find((x) => x.id === 'sources')!.load(api, '');
-    // Row 1 is the continuous-discovery (discover watch) status; it has no actions. Move to the first source.
     expect(rows[0].id).toBe('__watch');
     const first = rows[1];
     expect(first.raw.enabled).toBe(true);
@@ -253,7 +248,7 @@ describe('every view', () => {
     expect(integ.filter((x) => x.section).map((x) => (x.cells[0] as any).t)).toEqual([expect.stringMatching(/^Model providers/), expect.stringMatching(/^Host adapters/)]);
     expect(integ.some((x) => x.id === 'host:claude-code')).toBe(true);
     const prov = integ.find((x) => x.raw?.type === 'provider')!;
-    expect(VIEWS.find((x) => x.id === 'integrations')!.actions(prov, [])[0].confirm!.length).toBeGreaterThan(0); // a live call is never made without asking
+    expect(VIEWS.find((x) => x.id === 'integrations')!.actions(prov, [])[0].confirm!.length).toBeGreaterThan(0);
     const agents = await VIEWS.find((x) => x.id === 'agents')!.load(api, '');
     expect(agents.map((x) => x.id)).toEqual(['researcher', 'architect', 'implementer', 'reviewer', 'tester']);
   });
@@ -261,29 +256,28 @@ describe('every view', () => {
   it('Network: expands a domain, lists a capability\'s links and jumps along one', async () => {
     sys.db.run("INSERT INTO relations (src, rel, dst, weight, evidence, created_at) VALUES ('acme.release-notes', 'complements', 'acme.status-update', 2, 'test', ?)", new Date().toISOString());
     const v = VIEWS.find((x) => x.id === 'network')!;
-    expect((await v.load(api, '')).map((x) => x.id)).toEqual(['d:docs']); // collapsed tree
-    expect((await v.load(api, 'status')).map((x) => x.id)).toEqual(['d:docs', 'c:acme.status-update']); // a filter opens matching domains
+    expect((await v.load(api, '')).map((x) => x.id)).toEqual(['d:docs']);
+    expect((await v.load(api, 'status')).map((x) => x.id)).toEqual(['d:docs', 'c:acme.status-update']);
 
     const r = render(<Workbench api={api} size={{ columns: 140, rows: 30 }} pollMs={0} theme="dark" />);
     await settle();
     await goTo(r, 'Go to Network');
     expect(frame(r)).toMatch(/docs\s+3 capabilities/);
-    r.stdin.write('\r'); // actions for the domain row
+    r.stdin.write('\r');
     await settle();
-    r.stdin.write('\r'); // expand
+    r.stdin.write('\r');
     await settle(300);
     expect(frame(r)).toContain('release-notes');
-    r.stdin.write('j'); // the most linked capability comes first
+    r.stdin.write('j');
     await settle(250);
     expect(frame(r)).toMatch(/Links 1[\s\S]*complements[\s\S]*status-update/);
     r.stdin.write('a');
     await settle();
     expect(frame(r)).toContain('Go to status-update');
     r.stdin.write('\r');
-    // Wait until the jump has landed and the inspector shows the linked capability (time varies under a busy run).
     for (const end = Date.now() + 5000; !/Inspector[\s\S]*acme\.status-update/.test(frame(r)) && Date.now() < end; ) await settle(50);
     expect(frame(r)).toContain('at status-update');
-    expect(frame(r)).toMatch(/Inspector[\s\S]*acme\.status-update/); // the selection moved to the linked capability
+    expect(frame(r)).toMatch(/Inspector[\s\S]*acme\.status-update/);
     r.unmount();
   });
 
@@ -301,7 +295,7 @@ describe('every view', () => {
     await goTo(r, 'Go to Get started');
     expect(frame(r)).toContain('A model provider is verified');
     expect(frame(r)).toMatch(/to do/);
-    for (let i = 0; i < 4; i++) (r.stdin.write('j'), await settle(60)); // step 5: provider
+    for (let i = 0; i < 4; i++) (r.stdin.write('j'), await settle(60));
     await settle(200);
     expect(frame(r)).toMatch(/Next[\s\S]*Open Integrations/i);
     r.stdin.write('a');
@@ -316,14 +310,13 @@ describe('every view', () => {
 
 describe('help, themes and mouse', () => {
   const frame = (r: ReturnType<typeof render>) => strip(r.lastFrame() ?? '');
-  /** Screen position (1-based, as a terminal reports it) of the first cell of `text`. */
   const at = (r: ReturnType<typeof render>, text: string, maxX = Infinity) => {
     const lines = frame(r).split('\n');
     const y = lines.findIndex((l) => l.includes(text) && stringWidth(l.slice(0, l.indexOf(text))) < maxX);
     expect(y, `"${text}" on screen`).toBeGreaterThanOrEqual(0);
     return { x: stringWidth(lines[y].slice(0, lines[y].indexOf(text))) + 1, y: y + 1 };
   };
-  const LIST = 80; // in a 140-column frame the list pane ends before column 80, the inspector starts after it
+  const LIST = 80;
   const click = (p: { x: number; y: number }, button = 0) => `\x1b[<${button};${p.x};${p.y}M\x1b[<${button};${p.x};${p.y}m`;
 
   it('parses SGR mouse reports and leaves ordinary keys alone', () => {
@@ -344,10 +337,10 @@ describe('help, themes and mouse', () => {
     expect(frame(r)).toMatch(/Inspector[\s\S]*acme\.status-update/);
     r.stdin.write(click(at(r, 'status-update', LIST)));
     await settle(200);
-    expect(frame(r)).toContain('Actions for'); // second click = Enter: the actions menu
+    expect(frame(r)).toContain('Actions for');
     r.stdin.write('\x1b');
     await settle();
-    r.stdin.write(click(at(r, 'release-notes', LIST), 65)); // wheel down over the list
+    r.stdin.write(click(at(r, 'release-notes', LIST), 65));
     await settle(200);
     expect(frame(r)).toMatch(/Skills\s+3\/3/);
     r.unmount();
@@ -364,7 +357,7 @@ describe('help, themes and mouse', () => {
       r.stdin.write('\x1b[<0;30;8M');
       await settle(130);
       expect(frame(r)).not.toMatch(/\/\S*\[</);
-      expect(frame(r)).toContain('release-notes'); // the filter is still empty
+      expect(frame(r)).toContain('release-notes');
       r.unmount();
     }
   });
@@ -407,7 +400,7 @@ describe('help, themes and mouse', () => {
     expect(f).toMatch(/on the selected item: Install to sandbox host/);
     for (let i = 0; i < 30; i++) r.stdin.write('j');
     await settle();
-    expect(frame(r)).toContain('Shift+drag selects text'); // mouse help, reached by scrolling
+    expect(frame(r)).toContain('Shift+drag selects text');
     r.stdin.write('\x1b');
     await settle();
     expect(frame(r)).not.toContain('Help   j/k scroll');
@@ -424,7 +417,7 @@ describe('workbench', () => {
     const r = render(<Workbench api={api} size={{ columns: 140, rows: 28 }} pollMs={0} theme="dark" onFrame={(l) => void said.push(l.join('\n'))} />);
     await settle();
     said.length = 0;
-    r.stdin.write('3'); // Skills has rows in this registry
+    r.stdin.write('3');
     await settle(300);
     expect(frame(r)).toContain('acme.release-notes'.slice(5));
     const empty = VIEWS.find((v) => v.id === 'skills')!.empty.slice(0, 20);
@@ -437,7 +430,6 @@ describe('workbench', () => {
     const r = render(<Workbench api={api} size={{ columns: 140, rows: 28 }} pollMs={40} theme="dark" />);
     await settle();
     expect(frame(r)).toContain('no new events');
-    // Another writer (a second connection, which SQLite treats like another process) records an event.
     const other = new Db(sys.paths.db);
     other.run("INSERT INTO events (ts, type, subject, origin) VALUES (?, 'scan.finished', 'github', 'cli')", new Date().toISOString());
     other.close();
@@ -465,7 +457,7 @@ describe('workbench', () => {
   it('navigates by keyboard, filters, and shows details', async () => {
     const r = open(140);
     await settle();
-    r.stdin.write('3'); // Skills
+    r.stdin.write('3');
     await settle();
     expect(frame(r)).toContain('release-notes');
     expect(frame(r)).toContain('日本語-guide');
@@ -477,8 +469,8 @@ describe('workbench', () => {
     expect(frame(r)).not.toContain('status-update');
     r.stdin.write('\r');
     await settle(200);
-    expect(frame(r)).toMatch(/Promotion gate|Quality/); // inspector filled for the selected row
-    r.stdin.write('\x1b'); // Esc clears the filter
+    expect(frame(r)).toMatch(/Promotion gate|Quality/);
+    r.stdin.write('\x1b');
     await settle(200);
     expect(frame(r)).toContain('status-update');
     r.unmount();
@@ -525,12 +517,12 @@ describe('workbench', () => {
   it('asks for confirmation with consequences before a rejection and can be cancelled', async () => {
     const r = open(140);
     await settle();
-    r.stdin.write('4'); // Queue
+    r.stdin.write('4');
     await settle(200);
     expect(frame(r)).toMatch(/Pending approval/);
     r.stdin.write('a');
     await settle();
-    r.stdin.write('j'); // Reject
+    r.stdin.write('j');
     r.stdin.write('\r');
     await settle();
     expect(frame(r)).toContain('Reason');

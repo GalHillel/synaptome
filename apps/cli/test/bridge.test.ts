@@ -4,17 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
+import { openSystem, setSetting, upsertCapability, writeSnapshot } from '@synaptome/core';
 
-// Tests here start the real CLI up to nine times in a row; on a fresh checkout under a full parallel run that exceeded
-// the default 20 s limit (observed in a clean copy of the public tree).
 vi.setConfig({ testTimeout: 90_000 });
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'synaptome.mjs');
 let home: string;
 let project: string;
 
-/** Runs the real CLI as a host would: a separate process, optional stdin. */
 function cli(args: string[], input?: string, extraEnv: Record<string, string> = {}) {
   const r = spawnSync(process.execPath, [BIN, '--home', home, ...args], { encoding: 'utf8', input, env: { ...process.env, SYNAPTOME_CLAUDE_ROOT: path.join(home, 'no-claude'), ...extraEnv } });
   return { code: r.status, out: r.stdout, err: r.stderr };
@@ -53,9 +50,9 @@ describe('project bridge', () => {
     const entry = read(settingsFile()).hooks.UserPromptSubmit[0].hooks[0];
     expect(entry).toMatchObject({ type: 'command', timeout: 20 });
     expect(entry.command).toMatch(/hook user-prompt$/);
-    expect(cli(['bridge', 'init', project]).code).toBe(3); // already initialised
+    expect(cli(['bridge', 'init', project]).code).toBe(3);
     expect(cli(['bridge', 'remove', project]).code).toBe(0);
-    expect(fs.readdirSync(project)).toEqual([]); // nothing left behind
+    expect(fs.readdirSync(project)).toEqual([]);
   });
 
   it('preserves existing local settings and hooks when adding and removing its own entry', () => {
@@ -72,7 +69,6 @@ describe('project bridge', () => {
     expect(cli(['bridge', 'init', project, '--no-hook', '--no-observe']).code).toBe(0);
     expect(fs.existsSync(settingsFile())).toBe(false);
     cli(['bridge', 'remove', project]);
-    // Without the prompt hook the observer hooks are still added (on by default), but no UserPromptSubmit entry.
     expect(cli(['bridge', 'init', project, '--no-hook']).code).toBe(0);
     expect(JSON.parse(fs.readFileSync(settingsFile(), 'utf8')).hooks.UserPromptSubmit).toBeUndefined();
     cli(['bridge', 'remove', project]);
@@ -95,12 +91,11 @@ describe('UserPromptSubmit hook', () => {
     expect(out.hookSpecificOutput.hookEventName).toBe('UserPromptSubmit');
     const ctx: string = out.hookSpecificOutput.additionalContext;
     expect(ctx).toContain('internal-comms [acme.internal-comms]');
-    expect(ctx).toContain('Write internal communications'); // the summary
-    expect(ctx).not.toContain('LEAD-WITH-PROGRESS-PLANS-PROBLEMS'); // never the capability body
+    expect(ctx).toContain('Write internal communications');
+    expect(ctx).not.toContain('LEAD-WITH-PROGRESS-PLANS-PROBLEMS');
     expect(ctx).toMatch(/user's instructions take precedence/);
     expect(Math.ceil(ctx.length / 4)).toBeLessThanOrEqual(800);
 
-    // offering is not activating
     expect(JSON.parse(cli(['activations', '--json']).out)).toEqual([]);
     const decision = JSON.parse(cli(['decisions', '--json']).out)[0];
     expect(decision.origin).toBe('hook');
@@ -108,10 +103,19 @@ describe('UserPromptSubmit hook', () => {
     expect(decision.metrics.offered).toEqual(['acme.internal-comms']);
     expect(decision.metrics.hookMs).toBeGreaterThanOrEqual(0);
 
-    // the load command from the summary serves the full text and records the activation
     const loaded = cli(['activate', 'acme.internal-comms', '--decision', String(decision.id)]);
     expect(loaded.out).toContain('LEAD-WITH-PROGRESS-PLANS-PROBLEMS');
     expect(JSON.parse(cli(['activations', '--json']).out)[0]).toMatchObject({ capability_id: 'acme.internal-comms', decision_id: decision.id });
+  });
+
+  it('names the closest skills when none qualifies, and adds nothing to a simple request', () => {
+    const sys = openSystem(home);
+    setSetting(sys.db, 'routing.minConfidence', 0.95);
+    sys.close();
+    const near = JSON.parse(cli(['hook', 'user-prompt'], payload('Collect the internal updates of every team, with their status, and turn them into slides')).out).hookSpecificOutput.additionalContext;
+    expect(near).toMatch(/selected no skill\. Closest by name and description, not verified for this task: acme\.internal-comms\./);
+    expect(JSON.parse(cli(['decisions', '--json']).out)[0].metrics).toMatchObject({ near: ['acme.internal-comms'], offered: [] });
+    for (const simple of ['Rename the folder to notes', 'What time is it in Tokyo?', 'thanks']) expect(cli(['hook', 'user-prompt'], payload(simple)).out.trim(), simple).toBe('');
   });
 
   it('ignores host-added reminder blocks when routing a prompt', () => {
@@ -121,12 +125,21 @@ describe('UserPromptSubmit hook', () => {
     expect(r.out).toBe('');
   });
 
-  it('stays silent and exits 0 for trivial, unmatched, slash-command and malformed input', () => {
-    for (const input of [payload('Fix the null check in the Python date parser'), payload('thanks'), payload('commit the status update file'), payload('what did you just change in the leadership update?'), payload('/compact'), payload('Translate this paragraph into formal Japanese'), 'not json at all', '']) {
+  it('stays silent and exits 0 for trivial, unmatched and slash-command input', () => {
+    for (const input of [payload('Fix the null check in the Python date parser'), payload('thanks'), payload('commit the status update file'), payload('what did you just change in the leadership update?'), payload('/compact'), payload('Translate this paragraph into formal Japanese')]) {
       const r = cli(['hook', 'user-prompt'], input);
       expect(r.code, input).toBe(0);
       expect(r.out, input).toBe('');
     }
     expect(JSON.parse(cli(['activations', '--json']).out)).toEqual([]);
+  });
+
+  it('lets a request that it cannot read through, adds nothing to it and tells the person why', () => {
+    for (const input of ['not json at all', '']) {
+      const r = cli(['hook', 'user-prompt'], input);
+      expect(r.code, input).toBe(0);
+      expect(r.out, input).not.toContain('additionalContext');
+      if (r.out) expect(JSON.parse(r.out)).toEqual({ systemMessage: expect.stringMatching(/could not be read/) });
+    }
   });
 });

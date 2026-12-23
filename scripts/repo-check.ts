@@ -1,22 +1,13 @@
-/**
- * Public repository hygiene: everything tracked here is public, so this fails CI when a file holds a secret-like
- * string, a personal path or identifier, a relative Markdown link that does not resolve, or a binary outside the asset
- * folders. Works on the files on disk, so it does not care which version control the checkout uses.
- *
- *   npx tsx scripts/repo-check.ts [--forbid <text>]...
- */
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { HOME_PATH, PLACEHOLDER, SECRET, localIdentifiers } from './proof/private-data';
 
-const SKIP = new Set(['.deep', '.git', 'node_modules', 'dist', '.tmp', 'coverage', '.claude', '.claude-flow', '.swarm', '.synaptome-dev', 'test-results']);
+const SKIP = new Set(['node_modules', 'dist', 'coverage', 'test-results']);
+const local = (name: string) => name.startsWith('.') && name !== '.github';
+const GENERATED = new Set(['packages/language/pack']);
 export const BINARY_DIRS = ['branding/', 'docs/media/'];
 const MAX_BINARY = 1_500_000;
-export const SECRET = /(ghp_[A-Za-z0-9]{30,}|gho_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-ant-[A-Za-z0-9-]{20,}|sk-[A-Za-z0-9]{32,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abp]-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{36})/;
-/** A home folder of a real account: placeholders such as /home/user, C:\Users\you and <name> are fine. */
-const HOME_PATH = /(?:[A-Za-z]:[\\/]+Users[\\/]+|\/Users\/|\/home\/)([A-Za-z0-9._-]+)/g;
-const PLACEHOLDER = /^(you|user|username|name|me|example|alice|bob|dev|node|runner|runneradmin|someone|demo|public|default|test|x|u|owner|fixture.*)$/i;
 const LINK = /!?\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|<(?:img|a|source|video)\b[^>]*?\b(?:src|href|srcset)="([^"]+)"/g;
 
 export function trackedFiles(root: string): string[] {
@@ -25,7 +16,7 @@ export function trackedFiles(root: string): string[] {
     for (const e of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
       const p = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {
-        if (!SKIP.has(e.name) && !e.name.startsWith('.synaptome-dev')) walk(p);
+        if (!SKIP.has(e.name) && !GENERATED.has(p) && !local(e.name)) walk(p);
       } else if (e.isFile() && !/\.log$|^\.mcp\.json$|^\.synaptome-bridge\.json$/.test(p)) out.push(p);
     }
   };
@@ -33,10 +24,12 @@ export function trackedFiles(root: string): string[] {
   return out.sort();
 }
 
-/** Identifiers of the person and machine running the check; computed here, never written into the repository. */
-export function localIdentifiers(): string[] {
-  const user = os.userInfo().username;
-  return user.length >= 4 && !PLACEHOLDER.test(user) ? [user] : [];
+function decoded(target: string): string {
+  try {
+    return decodeURI(target);
+  } catch {
+    return target;
+  }
 }
 
 export function checkRepository(root: string, forbid: string[] = localIdentifiers()): string[] {
@@ -52,7 +45,7 @@ export function checkRepository(root: string, forbid: string[] = localIdentifier
       continue;
     }
     const text = raw.toString('utf8');
-    if (SECRET.test(text) && !/\/test\/|repo-check/.test(f)) problems.push(`${f}: secret-like string`);
+    if (SECRET.test(text) && !/\/test\/|private-data/.test(f)) problems.push(`${f}: secret-like string`);
     for (const id of forbid) if (text.toLowerCase().includes(id.toLowerCase())) problems.push(`${f}: contains a personal identifier`);
     if (!/\/test\/|^tests\//.test(f)) for (const m of text.matchAll(HOME_PATH)) if (!PLACEHOLDER.test(m[1])) problems.push(`${f}: home path of an account ("${m[1]}")`);
     if (!f.endsWith('.md')) continue;
@@ -60,7 +53,7 @@ export function checkRepository(root: string, forbid: string[] = localIdentifier
     for (const m of prose.matchAll(LINK)) {
       const target = (m[1] ?? m[2]).split(/[#?\s]/)[0];
       if (!target || /^([a-z][a-z0-9+.-]*:|\{\{|\/\/)/i.test(target)) continue;
-      const to = path.posix.normalize(target.startsWith('/') ? target.slice(1) : path.posix.join(path.posix.dirname(f), decodeURI(target))).replace(/\/$/, '');
+      const to = path.posix.normalize(target.startsWith('/') ? target.slice(1) : path.posix.join(path.posix.dirname(f), decoded(target))).replace(/\/$/, '');
       if (to !== '.' && !known.has(to) && !dirs.has(to)) problems.push(`${f}: broken link to ${target}`);
     }
   }

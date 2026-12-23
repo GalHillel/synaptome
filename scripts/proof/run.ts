@@ -1,0 +1,118 @@
+#!/usr/bin/env node
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { type MeteredSession, meter, modelServerCount } from './meter.ts';
+import { startRecorder } from './recorder.ts';
+import type { ProofTask } from './trial-tasks.ts';
+
+export interface TaskResult { task: string; arm: string; solved: boolean; ended: string; seconds: number; turns: number; total: number; sources: Record<string, number> | null; unmetered?: string; problem?: string }
+export interface RunOptions { tasks: ProofTask[]; folder: string; server: string; model: string; context: number; minutes: number; arm: string; crowd: number; command?: string[]; container?: Container }
+export interface Container { image: string; network: string; address: string }
+
+const SUBJECTS = ['invoices', 'warehouse maps', 'press releases', 'garden plans', 'music scores', 'tax letters', 'train schedules', 'museum labels', 'bread recipes', 'weather charts'];
+
+export function crowdedSkills(folder: string, count: number): void {
+  for (let i = 0; i < count; i++) {
+    const name = `helper-${String(i).padStart(4, '0')}`;
+    const subject = SUBJECTS[i % SUBJECTS.length];
+    fs.mkdirSync(path.join(folder, name), { recursive: true });
+    fs.writeFileSync(path.join(folder, name, 'SKILL.md'), `---\nname: ${name}\ndescription: Prepares and checks ${subject} for office number ${i}, with its own wording, order of parts, units and naming. Use when somebody at office ${i} asks for new ${subject}, wants old ones compared, or needs a summary of what changed since the last edition and who has to approve it.\n---\n# ${subject}\n\nKeep the wording of office ${i}.\n`);
+  }
+}
+
+export function inContainer({ image, network }: Container, name: string, project: string, account: string, env: Record<string, string>, command: string[]): string[] {
+  const user = process.getuid ? ['--user', `${process.getuid()}:${process.getgid!()}`] : [];
+  return ['docker', 'run', '--rm', '--init', '--name', name, '--network', network, ...user, '-v', `${project}:/work`, '-v', `${account}:/account`, '-w', '/work', ...Object.keys(env).flatMap((key) => ['-e', key]), image, ...command];
+}
+
+function verdict(task: ProofTask, project: string): { solved: boolean; problem?: string } {
+  const r = spawnSync(process.execPath, ['-e', task.check], { cwd: project, encoding: 'utf8', timeout: 30_000 });
+  return r.status === 0 ? { solved: true } : { solved: false, problem: (r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(-400) };
+}
+
+export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
+  const results: TaskResult[] = [];
+  for (const task of o.tasks) {
+    const dir = path.join(o.folder, `${task.id}-${o.arm}`);
+    const saved = path.join(dir, 'result.json');
+    if (fs.existsSync(saved)) {
+      results.push(JSON.parse(fs.readFileSync(saved, 'utf8')));
+      continue;
+    }
+    if (fs.existsSync(dir)) fs.renameSync(dir, `${dir}.cut-off-${Date.now()}`);
+    const project = path.join(dir, 'project');
+    const home = path.join(dir, 'account');
+    const config = path.join(home, '.config');
+    fs.mkdirSync(config, { recursive: true });
+    for (const [file, text] of Object.entries(task.files)) {
+      fs.mkdirSync(path.dirname(path.join(project, file)), { recursive: true });
+      fs.writeFileSync(path.join(project, file), text);
+    }
+    if (o.crowd) crowdedSkills(path.join(config, 'opencode', 'skills'), o.crowd);
+    const recorder = await startRecorder({ target: o.server, folder: path.join(dir, 'requests'), host: o.container?.address });
+    const model = `local/${o.model}`;
+    const settings = {
+      $schema: 'https://opencode.ai/config.json', autoupdate: false, share: 'disabled', model, small_model: model, enabled_providers: ['local'],
+      provider: { local: { npm: '@ai-sdk/openai-compatible', name: 'local', options: { baseURL: `http://${o.container?.address ?? '127.0.0.1'}:${recorder.port}/s/${task.id}/v1`, apiKey: 'none', timeout: false, headerTimeout: false, chunkTimeout: false }, models: { [o.model]: { name: o.model, tool_call: true, limit: { context: o.context, output: 4096 } } } } },
+    };
+    const [seen, sep] = o.container ? ['/account', '/'] : [home, path.sep];
+    const agentEnv = { HOME: seen, XDG_CONFIG_HOME: [seen, '.config'].join(sep), XDG_DATA_HOME: [seen, '.local', 'share'].join(sep), XDG_CACHE_HOME: [seen, '.cache'].join(sep), OPENCODE_CONFIG_CONTENT: JSON.stringify(settings), PROOF_TASK: task.id };
+    const name = `proof-${task.id}-${o.arm}-${process.pid}`;
+    const command = [...(o.command ?? ['opencode', 'run', '--format', 'json', '--auto', '-m', model]), task.prompt];
+    const [program, ...args] = o.container ? inContainer(o.container, name, project, home, agentEnv, command) : command;
+    const started = Date.now();
+    const ended = await new Promise<string>((resolve) => {
+      const log = fs.openSync(path.join(dir, 'agent.log'), 'w');
+      const agent = spawn(program, args, { cwd: project, env: { PATH: process.env.PATH, ...agentEnv }, stdio: ['ignore', log, log], detached: process.platform !== 'win32' });
+      let reason = '';
+      const timer = setTimeout(() => {
+        reason = 'time limit';
+        if (o.container) spawnSync('docker', ['kill', name]);
+        else if (process.platform === 'win32') agent.kill();
+        else process.kill(-agent.pid!, 'SIGKILL');
+      }, o.minutes * 60_000);
+      let open = true;
+      const done = (how: string) => {
+        if (!open) return;
+        open = false;
+        clearTimeout(timer);
+        fs.closeSync(log);
+        resolve(reason || how);
+      };
+      agent.once('error', (e) => done(e.message));
+      agent.once('close', (code) => done(code === 0 ? 'finished' : `exit ${code}`));
+    });
+    const seconds = Math.round((Date.now() - started) / 1000);
+    await recorder.close();
+    let session: MeteredSession | undefined;
+    let unmetered: string | undefined;
+    try {
+      if (fs.existsSync(recorder.log)) session = (await meter(path.dirname(recorder.log), modelServerCount(o.server))).sessions[0];
+      if (!session) unmetered = 'the agent sent nothing to the model';
+      else if (session.unmetered) unmetered = `${session.unmetered} requests without a report of their tokens`;
+    } catch (e) {
+      unmetered = (e as Error).message;
+    }
+    const result: TaskResult = { task: task.id, arm: o.arm, ...verdict(task, project), ended, seconds, turns: session?.turns ?? 0, total: session?.total ?? 0, sources: session ? { ...session.sources } : null, unmetered };
+    fs.writeFileSync(saved, `${JSON.stringify(result)}\n`);
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    results.push(result);
+  }
+  return results;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.env.GITHUB_ACTIONS !== 'true' && process.env.PROOF_CONTAINER !== 'true') throw new Error('this starts an agent that may run any command, so it runs only on a throw-away machine: a CI job, or a container started with PROOF_CONTAINER=true');
+  const option = (name: string, other?: string) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? other : process.argv[i + 1]; };
+  const folder = option('folder');
+  const model = option('model');
+  if (!folder || !model) throw new Error('usage: node scripts/proof/run.ts --folder <folder> --model <name> [--tasks scripts/proof/trial-tasks.ts] [--only id,id] [--server http://127.0.0.1:8080] [--context 65536] [--minutes 40] [--arm plain] [--crowd 0] [--image <image> --network <network> --address <address of this computer in the network>]');
+  const { tasks } = (await import(pathToFileURL(path.resolve(option('tasks', 'scripts/proof/trial-tasks.ts')!)).href)) as { tasks: ProofTask[] };
+  const [image, network, address] = ['image', 'network', 'address'].map((name) => option(name));
+  const container = image && network && address ? { image, network, address } : undefined;
+  const only = option('only')?.split(',');
+  const results = await runTasks({ tasks: tasks.filter((t) => !only || only.includes(t.id)), folder: path.resolve(folder), server: option('server', 'http://127.0.0.1:8080')!, model, context: Number(option('context', '65536')), minutes: Number(option('minutes', '40')), arm: option('arm', 'plain')!, crowd: Number(option('crowd', '0')), container });
+  console.table(results.map(({ sources: _, problem: __, ...r }) => r));
+}

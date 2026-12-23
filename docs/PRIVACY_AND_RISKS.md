@@ -18,7 +18,7 @@ Nothing else: no telemetry, no analytics, no remote storage. The local API and d
 | Kind | What | Kept |
 |---|---|---|
 | Routed tasks | the text of each task routed by the hook, CLI or MCP server, the capabilities served, gap samples | until you purge |
-| Claude Code sessions | session ids, project folders, event and tool names, the skill or capability loaded; never prompts, tool inputs, file contents or commands | events 30 days (`service.retentionDays`); sessions until you purge |
+| Agent sessions | session ids, project folders, event and tool names, the skill or capability loaded; never prompts, tool inputs, file contents or commands | events 30 days (`service.retentionDays`); sessions until you purge |
 | Workflow runs | inputs, step inputs and outputs (can contain task text and model answers), agent notes, call sizes and costs | until you purge |
 | Backups | daily and pre-upgrade database copies; they hold the above as it was | the newest `service.backupsKept` daily copies; pre-upgrade copies until removed |
 
@@ -27,8 +27,8 @@ history. Without `--yes` it only shows what would go. Deleted text is overwritte
 `secure_delete`) and the write-ahead log is emptied, so it does not linger. Capabilities, audits, policy decisions and
 your verdicts are not history of your work and stay. Conversations are never stored.
 
-**Reading your existing skills.** `synaptome inventory` reads `~/.claude/skills` and installed plugin skill folders
-to index and audit them. It writes nothing there.
+**Reading your existing skills.** `synaptome inventory` reads the `skills` folder of Claude Code (in `~/.claude`, or in
+`CLAUDE_CONFIG_DIR` when that is set) and installed plugin skill folders to index and audit them. It writes nothing there.
 
 **Not built:** encryption at rest (the home is protected by your account's file permissions).
 
@@ -36,15 +36,15 @@ to index and audit them. It writes nothing there.
 
 | # | Risk | Likelihood | Impact | Mitigation now | Residual |
 |---|---|---|---|---|---|
-| 1 | Unprompted routing does not happen in real sessions, so the registry adds little | High (observed once for the skill path) | High | MCP path verified when invoked; deterministic hook installed by `bridge init` and tested through the CLI | Hook not yet observed in a live session (`bridge verify` is blocked by the expired login). Top priority. |
-| 2 | Lexical routing recommends a poor capability | Medium | Medium | Rarity weighting, weak-signal rules, exclusions shown, outcomes recorded | No learning from outcomes yet |
+| 1 | An agent does not ask Synaptome, so the registry adds little | Medium | High | A prompt hook where the host has one; seen working in OpenCode ([BENCHMARKS.md](BENCHMARKS.md)) | Not measured in Claude Code |
+| 2 | The router misses a fitting capability or picks a poor one | High | Medium | Rarity weighting, stated reasons, near matches, learning from observed use and your verdicts | In a large registry a fitting skill is missed about half the time |
 | 3 | Static audit misses a malicious skill | Medium | High | Tier B always needs approval; real installs need explicit confirmation and budget; snapshots pinned | No sandboxed execution, no dependency data |
 | 4 | Static audit blocks legitimate skills | Medium | Low | Findings shown with file and line; cautionary prose lowered a level | Rules need tuning against more samples |
-| 5 | Forge evaluation overstates usefulness | High | Medium | Sample size and method recorded with every run; gate still applies | Cases authored with the skill; n = 5 |
+| 5 | A Forge evaluation overstates usefulness | Medium | Medium | Held-out cases by another author, sample size stored with every run, the gate still applies | Few cases |
 | 6 | Licence misjudged | Low | High | Licence from text only; unknown never passes; acceptance recorded with a reason | Pattern-based detection of a fixed set of licences |
-| 7 | Third-party proprietary material redistributed without written permission | Low | High | No third-party proprietary code or text in the repository; ingested copies stay in the local quarantine and are never redistributed; see `docs/internal/PROVENANCE.md` | Third-party licence audit of dependencies and bundled content is a release gate (Phase 11) |
-| 8 | Name collision or trademark conflict for "Synaptome" | Medium | Medium | Preliminary clearance in `docs/history/NAMING_CLEARANCE.md`: package registries free, no USPTO record for the name | A live US application for the neighbouring mark SYNAPTOMIX (class 42) is an accepted, unresolved risk; EUIPO, WIPO and the Israeli register are unchecked; legal review is a release gate |
-| 9 | Host update changes skill or MCP conventions | Medium | Medium | Adapter per host; status tied to evidence | Only Claude Code exercised |
+| 7 | Third-party proprietary material redistributed without written permission | Low | High | No third-party proprietary code or text in the repository; ingested copies stay in the local quarantine and are never redistributed | The licences of bundled packages are listed in `THIRD_PARTY_LICENSES.md`, written by the build |
+| 8 | Name collision or trademark conflict for "Synaptome" | Medium | Medium | Preliminary clearance: package registries free, no USPTO record for the name | A live US application for the neighbouring mark SYNAPTOMIX (class 42) is an accepted, unresolved risk; EUIPO, WIPO and the Israeli register are unchecked; legal review is a release gate |
+| 9 | A host update changes its skill, hook or MCP conventions | Medium | Medium | One manifest for each host, levels computed from recorded checks | Most hosts were not run |
 | 10 | `node:sqlite` is still marked experimental in Node 24 | Low | Medium | Warning suppressed only in the launcher; migrations back up the file | Swap to `better-sqlite3` is isolated to `packages/core/src/db.ts` |
 | 11 | Two processes write at once | Low | Low | WAL, busy timeout, short transactions | Long scans hold no transaction |
-| 12 | Windows-only validation | Certain | Medium | Paths and process spawning written portably | macOS and Linux untested |
+| 12 | macOS and Linux behave differently | Medium | Medium | Paths and process starts are written portably; the CI workflow names all three systems | Version 2 has not run there yet |
