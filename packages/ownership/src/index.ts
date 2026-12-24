@@ -82,6 +82,10 @@ export function readText(file: string): string | null {
 export function readJsonStrict(file: string): any {
   const text = readText(file);
   if (text == null) throw new OwnershipError(`${file} does not exist`, file);
+  return parseJsonStrict(text, file);
+}
+
+export function parseJsonStrict(text: string, file: string): any {
   try {
     return JSON.parse(text.replace(/^﻿/, ''));
   } catch {
@@ -101,6 +105,13 @@ interface Touched {
 
 const contentSha = (file: string) => (fs.existsSync(file) ? sha256(fs.readFileSync(file)) : null);
 
+export class ChangedMeanwhile extends OwnershipError {
+  readonly code = 'changed';
+  constructor(file: string) {
+    super(`${file} changed while it was being updated; the change of the other program was kept`, file);
+  }
+}
+
 export class Transaction {
   private touched = new Map<string, Touched>();
   private madeDirs: string[] = [];
@@ -117,27 +128,28 @@ export class Transaction {
     }
   }
 
-  private remember(file: string): Touched {
+  private remember(file: string, was?: string | null): Touched {
     const known = this.touched.get(file);
     if (known) return known;
     const exists = fs.existsSync(file);
     const before = exists ? fs.readFileSync(file) : null;
+    if (was !== undefined && (before?.toString('utf8') ?? null) !== was) throw new ChangedMeanwhile(file);
     const t: Touched = { file, before, mode: exists ? fs.statSync(file).mode & 0o777 : null, link: isLink(file) ? fs.readlinkSync(file) : null, after: before && sha256(before) };
     this.touched.set(file, t);
     return t;
   }
 
-  write(file: string, content: string | Buffer) {
+  write(file: string, content: string | Buffer, was?: string | null) {
     realTarget(file);
-    const t = this.remember(file);
+    const t = this.remember(file, was);
     this.mkdirs(path.dirname(file));
     writeAtomic(file, content, null, true);
     t.after = sha256(content);
   }
 
-  remove(file: string) {
+  remove(file: string, was?: string | null) {
     if (!fs.existsSync(file)) return;
-    const t = this.remember(file);
+    const t = this.remember(file, was);
     fs.rmSync(file);
     t.after = null;
   }

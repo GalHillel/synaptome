@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startMockModel } from '../../../scripts/proof/mock-model';
-import { crowdedSkills, failure, inContainer, runTasks, sessionOf } from '../../../scripts/proof/run';
+import { crowdedSkills, failure, inContainer, runTasks, sessionOf, unpacked } from '../../../scripts/proof/run';
 import { tasks as trial } from '../../../scripts/proof/trial-tasks';
 
 const task = { id: 'write', files: { 'a/in.txt': '4' }, prompt: 'double it', check: "if(require('fs').readFileSync('out.txt','utf8')!=='8')process.exit(1)" };
@@ -133,5 +133,29 @@ describe('the reason a check gives', () => {
   it('keeps the whole report of a python check, and any other text', () => {
     expect(failure('Traceback (most recent call last):\n  File "<string>", line 1\nAssertionError: 3\n')).toBe('Traceback (most recent call last):\n  File "<string>", line 1\nAssertionError: 3');
     expect(failure('exit 3')).toBe('exit 3');
+  });
+});
+
+describe('the package that a session runs with', () => {
+  const FILES = ['synaptome.mjs', 'encoder/model.onnx', 'encoder/table.bin', 'language/vectors.bin'];
+  const packed = (files: string[]) => {
+    for (const f of files) {
+      fs.mkdirSync(path.dirname(path.join(folder, 'package', f)), { recursive: true });
+      fs.writeFileSync(path.join(folder, 'package', f), f);
+    }
+    expect(spawnSync('tar', ['-czf', 'one.tgz', 'package'], { cwd: folder }).status).toBe(0);
+    return path.join(folder, 'one.tgz');
+  };
+
+  it('is taken out of the archive that was given', () => {
+    const program = unpacked(packed(FILES));
+    expect(fs.readFileSync(program, 'utf8')).toBe('synaptome.mjs');
+    expect(path.dirname(program).startsWith(folder)).toBe(false);
+    fs.rmSync(path.dirname(path.dirname(program)), { recursive: true });
+  });
+
+  it.each(FILES)('is refused without %s', (absent) => {
+    const archive = packed(FILES.filter((f) => f !== absent));
+    expect(() => unpacked(archive)).toThrow(/is not a complete package: package/);
   });
 });

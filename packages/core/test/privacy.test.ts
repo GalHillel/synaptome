@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendSpool, collectHostEvents, privacyReport, purgeHistory, recordVerdict, tempSystem, upsertCapability } from '../src/index';
+import { appendSpool, collectHostEvents, privacyReport, purgeHistory, recordVerdict, spoolDir, tempSystem, upsertCapability } from '../src/index';
 
 let sys: ReturnType<typeof tempSystem>;
 const SECRET_OLD = 'refactor the payroll module for ACME-OLD-7731';
@@ -105,5 +105,43 @@ describe('privacy (M12)', () => {
     expect(privacyReport(sys).backups.files).toBe(1);
     expect(purgeHistory(sys, { kinds: ['routing'], backups: true }).backups).toBe(1);
     expect(fs.existsSync(file)).toBe(false);
+  });
+});
+
+describe('a purge takes what was named and nothing else', () => {
+  const rows = () => Object.fromEntries(['route_decisions', 'activations', 'host_sessions', 'host_events'].map((t) => [t, sys.db.get<{ n: number }>(`SELECT COUNT(*) n FROM ${t}`)!.n]));
+  const spooled = () => fs.readdirSync(spoolDir(sys.home)).length;
+  beforeEach(() => {
+    for (const at of ['2026-10-01T00:00:00.000Z', '2026-11-17T00:00:00.000Z']) sys.db.run("INSERT INTO activations (capability_id, host, served_at) VALUES ('c.keep', 'codex', ?)", at);
+    appendSpool(sys.home, { ts: '2026-10-02T00:00:00.000Z', sid: 's2', host: 'codex', ev: 'prompt' });
+    appendSpool(sys.home, { ts: '2026-11-18T00:00:00.000Z', sid: 's3', host: 'codex', ev: 'prompt' });
+  });
+
+  it('routed tasks go with what was served for them, and the sessions stay', () => {
+    const before = rows();
+    const files = spooled();
+    expect(purgeHistory(sys, { kinds: ['routing'], before: '2026-11-01' }).removed).toMatchObject({ activations: 1, route_decisions: 1 });
+    expect(rows()).toEqual({ ...before, route_decisions: 1, activations: 1 });
+    expect(purgeHistory(sys, { kinds: ['routing'] })).toMatchObject({ spoolFiles: 0 });
+    expect(rows()).toEqual({ ...before, route_decisions: 0, activations: 0 });
+    expect(spooled()).toBe(files);
+  });
+
+  it('sessions before a day go, also those not collected yet, and the later ones are kept', () => {
+    expect(purgeHistory(sys, { kinds: ['sessions'], before: '2026-11-01' }).spoolFiles).toBe(0);
+    expect(sys.db.all<{ id: string }>('SELECT id FROM host_sessions ORDER BY id').map((r) => r.id)).toEqual(['s1', 's3']);
+    expect(rows()).toMatchObject({ route_decisions: 2, activations: 2 });
+  });
+
+  it('all sessions go with the files that were not collected', () => {
+    expect(purgeHistory(sys, { kinds: ['sessions'] }).spoolFiles).toBeGreaterThan(0);
+    expect(spooled()).toBe(0);
+    collectHostEvents(sys);
+    expect(rows()).toMatchObject({ host_sessions: 0, host_events: 0, route_decisions: 2, activations: 2 });
+  });
+
+  it('the oldest entry is the oldest of all the tables of a kind', () => {
+    sys.db.run("UPDATE activations SET served_at = '2026-09-01T00:00:00.000Z' WHERE served_at LIKE '2026-10%'");
+    expect(privacyReport(sys).categories.find((c) => c.kind === 'routing')!.oldest).toBe('2026-09-01T00:00:00.000Z');
   });
 });

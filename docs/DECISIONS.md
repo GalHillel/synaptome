@@ -2104,3 +2104,19 @@ package, other settings, a changed analysis or a missing session fails both gate
 
 **Known limit.** The gate does not run the checks of a task again, because that would run code the model wrote. It takes from the job
 whether a task was solved.
+
+## D-121 — The sessions of the proof run with one package, built once (2026-12-25)
+
+**Context:** The gate accepts a session only when it names the hash of the package under test. `run.ts` took a program and a package
+separately, so a session could name one package and run another. The workflow gave Synaptome to no job.
+
+**Decided:**
+
+1. `run.ts --package <archive>` unpacks the archive and runs what is in it. `--synaptome` is gone. An archive without the
+   language model is refused.
+2. One job of `proof-trial.yml` builds the package, and every job with `"synaptome": true` gets that same file. The job stops
+   before the build when the files of the language model are not in the branch.
+3. The image of the agent holds the plugin library of OpenCode, because the container has no network. It is copied into the
+   account only for sessions with Synaptome, before the clock starts. A person waits for that download once (D-104).
+
+**Checked:** tests of the unpacking and of the workflow file. The workflow itself has not run with Synaptome yet.

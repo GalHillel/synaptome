@@ -362,3 +362,47 @@ describe('migration rollback', () => {
     expect(fs.existsSync(path.join(plain, PRODUCT.dbFile))).toBe(true);
   });
 });
+
+describe('what a migration refuses', () => {
+  const nothingWritten = (root: string, to: string) => {
+    expect(fs.existsSync(to)).toBe(false);
+    expect(fs.readdirSync(root).some((e) => e.startsWith('new-home.migrating-'))).toBe(false);
+  };
+
+  it('a second home is not taken for the one that was already moved', async () => {
+    const one = legacyHome();
+    const two = legacyHome();
+    await migrateHome({ from: one.from, to: one.to });
+    const before = tree(one.to, false);
+    await expect(migrateHome({ from: two.from, to: one.to })).rejects.toMatchObject({ code: 'destination-not-empty' });
+    expect(tree(one.to, false)).toEqual(before);
+  });
+
+  it('a row that points to nothing', async () => {
+    const { root, from, to } = legacyHome();
+    const db = new DatabaseSync(path.join(from, LEGACY.dbFile), { enableForeignKeyConstraints: false });
+    db.exec('CREATE TABLE parents (id INTEGER PRIMARY KEY); CREATE TABLE children (id INTEGER PRIMARY KEY, parent INTEGER REFERENCES parents(id)); INSERT INTO children VALUES (1, 7);');
+    db.close();
+    await expect(migrateHome({ from, to })).rejects.toMatchObject({ code: 'integrity-failed' });
+    nothingWritten(root, to);
+  });
+
+  it('a folder without a mark of a move has nothing to compare or to export', () => {
+    const { root } = legacyHome();
+    const plain = path.join(root, 'plain');
+    openSystem(plain).close();
+    for (const read of [postMigrationDelta, exportPostMigrationDelta]) expect(() => read(plain)).toThrow(expect.objectContaining({ code: 'not-migrated' }));
+    expect(fs.existsSync(path.join(plain, 'backups')) ? fs.readdirSync(path.join(plain, 'backups')) : []).toEqual([]);
+  });
+
+  it.each(['tableDigests', 'fileHashes'])('a mark without %s counts as changed, so the new home is not removed', async (part) => {
+    const { from, to } = legacyHome();
+    await migrateHome({ from, to });
+    const file = path.join(to, MIGRATION_MARKER);
+    const { [part]: _gone, ...rest } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify(rest));
+    expect(postMigrationDelta(to)).toMatchObject({ changed: true, recorded: false });
+    expect(() => rollbackMigration(to)).toThrow(expect.objectContaining({ code: 'post-migration-data' }));
+    expect(fs.existsSync(to)).toBe(true);
+  });
+});

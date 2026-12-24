@@ -186,3 +186,42 @@ it('the place of the program has to be a whole path', () => {
   vi.stubEnv('SYNAPTOME_LAUNCHER', 'bin/synaptome.mjs');
   expect(() => bridgeInit(sys, project, { hook: true, mcp: true })).toThrow(/SYNAPTOME_LAUNCHER must be an absolute path/);
 });
+
+describe('a file that a person saves while the bridge works on it', () => {
+  const real = fs.readFileSync;
+  const theirs = '{"mine": "kept"}\n';
+  const steps = {
+    init: () => bridgeInit(sys, project, { hook: true, mcp: true }),
+    update: () => bridgeUpdate(sys, project, { inline: true, observe: true }),
+    remove: () => bridgeRemove(sys, project),
+  };
+  const savedAtRead = (file: string, n: number, work: () => unknown) => {
+    let reads = 0;
+    const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((at: fs.PathOrFileDescriptor, ...rest: [any?]) => {
+      if (typeof at === 'string' && path.resolve(at) === path.resolve(file) && ++reads === n) fs.writeFileSync(file, theirs);
+      return real(at, ...rest);
+    }) as typeof fs.readFileSync);
+    try {
+      work();
+    } catch {
+    } finally {
+      spy.mockRestore();
+    }
+    return reads;
+  };
+
+  it.each(['init', 'update', 'remove'].flatMap((step) => ['.mcp.json', '.claude/settings.local.json'].map((name) => [step, name] as const)))('%s never loses what was saved in %s', (step, name) => {
+    const file = path.join(project, name);
+    let tried = 0;
+    for (let n = 1; ; n++, tried++) {
+      fs.rmSync(path.join(project, '.claude'), { recursive: true, force: true });
+      for (const f of fs.readdirSync(project)) if (f.startsWith('.')) fs.rmSync(path.join(project, f), { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '{}\n');
+      if (step !== 'init') bridgeInit(sys, project, step === 'update' ? { hook: true, mcp: true, observe: false } : { hook: true, mcp: true });
+      if (savedAtRead(file, n, steps[step as keyof typeof steps]) < n) break;
+      expect(fs.readFileSync(file, 'utf8'), `read ${n}`).toContain('mine');
+    }
+    expect(tried).toBeGreaterThan(1);
+  });
+});

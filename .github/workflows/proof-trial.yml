@@ -41,9 +41,34 @@ jobs:
       - if: steps.kept.outputs.cache-hit != 'true'
         run: node scripts/proof/crowd.ts scripts/proof/crowd.json skills
 
+  package:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.request).jobs.*.synaptome, true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: test -s packages/language/encoder/model.onnx && test -s packages/language/pack/vectors.bin
+      - run: npm ci
+      - run: npm run build
+      - run: mkdir candidate && cd dist && npm pack --pack-destination ../candidate
+      - run: sha256sum candidate/*.tgz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: candidate
+          path: candidate/*.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   run:
-    needs: [plan, skills]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.skills.result != 'failure' }}
+    needs: [plan, skills, package]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.skills.result != 'failure' && needs.package.result != 'failure' }}
     name: ${{ matrix.job.name }}-${{ matrix.job.arm }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
@@ -66,6 +91,7 @@ jobs:
       CROWD: ${{ matrix.job.crowd }}
       MINUTES: ${{ matrix.job.minutes }}
       SKILLS: ${{ matrix.job.skills && 'skills' || '' }}
+      ROUND: ${{ matrix.job.round || 1 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -80,6 +106,12 @@ jobs:
           path: skills
           key: skills-${{ hashFiles('scripts/proof/crowd.json', 'scripts/proof/crowd.ts') }}
           fail-on-cache-miss: true
+      - name: Get the package under test
+        if: matrix.job.synaptome
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate
+          path: candidate
       - name: Build the image of the agent
         run: |
           docker build --build-arg AGENT="$AGENT" -t proof-agent - < scripts/proof/agent.Dockerfile
@@ -107,7 +139,7 @@ jobs:
           "$RUNNER_TEMP/model/bin/llama-server" -m "$RUNNER_TEMP/model/model.gguf" --alias "$MODEL_NAME" -c "$CONTEXT" -np 1 -t 4 --jinja --host 127.0.0.1 --port 8080 > "$results/server.log" 2>&1 &
           server=$!
           for i in $(seq 120); do curl -fs http://127.0.0.1:8080/health > /dev/null && break; sleep 2; done
-          node scripts/proof/run.ts --folder "$results" --model "$MODEL_NAME" --context "$CONTEXT" --tasks "$TASKS" --only "$ONLY" --arm "$ARM" --crowd "${CROWD:-0}" ${SKILLS:+--skills "$SKILLS" --skills-list scripts/proof/crowd.json} --minutes "$MINUTES" --image proof-agent --network proof --address "$ADDRESS"
+          node scripts/proof/run.ts --folder "$results" --model "$MODEL_NAME" --context "$CONTEXT" --tasks "$TASKS" --only "$ONLY" --arm "$ARM" --crowd "${CROWD:-0}" ${SKILLS:+--skills "$SKILLS" --skills-list scripts/proof/crowd.json} --minutes "$MINUTES" --round "$ROUND" $([ -d candidate ] && echo --package candidate/*.tgz) --image proof-agent --network proof --address "$ADDRESS"
           grep -E 'VmHWM|VmRSS' "/proc/$server/status" | tee "$results/memory.txt"
           grep -E 'prompt eval time|eval time' "$results/server.log" | tail -40 > "$results/speed.txt" || true
           kill "$server"

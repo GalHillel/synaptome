@@ -176,6 +176,15 @@ it('a run fetches the skills of the crowded computer once and shares them betwee
   expect(text).toContain('fail-on-cache-miss: true');
 });
 
+it('a run builds the package once, and only its jobs with Synaptome get it', () => {
+  const text = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'proof-trial.yml'), 'utf8');
+  expect(text.match(/npm pack/g)).toHaveLength(1);
+  expect(text).toContain("needs.package.result != 'failure'");
+  expect(text).toMatch(/if: matrix\.job\.synaptome\n +uses: actions\/download-artifact@/);
+  expect(text).toContain('--package candidate/*.tgz');
+  expect(text.indexOf('test -s packages/language/encoder/model.onnx')).toBeLessThan(text.indexOf('npm run build'));
+});
+
 it('docs/HOSTS.md shows exactly what the recorded host checks prove', async () => {
   const { docFile, withMatrix } = await import('../../../scripts/host-doc');
   const text = fs.readFileSync(docFile, 'utf8').replace(/\r\n/g, '\n');

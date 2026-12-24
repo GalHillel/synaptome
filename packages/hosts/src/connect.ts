@@ -95,6 +95,7 @@ const strings = (v: unknown): string[] => (typeof v === 'string' ? [v] : v && ty
 const observes = (a: Pick<Artifact, 'part' | 'value'>) => a.part === 'hook' && strings(a.value).some((s) => HANDLER.exec(s)?.[2] === 'observe');
 const eventOf = (item: unknown) => (item as { event?: string } | null)?.event ?? null;
 const artifactKey = (a: Pick<Artifact, 'file' | 'address' | 'part' | 'value'>) => stableJson([placeOf(a), a.part, 'key' in a.address ? a.address.key : null, observes(a), eventOf(a.value)]);
+const sameEntry = (a: Artifact, b: Artifact) => artifactKey(a) === artifactKey(b) && (a.address.kind !== 'hook' || a.sha === b.sha);
 function editedHandler(items: unknown[], ours: unknown): unknown {
   const mine = strings(ours).flatMap((s) => HANDLER.exec(s) ?? []);
   return items.find((x) => eventOf(x) === eventOf(ours) && strings(x).some((s) => {
@@ -270,7 +271,7 @@ function build(ctx: ConnectContext, m: HostManifest, o: ConnectOptions): Built {
     const pending = writes.get(p.file);
     const text = pending ? pending.after : read(p.file);
     const found = current(p, text);
-    const twin = others.flatMap((r) => r.artifacts).find((a) => artifactKey(a) === artifactKey(p));
+    const twin = others.flatMap((r) => r.artifacts).find((a) => artifactKey(a) === artifactKey(p) && (p.address.kind !== 'hook' || found === undefined || a.sha === shaOf(found)));
     const mine = behind.find((a) => artifactKey(a) === artifactKey(p));
     if (found !== undefined) {
       const same = shaOf(found) === shaOf(p.value) || (p.part === 'mcp' && sameServer(found, p.value));
@@ -320,7 +321,7 @@ export function connect(ctx: ConnectContext, m: HostManifest, o: ConnectOptions 
         if (o.failAt === n++) process.kill(process.pid, 'SIGKILL');
         if (read(file) !== w.before) throw new HostError('changed', `${file} changed while it was being updated; nothing was written`);
         assertInside(plan.project, file);
-        txn.write(file, w.after);
+        txn.write(file, w.after, w.before);
       }
       for (const a of artifacts) if (shaOf(current(a, read(a.file))) !== a.sha) throw new OwnershipError(`${a.file} does not read back as written`, a.file);
     } catch (e) {
@@ -471,7 +472,7 @@ export interface PartState { part: PartKind; file: string; state: 'ok' | 'change
 export function connectionState(home: string, r: ConnectionRecord): PartState[] {
   const others = listConnections(home).filter((x) => x.id !== r.id);
   const each = r.artifacts.map((a) => {
-    const shared = others.some((x) => x.artifacts.some((y) => artifactKey(y) === artifactKey(a)));
+    const shared = others.some((x) => x.artifacts.some((y) => sameEntry(y, a)));
     try {
       const v = current(a, read(a.file));
       return { part: a.part, file: a.file, shared, count: 1, state: v === undefined ? 'missing' as const : shaOf(v) === a.sha ? 'ok' as const : 'changed' as const };
@@ -521,9 +522,9 @@ export function disconnect(ctx: ConnectContext, id: string, m?: HostManifest): {
           before.push(a.file);
           continue;
         }
-        const heir = all.find((x) => x.id !== id && x.status !== 'left' && x.artifacts.some((y) => artifactKey(y) === artifactKey(a)));
+        const heir = all.find((x) => x.id !== id && x.status !== 'left' && x.artifacts.some((y) => sameEntry(y, a)));
         if (heir) {
-          const b = heir.artifacts.find((y) => artifactKey(y) === artifactKey(a))!;
+          const b = heir.artifacts.find((y) => sameEntry(y, a))!;
           b.created ||= a.created;
           b.edit ??= a.edit;
           b.keep = a.keep;
@@ -585,7 +586,7 @@ export function disconnect(ctx: ConnectContext, id: string, m?: HostManifest): {
         removed.push(`${file} (the host's approval of "${SERVER_NAME}")`);
       }
       for (const [file, text] of was) if (read(file) !== text) throw new HostError('changed', `${file} changed while it was being updated; nothing was removed`, 'run the command again');
-      for (const [file, text] of texts) if (text == null && remove.has(file)) txn.remove(file); else if (text != null && text !== read(file)) txn.write(file, text);
+      for (const [file, text] of texts) if (text == null && remove.has(file)) txn.remove(file, was.get(file)); else if (text != null && text !== was.get(file)) txn.write(file, text, was.get(file));
       for (const h of heirs) writeRecord(ctx.home, h);
     } catch (e) {
       throw withUnrestored(e, txn.rollback());

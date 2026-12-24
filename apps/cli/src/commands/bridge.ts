@@ -4,7 +4,7 @@ import path from 'node:path';
 import { LEGACY, PRODUCT, type Sys, changedByShell, comparablePath, defaultClaudeRoot, emit, envPath, isSealed, samePlace, sealRecord } from '@synaptome/core';
 import { withHostLock } from '@synaptome/acquisition';
 import { bridgeSkill, connectionsLock, firstBridgeSkill } from '@synaptome/hosts';
-import { OwnershipError, Transaction, jsonText, readJsonStrict, readText, removeEmptyDirs, sameText, sha256, valueSha, withUnrestored, writeAtomic } from '@synaptome/ownership';
+import { OwnershipError, Transaction, jsonText, parseJsonStrict, readJsonStrict, readText, removeEmptyDirs, sameText, sha256, valueSha, withUnrestored, writeAtomic } from '@synaptome/ownership';
 import { CliError, EXIT } from '../ctx';
 import { placedSkills, removeAllPlaced, resealPlaced } from '../materialize';
 import { preplaceForProject } from '../project-skills';
@@ -145,8 +145,8 @@ function applySteps(home: string, dir: string, txn: Transaction, steps: Step[]) 
   writeAtomic(file, jsonText(steps.map((s) => ({ file: s.file, before: s.before, after: s.after && sha256(s.after) }))), 0o600, true);
   for (const s of steps) {
     if (readText(s.file) !== s.before) throw new CliError(`${s.file} changed while it was being updated; nothing was written`, EXIT.blocked, 'run the command again');
-    if (s.after == null) txn.remove(s.file);
-    else txn.write(s.file, s.after);
+    if (s.after == null) txn.remove(s.file, s.before);
+    else txn.write(s.file, s.after, s.before);
   }
 }
 
@@ -164,8 +164,8 @@ function undoCutOffUpdate(home: string, dir: string) {
   for (const s of steps) {
     const now = readText(s.file);
     if (now === s.before || (now && sha256(now)) !== s.after) continue;
-    if (s.before == null) txn.remove(s.file);
-    else txn.write(s.file, s.before);
+    if (s.before == null) txn.remove(s.file, now);
+    else txn.write(s.file, s.before, now);
   }
   fs.rmSync(file, { force: true });
 }
@@ -319,10 +319,12 @@ export function bridgeInit(sys: Sys, projectDir: string, opts: { hook: boolean; 
     if (load(dir, sys.home)) throw new CliError(`Bridge already initialised in ${dir}`, EXIT.blocked, `check it: ${PRODUCT.bin} bridge status "${dir}"`);
     if (served && fs.existsSync(skillPath)) throw new CliError(`${skillPath} already exists`, EXIT.blocked, 'Synaptome does not overwrite existing project files');
 
-    const mcp = served && fs.existsSync(mcpPath) ? readJsonStrict(mcpPath) : null;
+    const mcpNow = served ? readText(mcpPath) : null;
+    const mcp = mcpNow == null ? null : parseJsonStrict(mcpNow, mcpPath);
     if (mcp?.mcpServers?.[PRODUCT.mcpName]) throw new CliError(`${mcpPath} already defines a "${PRODUCT.mcpName}" server`, EXIT.blocked);
     const touchesSettings = opts.hook || opts.observe !== false || !!opts.statusLine;
-    const settings = touchesSettings && fs.existsSync(settingsPath) ? readJsonStrict(settingsPath) : null;
+    const settingsNow = touchesSettings ? readText(settingsPath) : null;
+    const settings = settingsNow == null ? null : parseJsonStrict(settingsNow, settingsPath);
 
     const bin = startable(launcherPath());
     const cli = cliFor(bin, startable(sys.home));
@@ -350,21 +352,21 @@ export function bridgeInit(sys: Sys, projectDir: string, opts: { hook: boolean; 
     const mcpText = jsonText(nextMcp);
     const txn = new Transaction();
     try {
-      if (mcp) record.mcp.kept = keepCopy(sys.home, fs.readFileSync(mcpPath, 'utf8'), mcpText);
+      if (mcpNow != null) record.mcp.kept = keepCopy(sys.home, mcpNow, mcpText);
       let settingsText: string | null = null;
       if (touchesSettings) {
         const s = settings ?? {};
         if (opts.hook) addPromptHook(s, hookCommand);
         addOwnedSettings(s, record.observers ?? null, record.statusLine ?? null);
         settingsText = jsonText(s);
-        if (settings) record.settings = keepCopy(sys.home, fs.readFileSync(settingsPath, 'utf8'), settingsText);
+        if (settingsNow != null) record.settings = keepCopy(sys.home, settingsNow, settingsText);
       }
       txn.write(markerPath, jsonText(sealRecord(sys.home, dir, 'bridge', record)));
       if (served) {
-        txn.write(mcpPath, mcpText);
-        txn.write(skillPath, skillText);
+        txn.write(mcpPath, mcpText, mcpNow);
+        txn.write(skillPath, skillText, null);
       }
-      if (settingsText != null) txn.write(settingsPath, settingsText);
+      if (settingsText != null) txn.write(settingsPath, settingsText, settingsNow);
       record.dirs = txn.createdDirs().filter((d) => d !== dir);
       record.status = 'installed';
       txn.write(markerPath, jsonText(sealRecord(sys.home, dir, 'bridge', record)));
@@ -391,11 +393,13 @@ export function bridgeRemove(sys: Sys, projectDir: string): BridgeRemoval {
     undoCutOffUpdate(sys.home, dir);
     const rec = load(dir, sys.home);
     if (!rec) throw new CliError(`No Synaptome bridge in ${dir}`, EXIT.notFound);
-    const mcp = wasWritten(rec.mcp) && fs.existsSync(rec.mcp.path) ? readJsonStrict(rec.mcp.path) : null;
+    const mcpNow = wasWritten(rec.mcp) ? readText(rec.mcp.path) : null;
+    const mcp = mcpNow == null ? null : parseJsonStrict(mcpNow, rec.mcp.path);
     const settingsFile = rec.hook?.path ?? rec.observers?.path ?? rec.statusLine?.path ?? null;
-    const settings = settingsFile && fs.existsSync(settingsFile) ? readJsonStrict(settingsFile) : null;
+    const settingsNow = settingsFile && readText(settingsFile);
+    const settings = settingsFile && settingsNow != null ? parseJsonStrict(settingsNow, settingsFile) : null;
     const settingsCreated = !!(rec.hook?.created || rec.observers?.created || rec.statusLine?.created);
-    const original = settings && keptText(sys.home, rec.settings, fs.readFileSync(settingsFile!, 'utf8'));
+    const original = keptText(sys.home, rec.settings, settingsNow);
     const mcpBefore = mcpOriginal(sys.home, rec);
     const removed: string[] = [];
     const kept: string[] = [];
@@ -414,14 +418,15 @@ export function bridgeRemove(sys: Sys, projectDir: string): BridgeRemoval {
         }
         const onlySkeleton = Object.keys(mcp).every((k) => k === 'mcpServers') && !Object.keys(mcp.mcpServers ?? {}).length;
         if (rec.mcp.created && onlySkeleton) {
-          txn.remove(rec.mcp.path);
+          txn.remove(rec.mcp.path, mcpNow);
           removed.push(rec.mcp.path);
-        } else if (mcpBefore != null) txn.write(rec.mcp.path, mcpBefore);
-        else if (changed) txn.write(rec.mcp.path, jsonText(mcp));
+        } else if (mcpBefore != null) txn.write(rec.mcp.path, mcpBefore, mcpNow);
+        else if (changed) txn.write(rec.mcp.path, jsonText(mcp), mcpNow);
       }
-      if (wasWritten(rec.skill) && fs.existsSync(rec.skill.path)) {
-        if (skillIsOurs(rec, fs.readFileSync(rec.skill.path, 'utf8'))) {
-          txn.remove(rec.skill.path);
+      const skillNow = wasWritten(rec.skill) ? readText(rec.skill.path) : null;
+      if (skillNow != null) {
+        if (skillIsOurs(rec, skillNow)) {
+          txn.remove(rec.skill.path, skillNow);
           removed.push(rec.skill.path);
         } else kept.push(`${rec.skill.path} (edited)`);
       }
@@ -433,9 +438,9 @@ export function bridgeRemove(sys: Sys, projectDir: string): BridgeRemoval {
         kept.push(...stripOwnedSettings(settings, rec.observers, rec.statusLine));
         if (rec.lost != null) kept.push(`${settingsFile}#statusLine (the record names an earlier status line but cannot be trusted, so it was not put back: ${rec.lost})`);
         if (JSON.stringify(settings) !== before) removed.push(`${settingsFile} (Synaptome's hooks${rec.statusLine ? ' and status line' : ''})`);
-        if (original != null) txn.write(settingsFile, original);
-        else if (settingsCreated && !Object.keys(settings).length) txn.remove(settingsFile);
-        else if (JSON.stringify(settings) !== before) txn.write(settingsFile, jsonText(settings));
+        if (original != null) txn.write(settingsFile, original, settingsNow);
+        else if (settingsCreated && !Object.keys(settings).length) txn.remove(settingsFile, settingsNow);
+        else if (JSON.stringify(settings) !== before) txn.write(settingsFile, jsonText(settings), settingsNow);
       }
       const placed = removeAllPlaced(dir);
       removed.push(...placed.removed.map((n) => path.join(dir, '.claude', 'skills', n, 'SKILL.md')));
@@ -520,17 +525,17 @@ export function bridgeUpdate(sys: Sys, projectDir: string, opts: { observe?: boo
     undoCutOffUpdate(sys.home, dir);
     const rec = load(dir, sys.home);
     if (!rec) throw new CliError(`No Synaptome bridge in ${dir}`, EXIT.notFound);
-    const mcp = wasWritten(rec.mcp) && fs.existsSync(rec.mcp.path) ? readJsonStrict(rec.mcp.path) : null;
+    const mcpText = readText(rec.mcp.path);
+    const mcp = wasWritten(rec.mcp) && mcpText != null ? parseJsonStrict(mcpText, rec.mcp.path) : null;
     const settingsFile = rec.hook?.path ?? rec.observers?.path ?? rec.statusLine?.path ?? path.join(dir, '.claude', 'settings.local.json');
-    const settingsExisted = fs.existsSync(settingsFile);
-    const settings = settingsExisted ? readJsonStrict(settingsFile) : null;
+    const settingsBefore = readText(settingsFile);
+    const settingsExisted = settingsBefore != null;
+    const settings = settingsBefore == null ? null : parseJsonStrict(settingsBefore, settingsFile);
     const bin = startable(launcherPath());
     const cli = cliFor(bin, startable(sys.home));
     const server = serverFor(bin, sys.home);
     const hookCommand = `${cli} hook user-prompt`;
     const skillText = bridgeSkill(cli);
-    const settingsBefore = settingsExisted ? fs.readFileSync(settingsFile, 'utf8') : null;
-    const mcpText = readText(rec.mcp.path);
     const mcpBefore = mcpOriginal(sys.home, rec);
     let mcpCopy = mcpBefore != null && !rec.mcp.original ? rec.mcp.kept : undefined;
     let settingsCopy = keptText(sys.home, rec.settings, settingsBefore) != null ? rec.settings : null;
