@@ -167,6 +167,15 @@ it('every workflow has read access only and runs actions at an exact revision', 
   }
 });
 
+it('a run fetches the skills of the crowded computer once and shares them between its jobs', () => {
+  const text = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'proof-trial.yml'), 'utf8');
+  expect(text.match(/node scripts\/proof\/crowd\.ts/g)).toHaveLength(1);
+  const [kept, taken] = [...text.matchAll(/path: skills\n +key: (.+)/g)].map(([, key]) => key);
+  expect(kept).toContain('scripts/proof/crowd.json');
+  expect(taken).toBe(kept);
+  expect(text).toContain('fail-on-cache-miss: true');
+});
+
 it('docs/HOSTS.md shows exactly what the recorded host checks prove', async () => {
   const { docFile, withMatrix } = await import('../../../scripts/host-doc');
   const text = fs.readFileSync(docFile, 'utf8').replace(/\r\n/g, '\n');

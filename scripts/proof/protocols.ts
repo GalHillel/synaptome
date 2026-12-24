@@ -70,6 +70,11 @@ function events(response: string): any[] {
   return (lines.length ? lines.map((line) => line.slice(5).trim()) : [response]).flatMap(parse);
 }
 
+export function saidIn(response: string): string {
+  const pieces = events(response).map((e) => e.choices?.[0]?.delta ?? e.choices?.[0]?.message).filter(Boolean);
+  return pieces.flatMap((d) => [d.reasoning_content, d.content, ...(d.tool_calls ?? []).flatMap((t: any) => [t.function?.name, t.function?.arguments])]).filter(Boolean).join('');
+}
+
 export function usageOf(protocol: ProtocolName, response: string): TokenUse | null {
   const seen = events(response);
   if (protocol === 'messages') {

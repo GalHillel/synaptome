@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -28,6 +29,11 @@ type RunTask = ProofTask & { type?: string; family?: string; version?: number };
 
 export function sessionOf(task: RunTask, r: TaskResult, crowd: number, synaptome: boolean, round = 1): Session {
   return { task: task.id, type: task.family ?? task.type ?? 'trial', environment: crowd ? 'crowded' : 'clean', synaptome, round: task.version === undefined ? round : task.version + 1, solved: r.solved, turns: r.turns, seconds: r.seconds, total: r.total, unmetered: r.unmetered };
+}
+
+const signature = (file?: string) => (file ? createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null);
+export function aboutRun(o: Pick<RunOptions, 'arm' | 'context' | 'minutes'>, files: { package?: string; skills?: string }, env: NodeJS.ProcessEnv = process.env) {
+  return { arm: o.arm, context: o.context, minutes: o.minutes, agent: env.AGENT ?? null, runtime: env.RUNTIME_SHA256 ?? null, model: env.MODEL_SHA256 ?? null, package: signature(files.package), crowd: signature(files.skills) };
 }
 
 export function inContainer({ image, network }: Container, name: string, mounts: Record<string, string>, env: Record<string, string>, command: string[]): string[] {
@@ -119,13 +125,19 @@ export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
     let session: MeteredSession | undefined;
     let unmetered: string | undefined;
     try {
-      if (fs.existsSync(recorder.log)) session = (await meter(path.dirname(recorder.log), modelServerCount(o.server), modelServerLayout(o.server))).sessions[0];
+      if (fs.existsSync(recorder.log)) {
+        const metered = await meter(path.dirname(recorder.log), modelServerCount(o.server), modelServerLayout(o.server));
+        session = metered.sessions[0];
+        fs.writeFileSync(path.join(path.dirname(recorder.log), 'counted.json'), JSON.stringify(Object.fromEntries(metered.turns.filter((t) => t.counted).map((t) => [t.n, { input: t.input, output: t.sources.output }]))));
+      }
       if (!session) unmetered = 'the agent sent nothing to the model';
       else if (session.unmetered) unmetered = `${session.unmetered} requests without a report of their tokens`;
     } catch (e) {
       unmetered = (e as Error).message;
     }
-    const result: TaskResult = { task: task.id, arm: o.arm, ...verdict(task, project), ended, seconds, turns: session?.turns ?? 0, total: session?.total ?? 0, sources: session ? { ...session.sources } : null, unmetered };
+    const checked = verdict(task, project);
+    if (!session && o.synaptome && ended === 'finished' && checked.solved) unmetered = undefined;
+    const result: TaskResult = { task: task.id, arm: o.arm, ...checked, ended, seconds, turns: session?.turns ?? 0, total: session?.total ?? 0, sources: session ? { ...session.sources } : null, unmetered };
     fs.writeFileSync(saved, `${JSON.stringify(result)}\n`);
     process.stdout.write(`${JSON.stringify(result)}\n`);
     fs.appendFileSync(path.join(o.folder, 'sessions.jsonl'), `${JSON.stringify(sessionOf(task, result, o.crowd, !!o.synaptome, o.round))}\n`);
@@ -139,7 +151,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const option = (name: string, other?: string) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? other : process.argv[i + 1]; };
   const folder = option('folder');
   const model = option('model');
-  if (!folder || !model) throw new Error('usage: node scripts/proof/run.ts --folder <folder> --model <name> [--tasks scripts/proof/trial-tasks.ts] [--only id,id] [--server http://127.0.0.1:8080] [--context 65536] [--minutes 40] [--arm plain] [--round 1] [--crowd 0] [--skills <folder of skills>] [--synaptome dist/synaptome.mjs] [--seed <a prepared home of Synaptome>] [--image <image> --network <network> --address <address of this computer in the network>]');
+  if (!folder || !model) throw new Error('usage: node scripts/proof/run.ts --folder <folder> --model <name> [--tasks scripts/proof/trial-tasks.ts] [--only id,id] [--server http://127.0.0.1:8080] [--context 65536] [--minutes 40] [--arm plain] [--round 1] [--crowd 0] [--skills <folder of skills> --skills-list <the list they were chosen by>] [--synaptome dist/synaptome.mjs --package <the package it came from>] [--seed <a prepared home of Synaptome>] [--image <image> --network <network> --address <address of this computer in the network>]');
   const { tasks } = (await import(pathToFileURL(path.resolve(option('tasks', 'scripts/proof/trial-tasks.ts')!)).href)) as { tasks: ProofTask[] };
   const [image, network, address] = ['image', 'network', 'address'].map((name) => option(name));
   const container = image && network && address ? { image, network, address } : undefined;
@@ -147,6 +159,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const program = option('synaptome');
   const seed = option('seed');
   const skills = option('skills');
-  const results = await runTasks({ tasks: tasks.filter((t) => !only || only.includes(t.id)), folder: path.resolve(folder), server: option('server', 'http://127.0.0.1:8080')!, model, context: Number(option('context', '65536')), minutes: Number(option('minutes', '40')), arm: option('arm', 'plain')!, crowd: Number(option('crowd', '0')), skills: skills && path.resolve(skills), round: Number(option('round', '1')), container, synaptome: program ? { program: path.resolve(program), seed: seed && path.resolve(seed) } : undefined });
+  const [arm, context, minutes] = [option('arm', 'plain')!, Number(option('context', '65536')), Number(option('minutes', '40'))];
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, 'about.json'), `${JSON.stringify(aboutRun({ arm, context, minutes }, { package: option('package'), skills: option('skills-list') }))}\n`);
+  const results = await runTasks({ tasks: tasks.filter((t) => !only || only.includes(t.id)), folder: path.resolve(folder), server: option('server', 'http://127.0.0.1:8080')!, model, context, minutes, arm, crowd: Number(option('crowd', '0')), skills: skills && path.resolve(skills), round: Number(option('round', '1')), container, synaptome: program ? { program: path.resolve(program), seed: seed && path.resolve(seed) } : undefined });
   console.table(results.map(({ sources: _, problem: __, ...r }) => r));
 }

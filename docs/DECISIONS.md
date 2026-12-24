@@ -2080,3 +2080,27 @@ limit is now the encoder. Of 704,444 requests in 51 other languages 155 are take
 **Tried and not kept.** Giving a short request a skill when one is very close and the request names no file. With 200 real skills
 it changed nothing for the 200 requests that need a skill, gave 2 more of 130 short ones a list, and `run the tests` and
 `install dependencies` got a skill they do not need.
+
+## D-120: A request that was cut off is counted, and the gates add the tokens up themselves
+
+**Problem.** In 9 of the 60 sessions that were measured without Synaptome, at least one request ended without a report of its tokens.
+The frozen analysis refuses such a session. Every session that reaches its time limit ends in the middle of a request, so
+one of them would have stopped the whole proof.
+
+**Decided, before any session of the proof ran with Synaptome:**
+
+1. A request that the agent left, or whose answer ended in an error of its own, is counted in full: its input with the layout and the
+   tokenizer of the model, and as output what had arrived. In the sessions measured so far this count and the report of the
+   model server were the same for the input. The recorder keeps the answer of such a request.
+2. A request that the model server refused (400 to 499) cost nothing and counts nothing.
+3. When the model server broke or failed, the session has no count and runs again.
+4. A session with Synaptome that solved its task without a request to the model used 0 tokens. If the task was not solved,
+   the session has no count.
+5. The analysis, the tasks and the settings did not change.
+
+**The gates for savings and quality** read the requests of every session, add up their tokens and turns, and compare them with
+the summary. Each job says which package, agent, model, limits and skills it ran with. A session with Synaptome from another
+package, other settings, a changed analysis or a missing session fails both gates.
+
+**Known limit.** The gate does not run the checks of a task again, because that would run code the model wrote. It takes from the job
+whether a task was solved.

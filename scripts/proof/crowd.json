@@ -1,0 +1,2183 @@
+{
+ "chosen": "200 at random (seed 20261223) out of 231 skills, each all text, at most 40 files and 300 KB, of 19 public collections",
+ "skills": [
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "claude-mem-cursor/skills/2026",
+   "name": "2026",
+   "files": {
+    "SKILL.md": "7097ad70cc0c99a9536a03da76db60f71f40c2e963a9b8d2a3246951fa1ed5d0"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/a11y-audit",
+   "name": "a11y-audit",
+   "files": {
+    "SKILL.md": "246a08b00c3e09dd60e4162178a1ad3c4cdb43a0b5cc282be0fcb3251f2d511f"
+   }
+  },
+  {
+   "source": "vercel-labs/agent-browser",
+   "commit": "4afc37cda839e2b6c6811c8967cfea98e8193492",
+   "folder": "skills/agent-browser",
+   "name": "agent-browser",
+   "files": {
+    "SKILL.md": "5cd77d86dd53dfac68c20f43c52837db19a1847643e310b8d656b4390e15d876"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "claude-mem-cursor/skills/agent-cost-report",
+   "name": "agent-cost-report",
+   "files": {
+    ".gitignore": "a5a9e1522055d46e1e91e0cfbeecf449c2aad5d24fd865832eff3ebf44b7eed0",
+    "CHECKSUMS.txt": "73fd2a684dd3fd71727528e55f00f71f3e830094d8f653410c25eaa1a5ef1dba",
+    "SKILL.md": "445d78c73fb7f08db4d1c5037be2854c799d32b728e8137440b33d3fb3761873",
+    "scripts/acr.py": "c33575f9d82e66fbd7c07e19a757de0113d6e0e1baf21b75f2dd6a589bae4081",
+    "scripts/acr/__init__.py": "bc4fc2a17a1b2bd38422000c907ec07bf1deb1008c7b1bfcf45b2e41364da3e4",
+    "scripts/acr/behavior.py": "f917524d73e70427f5fa83ccba82ddd13b36926a4caca7004f81c7d7a02f0c9f",
+    "scripts/acr/classify.py": "dc80ec35fc10d182c32a9bf45acc13b87ef4469f7fa7fdef525c2ed3cc0e673f",
+    "scripts/acr/costs.py": "15ff8f31e778d80c0436876f7c28a0bfd25660dec44ab8dbeaa334ec8ecb41b2",
+    "scripts/acr/devices.py": "48e27e52b7b58c618f7980417bf10262ba1cf5971bd4c325ffb9d6973b555aed",
+    "scripts/acr/evidence.py": "8074e9835dc1046ce81780e94c71b7536ecf7da28733b1bdb521b54f64525ae7",
+    "scripts/acr/labels.py": "acfd8c2d4cbb5342385c7143bfb5b59210647a932bd6dcec602cc8f0363a1318",
+    "scripts/acr/measure.py": "8084ff9e633fd3a1b2bc66d4744653560fab464df1d33054f51b94d7b0c57b89",
+    "scripts/acr/mistakes.py": "88bba7f9c42242448392a37bbe40d78e6ddc8e131ed946258c36c3138d376d95",
+    "scripts/acr/owner.py": "f49dfc18f55b32048d1abb2621598378e39ed74c0282f6632bc2a3bf617f3ad3",
+    "scripts/acr/patterns.py": "cf51b933acc2d894cbd5a35f0205f82422c6731eb2a61e4519231625bf165d4b",
+    "scripts/acr/period.py": "9bc988081b4e48f252a9b47ddd6f26bf05766bd5e41495736d1f29c3db833b6f",
+    "scripts/acr/prices.py": "e0354cfe45e4c9058ee2bd787783d15543000af78799fb3bc76cda5703a71abc",
+    "scripts/acr/render.py": "870e86da7d1d726e59140beeada9c220ea7657d389a70212ca56b219cc33214c",
+    "scripts/acr/rollup.py": "c3bc56ba2e7099512bf4ff1ebabbcfb6b29ac4cea2542c67b42dfba14b94d987",
+    "scripts/acr/rules.json": "6637b40b8171127a9d76cf9a971412f6e0ee351246e1944070cd63d36d2bd3fb",
+    "scripts/acr/rules.py": "da664e6cabf6c09289894621e5bc4d89ab04fb09de9906e75faeb19d8ecc2039",
+    "scripts/acr/sample.py": "11d8da12ef882827fa47c7b37f37d84053790f25c8ead2a756db9672a8883a5e",
+    "scripts/acr/snapshot.py": "b3e6093517cdb80b29c732b87550c861ab17c56cc05ca05e1c60a33d7640cb97",
+    "scripts/acr/sync.py": "b163d0b5e4db69ccdf19b03110cc0c6c4e50139a6884e65e05d373695d7ade19",
+    "scripts/acr/transcripts.py": "8061a04d8c8380125c3d51cd1d5a1ff22e2b121832ba3b300c48bc331d81366e",
+    "scripts/acr/wins.py": "9ee39a9154ae55c0c20e391ee6d4699a2f6a608a59c67345840cde2ab35a9a5b"
+   }
+  },
+  {
+   "source": "google-labs-code/design.md",
+   "commit": "326ec860e51fce0241ce4d750df0fe880a374759",
+   "folder": ".agents/skills/agent-dx-cli-scale",
+   "name": "agent-dx-cli-scale",
+   "files": {
+    "SKILL.md": "2020ed49b5987c281a2e1ccd8f3ae2b6d189091c2928aed81e5b96f4254af14f"
+   }
+  },
+  {
+   "source": "vercel-labs/agent-browser",
+   "commit": "4afc37cda839e2b6c6811c8967cfea98e8193492",
+   "folder": "skill-data/agentcore",
+   "name": "agentcore",
+   "files": {
+    "SKILL.md": "f616b6dbce7cce388eb62701f254d87a78a3650a9c365db653fee1da3d7388a0"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/animate",
+   "name": "animate",
+   "files": {
+    "RECIPES.md": "129cddcba35dedacd307ef2de7f2c71e6d23efd9c1756dde44168241207581f9",
+    "SKILL.md": "939215f29270167564e16538112ab4c4a344427665afe4c8d30cbf5b1d7c5e79"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/animate-expo",
+   "name": "animate-expo",
+   "files": {
+    "RECIPES.md": "31373774c7eef1d3d9f366b638fa2b722f9c730a98e292cda1aa7df2c2b39a56",
+    "SKILL.md": "3abfc71f1594215e65bee5affae5838869e2bd466c9ecf605e06771ba308c1d7"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/animation-performance",
+   "name": "animation-performance",
+   "files": {
+    "SKILL.md": "dbe7b3e2291ca5aeab851f846d5de8a10792e8f191f77c64e9b2c957c529fea0"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/animation-vocabulary",
+   "name": "animation-vocabulary",
+   "files": {
+    "SKILL.md": "223da1a4a53b65ee3ef4d070ee733c807a00040c35708f3e0252fdf2f5cfad64"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/api-and-interface-design",
+   "name": "api-and-interface-design",
+   "files": {
+    "SKILL.md": "4c26e25ed6bdb60001aba81d5f106751fccc8e5830343c0989c7a0d04f4250db"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/apple-design",
+   "name": "apple-design",
+   "files": {
+    "SKILL.md": "9f2bcfe67110632119406acc2582a13a7c3d5e04f92cb71f6c67edac2bae7ed1"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/apply-aesthetic",
+   "name": "apply-aesthetic",
+   "files": {
+    "SKILL.md": "9e1d598d4e778a31ddb82425b8bc6e98067a72cebb3885a066d6a91956837c19"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/ask-emil",
+   "name": "ask-emil",
+   "files": {
+    "SKILL.md": "ebdf5e00f2b9f2c22fab4838918479ccda16168f3974c0cf39e1e6f24fb7e062"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/ask-matt",
+   "name": "ask-matt",
+   "files": {
+    "PHASE-BOUNDARIES.md": "a8aa20158609ef39e2b308b6ba0660c91066838d07a867202e63a7744a88a3ed",
+    "SKILL.md": "e2256c5fe1e7a0e674eb7eb3fb5e0c70462d09cfd6ceb3dbe0afcaecc1cdbfbe",
+    "agents/openai.yaml": "bdffbc5a0a99ed1b6ef3253d251d755fd18162b9845972e380007f844b09b05c"
+   }
+  },
+  {
+   "source": "pbakaus/impeccable",
+   "commit": "e5dff61ece40654c2c8e7eb0b8149eab3c3b25f7",
+   "folder": "tests/oracle/workspaces/ctx-pin/.claude/skills/audit",
+   "name": "audit",
+   "files": {
+    "SKILL.md": "4cde685f70c2851d74b5521cefec477756e332e8f3974da53c7a59f858a2a484"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/babysit",
+   "name": "babysit",
+   "files": {
+    "SKILL.md": "e322b0c36fa1c62caa399170e660672096f527f9f6761fb7b6477bf8f1c106ea"
+   }
+  },
+  {
+   "source": "diet103/claude-code-infrastructure-showcase",
+   "commit": "07f75ce3c301259e857343596e7883b8ce5a9f50",
+   "folder": ".agents/skills/backend-dev-guidelines",
+   "name": "backend-dev-guidelines",
+   "files": {
+    "SKILL.md": "9ecf48ca487309b18192ddf00ecbe2b81a8422b359f7cf335077ade9fc4214ec",
+    "resources/architecture-overview.md": "be5bb30a597dd7b5b3fa15233864ce4e4d7aa8076c73e2464eab4f77fe192721",
+    "resources/async-and-errors.md": "a5ea3f9e5366157513aa270e4adb917e961a05912528382244d9945099e8eed8",
+    "resources/complete-examples.md": "46077e5ac2b53e79f5ceb5f977e64888e9dddba3637aa0fc19950b14c8d88c1b",
+    "resources/configuration.md": "ad2fceb8e33a16e0a02c24d200605199eb32201a6f6235cf9f9f7cfaa256c5e3",
+    "resources/database-patterns.md": "34afc28a7702af0796a5d613de9028f3006168d8ba6499b3d959c0a4d671210e",
+    "resources/middleware-guide.md": "3e4a7e52f8c966b067b5fb0725833b9327bd94d089495fe5c2d82768db31f89a",
+    "resources/routing-and-controllers.md": "7ac61a6e85460ba01a681eac71183c5ca7bcf69e78a16cee5fe3d9f6cf01989a",
+    "resources/sentry-and-monitoring.md": "d0104abb6e4a1857f32bb5dde60d61068850e7640226b9ef6ef031253002c864",
+    "resources/services-and-repositories.md": "5cafb32097ddb7c7592c08b23bd96de68964f4924558023d61d15424d8bd5018",
+    "resources/testing-guide.md": "7c8b4afd9f2c281037db54f94c03c1b248d3af0c6eec59375955956dd1c06078",
+    "resources/validation-patterns.md": "a3f0d9f5b62a14d51a3ab7841482ebfabe944b62ae2e5431ff7a0e6bb4e6c192"
+   }
+  },
+  {
+   "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+   "commit": "d18aea91eae076fc7259ac546a4774b6c2f25752",
+   "folder": ".claude/skills/banner-design",
+   "name": "banner-design",
+   "files": {
+    "SKILL.md": "ccb89ddc848f60bfe630cb19dfe3e062df94a029467a9b15259f2761019ac5c4",
+    "references/banner-sizes-and-styles.md": "c8906fb1073a576ee8c680d9bc8586249cbc4ed36690da960d65a1c9c37143b7"
+   }
+  },
+  {
+   "source": "obra/superpowers",
+   "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "folder": "skills/brainstorming",
+   "name": "brainstorming",
+   "files": {
+    "SKILL.md": "76fc1645fc9f1d0945e523808d7cbcc4df5edc03dfa6b634f52bc20d7f7733d3",
+    "builder-check-prompt.md": "36d51a4723d6f0a3ce5811a0ea3b3a8424f07533947e1355f5d8cb8cce40c55e",
+    "scripts/frame-template.html": "82b828d8cb1551238550355eff264e065482272961457e226598b25f9fb9cf0a",
+    "scripts/helper.js": "e295414bfd3e8c96fa8b805bdff987d07df32499506bc371b91b67b89b89d7c3",
+    "scripts/server.cjs": "763abf96510e0b892a1141397b31aa82ef900cf87ed34dde94bc8782baf4a7ca",
+    "scripts/start-server.sh": "e017fb924d456497e1ebc903dd59e8f06dfaef922b436e5bd02f9c128b7a5048",
+    "scripts/stop-server.sh": "0b5ccbbd57f62d3ed88993f7940b5ee0e5c0fc9b21c550c623da4f6292e47daf",
+    "visual-companion.md": "508018aaf70a317f74b3c74e6c8f8f32aecf8f05765826fd909a26a1b3cd3cc9"
+   }
+  },
+  {
+   "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+   "commit": "d18aea91eae076fc7259ac546a4774b6c2f25752",
+   "folder": ".claude/skills/brand",
+   "name": "brand",
+   "files": {
+    "SKILL.md": "1c24139633e2ebf11da4f97eaeb1c0564f8658a40b3ad779387a5b8c6cb76dbc",
+    "references/approval-checklist.md": "3c1c8d6e41d3b4b7066b1fcd9c59652b9ada90a877587a3c30829ffbfaefce77",
+    "references/asset-organization.md": "de98123417e9c5a1cc71a78131bba979c4c8ed2e5289e6c7a7f166576e488101",
+    "references/brand-guideline-template.md": "392db8cf10fef492221c15a86e68590074bf5716de1f2982f41c01fbe30567cc",
+    "references/color-palette-management.md": "5c553c230dca431829838a65166b67fa313a9f231895ee4057db97ded12935ea",
+    "references/consistency-checklist.md": "56d8b2d4852cda11e600adec4b9dd68fc89a1b8265382359953bec5c5e5e2c36",
+    "references/logo-usage-rules.md": "044c5ddf30cfe0eea047451cfce6ea654939198ffdd8968a19161c97066a5a26",
+    "references/messaging-framework.md": "24b2500a72867b55dd10f4bf359178b0eb347fddd852659ce47b69d9f597d4e6",
+    "references/typography-specifications.md": "e2fe580733ce2acacac34b8a8849726867fad6eb7e52e9196481b41b6ae065cd",
+    "references/update.md": "26c23af628869bbbc0ec55929e7f087374606218cff32ecaa864a772e477d28e",
+    "references/visual-identity.md": "63f0cfc5d95403d8e12aca4d839cc28471515574d9a431334bfbb96c15407c31",
+    "references/voice-framework.md": "08c15ac79f81cd964c5efbe593131b61a093c7e1b060d5dd28b17f3cc5b331fb",
+    "scripts/extract-colors.cjs": "f09e049d24f26aeb1daccc552e24de4bb112d12a45da4eeb14f55a72554c93ef",
+    "scripts/inject-brand-context.cjs": "5b98abdeb5c636f247102cd235f1d3421db7a4de53fd853360feaa0c471b5c96",
+    "scripts/sync-brand-to-tokens.cjs": "043eff4ba9356c704016e570ef2fd530ea90b1a99dd52b313dbf1a740ad066c4",
+    "scripts/tests/test_sync_brand_to_tokens.py": "a4fbfdd70576a8afc014a6e84e82ee69ec4d4161f5d8fabab15414c9f32df45d",
+    "scripts/tests/test_validate_asset.py": "f9c34a0bc18d2b4a400ecee3e6d130bdd3438aba0b0f9eae6ddb76e43fc10997",
+    "scripts/validate-asset.cjs": "2b70182d4f4e0b0ad0acb487cdf27f860a93f09f890f663ae90995e09807ef49",
+    "templates/brand-guidelines-starter.md": "bdfdac62c097f1588f9c2a3047826c0f5bde635386060eaabb0189ec093f37a4"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/break-ui",
+   "name": "break-ui",
+   "files": {
+    "CATALOG.md": "c1781f8966a05438e8923b589db5818fe78686ac9f6a01cda470466394da17bf",
+    "SKILL.md": "350dec2a6b65dfa36d247e2d7091cb8a9fd121254b0a9a6f11f54c04f3de0683"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/browser-testing-with-devtools",
+   "name": "browser-testing-with-devtools",
+   "files": {
+    "SKILL.md": "16375691721c2dd26b36037d2090509ea5c10628f336161a591900e25ca3fd00"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/build",
+   "name": "build",
+   "files": {
+    "SKILL.md": "52b35986ac81129d11293e5afdc38c826ad164593a29acc584aa4b68b78f86e6"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/build-and-release",
+   "name": "build-and-release",
+   "files": {
+    "SKILL.md": "57d8ce129e44089ad7e216093d91e3b9bd476f125f230d37e53fa458ae5bf499"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/cavecrew",
+   "name": "cavecrew",
+   "files": {
+    "README.md": "42e9972951719548b83402c726e8c07a01305e609c3d49626d1cab7dc5af7315",
+    "SKILL.md": "e54e028c539db5137b332a23d1ae97fbac12b415ce294315a1796cd62e161674"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/caveman",
+   "name": "caveman",
+   "files": {
+    "README.md": "e8b22f37ccb204bd00cdf98c723c0df37aeda1f5863e9ad1d634f5c839d99e5d",
+    "SKILL.md": "415d43518f2b1a9498c15a445d4657117b129ee5e81b19454ce348439cc6672b"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/caveman-commit",
+   "name": "caveman-commit",
+   "files": {
+    "README.md": "a2e82924b487fc1845114c247b47c2d3c2d1bd60f90bbfa60e9831319eb964fa",
+    "SKILL.md": "c788a282fc75b981b421dfdad5d84ea7f83f946c126daa39cfc7d3f97845e193"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/caveman-compress",
+   "name": "caveman-compress",
+   "files": {
+    "README.md": "6de8dae3136ed5ce445e5fcb7eb1acd8ad621b78992d08ff0cbabe995e751f59",
+    "SECURITY.md": "8f8a9bf09e2892b8241f7c1288ace1e9d315c827fab001c78129f6ef7878e6f5",
+    "SKILL.md": "86c5f0331fc686400ff5d5b49298c8440fb1e7e3c5479e0483f5ec91314bfeb9",
+    "scripts/__init__.py": "429c3e1c5cc5b9705f28d77f303c728304ae68693913ad3d5ce9b5a44c8ee40f",
+    "scripts/__main__.py": "6d8b7d7846a845059d7a3107143f11131f63c5511d669b44085b15ec5e3d2279",
+    "scripts/benchmark.py": "6ff5098db623154161503595e3ef513516d1d47bed7c264c7e0378581945767b",
+    "scripts/cli.py": "da00e6e790232ff470761ab88749f42f753b42630c9b46360e3c56166c5355e9",
+    "scripts/compress.py": "f7d44311d34171bdeb9b1b8ea12d979e686d48991c9b96b77bdd5c391f87b72f",
+    "scripts/detect.py": "d49428a027db471e3ab2bb667864f457fbf40b4344ff97a6f812ec9be304c07c",
+    "scripts/validate.py": "125ed49ea634fe5f1865bc56263910fe37288f839f931e985ed40b4a868d35fd"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/caveman-discover",
+   "name": "caveman-discover",
+   "files": {
+    "SKILL.md": "0483d17fce14ca5bbfcf1e085c180412dc20a672f5e8e4171fd0bbbb6f42b81a"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/caveman-evidence-review",
+   "name": "caveman-evidence-review",
+   "files": {
+    "SKILL.md": "05bd896c76a41918fe7b87113dabe852117727a579a7e445891aa41391ed57c2"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/caveman-explore",
+   "name": "caveman-explore",
+   "files": {
+    "SKILL.md": "583e5fb5c51590ecc63ca91d9796e968e5133837be61e66b2b7d43d48d04271f",
+    "package.json": "ab6c6186b9b87d4a68183625d23ef422e05e99aeab9228cac2924fc5391dc7a6",
+    "tests/skill-file.test.mjs": "20ebd37f0846d5a7d5c04cfc7194ac515077f42c4bc3eb13f26be08972573b9a"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/caveman-help",
+   "name": "caveman-help",
+   "files": {
+    "README.md": "b88d5e36dfab3a681f52d6b4bfcdbe188aebd2ef9decf7f58b025a75867810e3",
+    "SKILL.md": "0bf9ee3fc8a9258b2d5f6b8bf24ac21f0bf2e4b9b4641dbc426b74f18186f81d"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/caveman-learn",
+   "name": "caveman-learn",
+   "files": {
+    "README.md": "ddfc56c25014003ef38de2e15fb712872183ab16c05db47aa342e775b13d3fe4",
+    "SKILL.md": "05e803e8024786b4abf78cb89ccbd6aa3834a042f398fc84a69f5652368b2d0a",
+    "package.json": "8a6b98d06c1b12a7b0378a33f16d12432095bc80526338b7d0bb42f3ccd734f9",
+    "tests/index.js": "93e0e2e9f6f2ec9ebf0c1ef494ecc0a083f82317aca074e20a1b0b2e50da2e05",
+    "tests/skill-file.test.mjs": "9b6ea9cebe98cb24ce29e0f2a55f0af9cd272655a26c482967dc8fb4fff0cbfe"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/caveman-manage",
+   "name": "caveman-manage",
+   "files": {
+    "SKILL.md": "3404a3c8651d63b6a7c02ccda17fcb4fca2489e931bb814580979a9ff548a48e"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/caveman-optimize",
+   "name": "caveman-optimize",
+   "files": {
+    "SKILL.md": "93f391beb93198b5bf9c0c21bc8b7b194e57cb7855fbf05384a4a5d6dd8c06cb"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/caveman-setup",
+   "name": "caveman-setup",
+   "files": {
+    "SKILL.md": "42c8b8eeba19c6d4ffd3c421be60a7e8b5c0e5108fd4496f0be3c7ced90bfd5f"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/caveman-stats",
+   "name": "caveman-stats",
+   "files": {
+    "README.md": "a6d778cf6dd8382b7c27695aa57e5d2d70e93c5b326347f6c17162f56cddbfd6",
+    "SKILL.md": "245bf54f5b542a1746bfc8d0e32eeef32f5958e9ceeb412494052831e1d01da4"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/ccs-align",
+   "name": "ccs-align",
+   "files": {
+    "SKILL.md": "fd5364f5a255776225153b63ed1c7a80dfa6ec1c52d799bc31cd4fa3a412e3d2"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/choreograph",
+   "name": "choreograph",
+   "files": {
+    "RECIPES.md": "c256ff760f42d905b19f97becd2c0caaf40a95b41b49770c973281374c9600cf",
+    "SKILL.md": "3e59090b754b2782e4a12d1f592f972b631d2c7718934e9b5ae27bb3a0276072"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/in-progress/claude-handoff",
+   "name": "claude-handoff",
+   "files": {
+    "SKILL.md": "79357a18425d66d4c24048bedf83dceb79d3bba356f38014950f764a7fab4026",
+    "agents/openai.yaml": "2308a672978864633286fb9f0792b08657e501426b3f7883fc418d5d2eac5eb0"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "claude-mem-cursor/skills/install",
+   "name": "claude-mem-install",
+   "files": {
+    "SKILL.md": "a661b8844926a5aba7823882992de62d574e60947f157bb5007aadab5d6d53fb"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/cloud-sync",
+   "name": "cloud-sync",
+   "files": {
+    "SKILL.md": "3995095e1dc9a3f35d892dce8503329c03b28828d433dd6d57beebbfa976d5f3"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/code-review",
+   "name": "code-review",
+   "files": {
+    "SKILL.md": "a3f74e069e9f8fc81fd11471dd16f4002f81bd7abb84c4879a4461b5f17bba81",
+    "agents/openai.yaml": "8229ca854e11dc8e6aef2131ee03f31fb1561cf905fab9ccc325180cf3331352"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/code-review-and-quality",
+   "name": "code-review-and-quality",
+   "files": {
+    "SKILL.md": "56a436f56ccc9863081f57ea779f7a8c5b043eab13c3031240d23582d849313d",
+    "references/shared/agent-first-clis.md": "3ed1e7200a9abde33a251b9b3f3df5d0886145cf89858829c915f70c9203cb60",
+    "references/shared/performance-checklist.md": "ce946457d4a502846e781a2747cf6af50bcc79b1957a66dc024f50557e8982e1",
+    "references/shared/security-checklist.md": "f3b3c226fad0c11df5c2e4f658c045064954ced9b5dca460ea92a0c33babf8d0"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/codebase-design",
+   "name": "codebase-design",
+   "files": {
+    "DEEPENING.md": "f3dd099ce99289bd213914d8ee3e2429b78309c3957ca4583f7659551b1d53c1",
+    "DESIGN-IT-TWICE.md": "c222ab5a82e0405672eb9062d62496139a08828e45d07fc5f18e4952c10fac1a",
+    "SKILL.md": "2c20617f87ec8af6a434859f381b2f061a69b530444e74eb39e78bb016a6d1e2",
+    "agents/openai.yaml": "edebc9e4fcfe102114012575eaa9600b9b5fd08c311664f389c36e7bc717740f"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/codex-setup",
+   "name": "codex-setup",
+   "files": {
+    "SKILL.md": "1aeb8d6db1acc1fb3e19aec0142f95a294a90d25212dc04d55a2c145a30496d1"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": ".claude/skills/community-sweep",
+   "name": "community-sweep",
+   "files": {
+    "SKILL.md": "9eb98dcd1c4a98518015ec90c383452914798ce8d8403dd88ca4b63eba6025e2"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/constraint-driven-development",
+   "name": "constraint-driven-development",
+   "files": {
+    "SKILL.md": "d0828c321be248912c0475b596b2270b6cdbb5d6c06988e54f8639e3033f34cf",
+    "references/floor-guard.md": "db4d4d84a272114bea5dde730119e7ad5f204c23a7610bd31042fa2202e9f2b8",
+    "scripts/quality-gate.mjs": "460decdd1365c8bedb2538e9e4b7b248693bd78ea662268b314df4f5907d5fc2"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/context-engineering",
+   "name": "context-engineering",
+   "files": {
+    "SKILL.md": "aaa46e0956c9c46a303772134fde44aab75db05a36b851b0b72526fb545650a7",
+    "references/shared/agent-first-clis.md": "3ed1e7200a9abde33a251b9b3f3df5d0886145cf89858829c915f70c9203cb60"
+   }
+  },
+  {
+   "source": "vercel-labs/agent-browser",
+   "commit": "4afc37cda839e2b6c6811c8967cfea98e8193492",
+   "folder": "skill-data/core",
+   "name": "core",
+   "files": {
+    "SKILL.md": "1157cad13e16e1c6fa1652baeb7a15072b9980b13dd356ba68f4c0f5f925bcd6",
+    "references/authentication.md": "dae0692b370d557135a678c816aa78a0b8c39bc036a40c9452d2e8c3292aea1d",
+    "references/commands.md": "b56e7e54dc24b8f9f5f065a79364c53ff395b342cc9cd5c28b8d2d8c972aecb8",
+    "references/profiling.md": "bfdbe03f0f1da1a20f79d6fcb1ce889bdb43836756934cbf59af4b94e7a80dee",
+    "references/proxy-support.md": "d5f0d17382fc0a9c45487b95aa0b1cb67475ab36f2c12a840c7d09a43b36dc77",
+    "references/session-management.md": "ad04231dce7062f262b446658d5074bd6f151701c501c4b303508ee791648a54",
+    "references/snapshot-refs.md": "45cdb4e9e5299ffcba70cc0b893c5e5d60a1ecfd0c6603a237b5e24aba4da34a",
+    "references/streaming.md": "5e308cd9514ad482e6cf0a0b0fcdaae2e058ecc8c111d11fcb005251c85723d4",
+    "references/trust-boundaries.md": "e13f8b5d9c79ebce807774b49d962e660da012496704269a64f08db87778ae9e",
+    "references/video-recording.md": "435672ee5059be827cdc48c6adf4fb5342b88daa06a64fd2a09fe0099f30ba4f",
+    "references/webgpu.md": "2690c45cfc3c48ec275d59ee70f2ccb24eaaf23610926fa540bf6bcaf3908014",
+    "templates/authenticated-session.sh": "3a44ce1ca1d6b8ff7b049e8456fb9cd383afa3e76f48532cc6dc836dc0f449e7",
+    "templates/capture-workflow.sh": "caa5fa01b654cab0849d77c7fcb2e07a64b2ba3b7bff4718e9a19d3c8d793177",
+    "templates/form-automation.sh": "f1b2ef8220d214287d68336512938adfe9bf6e9c2b85e2d66f3239bafc666a6a"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/critique",
+   "name": "critique",
+   "files": {
+    "SKILL.md": "c8abd0aa69cb444b7567061d8663e289f8ff66b6e6dc6bd9dbe50190dc0f20e5"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "integrations/eve/template/.agents/skills/dashboard-chat-best-practices",
+   "name": "dashboard-chat-best-practices",
+   "files": {
+    "SKILL.md": "d9477b786d5cce02f777199b30c8c32f2d63691346e776a4fa64d4cd00b2e7e8",
+    "agents/openai.yaml": "5b5db5c6a0e42c38f98b92b181b31efea34a7ffeae3997ec8d5d3c6a4c783047"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/data-dashboard",
+   "name": "data-dashboard",
+   "files": {
+    "SKILL.md": "c2f2f0ef8b91e1dff5f32ea3afbfb126cb261ef9740908cb746457222db4aa43"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/debugging-and-error-recovery",
+   "name": "debugging-and-error-recovery",
+   "files": {
+    "SKILL.md": "1d3cf0730acb9d03f924689c9cde5f4f1afdc3d05cc6153a5e318299f8aa8db4",
+    "references/shared/agent-first-clis.md": "3ed1e7200a9abde33a251b9b3f3df5d0886145cf89858829c915f70c9203cb60"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/deprecation-and-migration",
+   "name": "deprecation-and-migration",
+   "files": {
+    "SKILL.md": "ba524b037560f03af732ee8ef3ea0bd803e9da68c6a1f22655c92bff41249f90"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/design-doctrine",
+   "name": "design-doctrine",
+   "files": {
+    "SKILL.md": "5ae0698bc666b5c363e8c3d62be26025e24169facb14af9b4cc628c76d4e67e6"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/design-is",
+   "name": "design-is",
+   "files": {
+    "SKILL.md": "7b03b23df6407956653db1a11d31a6e123bf50a0ac2b9195593470311c6d91ec"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/design-qa",
+   "name": "design-qa",
+   "files": {
+    "SKILL.md": "aa66133abb5593124f9c0e9eed4349cee81845ea77b9e393ffccd28a295b5f28"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/design-review",
+   "name": "design-review",
+   "files": {
+    "SKILL.md": "72f2f5c3dd75c5c866ab8ab64ce9ef53ea88ed1e44d8759e29437dc4ece1442d"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/design-screen",
+   "name": "design-screen",
+   "files": {
+    "SKILL.md": "ecf75f00d207a3d8767f1c0360114ccfa15d546f8c3715bee9fe1201fc636d17"
+   }
+  },
+  {
+   "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+   "commit": "d18aea91eae076fc7259ac546a4774b6c2f25752",
+   "folder": ".claude/skills/design-system",
+   "name": "design-system",
+   "files": {
+    "SKILL.md": "8aa5ff93320559a6e5289d37b6b06b3307737dbfb4a6f3fc44135c705613c511",
+    "data/slide-backgrounds.csv": "d1bb701b87bef493d72974d6fac1087c8ba4e2df14185fe3e0c36a13fe35f3d1",
+    "data/slide-charts.csv": "12ef876cd76e67a6553444bfa2ebf1d5d4d6216289d34db052a6e87421135033",
+    "data/slide-color-logic.csv": "ea68c737075f1615b2a7e461e2878c06bfe8f803dcabfbcc2977ffe5f9ec9ded",
+    "data/slide-copy.csv": "43152937a0e598b3fbfdd418684311c105d44e3c5b333703ddb0b8cb28e40658",
+    "data/slide-layout-logic.csv": "26b5b75782d5aba89836c0479acd3111cc69b67853db9c2259b30ac1e966bc62",
+    "data/slide-layouts.csv": "95d558c1b7d2552d7a75402dc68facbd16125e574985851db5729d1145e14896",
+    "data/slide-strategies.csv": "f656be0ab0b3a85fa7fc74202e9701a7236220412d67d5f63eb6dbb100bb2639",
+    "data/slide-typography.csv": "b96cd11dd4ff1dea8a9454b0b9e898e7f82f9243182f8f237af1f2c9b8824ce5",
+    "references/component-specs.md": "b265d979a741dd748d4e595e6898ae430faeef4f6d13d7a634fa6241b91d2da4",
+    "references/component-tokens.md": "e27f8f5999badee425c98235eabbd2cb3ebe2a1a364766d5c7a6b3134ceaaec8",
+    "references/primitive-tokens.md": "91e6caa12646c08c8aadf8e09399aed65760a25c8d80595936d81a9131118fc3",
+    "references/semantic-tokens.md": "97e16d8061bbc22e82b51966a7015e3fc990932902e4647843506669a1cdebcc",
+    "references/states-and-variants.md": "22566bc8f41e70b98e2e2d83987253664e739cd2c3c3eec8eaf522784fce2459",
+    "references/tailwind-integration.md": "6d01092db1479dbd2060567b4232bb2b4bc16e89730ab07e1f87a3e7f5c406b9",
+    "references/token-architecture.md": "925f4049c4c4313d9fd5df98cdfd52004112aca49fba1664ad85e76bc9dce4d3",
+    "scripts/embed-tokens.cjs": "8c8ad04c1f948402b80693b400047e716235654147a797e11f3ac0283e143486",
+    "scripts/fetch-background.py": "211c1702bf8492c2efa05d44c7012f8eaa47f540f9c0ddd22d30c35fbc54f3d2",
+    "scripts/generate-slide.py": "85470f65591a537b337f6266deaa9ce8b50b603229b41d8f655386876c80bf7b",
+    "scripts/generate-tokens.cjs": "82a6a159551bfdd497835cc7f6266f5850f0d2a821e973f7bab6ddb5c14c6877",
+    "scripts/html-token-validator.py": "e5f1db90a1377e6d0e73172a036281879407e9a9aae94adc1f8e631ce9f449f3",
+    "scripts/search-slides.py": "3d3d842d1c1daa26084a89aa7a41eb89d8c62b777f45cb4923b42aa10bb0b041",
+    "scripts/slide-token-validator.py": "66da5da5e8e659d405a89b342e13dd1e469e79726c46002d9d2368c3c7aaf945",
+    "scripts/slide_search_core.py": "ad0d2db746d1f09e90f2f644e6e011ffe13c927c98548f2eba66daffed292670",
+    "scripts/tests/test_generate_slide_chart.py": "f2f4e12b67306c798ed756ba74a75ce95c39b5ccf793048399510688d2718fa7",
+    "scripts/tests/test_generate_slide_tokens_link.py": "1aec5718917bea87479d1b6563e500177a2bb2697323a9f1bea1b2868e6ccfc8",
+    "scripts/tests/test_generate_tokens.py": "4b21925d42d4a2350f0bb386f169a61fa84dc5dbeb4640616faaf4fd4d5aac49",
+    "scripts/tests/test_html_token_validator.py": "e737808e4ef57625e0512493621b1e2f22e17597e7f7461e2f2074c379b73911",
+    "scripts/tests/test_slide_search_context.py": "a327be513a150910a27cacfded47a59a75363a85bbb313a78ef4c3da9af8ec5a",
+    "scripts/tests/test_slide_search_domain.py": "c52187a11eef9fbd1e25881bbc6437ef20099529fe7e4131e67e07e8c0ad71b1",
+    "scripts/tests/test_utf8_io.py": "304f4e3e918eda39e11ad80b80bca81a858264aaa8a4aaec34e2d30e267179b3",
+    "scripts/tests/test_validate_tokens.py": "a26afe3705275c756f870a43e263173a83fdb2469a56be3ca2327e19874818af",
+    "scripts/validate-tokens.cjs": "fa57c4c67d416c55ddd8f0dbd25c91bd9ad6c60380287261847b1da09f9bd0fb",
+    "templates/design-tokens-starter.json": "83bf1061382052f7808aea7c4fe45bc1f7d91803c39e9fd937e148d3bbb8d0f9"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/design-tokens",
+   "name": "design-tokens",
+   "files": {
+    "SKILL.md": "810eacef5a3d1919d201718ff37880f15159b1e7819fefe9554840de45845590"
+   }
+  },
+  {
+   "source": "obra/superpowers",
+   "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "folder": "skills/diagnosing-superpowers",
+   "name": "diagnosing-superpowers",
+   "files": {
+    "SKILL.md": "ab305a571efeeaf0273c2401328e8ab87caf99747664360da4b420846260b601",
+    "prompts/analyst-common.md": "ea5f9019161fc53b4aa13678e708d871d67371f0cd0dedc0410cadf7501c981f",
+    "prompts/cost-and-time.md": "fe97a66d4db3b436816ef82694bda413b522b3a862dd41978da01e358fffecc4",
+    "prompts/plan-adherence.md": "1dcbab82033598a2e9c9ee42e950d4b1822d2c871c02cef9e102cdd5cbbda113",
+    "prompts/quality-evidence.md": "749d11cf678f379ed77a29274cad456634e0284aa523639a1a214a9f2b986eb1",
+    "prompts/repeated-work.md": "895027f2dfa4b1b8bcdb7ac9aec8d45a80bff212fad6ec6cad5ab38fa68322f5",
+    "prompts/request-conflicts.md": "e800e38d8b7752c212c76c5c3ed75cd78b749684263ea0c313586f26af6f4b5c",
+    "prompts/scrub-audit.md": "ad8a8d26d3b3140a97147bc5533a057679dcefd0f430a699bdcf1bd80da553e4",
+    "prompts/scrub.md": "8d5d10ca00740d4694dfd525a674c087620bbabc305f932ab470b50f9ebaef94",
+    "prompts/similar-session.md": "96b144a84af96bb154c052133aa40c8827450aef182a3f8420a826f11308d205",
+    "prompts/skill-timeline.md": "45d604d583b57a77b9033eced8eb875ef342af70fcd66cf7d15c6dc89964890f",
+    "prompts/stumbles.md": "1f2d1f048aff7b8b400006301f1ce8c232ecc7e9d5f705af27a849b2c03ea2e7",
+    "references/context-safety.md": "10e18ebff744536d5f1eef5b98a4fe142560a47e2402d944b7786c5378e3b8b8",
+    "references/github-issues.md": "63b2b837ab29d54259cde4da4abbb9923d18154db2088809c288930355062946",
+    "references/redaction-policy.md": "2a5f1b52b8eba457a840daf979fbd6bc6793e2b27544f7e3799d26760ee77e21",
+    "references/session-discovery.md": "6d1dced083e5d978448a78df298cf515531b0eb39b2854a4a2afbffeb69a7435",
+    "templates/bundle-README.md": "2e6ddc6b106028d5ebd00a50ad93a77111d675c219ee1273cd0857869e8d51ec",
+    "templates/case.md": "597892462be83bc478536ec91f7c285f6dd25d119c560734a3a180fe8471301d",
+    "templates/issue.md": "594b1076a739d174027f8ac59cc85f06164f717d356543f965ffc14564f8e539",
+    "templates/report.md": "38295d0fd785e8608f330815c59ebd7047942002ec7085aecbed54681f56b0c1"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/do",
+   "name": "do",
+   "files": {
+    "SKILL.md": "993ea03d417bb8ddcc32b62f2a09408a06a6a71889466046fb05ebc0ec9a994a"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/documentation-and-adrs",
+   "name": "documentation-and-adrs",
+   "files": {
+    "SKILL.md": "e346deb22a9aa12f1983663a8c36b463f6a3ab4281d9005f3a03f86b99e5cad9"
+   }
+  },
+  {
+   "source": "vercel-labs/agent-browser",
+   "commit": "4afc37cda839e2b6c6811c8967cfea98e8193492",
+   "folder": "skill-data/dogfood",
+   "name": "dogfood",
+   "files": {
+    "SKILL.md": "83afc0f6ce5598ae56ab06c7e18090d6769ec0a9a2abb3a12df240a81c77ed02",
+    "references/issue-taxonomy.md": "dee7e925f7fe001903de6cc14f9656bcda90d069bbf65a2273f22202efebba09",
+    "templates/dogfood-report-template.md": "55eef9286e32e595dcfca30db76352e9f1d149a78b60b54644eb701072364f35"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/domain-modeling",
+   "name": "domain-modeling",
+   "files": {
+    "ADR-FORMAT.md": "76f8be226ec34c6dbc298f6cdecade75f012b30001ff13cf0ca3a620761656b4",
+    "GLOSSARY-FORMAT.md": "479bb4d9cae0ef5cca8fa23ffb5ed5b1b93b41490878315551ceb0c727146cb6",
+    "SKILL.md": "d0ad21ef16c6d77ef309b24916c4a0fa38f54fed61b9ec07d31e6f26ac967092",
+    "agents/openai.yaml": "f6bf2aa996c6e6f53fdd0708e18a0d16a56aed8322cca59fedbe3c0d2c75f06b"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/doubt-driven-development",
+   "name": "doubt-driven-development",
+   "files": {
+    "SKILL.md": "f2f381941259630dde8163c7a1640b04b8a4675f0b25d3db3cf7e73abc4c64f8",
+    "references/shared/orchestration-patterns.md": "61e543d86f19f86b83074f8c1c769455c7085a2c72dd47b1da21a8c63785be4a"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/in-progress/ea",
+   "name": "ea",
+   "files": {
+    "SKILL.md": "ea85dd879e71c3f782b882d9819902e5c5480fa35c0b9dc36fe69953c6c6da33",
+    "agents/openai.yaml": "47f4cfe0a27c6f0429462e2062111e1fec95a220e658b1a559bec70afeaf1ad1"
+   }
+  },
+  {
+   "source": "vercel-labs/agent-browser",
+   "commit": "4afc37cda839e2b6c6811c8967cfea98e8193492",
+   "folder": "skill-data/electron",
+   "name": "electron",
+   "files": {
+    "SKILL.md": "d97a2bc221b5044184ad0af51376b07bcb94f259622f2af254fb3701e6f01861"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/emil-design-eng",
+   "name": "emil-design-eng",
+   "files": {
+    "SKILL.md": "4227d85116f3aedbfaf59bead116ce21dbb7071d5134551ae8cca5dc2a52c6a8"
+   }
+  },
+  {
+   "source": "diet103/claude-code-infrastructure-showcase",
+   "commit": "07f75ce3c301259e857343596e7883b8ce5a9f50",
+   "folder": ".agents/skills/error-tracking",
+   "name": "error-tracking",
+   "files": {
+    "SKILL.md": "39c218d9dec42036ba18285639e8f11be0830cd902c3081fb4b096cc903da7aa"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "integrations/eve/template/.agents/skills/eve-chat-template-eve",
+   "name": "eve-chat-template-eve",
+   "files": {
+    "SKILL.md": "a7b9393c43b72e625d23f7873fba52eee20bee5d0c4f2a09913a16b9649ac071",
+    "agents/openai.yaml": "425e01fdff8d26d55158da7efda9ba14842b47c8f0c8fca64a954bef7b822d31"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/figma-integration",
+   "name": "figma-integration",
+   "files": {
+    "SKILL.md": "558aa03bdd844279af2c82b787e2281090bec9e24f7c3440985687958347fabf"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/find-animation-opportunities",
+   "name": "find-animation-opportunities",
+   "files": {
+    "SKILL.md": "ad03701cf21e0400f6f207ba30e4deed5258a77fb5f649e41bded6efdcdad3d4"
+   }
+  },
+  {
+   "source": "obra/superpowers",
+   "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "folder": "skills/finishing-a-development-branch",
+   "name": "finishing-a-development-branch",
+   "files": {
+    "SKILL.md": "7824c297fbe22e14d21d7622c7ebdc24c23aac3e2887762586ab2de860a8f9b9"
+   }
+  },
+  {
+   "source": "motiondivision/motion",
+   "commit": "95c12c662dafdc03a923567d930a132b33e585f4",
+   "folder": ".agents/skills/fix",
+   "name": "fix",
+   "files": {
+    "SKILL.md": "2af71853affa9bdf654577d8626b93e912844809f36049a113c5f7b8e88b696a"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/fix-layout-shift",
+   "name": "fix-layout-shift",
+   "files": {
+    "CATALOG.md": "f283431a0660940023155c79b1d09257567083a3ad64cc8be68e98d2972ffd05",
+    "SKILL.md": "b94972d62d55869c9ca6c69bcc24f5f00f5d8bd21051f6f76fab54cf46c39d87"
+   }
+  },
+  {
+   "source": "diet103/claude-code-infrastructure-showcase",
+   "commit": "07f75ce3c301259e857343596e7883b8ce5a9f50",
+   "folder": ".agents/skills/frontend-dev-guidelines",
+   "name": "frontend-dev-guidelines",
+   "files": {
+    "SKILL.md": "c5e42323a0bf0a7addd34bd7e3fa1967589b9d812f14e6cbe82d91ee0aff800d",
+    "resources/common-patterns.md": "c20826095408922100efb884dc861d1facaa0d2658fd6ec925e66874e2f2fd66",
+    "resources/complete-examples.md": "f77cebe741efa7b5bc6e1b2be0cb52df2538df778128d8341e4353456c9be0c7",
+    "resources/component-patterns.md": "3732ee17b422ef683430adeb5c680dee6d3cc8bb2d51bd50099abbf32f1cb65f",
+    "resources/data-fetching.md": "02e4b01fe688450ec842a3dece8527b9897bf94cdbbce0311a11024cf6d252b1",
+    "resources/file-organization.md": "d7f8d790d2066d2435573a63df76aa4668b9b5904a48daa36fac5e23c068b52b",
+    "resources/loading-and-error-states.md": "705c5d479704f26bde728f7cccf2cc9b99b926b0fdc8ff2b1e4cbe0a14066330",
+    "resources/performance.md": "8041c56c985c6cc84356de29ed7cdd5f22e183ae22e782cd9b82ddad70de8e18",
+    "resources/routing-guide.md": "1f2d4eeaa9f547db3cdcdff4160b868eaef8436b6f726e1e8597d1504e57bbb7",
+    "resources/styling-guide.md": "165cef2825f61bd981f8d23e102d8453a831cec8e1fb57e4c23e823962bb46fd",
+    "resources/typescript-standards.md": "8c15b5d7822e182a795e24d08950c1ae9910cba2e31d42542584e2bf549d96a1"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/frontend-ui-engineering",
+   "name": "frontend-ui-engineering",
+   "files": {
+    "SKILL.md": "10ba3c1d75c9decbdfa08279ba9fee6e0262750475411b0b8130e84e6f7d4736",
+    "references/shared/accessibility-checklist.md": "290870b5d6b00d4e359c28c0fb98ea5ac625cd651bde3cbe276d61a39e69d743"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/gate",
+   "name": "gate",
+   "files": {
+    "SKILL.md": "a199eb52a507b6a1dafa2f8e356c7a0629ab4298c791d0f7dd804bef143f92be"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/gbrain",
+   "name": "gbrain",
+   "files": {
+    "SKILL.md": "72174fd7cbdd3e66f1f37688fcdfe42c64ab439794a2d932f958156b74de4570"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/misc/git-guardrails-claude-code",
+   "name": "git-guardrails-claude-code",
+   "files": {
+    "SKILL.md": "69b291d655626a01602b998a1836fcb93c058ede68dfafddfd71e87f17074764",
+    "agents/openai.yaml": "d53cd783fc0ac208dec9a4c267989284384785aab6422dccdaed42f9e40243ec",
+    "scripts/block-dangerous-git.sh": "234922b83c0a1737ee7300806c21ac0f389b07aaeb65c2d71ccedafbc5e1ea4b"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/git-workflow-and-versioning",
+   "name": "git-workflow-and-versioning",
+   "files": {
+    "SKILL.md": "eda099c54b9fd33ae280b315dba346d6ef56f3cba93f5f1940b71888ef794dd1",
+    "references/shared/agent-first-clis.md": "3ed1e7200a9abde33a251b9b3f3df5d0886145cf89858829c915f70c9203cb60"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/governance",
+   "name": "governance",
+   "files": {
+    "SKILL.md": "f066523449f27c56423d1f9c7fd112cce4838929f58ca9e66f2321ea694932e3"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/productivity/grill-me",
+   "name": "grill-me",
+   "files": {
+    "SKILL.md": "caaf8b8de1684f96e26b28f3c29189db5c89cce4b73e1c93d86164f66ef88637",
+    "agents/openai.yaml": "c061e39c3e0f9d865fb1b97556d485704af2a8a58f4b8221a8917a5c2074a32b"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/grill-with-docs",
+   "name": "grill-with-docs",
+   "files": {
+    "SKILL.md": "7de372c13488f1ee96cc11cd8907b56b6809cc93eef776eeddd37de6b6cbe3fe",
+    "agents/openai.yaml": "94cd0ab161fb468a836349f5ed482ba58ce8e709a05c57ce533d739dbd35cca9"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/productivity/grilling",
+   "name": "grilling",
+   "files": {
+    "SKILL.md": "f0596f6b01bf15857a2f237f1243cb70e38663d6bf44f13955c83fb0263ca5bb",
+    "agents/openai.yaml": "1411d7df7d99b7e621a1ff8283c8133cc2464be63d064e52d8ce169c6800ee9b"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/productivity/handoff",
+   "name": "handoff",
+   "files": {
+    "SKILL.md": "b6976f8159ee2d55c4810f955bbf6e16183c80ffcaff6f9627c0d7b6fa96fb05",
+    "agents/openai.yaml": "5c479fd562c691851690e8b18c8501045bef0943c10743d636b2fae26add1d28"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "claude-mem-grok-bot/skills/host-observer",
+   "name": "host-observer",
+   "files": {
+    "SKILL.md": "9ae3a0128b78558b5bc33f1a38ea91426a8b79a7bb65230532fa821fce634294"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/idea-refine",
+   "name": "idea-refine",
+   "files": {
+    "SKILL.md": "c226c1cd369bef2671073f5fd1f4108731691f725ef28f8c8c01d247c214d0c3",
+    "examples.md": "563204bfbf2f80a444151695205af4cb759e722b3d1e5460e08f278a69c89ba1",
+    "frameworks.md": "161ebc18fdf2d996bc62a87a2d747cf1bf53548354f8925de25c732c27f00309",
+    "refinement-criteria.md": "1ca2973a4d01b5cb37ab7ddb2eff77fa4e792634a33d0ce44961c068fc88d51a",
+    "scripts/idea-refine.sh": "f02a52408a4218047c032d221483abfbb48d11f090bb4915965c7419bf2e0e47"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/image-to-code",
+   "name": "image-to-code",
+   "files": {
+    "SKILL.md": "0c2b0525ccc49c47069868aebe9c55ef7ddd24d94ad3d63313d378084d7a3d51"
+   }
+  },
+  {
+   "source": "pbakaus/impeccable",
+   "commit": "e5dff61ece40654c2c8e7eb0b8149eab3c3b25f7",
+   "folder": "tests/oracle/workspaces/ctx-pin/.agents/skills/impeccable",
+   "name": "impeccable",
+   "files": {
+    "SKILL.md": "fe49e5b9a0ed134b613531d65011351b986d0ddeb3c8021f644b24bd21d38547"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/implement-spec",
+   "name": "implement-spec",
+   "files": {
+    "SKILL.md": "345e208863ad4a5404e0a323b2db3b1d974993e1e9f1c49b3044e835a75d3db0",
+    "agents/openai.yaml": "fd41efb42c60c96320d6531be7e4bf15cbf5518cd652d57dff27ccffa46988e9"
+   }
+  },
+  {
+   "source": "motiondivision/motion",
+   "commit": "95c12c662dafdc03a923567d930a132b33e585f4",
+   "folder": ".agents/skills/improve",
+   "name": "improve",
+   "files": {
+    "SKILL.md": "6fec25022b25a049dbe5c18148e6eea9897150c2eeeeb39207732f949a3c797d",
+    "references/audit-playbook.md": "1c4bd404d0f66174b1b9bde78087ce8b8762b3849a7d69f6a5d8e0171bc823fa",
+    "references/closing-the-loop.md": "a9118736207b03798cfd5f9f50cbfef7d12a046d6852659e35cafa8a4fa7d06e",
+    "references/plan-template.md": "82ce19cdd3bf41c5941e1d0c12205e697b6cac04e09f8c49c854ade5e81da008"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/improve-animations",
+   "name": "improve-animations",
+   "files": {
+    "AUDIT.md": "90312d201cd8ce7dc8add4147570cd47cdb6c901e9980951d9f7b4851b738524",
+    "PLAN-TEMPLATE.md": "971f98370af32932e93fac489e0b7a504dc7a95b82280c70c8327d7108485fbf",
+    "SKILL.md": "d85710d9046371d32fe11f7694ddea7f28d3af92bccf50dd0bb13f11626befb4"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/improve-codebase-architecture",
+   "name": "improve-codebase-architecture",
+   "files": {
+    "HTML-REPORT.md": "deb066baae18bfb513f42895e3a805e3937720cb7966b4f41923055f69abc6b4",
+    "SKILL.md": "8617e4fe3fcbf5d5bcdd21999165cf72573c25b61e545779c84acdd76c8309f2",
+    "agents/openai.yaml": "c8cb20f68ebf0edb4e497bc11ae5fcaa196004e661cd189015b04f4109ced7f1"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/interrupt-ui",
+   "name": "interrupt-ui",
+   "files": {
+    "SKILL.md": "b59edeb59f36e892500a279f3cc51f5b5ef4ed227ebfc3e63b223ac97eecc906"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/interview-me",
+   "name": "interview-me",
+   "files": {
+    "SKILL.md": "ace4b675999bb504593d572e0f73f3d7e803ad6fddf318445598c82c11939db2"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/investigate-first",
+   "name": "investigate-first",
+   "files": {
+    "SKILL.md": "7cc19dd2fc457eb20d65c44dee4d1b72dcdfcd1617182f5bff666700f2a055d8",
+    "agents/openai.yaml": "9836c3e7e71564810abb1eeb66341e8ef180c457d4e121fe772cbf53e41a9268"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/knowledge-agent",
+   "name": "knowledge-agent",
+   "files": {
+    "SKILL.md": "538de006ebe2619b8a47dd47b09c5afa51ccbe0f806f5fd17ab348609eef6fd1"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": "tests/fixtures/bad/bare-paths/.claude/skills/leaky",
+   "name": "leaky",
+   "files": {
+    "SKILL.md": "081984ba1b3c0b2d8773a895d2d0365b4cae1de9e918a1ece6f4395ee98749eb"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/lean-build",
+   "name": "lean-build",
+   "files": {
+    "SKILL.md": "4d498073c6312858b220e9a04b7456c2485c734edb077f6bb17d88a7ed96ad7a",
+    "agents/openai.yaml": "8eb3226d28dae6e1d301bee89919e1309574e41b871761155547b1b510500335"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/learn-codebase",
+   "name": "learn-codebase",
+   "files": {
+    "SKILL.md": "7dece1f0742473515d009d9aa5255305fcec326cabdebb4792d38c5dfb5a71c6"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/learn-taste",
+   "name": "learn-taste",
+   "files": {
+    "SKILL.md": "adb601981b0b5da94fddff3138d8d3b65ba704a3c6f4a7058ac7c63aab32f1fd"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/in-progress/loop-me",
+   "name": "loop-me",
+   "files": {
+    "SKILL.md": "e44d1cc3e760fb86ac42964c2a5f1fcac511715db50fb375f3f7be814de1eaa7",
+    "agents/openai.yaml": "b66fa10079957051be6a812f45e55b67ac394b71d5ba88349962b4c9205802c3"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "claude-mem-cursor/skills/mem-search",
+   "name": "mem-search",
+   "files": {
+    "SKILL.md": "cdeb0acb8713a6865054b8f74bab20b42affd05d0c7683ec9f7f0d42935057f2"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "cowork/skills/mem-setup",
+   "name": "mem-setup",
+   "files": {
+    "SKILL.md": "c026660a8eb6564cb0c939bde0c18c11a8cfe87bcd35394aa54e9fab4bd3b89a"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "integrations/goose-plugin/skills/memory",
+   "name": "memory",
+   "files": {
+    "SKILL.md": "dd369ffa6fe3f29d5f64ceedabc62e6d2e70c2cfdb53758457862a4be407395b"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/migrate-design-system",
+   "name": "migrate-design-system",
+   "files": {
+    "SKILL.md": "df12899729ba83d7db8f88f643f7beefb3aae35d6091a33e72b3809c0eb1e966"
+   }
+  },
+  {
+   "source": "shadcn-ui/ui",
+   "commit": "b37b8de86abf8da35698ac8a0249118959330ed6",
+   "folder": "skills/migrate-radix-to-base",
+   "name": "migrate-radix-to-base",
+   "files": {
+    "SKILL.md": "64c879f6f1eab0decc306ca52ad32d41327c05c4d2fb7e708335e956c61dadf8",
+    "class-mapping.md": "c288738167c663c6188caf958cdac6d72061b0ce44d6bce14d9dc6d40b4e79f9",
+    "consumer-props.md": "f6f62f7173b95350339e930eb6ff2c9496b4d5df3571deed78d5b0159f91b1d0",
+    "disclosure.md": "f0962f90416ead3290f532b53a66b08a905d4a8fd6ea220b7df63521c9d993ce",
+    "display-misc.md": "76dd486105df7f0412e8d526fbeec6fa485c866ff1bf781ddccdc4d87eace0c3",
+    "form-controls.md": "66c69dd4077e3e8852a33348f7797bdb5e934192a0cc97ce8f1264ebd137b846",
+    "menus.md": "44188b70c3221a7d18f782641dc7f1a954bc1fa6eb42b788a1935a6613f376d9",
+    "overlays.md": "8d9fe2b05eb22a1664637b22e6112190de88a4368420d9cb36002adc108e8a03",
+    "universal-patterns.md": "c520a81a21c9abd1135b52ad1ecc3d4a127904bbf33199f8d26ae389679346ce",
+    "wrapper-shapes.md": "0bf31ea3e864a12bfa911f058ae135dc3f6f098cb0cc2aa5648b4a3d0bdd51cc"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/misc/migrate-to-shoehorn",
+   "name": "migrate-to-shoehorn",
+   "files": {
+    "SKILL.md": "de4da4c11d924fac79c924b2ee3d2db4a5cb98386eb490a599119463d036ae72",
+    "agents/openai.yaml": "395c2db852e66a199f1cd07f7ed92d66cb6f0787460c5475926f1a5e778b699d"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/migration",
+   "name": "migration",
+   "files": {
+    "SKILL.md": "fe7cf96a58b0521130fbb886dab2a326869d6ed0001e0306fd244014ba7a9662",
+    "agents/openai.yaml": "ca7090ae9c9465fb7075eb650d530757bd73530437a02ae1ed22e41e3bf0ba79"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/mobile-native",
+   "name": "mobile-native",
+   "files": {
+    "SKILL.md": "153a52f33f1dbe992404a05139616fb9e1c227fee4e81d5a0513780a5caf0331"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/mode-creator",
+   "name": "mode-creator",
+   "files": {
+    "SKILL.md": "3c6fe785da81b4a5afd028f7ccb12f52971aca23c8ab3386fac5e9ee8bee75c3",
+    "evals/evals.json": "80517934355adc63c37c7f6b624116c7fe9571e9fde7cf6cef7d99e4f59d5ef3",
+    "references/mode-authoring.md": "4af3f405ce695a7f4808d480eab5586d65344173b966448462215edae5dcfe4a",
+    "references/telegram.md": "20c0af96bab647be95fb39f5fdc23caf57e8ed2ad551fc29796774dcea18acc0",
+    "scripts/configure-telegram.mjs": "4347798d770303ae1a988ab36e713a0ab0582ba4613f9b8f4b63654c1a49c7bd",
+    "scripts/install-mode.mjs": "b95d8745815fbb16b49e7a36bc38c696cfcba154030ef169ed53e2a799e8466f"
+   }
+  },
+  {
+   "source": "vercel-labs/agent-browser",
+   "commit": "4afc37cda839e2b6c6811c8967cfea98e8193492",
+   "folder": "skill-data/modern-web-guidance",
+   "name": "modern-web-guidance",
+   "files": {
+    "SKILL.md": "93234d8103db74fa91c7a532eb1f0f6b2b7fdb5b6b3c45f5cfe99b12a5ec7cb2"
+   }
+  },
+  {
+   "source": "LottieFiles/motion-design-skill",
+   "commit": "d77a9fc8cb371cab1ba5420df5bfd232cd14c9bb",
+   "folder": "skills/motion-design",
+   "name": "motion-design",
+   "files": {
+    "SKILL.md": "c639050706d07e62501db06c90c644d24d4815d5c05908b64771e1bf775778d7",
+    "director/choreography.md": "c81257b56160b9b2f3d99f78d4b8172b425c22d9ca73be06d3ffaa7305a34deb",
+    "director/context-adaptation.md": "550e96a1c8c369513304ee74c0e89b63168bc7287b83e9ed5685bb65609986b3",
+    "director/core-philosophy.md": "7aaa8a065d9940dad0198cf9cfe74979008495e6daf87f46f9022fff1b6a85e9",
+    "director/decision-framework.md": "4b6758da6742475c928b4f8be8c662f4b5ed0964468ba7760df8f7635c779358",
+    "director/disney-principles.md": "39024711890c2684a3434659a4d95a52ca8231facea74e87e79503054aaca671",
+    "director/emotion-mapping.md": "a279e55a3f52a9f5830d38dc54679c652d9a5c26f0dd360700c16e23766d468b",
+    "director/motion-personality.md": "66a3623b6654869482c02157ca791034a614ca6dcb02a8112049e28d292ee18a",
+    "director/narrative-structure.md": "d49db19db40425dec027c3012d553b50fd74ed79e27ace9dec1226796469061b",
+    "patterns/ambient-continuous.md": "f9cfa00d3325dceadcb9ffd77dcb5dcbc51d34121f3b1f162979939006056773",
+    "patterns/entrance-exit.md": "70b3fc3a8d58ebe58e293e643b78fd13750d9c8ef1c8fc5fe85e52f7378cbd91",
+    "patterns/multi-element.md": "46c8da91843c593deb763a4a7fa32849bdaeb7a7ecd4d559e3b21bcc976f2c46",
+    "patterns/state-feedback.md": "dac86388c2d8fcdfc2f194b4f8877caedcdc010df9ce29d27dfc99d08cf8c60e",
+    "reference/export-and-render.md": "355468ea4aef4679b18d98c379db5806c07036165e0f63eae978607e89c4ab1b",
+    "reference/property-selection.md": "053d830795fc824fed27618fbd18084207af6aeed55b73c0a6e1d5665de894ae",
+    "reference/quality-checklist.md": "c11bf193b700d9c9ebc5d871f1d5f193bccc441c4eccc0509b53a40d6e8dc558",
+    "reference/timing-easing-tables.md": "e478f3b99c4cac3f96eca008e20f8808d4cfae165f5799f260092baf9b6ebcff",
+    "reference/troubleshooting.md": "69e5aaeee108231d51187143ae3fce4db7a42936f10682908ca9462a008a047a"
+   }
+  },
+  {
+   "source": "mui/base-ui",
+   "commit": "61de45e127e344d92a0b2bafdb3f67b53a69292f",
+   "folder": ".agents/skills/mui-release",
+   "name": "mui-release",
+   "files": {
+    "SKILL.md": "b343671063aa1071f337f434794d35788c299355270e93d5d3e9571f77bd0929",
+    "stage-1-prepare-pr.md": "bd73fb39f083f231687e99ebaebbed08076079307b2be54ef56c0894249c635e",
+    "stage-2-publish-packages.md": "5b38698dc354c474f9e01b97e83100b3b084570330b1d6253b35ff6c8c45412d",
+    "stage-3-publish-docs.md": "66b5a397d687b3de465cef040ac2d02b6e44b6463557f4f7019f7285afe2add8",
+    "stage-4-github-release.md": "bf7dc143598efaf678110e8ccf8f8a054129d46248cd59827408f88cb794a6d2"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/observability-and-instrumentation",
+   "name": "observability-and-instrumentation",
+   "files": {
+    "SKILL.md": "34a1c3889dfd2558692fcbf1ada020e71f41116722e30c1a7dbeb6268953d4cc",
+    "references/shared/observability-checklist.md": "25fcd0e854596a5ab6f11b002050d245bf78f5ae0fcbd1df699b89451ae0e1e8"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/observe",
+   "name": "observe",
+   "files": {
+    "SKILL.md": "bfbe002cc0c77ad2bc374a9657c7f5ad69901623051a156443dc9042dfe13a95"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/oh-my-issues",
+   "name": "oh-my-issues",
+   "files": {
+    "SKILL.md": "7fa136e3d1ada6935304ebe641f711d708898b9cc9e9ac1b6d9200a491a4b03c"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/owner-goals",
+   "name": "owner-goals",
+   "files": {
+    "SKILL.md": "7c3bfdff3ce5af6021afc933d70b654fc86f947f4eb77e625598a9974b4d9bb3",
+    "scripts/export_owner_prompts.py": "fa92535afe2fd57cc85a5ce4b593cdc6c2d723ce7e6f4db8e338e02d537d645c",
+    "scripts/save_goals.py": "2a11ac8f15b899b5c5d0a3c94e2cf737dbc6d667791084211719187d29022a1d"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/pathfinder",
+   "name": "pathfinder",
+   "files": {
+    "SKILL.md": "a3e17bf66e7c2eb198f4b04c06adaff29bf62b7cbd09005c7c234cdcf4ad796b"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/in-progress/perfect-docs",
+   "name": "perfect-docs",
+   "files": {
+    "SKILL.md": "77d954d095ec75db277ed4e5e90e619ec5951c4be85ab2acb063dc0406a8f2e2",
+    "agents/openai.yaml": "74ca8cbf9638d07d8b88be028fb5e9435695402f24f6322d58a6fb3e7cb46221",
+    "examples.md": "97da1794bd3fec31850570c818d5500849f2597ca2ca1aa61d811176b09d2e68",
+    "guides.md": "e54d633cd0ff3121b221390e6000cd77f1d80eb315756a9c090cb55189ccc58c",
+    "learn.md": "608a30158ee2fc69342f02939f277eec9cce53f6e4faf9e1dc72e06be76050c7",
+    "links.md": "8832881e1bb4819351c9da37ba530c68a9b9f83649b5982cc1ac664a0bd6ea5f",
+    "reference.md": "4b9521bc1ba3d82b004b6949eb1d95ce889c3044a50a8e8b74f93db2efae20ee",
+    "style.md": "097f7f6b31f9593465f97ee313f9e602846a2e76f35db790b981c4d117fae472"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/performance",
+   "name": "performance",
+   "files": {
+    "SKILL.md": "2f35c405d876ca0491631f60cd72cba05404263277221299d1d766b5c7804d89"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/performance-optimization",
+   "name": "performance-optimization",
+   "files": {
+    "SKILL.md": "4faf8222e2f1adf55458501bb3ab16fee81b229041421a8b733feb545af26853",
+    "references/optimization-patterns.md": "49574da9a3bdc55b15779a124cb4bfbc9e61116f5253329b676c88fdaa443550",
+    "references/shared/performance-checklist.md": "ce946457d4a502846e781a2747cf6af50bcc79b1957a66dc024f50557e8982e1"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/pick-ui-library",
+   "name": "pick-ui-library",
+   "files": {
+    "SKILL.md": "6a563113a951c2b06a2c67065070abab88e5ddc75ee1b44b75dec525c31308fc"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/planning-and-task-breakdown",
+   "name": "planning-and-task-breakdown",
+   "files": {
+    "SKILL.md": "79a81f25f4e32ad94fb654e6fa85f63cc69455f1ff2edc8704647d4e0d6c23e1",
+    "references/shared/definition-of-done.md": "d1c75d2ae65d2c7a9cd01f93fa8de63e00e75f2fe5d08be224d576157054dcee"
+   }
+  },
+  {
+   "source": "DietrichGebert/ponytail",
+   "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+   "folder": "skills/ponytail",
+   "name": "ponytail",
+   "files": {
+    "SKILL.md": "9badd22a32e19cb884e46dfa8d3aae82bb81dfa5484105b8b4f0262df823a509"
+   }
+  },
+  {
+   "source": "DietrichGebert/ponytail",
+   "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+   "folder": "skills/ponytail-audit",
+   "name": "ponytail-audit",
+   "files": {
+    "SKILL.md": "2b3223a02c386d1263e1b08343cb8eb3a53e444cdafb1d79e26c8ec2a8fcad28"
+   }
+  },
+  {
+   "source": "DietrichGebert/ponytail",
+   "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+   "folder": "skills/ponytail-debt",
+   "name": "ponytail-debt",
+   "files": {
+    "SKILL.md": "b5ec2762f6ba8c4af9ea7173aa6c9f91b88655a25e43f9de0264f6ce8722b25f"
+   }
+  },
+  {
+   "source": "DietrichGebert/ponytail",
+   "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+   "folder": "skills/ponytail-gain",
+   "name": "ponytail-gain",
+   "files": {
+    "SKILL.md": "231034a896d6762e4b5c8468287083422c56b499119976ec9f76821f7d083090"
+   }
+  },
+  {
+   "source": "DietrichGebert/ponytail",
+   "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+   "folder": "skills/ponytail-help",
+   "name": "ponytail-help",
+   "files": {
+    "SKILL.md": "0cabd35229312c8b19dcf1228ac83d33d6ee0f912ff560e4eea29b3d8d79a7c3"
+   }
+  },
+  {
+   "source": "DietrichGebert/ponytail",
+   "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+   "folder": "skills/ponytail-review",
+   "name": "ponytail-review",
+   "files": {
+    "SKILL.md": "d8cd6b9566e0c92907a6fd9a503860a4e332548f4a2c078aba63ab213d5a89da"
+   }
+  },
+  {
+   "source": "DietrichGebert/ponytail",
+   "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+   "folder": "skills/ponytail-task-to-pr",
+   "name": "ponytail-task-to-pr",
+   "files": {
+    "SKILL.md": "3ded8e0e8ae80be3cb0558adaeed836d41f807e3ead0fdc7aaeb0f7caec8a844"
+   }
+  },
+  {
+   "source": "vercel-labs/agent-browser",
+   "commit": "4afc37cda839e2b6c6811c8967cfea98e8193492",
+   "folder": "skill-data/poppy",
+   "name": "poppy",
+   "files": {
+    "SKILL.md": "facd9663ee7567311cd6e44ad69aa88564fcc302508e9d35f0c656ef3728816a"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/pr",
+   "name": "pr",
+   "files": {
+    "CREDITS.md": "a7a087127665d7298a72280ef6e19c41ad8404523712a788c8dc3ab414bc2497",
+    "SKILL.md": "ab63f1cf78647389edcd386c9427c5dfca27ed2836930c24773ffee834c19bcd",
+    "agents/openai.yaml": "2295b586624db4ef546f3fd4695492f039d941a46d8a1593a702ce3ca511b8ad"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/prototype",
+   "name": "prototype",
+   "files": {
+    "LOGIC.md": "f61c7d249e786a79ef289018901c348271e1798dd0b0bc5607b5c6f4d4a01ab9",
+    "SKILL.md": "04a5df3294f0af9d45607555c356cb80853ae13c6e93cfa5eb7eb8f8e22aff7a",
+    "UI.md": "723211e878acbc7b6ff09755263f3295cde724ba902ff0064da41eed51d45ad3",
+    "agents/openai.yaml": "5af65e43ab41a350436697b81e27b7f848d36782043b73c322bb2c9fa9cc55dc"
+   }
+  },
+  {
+   "source": "obra/superpowers",
+   "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "folder": "skills/receiving-code-review",
+   "name": "receiving-code-review",
+   "files": {
+    "SKILL.md": "091df1629510af1b92fc4abd6f96732ebedb4cb2c0f3457e8f2740b0504a2438"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/redesign",
+   "name": "redesign",
+   "files": {
+    "SKILL.md": "53d80e568579c861bd104832af03ce810457679d7f722fa4186521ea9a55c866"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/release",
+   "name": "release",
+   "files": {
+    "SKILL.md": "f19b13f15cfb9279d0de9ef6b17fb3eeeed4321d866cd82f1e758cfb03c99f9e"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/remove-animations",
+   "name": "remove-animations",
+   "files": {
+    "SKILL.md": "92604ae1de1f390253b9ddf8287e761df2408d66b458cae3d7a1ecf7a6816792"
+   }
+  },
+  {
+   "source": "obra/superpowers",
+   "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "folder": "skills/requesting-code-review",
+   "name": "requesting-code-review",
+   "files": {
+    "SKILL.md": "945314838339f49893344b64a86a3efc6cefba961a369595d46d7c16ca82d331",
+    "code-reviewer.md": "82e370be6b3447523816286195571e4216ba56ba1ad6ad0e87862294c4c78dcb"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/retro",
+   "name": "retro",
+   "files": {
+    "SKILL.md": "627dbb53d8d985bac9c0b13013e0f343ae975edd8ab0a213f6a18c649f2ff0e1",
+    "agents/openai.yaml": "cb6fb9d7e6b4be5975f41f6def1dd00a1255bad5d9b02696b124c924a8b8745c"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/review-animations",
+   "name": "review-animations",
+   "files": {
+    "SKILL.md": "1b883627bc5b1fc7ed0b37dd5277ca37195b678e0474429af91129a179235d2f",
+    "STANDARDS.md": "2d2c28e9fe98dd55a879bafa1684827c812eb31f6b63fe578141d3978ddc664e"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/safe-refactor",
+   "name": "safe-refactor",
+   "files": {
+    "SKILL.md": "cd52867aba26aafb53379d43068cef9b2feca3a3fff850f877a99f710ccd02c0",
+    "agents/openai.yaml": "df608465dc32de1926bfc91ea0beabe9bc61198c121ff1eef0d2e6d74dd67ac1"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/misc/scaffold-exercises",
+   "name": "scaffold-exercises",
+   "files": {
+    "SKILL.md": "75f5c9d771606fb9762f16522efc954df11c324f87148d8ff069bce166257de9",
+    "agents/openai.yaml": "525b33913340bea7947ad2de17f2a7c5fb94be543345fe80ae753b9a44ba601d"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/screenpipe",
+   "name": "screenpipe",
+   "files": {
+    "SKILL.md": "ea608da42c83b37ac9821d0f7aba1814a66d70a02443b0d1ce6b124fad171f56",
+    "screenpipe.mjs": "3aba88cb375f3aa6ab153a8a9cdf7858c44870c8649690914949043065404220"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/security-and-hardening",
+   "name": "security-and-hardening",
+   "files": {
+    "SKILL.md": "61eb8050566ffab5ab0f891c247cacae615f685b83f0d9e02283561761ea692b",
+    "references/hardening-patterns.md": "85cb48a714e73c6a27cf7f75c807cb9af95dc124bc8926e257f68175f529eaba",
+    "references/shared/security-checklist.md": "f3b3c226fad0c11df5c2e4f658c045064954ced9b5dca460ea92a0c33babf8d0"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/set-mode",
+   "name": "set-mode",
+   "files": {
+    "SKILL.md": "de6b9839ffea5cbd76c6af454951029d5b5047251e90d8327ec9773a22fb401c"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/setup-matt-pocock-skills",
+   "name": "setup-matt-pocock-skills",
+   "files": {
+    "SKILL.md": "f127d9014f637ee69c6544477c81835fa675da82490e06aff6d3e6028092cacd",
+    "agents/openai.yaml": "9527de0110541c45712319025155aeab8dc7d77c6ed6e5e83271bab1851ab939",
+    "domain.md": "593a7042218689f1d24df89df14eaf0a20e19e0d0a7d479a01947ac78f0784b9",
+    "issue-tracker-github.md": "ba87daa828db9353ba130f75a5d116a4cac77cffd0b349bf9ab10db72a9e3eb3",
+    "issue-tracker-gitlab.md": "f18c649797b91d0d4e6848de74087c51c7cc332747ab1e4307ac4dcec26deedd",
+    "issue-tracker-local.md": "53615e49ad8a9d0bcfc2435274bff8c8e9802b769f2565f729324390b3d67f8d",
+    "triage-labels.md": "ae512af838c78b8750471c42cd2b20fa32319553e61d84c9a23d171b40ce14aa"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/in-progress/setup-ts-deep-modules",
+   "name": "setup-ts-deep-modules",
+   "files": {
+    "SKILL.md": "c7356ee122a8a60d9f95d08d4a73b1156387699f91147a16e21c45e55af65a29",
+    "agents/openai.yaml": "159f680217d50747702620c05fd65734a152185b3219a8ca5ee4630878a354fa",
+    "dependency-cruiser.config.cjs": "25bed905b9261590226d572fd9630877f23c9a63d53be9c61ec74cf6103e9858"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/ship",
+   "name": "ship",
+   "files": {
+    "SKILL.md": "042273851d6be89771ecf760a595b7902a70a669e99fb0a62b0e53486faf8dc8"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/shipping-and-launch",
+   "name": "shipping-and-launch",
+   "files": {
+    "SKILL.md": "ba569d7e9252c3c946794fd310dff3adc5361ba16e8062a03a8ae73a9fe84b08",
+    "references/shared/accessibility-checklist.md": "290870b5d6b00d4e359c28c0fb98ea5ac625cd651bde3cbe276d61a39e69d743",
+    "references/shared/definition-of-done.md": "d1c75d2ae65d2c7a9cd01f93fa8de63e00e75f2fe5d08be224d576157054dcee",
+    "references/shared/performance-checklist.md": "ce946457d4a502846e781a2747cf6af50bcc79b1957a66dc024f50557e8982e1",
+    "references/shared/security-checklist.md": "f3b3c226fad0c11df5c2e4f658c045064954ced9b5dca460ea92a0c33babf8d0"
+   }
+  },
+  {
+   "source": "diet103/claude-code-infrastructure-showcase",
+   "commit": "07f75ce3c301259e857343596e7883b8ce5a9f50",
+   "folder": ".agents/skills/skill-developer",
+   "name": "skill-developer",
+   "files": {
+    "ADVANCED.md": "b1cb50313676fdedc6d87b76da8eecdcbf225f9e7c84ebbdd8fc6725556e4ac7",
+    "HOOK_MECHANISMS.md": "63c9d620997fa70a347795700485bb26c9b0a7a52b005f91bb657e5f02e09fb5",
+    "PATTERNS_LIBRARY.md": "7b395ac7493d56fdb2e1ff093004f290101b2cfb14702c065d7684d2acae4abe",
+    "SKILL.md": "bb3f8bd7400a78af1d39403f850b60b29ba46bf25fba8f9cad5d2fbb1cddf667",
+    "SKILL_RULES_REFERENCE.md": "340a66dc9a527da89509459454de7c21a224ae6f0eeef70b6cbee610e7d2e16e",
+    "TRIGGER_TYPES.md": "63a7d07c8c20ddbdb4d8939b400bd0fe0787bc92108b1233cd38a8dd45c28d28",
+    "TROUBLESHOOTING.md": "7c79f756a4f3f9d43ed11fb54f6d2093e0d436208785ad56053d51525bd8e380"
+   }
+  },
+  {
+   "source": "vercel-labs/agent-browser",
+   "commit": "4afc37cda839e2b6c6811c8967cfea98e8193492",
+   "folder": "skill-data/slack",
+   "name": "slack",
+   "files": {
+    "SKILL.md": "a0bc65db2788224f185fcbd42cf99a43b368fb569b48defdf88233013ecad47d",
+    "references/slack-tasks.md": "3ceb49a88b59c6785b8a44753e497042550f0d87e255699c23975c56f62535c2",
+    "templates/slack-report-template.md": "9304f1570566e9650b3da3d4a68ee81eaa0eac6df0a4acf7ba99dc48884b7ac2"
+   }
+  },
+  {
+   "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+   "commit": "d18aea91eae076fc7259ac546a4774b6c2f25752",
+   "folder": ".claude/skills/slides",
+   "name": "slides",
+   "files": {
+    "SKILL.md": "86c07f19ec09f79441d3837e909cfcd51034b83bdcc88094c15e652be1e765cb",
+    "references/copywriting-formulas.md": "2df4d83d7a6d4e578dd78911348357b45dfaedbcc948ffbac0e31579c5fb692a",
+    "references/create.md": "792d647a5d4f87d765cf417f7ac54dd0b2fc4d229cc23ea9df56282d4c1ee086",
+    "references/html-template.md": "fd5b051a37365fc6059c75bb388ec6f64daf1bd9ae938b287b6d762dc83c0c35",
+    "references/layout-patterns.md": "0de6208dcb32f896ad24df1bfa0c88a6abfe13c6a1ce43df06014810ab98314b",
+    "references/slide-strategies.md": "cc97651ae1b404bde4df6ad0f7b5ef0c3f91506c9c5cb67748489a96fd155a0f"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/smart-explore",
+   "name": "smart-explore",
+   "files": {
+    "SKILL.md": "c08833a191c3f59d4f97599aaa197d339128b1bec18672858fe506cf0c8a56f5"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/in-progress/software-factory",
+   "name": "software-factory",
+   "files": {
+    "EXAMPLE-TASKS.md": "31c73748cd47b040fb11737f47634bba63b32cc6680000a9b22b6bc898155e49",
+    "GIT-HOSTS.md": "f6b453cd0b1601c329dcfbffcb4added077683a4b777c819530ff0a940b1147f",
+    "OBSERVABILITY-PLATFORMS.md": "c3bd68e1bd105ccdda407a7aa909807131a20117bbf510d1ad0cfefffa25cb4c",
+    "RUNNERS.md": "85aacfb9acac67948c1659562d60b52c2a13936faddd24de26c9094b35ff70e7",
+    "SKILL.md": "567326e926d5bab0548aad11effaa6aef3d4dfa1ed385af22413628f49a48285",
+    "TICKET-TRACKERS.md": "4b68a198d6c1a6d47f9ad7eb1f02cc3e60778a2b1610f8b2ac23f72230d575b2"
+   }
+  },
+  {
+   "source": "diet103/claude-code-infrastructure-showcase",
+   "commit": "07f75ce3c301259e857343596e7883b8ce5a9f50",
+   "folder": ".agents/skills/source-command-verify-setup",
+   "name": "source-command-verify-setup",
+   "files": {
+    "SKILL.md": "1b5b06dfc98ab4a7a7d84be94d48e5ee6878347b886b0684c04c76c9edea2037"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/source-driven-development",
+   "name": "source-driven-development",
+   "files": {
+    "SKILL.md": "36d95022095067b424c533041132e03577be99d4eb8165d30d76f1bb719e04c8"
+   }
+  },
+  {
+   "source": "addyosmani/agent-skills",
+   "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "folder": "skills/spec-driven-development",
+   "name": "spec-driven-development",
+   "files": {
+    "SKILL.md": "fe96f4a4bfe091f82572e8d89c218e02497a6cc0768aa2c1c178206e842ef054"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/standup",
+   "name": "standup",
+   "files": {
+    "SKILL.md": "2b2f8b72790cb728e3db24a91bcb229cd8a06284d4f734d09393ea13a8083335",
+    "agent-brief.md": "dc7a1a91dba7dd7c51b5d2a5aa55a3f006e039f2e9590bac8d83949accab0476",
+    "standup.mjs": "c6deac4bc99b9e5e3a55c836cbd792e88cf97395a1d1846497697c5f7823aa70"
+   }
+  },
+  {
+   "source": "obra/superpowers",
+   "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "folder": "skills/subagent-driven-development",
+   "name": "subagent-driven-development",
+   "files": {
+    "SKILL.md": "f1fb1d55d7d3b98b35c6991851fbdcb8183ea9c72fa95e87513e3e643eb6d25c",
+    "implementer-prompt.md": "b8ddb561a3a0e881be025f89f96978d9bacd9c07e117a4f75104362534f8b2f0",
+    "re-review-prompt.md": "ad54d0a10f1c2c8e656456e0a46e654af5dfe5ee6bcef63428cfd69b8dcd9311",
+    "references/batching.md": "b54dc7e23dbfb90db89bcb2fb3af591aabf6a271a165fbc0da4c6f9439980eac",
+    "references/branch-guard.md": "e411798d30dbc55beda46011ed4100e578b823d304d3804f66648b08ceeddffc",
+    "references/cannot-verify.md": "e698713a15e0eabf1a2ab26ffe1bb04bf70c9d6d2e2060d44a0f9a1bdd4408bf",
+    "references/final-review.md": "800f8f406660c859b2d5d2a24e5100d5f567e2e32f0a1063da92489d568184cb",
+    "references/fix-loop.md": "1938ce707915efc44021e563ebc29666329e20ad861b6c50b89f305b8f4e8d8b",
+    "references/handling-reports.md": "8f759cdd4936220c38aab05b6d6c48c6df8ac8f146b0f37a6d2facbf87133c67",
+    "references/preflight.md": "3ea21c5fc1af1a190ac8a9d19ceb0849b47bf2ffe27b87dffcc21b6a0539776c",
+    "references/resuming.md": "ff6e38bde2276faa2a7e93513086caded0ea10edbf2ec7f349a7e3b0d7c668c4",
+    "scripts/review-package": "de0843ce7daa96ef261240557771a86c39a9356d42f1548939c50c6fbc29cbae",
+    "scripts/sdd-repo": "6f8256a776968d394bae679572e41ce572fd45c72074b98f9a8eb8b4f160e06f",
+    "scripts/sdd-workspace": "3cfcc391e7239daa7818c234f524ef076b8a588a9805cb297d52ae4f5fb3b8d6",
+    "scripts/task-brief": "bb37c1394cbe6509b0cdcacc775fe1cb7e854405892f36c4be1b17025094961b",
+    "task-reviewer-prompt.md": "61a04c2fb29907887d8babee1594f5e35ae26d461e7e584f5b7c283215165e08"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/surgical-patch",
+   "name": "surgical-patch",
+   "files": {
+    "SKILL.md": "81ea9f7b51409970099e04b98875dd65806cd35472f9a774b847030328187387",
+    "agents/openai.yaml": "269d7ea7ce5a40499236f7b70d711727f5650a94686283b657076e3cbd56d92f"
+   }
+  },
+  {
+   "source": "obra/superpowers",
+   "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "folder": "skills/systematic-debugging",
+   "name": "systematic-debugging",
+   "files": {
+    "SKILL.md": "4dde5f76c1be1fa303299b7396dfe628ea91ed46e77287886894192647ef7ea8",
+    "condition-based-waiting-example.ts": "40ae5ebe497fdf310200e43fe986552546d0a22837c0d39e855db1cfd33eb88e",
+    "condition-based-waiting.md": "e8318032f57e4c93727f426a4a54c7ece688b5e5303061f8bf987d0c926918bd",
+    "defense-in-depth.md": "09859b8ddde6fc68802c82565308403f9e19dbd8014c9760be6160dcf25f6f41",
+    "find-polluter.sh": "dd7b8f13c4cc2a24b33ff87b18da9248f3e1c80a085c3316224f69ff0fa5c43c",
+    "root-cause-tracing.md": "75b933b6a8c40bdb2031b10f21654395b56ec6ab6bc7b018c18d3fe57aeb7fb8"
+   }
+  },
+  {
+   "source": "Leonxlnx/taste-skill",
+   "commit": "bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb",
+   "folder": "skills/taste-copywriting",
+   "name": "taste-copywriting",
+   "files": {
+    "SKILL.md": "2066e934cad8567d3350055a645802d09f76a4312b77f13d16d21547e8869fbe"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/tdd",
+   "name": "tdd",
+   "files": {
+    "SKILL.md": "b180fc844c93498d5b159496f6b6a8c70c91fcf758119b3a1d3137d67c3c55de",
+    "agents/openai.yaml": "ea6f01cf1b8c06a4b0f5b649d74b1b8ce8685e72af1b38d70d877693e092af0b",
+    "mocking.md": "3ceb807fdf4a47d6a93d4d9a891e5ba6d362a6247bd08adc451feebfc17361ef",
+    "tests.md": "859f9e592c188fda4fc7277dd180e4ce9c7a2e13f6efe1f6f29eccc9d28c106a"
+   }
+  },
+  {
+   "source": "google-labs-code/design.md",
+   "commit": "326ec860e51fce0241ce4d750df0fe880a374759",
+   "folder": ".agents/skills/tdd",
+   "name": "tdd-red-green-refactor",
+   "files": {
+    "SKILL.md": "8df7a9e382da15eae3b20cff914c4dc92f6d3ec8f3aaf6d14001d8bbb1831c92"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/productivity/teach",
+   "name": "teach",
+   "files": {
+    "LEARNING-RECORD-FORMAT.md": "30873a44cb8cb5475617b166b0c9dbdc0bdb146289c6f273d9b3338ed5bacddf",
+    "MISSION-FORMAT.md": "8cacbb3c0644d3ae0ea4965564797099401a6930a23f7cf462918576587f2418",
+    "RESOURCES-FORMAT.md": "e9cacf34026e11a8d1c8f9de88abe5bcbf654f4ebdb25cae8c0de0d5f48f44ec",
+    "SKILL.md": "daddaa2b6bfad40135e2b422be1b9a6e8b240552d39177264c56ead9b3284add",
+    "agents/openai.yaml": "5856f3ae8aec742f1499c640aecdd5f1d6af5fa210a7c6ec794de8263a6f733f"
+   }
+  },
+  {
+   "source": "vercel-labs/agent-browser",
+   "commit": "4afc37cda839e2b6c6811c8967cfea98e8193492",
+   "folder": ".agents/skills/technical-writer",
+   "name": "technical-writer",
+   "files": {
+    "SKILL.md": "944a2d03f8e04c2ad2574ebbfe3756cb3d40068bdfea1bcca1423c37df2743ca",
+    "references/content-patterns.md": "08f9908c0965e3064c3293ab6ffd051598b0328132b3a63e51fb0da1e6ee3bcb",
+    "references/editorial-standards.md": "02872c1c2281b276e8c7afd335a7d5b996023869c17cd9e880d452ca5c3c4577",
+    "references/technical-verification.md": "daf5e7135fa0e3ed970701be72c01265ca62f63b44cd54dd3b8dec998c40a1cc"
+   }
+  },
+  {
+   "source": "obra/superpowers",
+   "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "folder": "skills/test-driven-development",
+   "name": "test-driven-development",
+   "files": {
+    "SKILL.md": "64b03fce4aee5a97a93160cea8111f3ba13a17b7c001db4bd5836d67fd10705d",
+    "writing-good-tests.md": "51471c853306ff92ca8bb41dcaea05f31c0e46b03651f8f3c99754b7172f4ae1"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/timeline-report",
+   "name": "timeline-report",
+   "files": {
+    "SKILL.md": "0b758b836e56711444e21e51f8c284491432b175e8aad4cbdf01c96975465ebd"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/productivity/to-questionnaire",
+   "name": "to-questionnaire",
+   "files": {
+    "SKILL.md": "b5eb929842ee0e93d867c5e906d183d350f2f2d149eaeaa86967d94d8eda1d3b",
+    "agents/openai.yaml": "9e8a06c38c8842eea8d4922cb9d1ead8e3ace647bab259b943c994a1b4742bc2"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/to-spec",
+   "name": "to-spec",
+   "files": {
+    "SKILL.md": "43ad9cf318e5e7d3d1fa360253a37021796dc87a0c2e595ad262661a10f85088",
+    "agents/openai.yaml": "1c5b4d1e3d8e52287ef19cc2742fdbbfae1914ac75d33af3e4c8174f08cc55bb"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/to-tickets",
+   "name": "to-tickets",
+   "files": {
+    "SKILL.md": "d952e2e773ace0bf72e06356d37e375f06e7e89c6071668699b3f6dffb3543c1",
+    "agents/openai.yaml": "21bc6215fffcd7614e9f772bb1760e87cc5fc7dcc707e7d282bc9414267a6090"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/token-build",
+   "name": "token-build",
+   "files": {
+    "SKILL.md": "e6ba7a0457d64056e1d35404794dfd9f61269816f2a354c405445efff6039e1f"
+   }
+  },
+  {
+   "source": "google-labs-code/design.md",
+   "commit": "326ec860e51fce0241ce4d750df0fe880a374759",
+   "folder": ".agents/skills/typed-service-contracts",
+   "name": "typed-service-contracts",
+   "files": {
+    "SKILL.md": "f97ead50cc4aadd5436cf2e203702a3bd8a494b3605a3b7c6cbddf2d43757141"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/ui-research",
+   "name": "ui-research",
+   "files": {
+    "SKILL.md": "1b1694284005af7a90751904d1e2710964b83d8694d67c64b89e5eb13499bb89"
+   }
+  },
+  {
+   "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+   "commit": "d18aea91eae076fc7259ac546a4774b6c2f25752",
+   "folder": "cli/assets/skills/ui-styling",
+   "name": "ui-styling",
+   "files": {
+    "LICENSE.txt": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+    "SKILL.md": "625e302c60ee8f2e22d56cbe638c4a739e2657f566dae42689503ad517c30f1e",
+    "references/canvas-design-system.md": "f5de85ff39d9f3a8275c4164b921ba72d5e1d34b8d7a9243d9ee34b3870a4f5f",
+    "references/shadcn-accessibility.md": "a22cd4ccf82b635b2b2c4f12416a0c4f7edcd825d219d6089450fa797a0d9511",
+    "references/shadcn-components.md": "79c4f91cbf68993a43fa3a95889c35db73de45bdd3dfd83a6830863c01aa598a",
+    "references/shadcn-theming.md": "d17d641474221123ff0e0288043ca2f2dab3ac96908a19eed28d82f9e58865ed",
+    "references/tailwind-customization.md": "4c5adeed6263a274f74f6eb2c816ca420fd6ef4f35683582988bacd404799afe",
+    "references/tailwind-responsive.md": "8d00ae620df26daea4623c7bf996d6e612e09d359305fcfa2b40cab757ed840c",
+    "references/tailwind-utilities.md": "aba1c40ef84f43beea142ae310371e332541f39d973df90a71f1854823effda1",
+    "scripts/requirements.txt": "09402d2d274248e18bb5fd0a0267fd7cbf99b7a2440e73e87f054aa8f259f9da",
+    "scripts/shadcn_add.py": "f805f693b2f20dc3f214301f68157662b3f4d03e64e24cd4de0092c15e8da157",
+    "scripts/tailwind_config_gen.py": "cf802ea715fecec01abda007cf8179cfd46bf8d0bc295c1ef61b911738dcf2ef",
+    "scripts/tests/coverage-ui.json": "33bdc1f5998db9a38cac8e6128a82711f8f8b65fbb3dcb0c1680ae260441cbce",
+    "scripts/tests/requirements.txt": "80846c98ee02a7e9651ec4eee6709f840b785646b469aad5284ab7ab9b344f17",
+    "scripts/tests/test_shadcn_add.py": "d7921e2463ea4531eae9b6636bafd5c6b0b8f692f55a3e93c4a4751964afe737",
+    "scripts/tests/test_tailwind_config_gen.py": "8c6103a4c98d535660ed94c88215400a20c54fa75e77d77415d615f9ce63cae9"
+   }
+  },
+  {
+   "source": "JuliusBrussee/caveman",
+   "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+   "folder": "skills/ultracave",
+   "name": "ultracave",
+   "files": {
+    "README.md": "3f4138ddc07c08bb41946f96a41e4cee8800d979ed458d0eec35959686ea781a",
+    "SKILL.md": "a8da5b0b3501b853e1b98f2ae09fe8dc9c0edf481b1d3fa9529f8557011c1ef8"
+   }
+  },
+  {
+   "source": "obra/superpowers",
+   "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "folder": "skills/using-git-worktrees",
+   "name": "using-git-worktrees",
+   "files": {
+    "SKILL.md": "6bbbcfc3efe0babb016239d0a9faa487a5dc4714e4a20f45994c19950a3ecdd0"
+   }
+  },
+  {
+   "source": "obra/superpowers",
+   "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "folder": "skills/using-superpowers",
+   "name": "using-superpowers",
+   "files": {
+    "SKILL.md": "82c5c8866ad7f5dd4440ce66bd7806ba48a2f13771beae5cf112e53f08fe36ba",
+    "references/antigravity-tools.md": "4880f6de3da4e32f9659ebe7a72b9e0ebfff04e028c2ed96173f86d0387a04c0",
+    "references/claude-code-tools.md": "5a7c8f2c9581525601cdbb572cec33fe318ff74f7bdc21c93eed33204462713e",
+    "references/codex-tools.md": "43985d1b0920c09da26abceba33497721ba588949924d5f8a3ef658463e299a3",
+    "references/gemini-tools.md": "3bfd8e6e168458f2d1096f293c4b62d2ae445d4130f7de58c6327b2625fba0b9",
+    "references/hermes-tools.md": "994ba908f7555ddae085188612348790049d1b44d0e43243ee9fbfb6ffd62956",
+    "references/muse-tools.md": "388630c08b649d79b1e16c49ba6a9a9f7716a55f8f5672be03c043d51c358916",
+    "references/pi-tools.md": "703dbc83d23ecab9c6f388460c38abc482e9dee2fe6772a8c7a255152ad3a4d5"
+   }
+  },
+  {
+   "source": "plugin87/ux-ui-agent-skills",
+   "commit": "d0ee2fa38edea5eba0b3d3a4a43f6b7e9ab923a6",
+   "folder": ".claude/skills/ux-writing",
+   "name": "ux-writing",
+   "files": {
+    "SKILL.md": "a52ca29a7cda59d43c004474260656d4231cc2e725b10e775539428dce2eaebe"
+   }
+  },
+  {
+   "source": "vercel-labs/agent-browser",
+   "commit": "4afc37cda839e2b6c6811c8967cfea98e8193492",
+   "folder": "skill-data/vercel-sandbox",
+   "name": "vercel-sandbox",
+   "files": {
+    "SKILL.md": "60efbb6cf778f4fe4929788e9cc3780a9161c9a77c293b9ebbf735050d0650cd"
+   }
+  },
+  {
+   "source": "obra/superpowers",
+   "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "folder": "skills/verification-before-completion",
+   "name": "verification-before-completion",
+   "files": {
+    "SKILL.md": "2befe7fc55bcadaa3d97dd9e8efeb633d2561c0ebe74c5a8b17c4d9e7e4520b3"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/version-bump",
+   "name": "version-bump",
+   "files": {
+    "SKILL.md": "69960755466e73305a4a0d4b9e80ff17f440fa2841327a2efeeda7f12daf1be9",
+    "scripts/generate_changelog.js": "130a52177a5742dbb6fa5e6182e239554dc0cb872afe42952b5554420ace651e"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/productivity/wait-what",
+   "name": "wait-what",
+   "files": {
+    "SKILL.md": "d961bb37defd975c539427edb8f450cdbccdcdd552e213c1ece46676a7970905",
+    "agents/openai.yaml": "b41faadf741d51e4ea184148b2d1854d93f947aaf754c7844f70a00f04194999"
+   }
+  },
+  {
+   "source": "vercel-labs/agent-browser",
+   "commit": "4afc37cda839e2b6c6811c8967cfea98e8193492",
+   "folder": "skill-data/webmcp-gen",
+   "name": "webmcp-gen",
+   "files": {
+    "SKILL.md": "aca7fc9e74463aaa06e3a3ecb42d6780ecb0e4fd7bb10d190a05b09bae00829f"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/weekly-digests",
+   "name": "weekly-digests",
+   "files": {
+    "SKILL.md": "005c1ae72a3769f667501f3289c69a7f4a5550be8731ca953c37087aa8850f07"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/what-the",
+   "name": "what-the",
+   "files": {
+    "SKILL.md": "408a7fe8df05094631b9201b97a206a25830fb88c1bb36fb2ea631eeb9719697"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/engineering/wizard",
+   "name": "wizard",
+   "files": {
+    "SKILL.md": "bdf31d48211ea559878f95a4f344aeabf8d85897488ba564382bab0b000daac1",
+    "agents/openai.yaml": "98f44d682d58e262f160dc59a8befc365e0aa65820dd0261864af26aa8e59d83",
+    "template.sh": "50acbae873cab02ded55e61be817275b83fad4e7f562b2aea49719fe2920dd64"
+   }
+  },
+  {
+   "source": "thedotmack/claude-mem",
+   "commit": "379e4d256cd13a377cb5bcb1e3b391dd85db73d6",
+   "folder": "plugin/skills/wowerpoint",
+   "name": "wowerpoint",
+   "files": {
+    "SKILL.md": "38884c17fc7b4a5c3cf0b06dc5eef3160c91795dd8a9172014801ddc0735a004"
+   }
+  },
+  {
+   "source": "emilkowalski/skills",
+   "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+   "folder": "skills/write-swift",
+   "name": "write-swift",
+   "files": {
+    "SKILL.md": "92a6b1b66e42e1e9b7c5816d79e48c8fc5636ba25663b5917b0c1abf167f50bf"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/in-progress/writing-beats",
+   "name": "writing-beats",
+   "files": {
+    "SKILL.md": "a96abafa2372eede8267d770138b322d6125da8adaa7ccf0a5e08e4ee13ee71e",
+    "agents/openai.yaml": "ddaef01da61d8e3c5f482c4403033c20cf5823f08a1dbf1d4c871670831d01e2"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/productivity/writing-for-agents",
+   "name": "writing-for-agents",
+   "files": {
+    "SKILL-MECHANICS.md": "c768e6307c7c10728c401c213f2c4ba71c542127eeb7ad2956aabd15a0fa0059",
+    "SKILL.md": "551adca942227b44192edba88acd4e8db911f0121ce58ad16944ccf6a896a74a",
+    "agents/openai.yaml": "eacb24b2a618cfb81dacb0416f4fdd75ddf3a8060f8ddb99aae1b1e301907e4b"
+   }
+  },
+  {
+   "source": "obra/superpowers",
+   "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "folder": "skills/writing-plans",
+   "name": "writing-plans",
+   "files": {
+    "SKILL.md": "8b9dc99f47da6f61983203fe4dc0f47d4ca7bdb75bfe81964b2ccbf3b32e3b3b"
+   }
+  },
+  {
+   "source": "mattpocock/skills",
+   "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+   "folder": "skills/in-progress/writing-shape",
+   "name": "writing-shape",
+   "files": {
+    "SKILL.md": "f5e6c57bdd85178ace4a260c92f46da6b64ddee18215b461d875739c68976f72",
+    "agents/openai.yaml": "56de45430e23104ff178415f5ecf7821d51a9cfabd8814b1607ebf39da2ef5cd"
+   }
+  },
+  {
+   "source": "obra/superpowers",
+   "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "folder": "skills/writing-skills",
+   "name": "writing-skills",
+   "files": {
+    "SKILL.md": "cbcc3623470fe1a73b81c5f67fd61856e7fe9318129661949355976872bab233",
+    "references/CLAUDE_MD_TESTING.md": "0b379a3415e185d3c434b3ad283d8aa132f3022c2a4f210f168865b5986bcef0",
+    "references/anthropic-best-practices.md": "217629b356c09c9bd11017c9788e8fc654ca1b32c92d4a51cd490e16dd65e59a",
+    "references/bulletproofing.md": "9423fe353eb4772fe9b6b899714a7ce5969426496d48873953a1513579a5c576",
+    "references/discovery.md": "18f7312e871cacdd7fbd687079a77f5bd2c03439a5a72a59611f47e3fba18657",
+    "references/flowcharts.md": "8b1f542391f274f0d33f3457ac099a3d317d6877eaa3b8d3b1ebef151b55fda7",
+    "references/graphviz-conventions.dot": "e2890a593c91370e384b42f2f67b1a6232c9e69dddea7891a0c1c46d7b20b694",
+    "references/persuasion-principles.md": "a51bc9bf75189ea73a27b3fb504a2fdfdb966fb1f7f1cdf03203230a216ccc03",
+    "references/testing-skills-with-subagents.md": "1b2c3c8bf545021e843c90ef36b233e13367a550f8e6368a4e6bb1521f4ca757",
+    "render-graphs.js": "7e5592ceb3182a8b79b751d719550a8a6f0216270e9cc3ca0a80426e52d94454"
+   }
+  }
+ ]
+}

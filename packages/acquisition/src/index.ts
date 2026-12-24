@@ -179,7 +179,11 @@ function connectorOf(deps: Deps, cand: { sourceId: string; name: string }) {
   return connector;
 }
 
-const statedLicence = (cand: CandidateRow, pkg: FetchedPackage) => pkg.license ?? { spdx: cand.licenseSpdx, evidence: cand.licenseEvidence };
+function statedLicence(sys: Sys, cand: CandidateRow, pkg: FetchedPackage) {
+  if (pkg.license) return pkg.license;
+  const foundHere = !cand.licenseEvidence?.startsWith('source declares ') && sys.db.get("SELECT 1 FROM audits WHERE subject_id=? AND json_extract(license, '$.evidence')=?", cand.id, cand.licenseEvidence);
+  return foundHere ? undefined : { spdx: cand.licenseSpdx, evidence: cand.licenseEvidence };
+}
 
 export async function evaluateCandidate(sys: Sys, deps: Deps, candidateId: string, opts: { ref?: string } = {}): Promise<EvaluationReport> {
   const cand = getCandidate(sys, candidateId);
@@ -191,7 +195,7 @@ export async function evaluateCandidate(sys: Sys, deps: Deps, candidateId: strin
   const pkg = await connector.fetchPackage({ externalId: cand.externalId, repo: cand.repo, ref: opts.ref ?? cand.ref, path: cand.path, raw: cand.raw });
   if (!pkg.files.length) throw new AcquisitionError('failed', `Source returned no readable files for ${cand.name}`);
   const contentHash = hashFiles(pkg.files);
-  const audit = auditPackage({ kind: cand.kind as any, files: pkg.files, skipped: pkg.skipped, declaredLicence: statedLicence(cand, pkg), publisher: cand.publisher, codeHolder: codeHolder(cand), statedRepo: listingRepo(cand), provenanceVerified: pkg.provenance.verified, settings });
+  const audit = auditPackage({ kind: cand.kind as any, files: pkg.files, skipped: pkg.skipped, declaredLicence: statedLicence(sys, cand, pkg), publisher: cand.publisher, codeHolder: codeHolder(cand), statedRepo: listingRepo(cand), provenanceVerified: pkg.provenance.verified, settings });
   const base: EvaluationReport = {
     candidateId: cand.id, capabilityId: null, contentHash, state: 'audited', tier: audit.tier, trust: audit.trust, score: null, unknowns: [],
     findings: { critical: audit.critical, high: audit.high, total: audit.findings.length }, licence: audit.licence, duplicateOf: null, gate: null, autoInstalled: [], summary: audit.summary,
@@ -1031,12 +1035,12 @@ export async function inspectUpdate(sys: Sys, deps: Deps, candidateId: string): 
   const stage = path.join(sys.paths.quarantine, cand.id, `update-${hashFiles(pkg.files).slice(0, 16)}`);
   if (!fs.existsSync(stage)) writeTree(stage, pkg.files);
   const settings = sys.settings();
-  const audit = auditPackage({ kind: cand.kind as any, files: pkg.files, skipped: pkg.skipped, declaredLicence: statedLicence(cand, pkg), publisher: cand.publisher, codeHolder: codeHolder(cand), statedRepo: listingRepo(cand), provenanceVerified: pkg.provenance.verified, settings });
+  const audit = auditPackage({ kind: cand.kind as any, files: pkg.files, skipped: pkg.skipped, declaredLicence: statedLicence(sys, cand, pkg), publisher: cand.publisher, codeHolder: codeHolder(cand), statedRepo: listingRepo(cand), provenanceVerified: pkg.provenance.verified, settings });
   storeAudit(sys, 'update', cand.id, hashFiles(pkg.files), audit);
   const old = new Map(cand.files.map((f) => [f.path, f.sha256]));
   const neu = new Map(pkg.files.map((f) => [f.path, sha256(f.content)]));
   const stored = cand.capabilityId && cand.contentHash ? versionFiles(sys, cand.capabilityId, cand.contentHash) : null;
-  const before = stored && auditPackage({ kind: cand.kind as any, files: stored, declaredLicence: statedLicence(cand, pkg), publisher: cand.publisher, settings });
+  const before = stored && auditPackage({ kind: cand.kind as any, files: stored, declaredLicence: statedLicence(sys, cand, pkg), publisher: cand.publisher, settings });
   const recorded = sys.db.get<{ license: string }>('SELECT license FROM audits WHERE subject_id=? AND content_hash=? ORDER BY id DESC LIMIT 1', cand.id, cand.contentHash);
   const prevPerms = before ? truePerms(before.permissions) : [];
   const prevLic = pj<any>(recorded?.license, {}).spdx ?? before?.licence.spdx ?? '';

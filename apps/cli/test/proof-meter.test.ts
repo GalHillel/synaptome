@@ -59,7 +59,7 @@ describe('request parts by source', () => {
 });
 
 describe('recorder and meter', () => {
-  it('gives every token of a session a source, and counts a subagent and a turn without a report', async () => {
+  it('gives every token of a session a source, and counts a subagent and a request that was refused', async () => {
     const { post, turns } = await both();
     await (await post('a', { ...chat('main rules', { role: 'user', content: 'do the work' }), stream: true })).text();
     await post('a', chat('other rules', { role: 'user', content: 'do a part' }, { role: 'tool', content: 'long tool output here' }));
@@ -68,7 +68,7 @@ describe('recorder and meter', () => {
     expect(turns().map((t) => [t.session, t.protocol, t.status])).toEqual([['a', 'chat', 200], ['a', 'chat', 200], ['a', 'chat', 400], ['b', 'chat', 200]]);
     const { sessions, turns: metered } = await meter(folder, words);
     expect(sessions).toHaveLength(2);
-    expect(sessions[0]).toMatchObject({ session: 'a', turns: 2, agents: 2, unmetered: 1, sources: { fixed: 4, conversation: 6, toolOutput: 4 } });
+    expect(sessions[0]).toMatchObject({ session: 'a', turns: 2, agents: 2, unmetered: 0, refused: 1, sources: { fixed: 4, conversation: 6, toolOutput: 4 } });
     for (const s of sessions) expect(Object.values(s.sources).reduce((x, y) => x + y, 0)).toBe(s.total);
     expect(metered.map((t) => t.agent)).toHaveLength(3);
   });
@@ -139,6 +139,43 @@ describe('recorder and meter', () => {
     const [session] = (await meter(folder, modelServerCount(address), modelServerLayout(address))).sessions;
     expect(session.sources).toEqual({ fixed: 5, conversation: 5, toolOutput: 3, format: 1, output: 2 });
     expect(session.total).toBe(16);
+  });
+
+  describe('a request whose answer ends without a report', () => {
+    const LAYOUT = async (b: any) => b.messages.map((m: any) => m.content).join(' ');
+    const asked = chat('main rules', { role: 'user', content: 'do the work' });
+    const piece = (delta: object) => `data: ${JSON.stringify({ choices: [{ index: 0, delta }] })}\n\n`;
+    async function answering(handler: http.RequestListener) {
+      const server = http.createServer((req, res) => { req.resume(); req.on('end', () => handler(req, res)); });
+      await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+      const recorder = await startRecorder({ target: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, folder });
+      open = [recorder, { close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }) }];
+      return (signal?: AbortSignal) => fetch(`http://127.0.0.1:${recorder.port}/s/a/v1/chat/completions`, { method: 'POST', body: JSON.stringify(asked), signal });
+    }
+    const recorded = async () => { while (!fs.existsSync(path.join(folder, 'turns.jsonl'))) await new Promise((r) => { setTimeout(r, 10); }); return (await meter(folder, words, LAYOUT)).sessions[0]; };
+
+    it('is counted in full, with the thoughts, the words and the calls that arrived', async () => {
+      const ask = await answering((_, res) => res.end(`${piece({ reasoning_content: 'let me ' })}${piece({ content: 'see now ' })}${piece({ tool_calls: [{ function: { name: 'read ', arguments: 'a b' } }] })}data: {"error":{"message":"the call could not be read"}}\n\n`));
+      await (await ask()).text();
+      expect(await recorded()).toMatchObject({ turns: 1, counted: 1, unmetered: 0, input: 5, total: 12, sources: { fixed: 2, conversation: 3, format: 0, output: 7 } });
+    });
+
+    it('is counted when the agent left in the middle', async () => {
+      const ask = await answering((_, res) => { res.write(piece({ content: 'one two ' })); });
+      const leave = new AbortController();
+      const r = await ask(leave.signal);
+      await r.body!.getReader().read();
+      leave.abort();
+      expect(await recorded()).toMatchObject({ turns: 1, counted: 1, input: 5, total: 7 });
+    });
+
+    it('stays without a count when the model server broke or failed', async () => {
+      const ask = await answering((_, res) => { res.write(piece({ content: 'one' }), () => res.destroy()); });
+      await (await ask()).text().catch(() => undefined);
+      expect(await recorded()).toMatchObject({ turns: 0, counted: 0, unmetered: 1 });
+      fs.writeFileSync(path.join(folder, 'turns.jsonl'), `${JSON.stringify({ n: 1, session: 'a', protocol: 'chat', status: 500, ms: 1, use: null })}\n`);
+      expect(await recorded()).toMatchObject({ turns: 0, refused: 0, unmetered: 1 });
+    });
   });
 
   it('goes on after a restart without overwriting a request that was cut off', async () => {

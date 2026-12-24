@@ -21,8 +21,29 @@ jobs:
       - id: read
         run: echo "request=$(jq -c . scripts/proof/trial-request.json)" >> "$GITHUB_OUTPUT"
 
-  run:
+  skills:
     needs: plan
+    if: contains(fromJSON(needs.plan.outputs.request).jobs.*.skills, true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - id: kept
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: skills
+          key: skills-${{ hashFiles('scripts/proof/crowd.json', 'scripts/proof/crowd.ts') }}
+      - if: steps.kept.outputs.cache-hit != 'true'
+        run: node scripts/proof/crowd.ts scripts/proof/crowd.json skills
+
+  run:
+    needs: [plan, skills]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.skills.result != 'failure' }}
     name: ${{ matrix.job.name }}-${{ matrix.job.arm }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
@@ -44,6 +65,7 @@ jobs:
       ARM: ${{ matrix.job.arm }}
       CROWD: ${{ matrix.job.crowd }}
       MINUTES: ${{ matrix.job.minutes }}
+      SKILLS: ${{ matrix.job.skills && 'skills' || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -51,6 +73,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24
+      - name: Get the skills of the crowded computer
+        if: matrix.job.skills
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: skills
+          key: skills-${{ hashFiles('scripts/proof/crowd.json', 'scripts/proof/crowd.ts') }}
+          fail-on-cache-miss: true
       - name: Build the image of the agent
         run: |
           docker build --build-arg AGENT="$AGENT" -t proof-agent - < scripts/proof/agent.Dockerfile
@@ -78,7 +107,7 @@ jobs:
           "$RUNNER_TEMP/model/bin/llama-server" -m "$RUNNER_TEMP/model/model.gguf" --alias "$MODEL_NAME" -c "$CONTEXT" -np 1 -t 4 --jinja --host 127.0.0.1 --port 8080 > "$results/server.log" 2>&1 &
           server=$!
           for i in $(seq 120); do curl -fs http://127.0.0.1:8080/health > /dev/null && break; sleep 2; done
-          node scripts/proof/run.ts --folder "$results" --model "$MODEL_NAME" --context "$CONTEXT" --tasks "$TASKS" --only "$ONLY" --arm "$ARM" --crowd "$CROWD" --minutes "$MINUTES" --image proof-agent --network proof --address "$ADDRESS"
+          node scripts/proof/run.ts --folder "$results" --model "$MODEL_NAME" --context "$CONTEXT" --tasks "$TASKS" --only "$ONLY" --arm "$ARM" --crowd "${CROWD:-0}" ${SKILLS:+--skills "$SKILLS" --skills-list scripts/proof/crowd.json} --minutes "$MINUTES" --image proof-agent --network proof --address "$ADDRESS"
           grep -E 'VmHWM|VmRSS' "/proc/$server/status" | tee "$results/memory.txt"
           grep -E 'prompt eval time|eval time' "$results/server.log" | tail -40 > "$results/speed.txt" || true
           kill "$server"

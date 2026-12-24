@@ -64,6 +64,7 @@ export async function startRecorder({ target, folder, port = 0, host = '127.0.0.
     const stop = new AbortController();
     res.once('close', () => stop.abort());
     let answer = '';
+    let broken = false;
     try {
       const r = await forward(target.replace(/\/$/, '') + rest, { method: req.method, headers, signal: stop.signal }, body);
       turn.status = r.statusCode!;
@@ -76,10 +77,12 @@ export async function startRecorder({ target, folder, port = 0, host = '127.0.0.
       }
       if (turn.status >= 400) turn.error = answer.slice(0, 500);
     } catch (e) {
+      broken = !stop.signal.aborted;
       turn.error = stop.signal.aborted ? 'the agent closed the connection' : (e as Error).message || String((e as NodeJS.ErrnoException).code);
       if (!res.headersSent) res.writeHead(502, { 'content-type': 'application/json' });
     }
     if (turn.protocol) turn.use = usageOf(turn.protocol, answer);
+    if (turn.protocol && !turn.use && !broken && turn.status < 400) fs.writeFileSync(path.join(folder, `${String(turn.n).padStart(6, '0')}.answer`), answer);
     finish();
     res.end();
   });
