@@ -8,7 +8,7 @@ const roots: string[] = [];
 afterAll(() => roots.forEach((r) => fs.rmSync(r, { recursive: true, force: true })));
 const antigravity = loadHosts().hosts.find((h) => h.id === 'antigravity')!;
 const launch = { server: { command: 'node', args: ['/opt/synaptome.mjs', 'mcp'] }, cli: 'node "/opt/synaptome.mjs"', launcher: null };
-const opts = (scope: HostScope): ConnectOptions => ({ scope, ...launch });
+const opts = (scope: HostScope): ConnectOptions => ({ scope, parts: { mcp: true, skill: true }, ...launch });
 
 function machine() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-plugin-'));

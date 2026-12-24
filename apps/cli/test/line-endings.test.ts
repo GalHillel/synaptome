@@ -49,7 +49,7 @@ const tree = () => (fs.readdirSync(project, { recursive: true }) as string[]).so
 
 it('disconnecting takes everything back after the line endings of the project changed', () => {
   const before = fs.readFileSync(path.join(project, '.mcp.json'), 'utf8');
-  bridgeInit(sys, project, { hook: true });
+  bridgeInit(sys, project, { hook: true, mcp: true });
   checkOutAgain(project);
   expect(bridgeUpdate(sys, project).kept).toEqual([]);
   checkOutAgain(project);

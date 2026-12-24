@@ -1,5 +1,6 @@
 import type { Sys } from './db';
 import { sha256, slug } from './db';
+import { observeOutcome } from './outcomes';
 
 export type SignalKind = 'offered' | 'loaded' | 'load-failed' | 'good' | 'bad';
 export type SignalEvidence = 'host-event' | 'user-verdict' | 'test-result';
@@ -67,7 +68,7 @@ function deriveBatch(sys: Sys): { events: number; added: number } {
       } else if ((r.event === 'tool' || r.event === 'tool-failed') && r.subject && LOAD_TOOL.test(r.tool ?? '')) {
         const id = resolve(r.session_id, r.tool!, r.subject);
         if (id && insertSignal(sys, { capabilityId: id, kind: r.event === 'tool' ? 'loaded' : 'load-failed', evidence: 'host-event', sessionId: r.session_id, ref: `host:${r.id}:${id}`, ts: r.ts })) added++;
-      }
+      } else if (r.event === 'check' && r.subject) observeOutcome(sys, r.session_id, r.id);
     }
     sys.db.run("INSERT INTO signal_cursor (source, last_id) VALUES ('host_events', ?) ON CONFLICT(source) DO UPDATE SET last_id = excluded.last_id", rows[rows.length - 1].id);
   });

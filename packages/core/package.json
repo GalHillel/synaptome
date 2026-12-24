@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./checks": "./src/checks.ts",
     "./powershell": "./src/powershell.ts"
   },
   "dependencies": {

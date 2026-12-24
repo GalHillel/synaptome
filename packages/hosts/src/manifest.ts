@@ -55,6 +55,7 @@ export const manifestSchema = z.object({
   docs: z.url().refine((u) => u.startsWith('https://'), 'must be https'),
   checked: z.iso.date(),
   detect: z.object({ programs: z.array(program).max(6).default([]), versionArgs: z.array(word).max(3).default(['--version']), paths: z.array(perOs).max(6).default([]) }).strict(),
+  start: z.object({ args: z.array(z.union([word, z.literal('$message')])).min(1).max(6).refine((a) => a.filter((x) => x === '$message').length === 1, 'needs $message exactly once'), stays: z.boolean(), docs: z.url() }).strict().optional(),
   root: z.object({ path: perOs, env: z.string().regex(/^[A-Z][A-Z0-9_]{2,60}$/).optional() }).strict().optional(),
   mcp: scoped(mcpTarget).optional(),
   skills: scoped(z.object({ dir: perOs, alsoReads: z.array(location).max(8).optional() }).strict()).optional(),
@@ -70,6 +71,7 @@ export const manifestSchema = z.object({
   afterConnect: z.string().max(400).optional(),
 }).strict().superRefine((m, ctx) => {
   for (const k of Object.keys(m.inspect?.env ?? {})) if (/TRUST|YOLO|BYPASS|APPROV/i.test(k)) ctx.addIssue({ code: 'custom', message: `${k} would override the host's trust check`, path: ['inspect', 'env', k] });
+  if (m.start && !m.detect.programs.length) ctx.addIssue({ code: 'custom', message: 'start needs a program in detect.programs', path: ['start'] });
   if (m.inspect && !m.detect.programs.length) ctx.addIssue({ code: 'custom', message: 'inspect needs a program in detect.programs', path: ['inspect'] });
   if (!m.mcp && !m.skills && !m.instructions && m.lifecycle === 'active') ctx.addIssue({ code: 'custom', message: 'an active host needs at least one of mcp, skills or instructions', path: [] });
   if (!m.root && JSON.stringify(m).includes('{root}')) ctx.addIssue({ code: 'custom', message: '{root} is used but no root is defined', path: ['root'] });
@@ -156,6 +158,7 @@ function outsideProblems(m: HostManifest): string[] {
   };
   places.forEach(walk);
   if (m.root?.env) bad.push('it may not take its folder from an environment variable');
+  if (m.start) bad.push('start is for built-in hosts, because its arguments can switch off the questions of an agent');
   if (Object.keys(m.inspect?.env ?? {}).length) bad.push('inspect.env is for built-in hosts, because a variable can make a program load other code');
   const template = (v: unknown, k = ''): void => {
     if (typeof v === 'string') {

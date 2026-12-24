@@ -1,1 +1,1 @@
-export const AUDIT_RULES = '9958f3030fcd';
+export const AUDIT_RULES = '7af8b31d3677';

@@ -39,7 +39,8 @@ describe('task-scoped project skills', () => {
     const r = prompt(home, project, REST, claudeRoot);
     expect(r.code).toBe(0);
     const first: string = JSON.parse(r.out).hookSpecificOutput.additionalContext;
-    expect(first).toContain('get_capability("local.nodejs-backend-patterns"');
+    expect(first).toMatch(/To load one, run: .* activate <id> --decision \d+\n/);
+    expect(first).toContain('[local.nodejs-backend-patterns]');
     expect(first).not.toContain('project skill "');
     expect(first).not.toContain('NODE-BODY-MARKER');
     const next: string = JSON.parse(prompt(home, project, REST, claudeRoot).out).hookSpecificOutput.additionalContext;
@@ -121,7 +122,7 @@ describe('task-scoped project skills', () => {
 
   it('places nothing at connect time in a project with nothing to go on, and refresh needs task skills on', () => {
     const { home, project } = setup(['--materialize']);
-    expect(fs.readdirSync(path.join(project, '.claude', 'skills')).filter((n) => n.startsWith('syn-'))).toEqual([]);
+    expect(fs.globSync('.claude/skills/syn-*', { cwd: project })).toEqual([]);
     const other = tempDir('project');
     expect(syn(home, ['bridge', 'init', other]).code).toBe(0);
     expect(syn(home, ['bridge', 'refresh', other]).code).toBe(3);

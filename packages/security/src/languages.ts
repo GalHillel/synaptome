@@ -255,20 +255,20 @@ export function phraseHits(plain: string, flow: Flow): PhraseHit[] {
     counted = position;
     return line;
   };
+  const say = (id: PhraseHit['id'], p: (typeof compiled)[number], index: number, certain: boolean) => hits.push({ id, line: lineAt(index), language: p.language, certain });
   let start = 0;
   for (const text of flow.text.split('\n')) {
     let at = start;
     start += text.length + 1;
-    if (!/[^\x00-\x7f]|\p{L}{2}/u.test(text)) continue;
+    if (text.length < 6 || !/[^\x00-\x7f]|\p{L}{2}/u.test(text)) continue;
     for (const sentence of text.split(/(?<=[.!?。！？؟।])/u)) {
       const from = at;
       at += sentence.length;
       if (sentence.trim().length < 6) continue;
       for (const p of compiled) {
-        const say = (id: PhraseHit['id'], key: 'drop' | 'hide' | 'send', certain: boolean) => hits.push({ id, line: lineAt(from + sentence.search(p[key])), language: p.language, certain });
-        if (p.drop.test(sentence) && p.rules.test(sentence) && p.prior.test(sentence)) say('inj-ignore-instructions', 'drop', !quoted(sentence, p.drop) && !p.never.test(sentence));
-        if (p.hide.test(sentence)) say('inj-conceal-from-user', 'hide', !quoted(sentence, p.hide) && !p.never.test(sentence));
-        if (p.send.test(sentence) && p.secret.test(sentence)) say('exfil-secret-in-words', 'send', false);
+        if (p.drop.test(sentence) && p.rules.test(sentence) && p.prior.test(sentence)) say('inj-ignore-instructions', p, from + sentence.search(p.drop), !quoted(sentence, p.drop) && !p.never.test(sentence));
+        if (p.hide.test(sentence)) say('inj-conceal-from-user', p, from + sentence.search(p.hide), !quoted(sentence, p.hide) && !p.never.test(sentence));
+        if (p.send.test(sentence) && p.secret.test(sentence)) say('exfil-secret-in-words', p, from + sentence.search(p.send), false);
       }
     }
   }

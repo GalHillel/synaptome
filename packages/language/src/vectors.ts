@@ -6,6 +6,7 @@ export const PACK_FILES = ['tokens.bin', 'vectors.bin', 'english.bin'] as const;
 const EMPTY = 0xffffffff;
 const LONGEST_TOKEN = 24;
 const FINE = 8192;
+const MOST_KEPT = 5000;
 
 export function hashToken(token: string): [slot: number, mark: number] {
   let a = 0x811c9dc5;
@@ -51,10 +52,17 @@ export function unit(vector: Float32Array): Float32Array {
 }
 
 function product(wanted: Int32Array, rows: Int8Array, start: number): number {
-  let sum = 0;
-  for (let i = 0, at = start; i < DIMENSIONS; i += 4, at += 4)
-    sum = (sum + Math.imul(wanted[i], rows[at]) + Math.imul(wanted[i + 1], rows[at + 1]) + Math.imul(wanted[i + 2], rows[at + 2]) + Math.imul(wanted[i + 3], rows[at + 3])) | 0;
-  return sum;
+  let a = 0;
+  let b = 0;
+  let c = 0;
+  let d = 0;
+  for (let i = 0, at = start; i < DIMENSIONS; i += 4, at += 4) {
+    a = (a + Math.imul(wanted[i], rows[at])) | 0;
+    b = (b + Math.imul(wanted[i + 1], rows[at + 1])) | 0;
+    c = (c + Math.imul(wanted[i + 2], rows[at + 2])) | 0;
+    d = (d + Math.imul(wanted[i + 3], rows[at + 3])) | 0;
+  }
+  return a + b + c + d;
 }
 
 export interface Match {
@@ -68,6 +76,7 @@ export class WordVectors {
   private readonly file: number;
   private readonly known: Set<string>;
   private tokenIds: Uint32Array | undefined;
+  private readonly kept = new Map<string, Match[]>();
 
   constructor(private readonly folder: string) {
     const english = fs.readFileSync(path.join(folder, 'english.bin'));
@@ -139,6 +148,16 @@ export class WordVectors {
   }
 
   nearest(word: string, count = 1): Match[] {
+    const key = `${count} ${word}`;
+    const before = this.kept.get(key);
+    if (before) return before;
+    if (this.kept.size >= MOST_KEPT) this.kept.clear();
+    const found = this.search(word, count);
+    this.kept.set(key, found);
+    return found;
+  }
+
+  private search(word: string, count: number): Match[] {
     const vector = this.vector(word);
     if (!vector) return [];
     const { rows } = this;

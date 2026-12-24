@@ -204,19 +204,20 @@ function wantedParts(m: HostManifest, o: ConnectOptions, env: HostEnv): { parts:
   const notes: string[] = [];
   const wanted = (p: PartKind, byDefault: boolean) => o.parts?.[p] ?? byDefault;
   const parts: Wanted[] = [];
+  const hook = m.hooks?.[scope];
+  const hooked = !!hook && (hook.contract !== 'plugin-folder' || !!o.plugins) && wanted('hook', true);
   const plugin = m.plugin?.[scope];
   const pluginDir = plugin ? resolveLocation(m, plugin.dir, env) : null;
   const mcp = m.mcp?.[scope];
-  if (mcp && wanted('mcp', true)) {
+  if (mcp && wanted('mcp', !hooked)) {
     const file = pluginDir ? path.join(pluginDir, plugin!.mcp) : configFile(m, mcp, env);
     if (file) parts.push({ part: 'mcp', file, address: { kind: 'mcp', format: mcp.format, key: mcp.key }, value: stdioEntry(mcp, SERVER_NAME, o.server) });
     if (mcp.trust) notes.push(mcp.trust);
   }
-  const skillDir = wanted('skill', true) ? (pluginDir ? path.join(pluginDir, 'skills') : resolveLocation(m, m.skills?.[scope]?.dir, env)) : null;
+  const skillDir = wanted('skill', !hooked) ? (pluginDir ? path.join(pluginDir, 'skills') : resolveLocation(m, m.skills?.[scope]?.dir, env)) : null;
   if (skillDir) parts.push({ part: 'skill', file: path.join(skillDir, SERVER_NAME, 'SKILL.md'), address: { kind: 'skill' }, value: bridgeSkill(o.cli) });
-  const hook = m.hooks?.[scope];
-  const hooked = !!hook && (hook.contract !== 'plugin-folder' || !!o.plugins) && wanted('hook', true);
   if (hook && hooked) {
+    if (o.parts?.mcp === undefined && o.parts?.skill === undefined) notes.push('The prompt hook gives the agent what each request needs, so no MCP server or skill is added: they take room in every turn. --mcp and --skill add them.');
     const file = configFile(m, hook, env);
     const command = `${o.hookCli ?? o.cli} hook user-prompt --host ${m.id}${HOOK_FLAG[hook.contract]}`;
     if (file) parts.push({ part: 'hook', file, address: { kind: 'hook', format: hook.format, key: hook.key, ...(hook.create ? { create: hook.create } : {}) }, value: fill(hook.item, { hook: command, plugin: o.plugins && pathToFileURL(path.join(o.plugins, m.id)).href, pluginFile: o.plugins && path.join(o.plugins, m.id, 'index.js') }) });
@@ -256,7 +257,7 @@ function build(ctx: ConnectContext, m: HostManifest, o: ConnectOptions): Built {
   const { parts, notes } = wantedParts(m, o, ctx.env);
   if (!parts.length) throw new HostError('unsupported', `${m.title} has no ${scope}-level place Synaptome can connect to`, m.mcp || m.skills ? `try --scope ${scope === 'project' ? 'user' : 'project'}` : undefined);
   const has = (k: PartKind) => parts.some((p) => p.part === k);
-  if (!has('mcp') && o.parts?.mcp !== false) notes.push(`No MCP entry is written ${scope === 'project' ? 'in a project' : 'for the account'} for ${m.title}; there the agent runs the command instead.${m.mcp?.[scope === 'project' ? 'user' : 'project'] ? ` For MCP, also connect ${scope === 'project' ? 'with --user' : 'a project'}.` : ''}`);
+  if (!has('mcp') && !has('hook') && o.parts?.mcp !== false) notes.push(`No MCP entry is written ${scope === 'project' ? 'in a project' : 'for the account'} for ${m.title}; there the agent runs the command instead.${m.mcp?.[scope === 'project' ? 'user' : 'project'] ? ` For MCP, also connect ${scope === 'project' ? 'with --user' : 'a project'}.` : ''}`);
   if (scope === 'user' && !has('hook') && !has('instructions') && m.instructions?.user && o.parts?.instructions === undefined) notes.push('Nothing reminds the agent of Synaptome when a task starts; --instructions adds a block for that to your account-wide instruction file.');
   if (m.afterConnect) notes.push(m.afterConnect);
 

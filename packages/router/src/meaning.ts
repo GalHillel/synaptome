@@ -9,6 +9,8 @@ const SHORTEST_SENTENCE = 15;
 const WEIGHTS = { head: 9, sentence: 12.6, part: 9, parts: 8.1, words: 4.2, length: 1.2 };
 const WORD_DECAY = 8;
 const CLOSER_LOOK = 200;
+const MOST_DETAILS = 2000;
+const PARTS_GIVEN = 3;
 
 export interface SkillText {
   name: string;
@@ -21,36 +23,58 @@ export interface MeaningMatch {
   score: number;
   sentence: number;
   part: number;
+  parts: number[];
+}
+
+export interface SkillPart {
+  text: string;
+  title: string;
+  from: number;
+  to: number;
 }
 
 const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
 
-function partsOf(body: string): string[] {
-  const plain = body.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/\]\([^)]*\)/g, ']');
-  const parts: string[] = [];
+const linesOnly = (text: string) => text.replace(/[^\n]+/g, ' ');
+
+export function partsOf(body: string): SkillPart[] {
+  const lines = body
+    .replace(/```[\s\S]*?(```|$)/g, linesOnly)
+    .replace(/<!--[\s\S]*?-->/g, linesOnly)
+    .replace(/\]\([^)]*\)/g, (link) => `]${link.replace(/[^\n]+/g, '')}`)
+    .split('\n');
+  const parts: SkillPart[] = [];
   let title = '';
   let now = '';
-  for (const line of plain.split('\n')) {
+  let from = 0;
+  const close = (to: number) => {
+    const text = flat(now);
+    if (text.length > SHORTEST_PART) parts.push({ text, title, from, to });
+    from = to;
+  };
+  lines.forEach((line, i) => {
     const heading = /^#{1,6}\s+(.*)/.exec(line);
     if (heading) {
-      parts.push(now);
-      title = heading[1];
+      close(i);
+      title = heading[1].trim();
       now = `${title}. `;
-      continue;
+      return;
     }
-    now += `${line.replace(/^[\s>*|-]+/, '').trim()} `;
-    if (now.length > PART_LENGTH) {
-      parts.push(now);
-      now = `${title}. `;
-    }
-  }
-  return [...parts, now].map(flat).filter((part) => part.length > SHORTEST_PART).slice(0, MOST_PARTS);
+    const words = line.replace(/^[\s>*|-]+/, '').trim();
+    if (!words) return;
+    now += `${words} `;
+    if (now.length <= PART_LENGTH) return;
+    close(i + 1);
+    now = `${title}. `;
+  });
+  close(lines.length);
+  return parts.slice(0, MOST_PARTS);
 }
 
 export function textsOf(skill: SkillText): { head: string; sentences: string[]; parts: string[] } {
   const description = flat(skill.description);
   const sentences = description.split(/(?<=[.!?;。！？؟।])\s*/).map(flat).filter((s) => s.length > SHORTEST_SENTENCE).slice(0, MOST_SENTENCES);
-  return { head: `${skill.name.replace(/[-_]/g, ' ')}: ${description}`, sentences, parts: partsOf(skill.body) };
+  return { head: `${skill.name.replace(/[-_]/g, ' ')}: ${description}`, sentences, parts: partsOf(skill.body).map((part) => part.text) };
 }
 
 export function packVectors(vectors: Float32Array[]): Buffer {
@@ -68,11 +92,13 @@ export function closeness(packed: Uint8Array, request: Float32Array): number[] {
   const size = request.length + 4;
   const view = new DataView(packed.buffer, packed.byteOffset, packed.byteLength);
   const values = new Int8Array(packed.buffer, packed.byteOffset, packed.byteLength);
-  return Array.from({ length: Math.floor(packed.byteLength / size) }, (_, k) => {
+  const out: number[] = [];
+  for (let at = 0; at + size <= packed.byteLength; at += size) {
     let sum = 0;
-    for (let i = 0, at = k * size + 4; i < request.length; i++, at++) sum += values[at] * request[i];
-    return sum * view.getFloat32(k * size, true);
-  });
+    for (let i = 0; i < request.length; i++) sum += values[at + 4 + i] * request[i];
+    out.push(sum * view.getFloat32(at, true));
+  }
+  return out;
 }
 
 const ABOUT = "c.name || char(10) || c.description || char(10) || COALESCE(c.content_hash, '')";
@@ -104,48 +130,82 @@ export async function learnMeaning(sys: Sys, model: string, skill: Unread, body:
   );
 }
 
+interface Details {
+  sentences: number;
+  details: Uint8Array;
+}
 interface Head {
   about: string;
   head: Uint8Array;
+  rest?: Details;
 }
-const headsRead = new WeakMap<Sys, Map<string, Map<string, Head>>>();
+interface Heads {
+  version: string;
+  known: Map<string, Head>;
+  packed: Uint8Array;
+}
+const headsRead = new WeakMap<Sys, Map<string, Heads>>();
 
-function headsOf(sys: Sys, model: string): { id: string; head: Uint8Array }[] {
+const STORED = 'FROM json_each(?) j CROSS JOIN skill_meanings m ON m.capability_id = j.value AND m.model = ?';
+
+export const skillsVersion = (sys: Sys) => `${sys.db.get<{ n: number }>('SELECT n FROM skill_changes')!.n} ${eligibleWhere(sys).sql}`;
+
+function headsOf(sys: Sys, model: string): Heads {
+  const models = headsRead.get(sys) ?? new Map<string, Heads>();
+  headsRead.set(sys, models);
+  const version = skillsVersion(sys);
+  const before = models.get(model);
+  if (before?.version === version) return before;
   const { sql, params } = eligibleWhere(sys);
-  const models = headsRead.get(sys) ?? new Map<string, Map<string, Head>>();
-  const known = models.get(model) ?? new Map<string, Head>();
-  headsRead.set(sys, models.set(model, known));
-  const skills = sys.db.all<{ id: string; about: string }>(`SELECT c.id, ${ABOUT} about FROM capabilities c WHERE ${sql}`, ...params);
-  const missing = skills.filter((s) => known.get(s.id)?.about !== s.about).map((s) => s.id);
-  if (missing.length)
-    for (const { id, ...head } of sys.db.all<Head & { id: string }>('SELECT m.capability_id id, m.about, m.head FROM json_each(?) j JOIN skill_meanings m ON m.capability_id = j.value AND m.model = ?', JSON.stringify(missing), model)) known.set(id, head);
-  return skills.flatMap(({ id, about }) => {
-    const kept = known.get(id);
-    return kept?.about === about ? [{ id, head: kept.head }] : [];
-  });
+  const skills = sys.db.all<{ id: string; about: string }>(`SELECT c.id, ${ABOUT} about FROM capabilities c JOIN skill_meanings m ON m.capability_id = c.id AND m.model = ? WHERE ${sql}`, model, ...params);
+  const known = new Map<string, Head>();
+  const missing = new Map<string, string>();
+  for (const { id, about } of skills) {
+    const head = before?.known.get(id);
+    if (head?.about === about) known.set(id, head);
+    else missing.set(id, about);
+  }
+  if (missing.size)
+    for (const { id, ...head } of sys.db.all<Head & { id: string }>(`SELECT m.capability_id id, m.about, m.head ${STORED}`, JSON.stringify([...missing.keys()]), model))
+      if (missing.get(id) === head.about) known.set(id, head);
+  const heads = { version, known, packed: Buffer.concat([...known.values()].map((h) => h.head)) };
+  models.set(model, heads);
+  return heads;
 }
+
+function readDetails(sys: Sys, model: string, known: Map<string, Head>, ids: string[]): void {
+  const missing = () => ids.filter((id) => !known.get(id)!.rest);
+  const kept = [...known.values()].filter((h) => h.rest);
+  if (kept.length + missing().length > MOST_DETAILS) for (const h of kept) h.rest = undefined;
+  const unread = missing();
+  if (unread.length) for (const { id, ...rest } of sys.db.all<Details & { id: string }>(`SELECT m.capability_id id, m.sentences, m.details ${STORED}`, JSON.stringify(unread), model)) known.get(id)!.rest = rest;
+}
+
+export const readHeads = (sys: Sys, model: string): number => headsOf(sys, model).known.size;
 
 const mean = (values: number[]) => values.reduce((sum, x) => sum + x, 0) / values.length;
 
 export function rankByMeaning(sys: Sys, model: string, request: Float32Array, terms: string[], limit: number): MeaningMatch[] {
   const words = new Map(candidates(sys).search(terms, CLOSER_LOOK).map((id, place) => [id, (WEIGHTS.words * WORD_DECAY) / (WORD_DECAY + place)]));
-  const near = headsOf(sys, model)
-    .map(({ id, head }) => {
-      const [similar] = closeness(head, request);
-      return { id, similar, score: WEIGHTS.head * similar + (words.get(id) ?? 0) };
-    })
+  const { known, packed } = headsOf(sys, model);
+  const heads = closeness(packed, request);
+  const near = [...known.keys()]
+    .map((id, k) => ({ id, similar: heads[k], score: WEIGHTS.head * heads[k] + (words.get(id) ?? 0) }))
     .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1))
     .slice(0, CLOSER_LOOK);
+  readDetails(sys, model, known, near.map((n) => n.id));
   return near
     .flatMap(({ id, similar, score }) => {
-      const row = sys.db.get<{ sentences: number; details: Uint8Array }>('SELECT sentences, details FROM skill_meanings WHERE capability_id = ? AND model = ?', id, model);
+      const row = known.get(id)!.rest;
       if (!row) return [];
       const all = closeness(row.details, request);
-      const parts = all.slice(row.sentences).sort((a, b) => b - a);
+      const close = all.slice(row.sentences);
+      const places = close.map((_, k) => k).sort((a, b) => close[b] - close[a]);
+      const parts = places.map((k) => close[k]);
       const sentence = Math.max(similar, ...all.slice(0, row.sentences));
       const part = parts[0] ?? similar;
       const total = score + WEIGHTS.sentence * sentence + WEIGHTS.part * part + WEIGHTS.parts * (parts.length ? mean(parts.slice(0, 3)) : similar) - WEIGHTS.length * Math.log(1 + parts.length);
-      return [{ capabilityId: id, score: total, sentence, part }];
+      return [{ capabilityId: id, score: total, sentence, part, parts: places.slice(0, PARTS_GIVEN) }];
     })
     .sort((a, b) => b.score - a.score || (a.capabilityId < b.capabilityId ? -1 : 1))
     .slice(0, limit);

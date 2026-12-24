@@ -8,7 +8,7 @@ const skillFile = (p: string) => path.join(p, '.claude', 'skills', 'synaptome', 
 function connected() {
   const home = tempDir('home');
   const project = tempDir('project');
-  const r = syn(home, ['bridge', 'init', project]);
+  const r = syn(home, ['bridge', 'init', project, '--mcp']);
   expect(r.code, r.err).toBe(0);
   return { home, project };
 }
@@ -46,7 +46,7 @@ describe('bridge ownership', () => {
     const home = tempDir('home');
     const project = tempDir('project');
     writeJson(path.join(project, '.mcp.json'), { mcpServers: { mine: { command: 'node', args: ['mine.js'] } } });
-    expect(syn(home, ['bridge', 'init', project]).code).toBe(0);
+    expect(syn(home, ['bridge', 'init', project, '--mcp']).code).toBe(0);
     expect(syn(home, ['bridge', 'remove', project]).code).toBe(0);
     expect(readJson(path.join(project, '.mcp.json')).mcpServers).toEqual({ mine: { command: 'node', args: ['mine.js'] } });
   });

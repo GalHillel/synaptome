@@ -189,10 +189,11 @@ export function registerSetup(program: Command) {
     .description('set up Synaptome on this machine: system check, storage, hosts (read only), optional project connection, verification')
     .option('--project <dir>', "connect this project's Claude Code to Synaptome (writes only into that project)")
     .option('--no-hook', 'with --project: no prompt hook, only the MCP server, the bridge skill and the observer hooks')
+    .option('--mcp', 'with --project: add the MCP server and the bridge skill next to the prompt hook (they take room in every turn)')
     .option('--no-observe', 'with --project: no observer hooks (session start and end, skill use, permission requests, subagents)')
     .option('--inventory', 'index and audit the skills already installed for Claude Code (read only)')
     .action(
-      action(async (ctx, opts: { project?: string; hook: boolean; observe: boolean; inventory?: boolean }) => {
+      action(async (ctx, opts: { project?: string; hook: boolean; mcp?: boolean; observe: boolean; inventory?: boolean }) => {
         const sys = ctx.sys;
         const api = createApi(sys, { origin: 'cli' });
         const firstTime = !fs.existsSync(installRecordPath(sys));
@@ -203,7 +204,7 @@ export function registerSetup(program: Command) {
         const inventory = opts.inventory ? await api.call('inventory.run') : null;
         const before = opts.project ? bridgeStatus(opts.project, sys.home) : null;
         const already = before?.connected && before.home && samePlace(before.home, sys.home) ? before : null;
-        const project = already ? { dir: already.dir, already: true, parts: already.parts } : opts.project ? { ...bridgeInit(sys, opts.project, { hook: opts.hook, observe: opts.observe }), already: false, parts: bridgeStatus(opts.project, sys.home).parts } : null;
+        const project = already ? { dir: already.dir, already: true, parts: already.parts } : opts.project ? { ...bridgeInit(sys, opts.project, { hook: opts.hook, mcp: opts.mcp, observe: opts.observe }), already: false, parts: bridgeStatus(opts.project, sys.home).parts } : null;
         const checks = runDiagnostics(sys);
         const failing = checks.filter((c) => c.status === 'fail');
         const record = writeInstallRecord(sys);

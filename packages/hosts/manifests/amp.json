@@ -15,6 +15,14 @@
       "{config}/amp"
     ]
   },
+  "start": {
+    "args": [
+      "-x",
+      "$message"
+    ],
+    "stays": false,
+    "docs": "https://ampcode.com/docs/cli/execute-mode"
+  },
   "mcp": {
     "project": {
       "file": "{project}/.amp/settings.json",

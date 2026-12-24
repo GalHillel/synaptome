@@ -244,6 +244,7 @@ describe('context sent to a host', () => {
       expect(approvedBlock).toMatch(/approved-one \[c\.approved-one\], confidence 0\.8, approved:/);
       expect(hostBlock).toMatch(/host-one \[c\.host-one\], confidence 0\.8, not approved:/);
       expect(both.text).toMatch(/Marked "not approved": installed on this host outside Synaptome; the owner has not approved it\./);
+      expect(renderHostContext(s, { ...base, selected: [sel('c.host-one', 'host-one')] }, { loadNote: 'To load one, run: some command' }).text.split('\n')[0]).toMatch(/has not approved it\. To load one, run: some command$/);
       expect(both.tokens).toBeLessThanOrEqual(800);
       expect(renderHostContext(s, { ...base, selected: [sel('c.approved-one', 'approved-one')] }).text).not.toMatch(/not approved/);
       expect(approvalOf({ status: 'approved', origin: 'host-inventory' })).toEqual({ approved: true, label: 'approved (host install, reviewed by its owner)' });

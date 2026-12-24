@@ -9,6 +9,7 @@ import { registerDemo } from './commands/demo';
 import { registerForge } from './commands/forge';
 import { registerMigrate } from './commands/migrate';
 import { registerRouting } from './commands/routing';
+import { registerRun } from './commands/run';
 import { registerSetup } from './commands/setup';
 import { registerUpgrade } from './commands/upgrade';
 import { registerUpdate } from './commands/update';
@@ -64,6 +65,7 @@ export function buildProgram(): Command {
   registerAutonomy(program);
   registerPolicy(program);
   registerRouting(program);
+  registerRun(program);
   registerForge(program);
   registerUi(program);
   registerMigrate(program);

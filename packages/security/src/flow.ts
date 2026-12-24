@@ -23,6 +23,7 @@ class Builder implements Flow {
   }
 
   addCollapsed(part: string, position: number) {
+    if (!part) return;
     let done = 0;
     for (const gap of part.matchAll(/[^\S\n]{2,}/g)) {
       this.add(`${part.slice(done, gap.index)} `, position + done);
@@ -61,6 +62,12 @@ export function sentenceFlow(text: string, kind: { code: boolean; joinCode: bool
   let header = !kind.code && /^\uFEFF?---[ \t]*\r?$/.test(lines[0]);
   let before: string | null = null;
   lines.forEach((raw, i) => {
+    if (!raw) {
+      if (i) flow.add('\n', position - 1);
+      before = raw;
+      position++;
+      return;
+    }
     const line = raw.replace(/\r$/, '');
     const [, ticks = '', info = ''] = (!kind.code && /^[ \t>]*(`{3,}|~{3,})(.*)$/.exec(line)) || [];
     const fence = !!ticks && (fenced ? ticks.startsWith(fenced) && !info.trim() : !(ticks[0] === '`' && info.includes('`')));

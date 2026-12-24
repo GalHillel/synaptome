@@ -139,6 +139,7 @@ Every command takes `--json`, `--home <folder>` and `--help`.
 | Command | Parts | What it does |
 |---|---|---|
 | `route` | | selects capabilities for a task |
+| `run` | | selects capabilities for a request, then starts an agent that has no hook with both |
 | `activate` | | gives the text of one capability |
 | `outcome` | | records how a task went |
 | `decisions` | | the history of routing |

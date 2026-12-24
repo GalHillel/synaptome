@@ -10,7 +10,7 @@ afterAll(() => roots.forEach((r) => fs.rmSync(r, { recursive: true, force: true 
 const { hosts } = loadHosts();
 const host = (id: string) => hosts.find((h) => h.id === id)!;
 const server = (file = '/opt/synaptome.mjs') => ({ server: { command: 'node', args: [file, 'mcp'] }, cli: `node "${file}"`, launcher: null });
-const opts = (patch: Partial<ConnectOptions> = {}): ConnectOptions => ({ scope: 'project', ...server(), ...patch });
+const opts = (patch: Partial<ConnectOptions> = {}): ConnectOptions => ({ scope: 'project', parts: { mcp: true, skill: true }, ...server(), ...patch });
 const text = (file: string) => fs.readFileSync(file, 'utf8');
 const config = (file: string) => JSON.parse(text(file));
 

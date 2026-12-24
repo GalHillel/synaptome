@@ -149,10 +149,27 @@
         {
           "key": [
             "hooks",
+            "PostToolUse"
+          ],
+          "item": {
+            "matcher": "Bash|PowerShell",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "$observe",
+                "async": true,
+                "timeout": 10
+              }
+            ]
+          }
+        },
+        {
+          "key": [
+            "hooks",
             "PostToolUseFailure"
           ],
           "item": {
-            "matcher": "Skill|mcp__synaptome__.*",
+            "matcher": "Skill|mcp__synaptome__.*|Bash|PowerShell",
             "hooks": [
               {
                 "type": "command",

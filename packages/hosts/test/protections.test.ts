@@ -13,7 +13,7 @@ it('a file that Synaptome made stays when the person added only comments to it',
   const person = path.join(root, 'person');
   for (const d of [project, person]) fs.mkdirSync(d);
   const ctx: ConnectContext = { home: path.join(root, 'synaptome'), env: hostEnv(project, { SYNAPTOME_HOST_HOME: person }) };
-  const opts = { scope: 'user' as const, server: { command: 'node', args: ['/opt/synaptome.mjs', 'mcp'] }, cli: 'node "/opt/synaptome.mjs"', launcher: null };
+  const opts = { scope: 'user' as const, parts: { mcp: true, skill: true }, server: { command: 'node', args: ['/opt/synaptome.mjs', 'mcp'] }, cli: 'node "/opt/synaptome.mjs"', launcher: null };
   const codex = loadHosts().hosts.find((h) => h.id === 'codex')!;
   const file = path.join(person, '.codex', 'config.toml');
   const first = connect(ctx, codex, opts);

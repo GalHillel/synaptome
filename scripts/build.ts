@@ -6,7 +6,7 @@ import { PRODUCT } from '@synaptome/core';
 import { tokensCss } from '@synaptome/ui-tokens';
 import { writeThirdPartyLicenses } from './licenses';
 import { fontCss } from '../apps/command-center/src/build';
-import { ENCODER_FILES, PACK_FILES } from '@synaptome/language';
+import { ENCODER_FILES, HEBREW_WORDS, PACK_FILES } from '@synaptome/language';
 import { sourceRevision } from './revision.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -96,6 +96,7 @@ for (const [name, files] of Object.entries(models) as [keyof typeof models, read
   if (files.every((file) => fs.existsSync(path.join(root, sources[name], file)))) for (const file of files) fs.copyFileSync(path.join(root, sources[name], file), path.join(out, name, file));
   else without.push(name);
 }
+fs.copyFileSync(path.join(root, 'packages/language/data', HEBREW_WORDS), path.join(out, 'language', HEBREW_WORDS));
 fs.copyFileSync(path.join(root, 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm'), path.join(out, 'encoder', 'ort-wasm-simd-threaded.wasm'));
 
 const repoPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));

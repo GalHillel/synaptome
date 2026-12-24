@@ -23,6 +23,11 @@ function asked() {
   return ['| Host | When Synaptome is asked | Shows a line | Messages that passed | Limits |', '|---|---|---|---|---|', ...rows].join('\n');
 }
 
+function started() {
+  const rows = loadHosts().hosts.filter((h) => h.start).map((h) => `| ${h.title} | \`${[h.detect.programs[0], ...h.start!.args.map((a) => (a === '$message' ? '<request>' : a))].join(' ')}\` | ${h.start!.stays ? 'stays open' : 'ends'} | [documentation](${h.start!.docs}) |`);
+  return ['| Agent | What `synaptome run` starts | After the answer | Source |', '|---|---|---|---|', ...rows].join('\n');
+}
+
 function everyRound() {
   const rows = messages().rounds.map((r) => `| ${r.agent} ${r.version} | ${r.date} | ${r.package ? `package \`${r.package.slice(0, 12)}\`` : r.build} | ${passed(r)} | ${r.failures.map((f) => `${f.count}: ${f.why}. Cause: ${f.cause}.`).join(' ')} |`);
   return ['| Agent | Date | Build | Passed | What did not pass |', '|---|---|---|---|---|', ...rows].join('\n');
@@ -31,6 +36,7 @@ function everyRound() {
 export const docFile = file('HOSTS.md');
 export const withMatrix = (text: string) => text.replace(/<!-- matrix:start -->[\s\S]*<!-- matrix:end -->/, () => block())
   .replace(/<!-- asked:start -->[\s\S]*<!-- asked:end -->/, () => `<!-- asked:start -->\n${asked()}\n<!-- asked:end -->`)
+  .replace(/<!-- started:start -->[\s\S]*<!-- started:end -->/, () => `<!-- started:start -->\n${started()}\n<!-- started:end -->`)
   .replace(/<!-- rounds:start -->[\s\S]*<!-- rounds:end -->/, () => `<!-- rounds:start -->\n${everyRound()}\n<!-- rounds:end -->`);
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) fs.writeFileSync(docFile, withMatrix(fs.readFileSync(docFile, 'utf8').replace(/\r\n/g, '\n')));

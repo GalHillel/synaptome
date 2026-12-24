@@ -103,8 +103,8 @@ it('goes on when a cached file disappears while it counts', () => {
 
 it('answers a file of the owner that cannot be edited as a conflict, not as an error of the server', async () => {
   const project = path.join(claudeRoot, 'project');
-  fs.mkdirSync(project);
-  fs.writeFileSync(path.join(project, '.mcp.json'), '{ broken');
+  fs.mkdirSync(path.join(project, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.claude', 'settings.local.json'), '{ broken');
   const api = createApi(sys, { claudeRoot, origin: 'tui' });
   await expect(api.call('hosts.plan', { host: 'claude-code', scope: 'project', project })).rejects.toMatchObject({ status: 409 });
 });

@@ -31,7 +31,7 @@ function sections(body: string): Section[] {
   return out;
 }
 
-function compact(lines: string[]): string {
+export function compact(lines: string[]): string {
   const out: string[] = [];
   let fence: string | null = null;
   let codeLines = 0;

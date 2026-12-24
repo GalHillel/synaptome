@@ -9,7 +9,7 @@ const roots: string[] = [];
 afterAll(() => roots.forEach((r) => fs.rmSync(r, { recursive: true, force: true })));
 const { hosts } = loadHosts();
 const active = hosts.filter((h) => h.lifecycle !== 'discontinued');
-const opts = (scope: HostScope): ConnectOptions => ({ scope, server: { command: 'node', args: ['/opt/syn aptome/synaptome.mjs', '--home', '/data/home', 'mcp'] }, cli: 'node "/opt/syn aptome/synaptome.mjs" --home "/data/home"', launcher: null });
+const opts = (scope: HostScope): ConnectOptions => ({ scope, parts: { mcp: true, skill: true }, server: { command: 'node', args: ['/opt/syn aptome/synaptome.mjs', '--home', '/data/home', 'mcp'] }, cli: 'node "/opt/syn aptome/synaptome.mjs" --home "/data/home"', launcher: null });
 
 function machine() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-host-'));
@@ -95,7 +95,7 @@ describe('connections', () => {
   it('share files between hosts; the last one to leave cleans up', () => {
     const { root, project, ctx } = machine();
     const before = snapshot(root);
-    const a = connect(ctx, host('codex'), { ...opts('project'), parts: { instructions: true } }).record;
+    const a = connect(ctx, host('codex'), { ...opts('project'), parts: { mcp: true, skill: true, instructions: true } }).record;
     const b = connect(ctx, host('opencode'), opts('project'));
     expect(b.plan.changes.filter((c) => c.action === 'shared').flatMap((c) => c.parts).sort()).toEqual(['instructions', 'skill']);
     expect(disconnect(ctx, a.id).stillUsed).toHaveLength(2);
@@ -176,6 +176,12 @@ describe('manifests', () => {
     expect(() => parseManifest({ ...base, inspect: { mcp: ['list; whoami'] } }, 'x')).toThrow();
     expect(() => parseManifest({ ...base, detect: { programs: ['../evil'] } }, 'x')).toThrow();
     expect(() => parseManifest({ ...base, run: 'x' }, 'x')).toThrow(/[Uu]nrecognized/);
+    const start = { args: ['--yes', '$message'], stays: false, docs: 'https://example.com' };
+    const startable = { ...base, detect: { programs: ['my-host'] }, start };
+    expect(() => parseManifest(startable, 'x')).toThrow(/start is for built-in hosts/);
+    expect(parseManifest(startable, 'x', true).start).toEqual(start);
+    expect(() => parseManifest({ ...startable, start: { ...start, args: ['--yes'] } }, 'x', true)).toThrow(/\$message exactly once/);
+    expect(() => parseManifest({ ...startable, detect: { programs: [] } }, 'x', true)).toThrow(/needs a program/);
   });
   it('in the home folder add a host, cannot replace a built-in one, and a broken one is reported, not fatal', () => {
     const { ctx } = machine();
@@ -198,5 +204,27 @@ describe('manifests', () => {
     expect(featureStatus(m, 'mcp', [rec('2026-12-01', 'loaded', 'pass')]).level).toBe('native verified');
     expect(featureStatus(m, 'mcp', [rec('2026-12-01', 'loaded', 'pass'), rec('2026-12-05', 'loaded', 'fail')]).level).toBe('experimental');
     expect(featureStatus(m, 'commands', []).level).toBe('unsupported');
+  });
+});
+
+describe('a host whose hook sees every message', () => {
+  const lean = (more: Partial<ConnectOptions> = {}) => ({ ...opts('project'), parts: undefined, ...more });
+  const partsOf = (id: string, o: ConnectOptions) => planConnection(machine().ctx, host(id), o).changes.flatMap((c) => c.parts);
+
+  it.each(['codex', 'claude-code', 'gemini-cli', 'qwen-code', 'droid'])('gets only the hook in %s, and the plan says why', (id) => {
+    const plan = planConnection(machine().ctx, host(id), lean());
+    expect(new Set(plan.changes.flatMap((c) => c.parts))).toEqual(new Set(['hook']));
+    expect(plan.notes.join('\n')).toMatch(/they take room in every turn\. --mcp and --skill add them/);
+    expect(plan.notes.join('\n')).not.toMatch(/No MCP entry/);
+  });
+
+  it('gets the server or the skill when the person asks for it', () => {
+    expect(new Set(partsOf('codex', lean({ parts: { mcp: true } })))).toEqual(new Set(['hook', 'mcp']));
+    expect(new Set(partsOf('codex', lean({ parts: { skill: true } })))).toEqual(new Set(['hook', 'skill']));
+  });
+
+  it('gets both when the hook is left out, and so does a host without such a hook', () => {
+    expect(new Set(partsOf('codex', lean({ parts: { hook: false } })))).toEqual(new Set(['instructions', 'mcp', 'skill']));
+    expect(new Set(partsOf('cursor', lean()))).toEqual(new Set(['instructions', 'mcp', 'skill']));
   });
 });

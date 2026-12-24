@@ -51,6 +51,7 @@ describe('built distribution', () => {
     const all = fs.readdirSync(out, { recursive: true }).map(String).map((f) => f.replace(/\\/g, '/')).sort();
     const files = all.filter((f) => !/^(hook\/chunk-[\w-]+\.mjs$|(encoder|language)(\/|$))/.test(f));
     expect(all).toContain('encoder/ort-wasm-simd-threaded.wasm');
+    expect(all).toContain('language/hebrew-words.txt');
     expect(files).toEqual(['LICENSE', 'NOTICE', 'README.md', 'THIRD_PARTY_LICENSES.md', 'build-info.json', 'cli.mjs', 'hook', 'hook/index.mjs', 'package.json', `${PRODUCT.bin}.mjs`, 'web', 'web/app.css', 'web/app.js']);
     expect(all.filter((f) => f.startsWith('hook/chunk-')).length).toBeGreaterThan(0);
     const hook = all.filter((f) => f.startsWith('hook/') && f.endsWith('.mjs')).map((f) => fs.readFileSync(path.join(out, f)));

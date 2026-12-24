@@ -4,6 +4,8 @@ export * from './proc';
 export * from './host-events';
 export * from './signals';
 export * from './verdicts';
+export * from './checks';
+export * from './outcomes';
 export * from './failures';
 export * from './privacy';
 export * from './schema';

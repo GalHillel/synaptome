@@ -145,6 +145,7 @@ export function clipToTokens(text: string, max: number): string {
 
 let segmenter: Intl.Segmenter | undefined;
 export function splitWords(text: string): string[] {
+  if (!UNSPACED.test(text)) return text.split(/\s+/).filter(Boolean);
   return text.split(/\s+/).flatMap((word) => (UNSPACED.test(word) ? [...(segmenter ??= new Intl.Segmenter('und', { granularity: 'word' })).segment(word)].filter((s) => s.isWordLike).map((s) => s.segment) : word ? [word] : []));
 }
 

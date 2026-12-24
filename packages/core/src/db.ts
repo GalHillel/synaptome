@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { LEGACY, PRODUCT, envPath } from './identity';
 import { MIGRATIONS } from './migrations';
 import { SETTING_MAPS, settingProblem } from './setting-rules';
@@ -78,10 +79,17 @@ const norm = (v: unknown): P => {
   return v as P;
 };
 
+function openUnwritable(file: string): DatabaseSync {
+  const place = pathToFileURL(file);
+  if (!fs.statSync(`${file}-wal`, { throwIfNoEntry: false })?.size) place.searchParams.set('immutable', '1');
+  return new DatabaseSync(place, { readOnly: true });
+}
+
 export class Db {
   raw: DatabaseSync;
-  constructor(public file: string, busyMs = 5000) {
-    this.raw = new DatabaseSync(file);
+  constructor(public file: string, busyMs = 5000, readOnly = false) {
+    this.raw = readOnly ? openUnwritable(file) : new DatabaseSync(file);
+    if (readOnly) return;
     try {
       this.raw.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(busyMs))}; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;`);
     } catch (e) {
@@ -133,7 +141,7 @@ export class Db {
 
 export const likeText = (text: string) => text.replace(/[\\%_]/g, '\\$&');
 
-export const DATABASE_VERSION = 25;
+export const DATABASE_VERSION = 26;
 
 export function migrate(db: Db, backupsDir?: string): { applied: number[]; current: number } {
   db.raw.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
@@ -475,6 +483,23 @@ export function rebaseHome(db: Db, home: string): number {
   } catch {
   }
   return changed;
+}
+
+const CANNOT_WRITE = new Set(['EACCES', 'EPERM', 'EROFS']);
+export const cannotWrite = (e: any): boolean => CANNOT_WRITE.has(e?.code) || (e?.code === 'ERR_SQLITE_ERROR' && [8, 14].includes(e.errcode & 255));
+
+export function openToRead(explicitHome?: string): Sys {
+  const home = resolveHome(explicitHome);
+  const paths = pathsFor(home);
+  const db = new Db(paths.db, 0, true);
+  try {
+    const version = db.get<{ v: number }>('SELECT MAX(version) v FROM schema_migrations')?.v;
+    if (version !== DATABASE_VERSION) throw new Error(`the database in ${home} belongs to another version, and this program may not write there`);
+  } catch (e) {
+    db.close();
+    throw e;
+  }
+  return { home, paths, db, settings: () => getSettings(db), close: () => db.close() };
 }
 
 export function openSystem(explicitHome?: string): Sys {

@@ -27,15 +27,16 @@ function snapshot(m) {
   return out;
 }
 
+const ALL = ['--mcp', '--skill'];
 const checks = [];
 const transcript = [];
 let version = 'unknown';
 for (const scope of spec.scopes) {
   const flag = scope === 'user' ? ['--user'] : ['--project', PROJECT];
   const before = snapshot();
-  const plan = json(S(['--json', 'hosts', 'connect', spec.id, ...flag, '--dry-run']));
+  const plan = json(S(['--json', 'hosts', 'connect', spec.id, ...flag, ...ALL, '--dry-run']));
   if (!plan.ok) { checks.push({ feature: 'lifecycle', stage: 'placed', result: 'fail', detail: `${scope}: preview failed: ${plan.error?.message}` }); continue; }
-  const con = json(S(['--json', 'hosts', 'connect', spec.id, ...flag, '--yes', '--expect', plan.plan.fingerprint]));
+  const con = json(S(['--json', 'hosts', 'connect', spec.id, ...flag, ...ALL, '--yes', '--expect', plan.plan.fingerprint]));
   if (!con.ok) { checks.push({ feature: 'lifecycle', stage: 'placed', result: 'fail', detail: `${scope}: connect failed: ${con.error?.message}` }); continue; }
   const connected = snapshot();
   if (spec.trust) sh(spec.trust, { cwd: PROJECT });

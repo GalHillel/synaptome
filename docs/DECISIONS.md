@@ -1861,7 +1861,7 @@ after a few seconds, some have no place for a line, and some need an account. Wo
 6. Every full round stays in `docs/evidence/host-messages.json`, also the failed ones. `scripts/v2-gate.mjs` counts the raw messages
    again and refuses a round of another package, or a document that says other numbers.
 
-## D-110 — Starting Node.js from a plugin, and one speed test on a busy computer (2026-12-24)
+## D-110 — Starting Node.js from a plugin, and a faster scanner (2026-12-24)
 
 **Decided:**
 
@@ -1870,6 +1870,213 @@ after a few seconds, some have no place for a line, and some need an account. Wo
 2. Hooks and MCP entries still say `node`. They are command lines that the agent runs in a shell of its choice, and a full path
    with spaces cannot be written in one way that cmd, PowerShell and sh all accept. When an agent uses cmd on Windows, a `node.exe`
    in the open project would run, as it would for any other command the agent starts there.
-3. The test that audits 256 KB of hostile text keeps its limit of one second. It failed twice right after the computer was busy
-   (1,210 and 1,289 ms), and never on a free computer (about 500 ms). A profile showed linear work and no pattern that grows faster.
-   The test now takes the fastest of up to three attempts for each text: a text that is really slow is slow each time.
+3. The test that audits 256 KB of hostile text failed twice right after the computer was busy (1,210 and 1,274 ms, limit 1,000).
+   For a short time it took the fastest of three attempts. That made the test weaker, so it was taken back, and the scanner was made
+   faster instead: the text is joined into sentences once and not up to four times, empty lines are passed over, and five expensive
+   patterns are skipped when a character that they require is missing.
+
+**Result (measured):** the text that failed went from about 450 to about 140 ms, and 200 real skills from 5,859 to 3,544 ms. The old
+and the new scanner gave the same findings on those skills and on 12,000 random texts. The slowest text known now, `curl -d | `
+repeated, still takes about 580 ms.
+
+## D-111 — The hook gives the needed part of a skill at once (2026-12-24)
+
+**Decided:**
+
+1. The distance between the closest skill and the next one says how sure the choice is. When it is 2.7 or more, the skill is chosen
+   and the message arrives with the parts of it that are closest to the request. Before, the agent got a list of names and needed
+   another turn to read one of them. When it is less, the names are offered as before.
+2. At most three parts are given, in the order of the file, with their headings and with code blocks cut to eight lines, within
+   `routing.hook.maxTokens`. The text stands in a frame that says where it comes from and that the user's instructions come first.
+3. Only a skill that the owner approved is given, after the same check of its files as in `get_capability`, and every delivery is
+   recorded as an activation. The way to the whole skill is in the last line.
+4. The ranking process does this. A hook that has to answer without it still chooses by words and gives no parts, because the code
+   for it would take the hook over its size limit.
+
+**Result (measured, in one process, 200 requests that need a skill and 40 that do not, over 200 real skills):** parts were given for
+60 requests, 55 of them from the right skill, and for none of the 40. They take 356 tokens at the median and 653 at most, where the
+whole skills take 1,493 and 5,585. The right skill reached the agent, as parts or by name, in 127 of the 200. The limit of 2.7 was
+chosen on these same requests, so 55 of 60 is likely better than what other requests will show. It has to be set again when the
+language model changes, and confirmed on requests that were kept apart.
+
+## D-112 — The hook collects the outcome, not the model (2026-12-24)
+
+**Decided:**
+
+1. In Claude Code, an observer that runs in the background sees the end of each shell command. When the command ran tests, a type
+   check, a linter or a build, it keeps the kind and `passed` or `failed`. The command and its output are not kept.
+2. The outcome of a routed request comes from the last result of each kind up to the next routed request. It is marked `observed`.
+   What was recorded with `synaptome outcome` or `record_outcome` is marked `reported` and is never replaced by it.
+3. Nothing is noted when the exit code may belong to something else: a pipe, `;`, `||`, a command in the background, a command that
+   was stopped, or a failure in a chain that has other steps. A common form, `npm test | tail`, is therefore not seen.
+4. An observed outcome does not change the ranking. Tests that pass do not show that a skill helped.
+5. The installed skill, the instructions and the MCP server no longer ask the model to call `record_outcome`, and they tell it not to
+   route again a message that already carries a note from Synaptome. The tool stays for a user who asks for it. Skills installed by
+   earlier versions are still recognised and renewed.
+
+**Not done yet:** Codex and OpenCode also report the end of a command. Codex documents the output but not the exit code, so what it
+really sends has to be seen in the lab first.
+
+**Checked:** against the hook input in the official documentation of Claude Code, without running it.
+
+## D-113 — A host with a hook on every message is connected by the hook alone (2026-12-24)
+
+**Decided:**
+
+1. Where the hook sees every message, connecting writes only the hook. The MCP server, the bridge skill and the block in the
+   instructions file are not written, because the host sends them with every turn, also when a request needs nothing.
+2. `--mcp` and `--skill` add them for a person who wants them. They are still the default where no hook sees every message, and
+   when the hook is left out.
+3. A connection that an earlier version wrote keeps its parts when it is renewed. Nobody loses a server they may be using.
+4. The hook names a shell command, `synaptome activate`, for reading a whole skill. This works the same in every host.
+5. Some hosts run shell commands in a sandbox that cannot write outside the project. `activate` then opens the database for
+   reading only, prints the skill and says that the delivery was not recorded. It serves nothing when the approved skills still
+   have to be checked by newer rules, because that result could not be stored.
+
+**Computed, with our own token estimate over the texts that were sent:** 422 tokens for the tools, 131 for the instructions of the
+server and 57 for the skill, together about 610 in every turn. The instructions block, where a host has one, is another 192.
+
+**Not done yet:** reading a skill in the sandbox of Codex, and `bridge verify` in Claude Code with the shell command, were not
+tried in the agents themselves. The rounds in `docs/evidence/host-messages.json` were made with the server and the skill connected.
+
+## D-114 — A small step gets no skill (2026-12-24)
+
+**Problem:** requests such as correcting a word, asking for a version number or creating a folder got the names of skills, and
+sometimes a part of one. Closeness alone does not help: a question about `package.json` is close to a skill about versions.
+
+**Decided:**
+
+1. The ranking process already has the meaning of the request as 384 numbers. A weight for each of them gives a score, and a request
+   with a score of 0.6 or more is a small step. The person sees that no skill is needed, and the agent gets nothing.
+2. Only a request of at most 24 tokens can be a small step. Length alone was tried and refused: a limit of 12 tokens would have
+   taken the skill from 91 of 96 short requests that need one. A rule about file names was refused for the same reason.
+3. A request that names a skill, as `/name` or by a name of two words or more, is never a small step.
+4. The weights are learned with `scripts/small-steps.ts` from 400 short examples in `packages/language/data/small-steps.json`, written
+   for this purpose. They belong to one language model and are ignored with another, so they are learned again when it changes.
+5. A hook that gets no answer from the ranking process in time still decides by words, as before.
+
+**Result (measured, 200 real skills, requests that were not among the examples):**
+
+| Requests | Got something, before | After |
+|---|---|---|
+| 83 small steps | 17 | 0 |
+| 200 long requests that need a skill | 144 | 144 |
+| 130 short requests that need a skill | 80 | 77 |
+| 40 requests that need no skill | 2 | 1 |
+
+The examples and three of the four sets were written by the same author, so other requests may do worse. The examples were extended
+once after a first measurement on these sets. The 12 simple tasks of the proof were not used for any choice; three of them were
+known to get text before this work started. After it, all 12 were checked once in the built package: each was shown to the person,
+and none got any text.
+
+**Not done yet:** in the public set of 52 languages, about 13 of 100 short requests to a home assistant, mostly greetings, sums and
+definitions, count as small steps although a skill for them exists there. This has to be weighed again with the next language model.
+
+## D-115: The ranking process keeps what has not changed
+
+**Problem.** The hook waits 120 ms for the ranking process. With 200 skills half of the answers took more than 54 ms and 5 of
+100 more than 76 ms, and with 10,000 it came too late, so the hook did the work again and took half a second.
+
+**Decision.**
+1. A row in the database counts every change to a skill or to its vectors, made by triggers. The process reads the list of
+   skills again only when the count or the rule for usable skills has changed, so a skill that was blocked by another
+   program is gone from the next answer.
+2. The first vectors of all skills lie in one block, and the details of at most 2,000 skills stay in memory.
+3. The database connection that ranks keeps 64 MB of pages. A search reads the wide table only for the rows it returns.
+4. The nearest English word of a foreign word is kept, up to 5,000 of them.
+5. Before it reports that it is ready, the process decides eight practice requests. They are not stored.
+6. The hook waits one more millisecond for every 50 skills, at most 500 more.
+
+**Measured** on one Windows laptop with other programs open. Decisions on 453 development requests did not change by a
+byte, nor did the ranking of 1,000 and 10,000 synthetic skills. The whole hook, start of the process included, over 80
+requests, two runs each:
+
+| Skills | Middle | 95 of 100 within |
+|---|---|---|
+| 200 | 195 to 214 ms | 226 to 277 ms |
+| 1,000 | 193 to 212 ms | 228 to 268 ms |
+| 10,000 | 229 to 266 ms | 273 to 330 ms; without the narrow search and points 5 and 6: 502 and 613 ms |
+
+Starting an empty Node.js program took 76 to 104 ms of that. On the twelve simple tasks 95 of 100 calls ended within 203
+and 222 ms, so the limit of 200 ms is not met yet on a busy machine.
+
+**Rejected.** Keeping prepared statements: after another process changes the schema they return the old columns. Mapping
+the file into memory: equal in speed, and on Windows it blocks replacing the file.
+
+## D-116: A small step is decided before any ranking, and gate G5 measures it
+
+**Problem.** For a small step the ranking process ranked all skills, matched words, and then threw the result away.
+
+**Decided:**
+
+1. Right after the request has its 384 numbers, a small step that names no skill is decided. Nothing is ranked. The rule
+   about names now looks at every skill that may be used, no longer only at those close to the request.
+2. `scripts/proof/simple-check.ts` installs a package file into a folder of its own, connects one host, and sends the
+   twelve frozen simple tasks to the hook, in an empty home and in one with 200 skills. `scripts/v2-gate.mjs` reads the raw
+   calls: every task shown in every call, not one character added, and 95 of 100 calls within 200 ms.
+
+**Measured.** The process answers a small step in 15 ms instead of 32. The decisions on 453 development requests are the
+same. In the packed build all 960 calls were shown and added nothing. 95 of 100 calls ended within 203 to 217 ms on a laptop
+with other programs open, where an empty Node.js program needs 104 to 117 ms. So the gate does not pass yet; it has to be
+measured again on a quiet computer.
+
+**Tried and not kept.** Node's compile cache: 175 and 181 ms in the middle against 167 and 172 without it. Leaving the process at once
+after the answer: 1 to 4 ms, within the noise. The whole hook as one CommonJS file: 10 ms less in the middle, nothing at the
+slow end; this is the next thing to do if a quiet computer still needs more than 200 ms.
+
+## D-117: An agent without a hook can be started with a request that was routed first
+
+**Problem.** Eight agents that have a command line give no hook that can add to a message. In them Synaptome is asked only when
+the model decides to.
+
+**Decided:**
+
+1. `synaptome run <agent> "<request>"` routes the request as the hook does, shows the line, and starts the agent with the request
+   and the note. The exit code is the one of the agent.
+2. The agent starts in every case. When Synaptome cannot run, the agent gets the request alone.
+3. How an agent is started is a part of its built-in description, with the page that documents it. A description that a user
+   adds may not contain it, because an argument can switch off the questions of an agent.
+4. On Windows many agents are batch files, and a request with a line break or a quote cannot be given to one safely. Such a
+   request goes into a temporary file, and the agent is told to read it. The file is removed when the agent ends.
+5. An agent that has a hook is refused here, with the command that connects it.
+
+**Checked** with a stand-in program on Windows. The real agents were not started: the commands come from their documentation.
+
+## D-118: How gate G4, languages, is measured
+
+**Decided before the sealed part was measured:**
+
+1. The requests of the 52 languages come from a public set, MASSIVE 1.1. Its test part is used once, for the final package. The
+   same four requests for each skill are taken in every language, chosen by a hash of their number. `frozen.json` holds the
+   hashes of the sources and of the chosen numbers, and the gate refuses other requests.
+2. Beside them: Hebrew requests with a name or a thing in English, Hebrew and English requests with one or two typing
+   mistakes, Hebrew in Latin letters, and Hebrew with English words in Hebrew letters. The last two were written by an agent
+   that did not see the router. The requests that need no skill are the sealed ones of the real collection.
+3. The library has 60 skills with English descriptions, one for each kind of request in the public set.
+4. The gate counts the ranking: the right skill is among the first three. `language-check.ts` also prints how often the right
+   skill reached the agent. That number is lower, because a small step gets no skill and a distant skill is not named. Both
+   are published.
+5. The public set is only read from a file given on the command line. It is not a part of the package.
+
+## D-119: Hebrew in Latin letters is turned back into Hebrew, and short requests keep their gate
+
+**Problem.** On the development requests the right skill was among the first three for 15 of 60 Hebrew requests in Latin
+letters, against two of three for ordinary Hebrew. The encoder has seen almost no text of this kind.
+
+**Decided:**
+
+1. The process that ranks turns such a request into Hebrew before it is encoded and before its words are matched. Every Latin word is
+   split into sounds, and the closest of 63,683 Hebrew words is taken: how far the letters are from the sounds, and how
+   common the word is. The request is stored and shown as the person wrote it.
+2. The words and their order come from the Hebrew half of the NLLB sentence pairs (ODC-By 1.0, named in NOTICE). The file has
+   798 kB. No maintained library was found that does this, so it was written here.
+3. A text counts as Hebrew only when it holds a word that is a sign of Hebrew and its words are close to Hebrew ones as a
+   whole. English words inside it stay English.
+4. Without the ranking process the hook matches the words as they are.
+
+**Measured on development requests:** 55 of 60 are recognised, and 37 of 60 have the right skill among the first three. The
+limit is now the encoder. Of 704,444 requests in 51 other languages 155 are taken for Hebrew by mistake.
+
+**Tried and not kept.** Giving a short request a skill when one is very close and the request names no file. With 200 real skills
+it changed nothing for the 200 requests that need a skill, gave 2 more of 130 short ones a list, and `run the tests` and
+`install dependencies` got a skill they do not need.

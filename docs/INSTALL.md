@@ -36,9 +36,10 @@ synaptome init
 `init` checks the system, creates the data folder, lists the AI hosts it can see (it changes none of them), explains
 what Synaptome will and will not do, runs the diagnostics and prints the next steps. Options:
 
-- `--project <folder>`: connect that project's Claude Code to Synaptome (an MCP server entry in the project's
-  `.mcp.json`, a small bridge skill, and a prompt hook in the project's `.claude/settings.local.json`). Nothing outside
-  that folder is written; global Claude Code settings are never changed. `--no-hook` leaves the hook out.
+- `--project <folder>`: connect that project's Claude Code to Synaptome (a prompt hook and observer hooks in the project's
+  `.claude/settings.local.json`). Nothing outside that folder is written; global Claude Code settings are never changed.
+  `--mcp` also adds an MCP server entry in the project's `.mcp.json` and a small bridge skill. `--no-hook` leaves the prompt
+  hook out and adds those two in its place.
 - `--inventory`: index and audit the skills already installed for Claude Code, read only.
 
 Running `init` again is safe: it reports and verifies, and resets nothing.
@@ -49,7 +50,7 @@ Running `init` again is safe: it reports and verifies, and resets nothing.
 |---|---|
 | Data (registry, history, snapshots, backups) | `%LOCALAPPDATA%\synaptome` on Windows, `~/.synaptome` elsewhere; or `SYNAPTOME_HOME` / `--home <dir>` |
 | Program | the npm global folder (`npm prefix -g`) |
-| Project connection | only in projects you connected: `.mcp.json`, `.claude/skills/synaptome/`, `.claude/settings.local.json`, `.synaptome-bridge.json` |
+| Project connection | only in projects you connected: `.claude/settings.local.json`, `.synaptome-bridge.json`; with `--mcp` or `--no-hook` also `.mcp.json`, `.claude/skills/synaptome/` |
 | Installed capabilities | sandbox copies inside the data folder; real host folders only after `install --real --yes` |
 
 ## Check and repair
@@ -81,10 +82,9 @@ synaptome --home "$env:USERPROFILE\.synaptome" bridge init <project>
 Claude Code started from a normal terminal (`claude` installed with npm) is not affected.
 
 The connection files that `bridge init` writes name this machine's launcher and data folder:
-- `.mcp.json`
 - `.claude/settings.local.json`
 - `.synaptome-bridge.json`
-- `.claude/skills/synaptome/`
+- `.mcp.json` and `.claude/skills/synaptome/`, when you asked for them
 
 Do not commit them. `synaptome.lock.json` is the file to commit; it carries no local paths.
 

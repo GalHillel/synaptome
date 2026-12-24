@@ -214,8 +214,12 @@ const foreign = changes.filter((c) => {
 check('bootstrap writes only its own files and merges two', foreign.length === 0, foreign.join('; ') || changes.join('; '));
 const mcp = JSON.parse(fs.readFileSync(path.join(project, '.mcp.json'), 'utf8'));
 check("the user's own MCP server is kept", !!mcp.mcpServers?.['my-db']);
-const syMcp = mcp.mcpServers?.synaptome;
-check('the Synaptome MCP server is registered for the project', !!syMcp, JSON.stringify(syMcp ?? null).slice(0, 200));
+check('no Synaptome MCP server or skill is added next to the prompt hook', !mcp.mcpServers?.synaptome && !fs.existsSync(path.join(project, '.claude', 'skills', 'synaptome')));
+const asked = path.join(path.dirname(project), 'with-server');
+fs.mkdirSync(asked);
+const withServer = syn(['--json', 'bridge', 'init', asked, '--mcp']);
+const syMcp = withServer.code === 0 ? JSON.parse(fs.readFileSync(path.join(asked, '.mcp.json'), 'utf8')).mcpServers?.synaptome : null;
+check('bridge init --mcp registers the Synaptome MCP server for a project', !!syMcp, JSON.stringify(syMcp ?? withServer.err).slice(0, 200));
 const entry = JSON.stringify(syMcp ?? {});
 check('the project MCP entry names this launcher and this home', entry.includes(path.basename(home)) && entry.includes('synaptome.mjs'), entry.slice(0, 240));
 const lock = JSON.parse(fs.readFileSync(path.join(project, 'synaptome.lock.json'), 'utf8'));

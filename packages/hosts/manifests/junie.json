@@ -15,6 +15,14 @@
       "{root}"
     ]
   },
+  "start": {
+    "args": [
+      "--prompt",
+      "$message"
+    ],
+    "stays": true,
+    "docs": "https://junie.jetbrains.com/docs/junie-cli.html"
+  },
   "root": {
     "path": "{home}/.junie"
   },

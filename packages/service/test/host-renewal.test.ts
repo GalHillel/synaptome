@@ -20,7 +20,7 @@ const text = (file: string) => fs.readFileSync(at(file), 'utf8');
 const files = () => Object.fromEntries(fs.readdirSync(project, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).sort().map((f) => [path.relative(project, f), fs.readFileSync(f, 'utf8')]));
 const launch = { server: { command: 'npx', args: ['-y', OLD, 'mcp'] }, cli: `npx -y ${OLD}`, launcher: null };
 const connectOld = (id: string, more: Partial<ConnectOptions> = {}) =>
-  connect({ home: sys.home, env: hostEnv(project) }, loadHosts().hosts.find((h) => h.id === id)!, { scope: 'project', ...launch, ...more }).record.id;
+  connect({ home: sys.home, env: hostEnv(project) }, loadHosts().hosts.find((h) => h.id === id)!, { scope: 'project', parts: { mcp: true, skill: true }, ...launch, ...more }).record.id;
 const connections = () => listHostConnections(sys);
 
 it('renews what another version wrote for hosts that share files, and can still give back every byte', () => {
@@ -40,7 +40,7 @@ it('renews what another version wrote for hosts that share files, and can still 
 });
 
 it('leaves a host with an edited part as it was, and renews the others', () => {
-  const edited = connectOld('opencode', { parts: { skill: false } });
+  const edited = connectOld('opencode', { parts: { mcp: true, skill: false } });
   const other = connectOld('claude-code');
   fs.writeFileSync(at('AGENTS.md'), text('AGENTS.md').replace('This project', 'My project'));
   const mine = [text('AGENTS.md'), text('opencode.json')];
@@ -64,7 +64,7 @@ it('puts everything back when a host cannot be connected again', () => {
 });
 
 it('keeps the choices of the person and the approval of the server', () => {
-  const id = connectOld('claude-code', { parts: { skill: false }, observe: false });
+  const id = connectOld('claude-code', { parts: { mcp: true, skill: false }, observe: false });
   const record = path.join(sys.home, 'connections', `${id}.json`);
   const { options: _, ...old } = JSON.parse(fs.readFileSync(record, 'utf8'));
   fs.writeFileSync(record, JSON.stringify(old));

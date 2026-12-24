@@ -72,7 +72,7 @@ describe('proof run', () => {
   it('connects Synaptome before the agent starts, and a repeated piece of work keeps what it learned', async () => {
     const program = path.resolve('apps/cli/bin/synaptome.mjs');
     const versions = [0, 1].map((version) => ({ ...task, id: `sum-${version}`, family: 'sum', version }));
-    const look = "const fs=require('fs');const c=JSON.parse(fs.readFileSync('opencode.json','utf8'));const data=require('path').resolve('..','synaptome');fs.appendFileSync(data+'/seen.txt','x');fs.writeFileSync('out.txt',c.mcp.synaptome&&fs.existsSync(data+'/synaptome.db')?'8':'no')";
+    const look = "const fs=require('fs');const c=JSON.parse(fs.readFileSync('opencode.json','utf8'));const data=require('path').resolve('..','synaptome');fs.appendFileSync(data+'/seen.txt','x');fs.writeFileSync('out.txt',c.plugin.length&&!c.mcp&&fs.existsSync(data+'/synaptome.db')?'8':'no')";
     const results = await runTasks({ ...options(agent(look), { arm: 'with', synaptome: { program } }), tasks: versions });
     expect(results.map((r) => r.solved)).toEqual([true, true]);
     expect(['sum-0', 'sum-1'].map((id) => fs.readFileSync(path.join(folder, `${id}-with`, 'synaptome', 'seen.txt'), 'utf8'))).toEqual(['x', 'xx']);

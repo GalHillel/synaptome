@@ -83,12 +83,12 @@ export function registerRouting(program: Command) {
       action((ctx, id: string, opts: { decision?: string; host: string }) => {
         try {
           const a = activate(ctx.sys, { capabilityId: id, decisionId: whole(opts.decision, '--decision') ?? null, host: opts.host, reason: 'requested via CLI' });
-          ctx.out(a, () => `[${a.notice}]\nactivation ${a.activationId}\n\n${a.content}`);
+          ctx.out(a, () => `[${a.notice}]\n${a.activationId ? `activation ${a.activationId}` : 'not recorded: the data folder of Synaptome cannot be written from here'}\n\n${a.content}`);
         } catch (e) {
           if (e instanceof ActivationError) throw new CliError(e.message, e.code === 'not-found' ? EXIT.notFound : EXIT.blocked);
           throw e;
         }
-      }),
+      }, { reads: true }),
     );
 
   program
@@ -195,7 +195,7 @@ export function registerRouting(program: Command) {
         }
         const counts = ctx.sys.db.all<any>('SELECT kind, evidence, COUNT(*) n FROM signals GROUP BY kind, evidence ORDER BY n DESC');
         const learned = [...priors].map(([id, p]) => ({ capability: id, adjust: p.adjust, good: p.good, bad: p.bad, offered: p.offered, loaded: p.loaded })).sort((a, b) => Math.abs(b.adjust) - Math.abs(a.adjust));
-        const claims = ctx.sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM activations WHERE outcome IS NOT NULL')!.n;
+        const claims = ctx.sys.db.get<{ n: number }>("SELECT COUNT(*) n FROM activations a JOIN route_decisions d ON d.id = a.decision_id WHERE a.outcome IS NOT NULL AND json_extract(d.analysis, '$.outcome.evidence') = 'reported'")!.n;
         ctx.out({ counts, learned, modelReportedOutcomesIgnored: claims }, () =>
           [
             'signals:',
@@ -310,18 +310,19 @@ export function registerRouting(program: Command) {
   const bridge = program.command('bridge').description('project-scoped Claude Code integration (never touches global configuration)');
   bridge
     .command('init <projectDir>')
-    .description('write .mcp.json, a bridge skill and a prompt hook into one project directory')
+    .description('write a prompt hook into one project directory, or an MCP server and a skill where the hook is not wanted')
     .option('--no-hook', 'do not install the UserPromptSubmit hook (routing then depends on the model calling the MCP tools)')
+    .option('--mcp', 'add .mcp.json and the bridge skill next to the hook (they take room in every turn)')
     .option('--no-observe', 'do not install the observer hooks (session start and end, skill and Synaptome tool loads, permission requests)')
     .option('--status-line', "show Synaptome's segment in Claude Code's status line (an existing status line keeps running; restored on remove)")
     .option('--materialize', "(beta) place capabilities as project skills (.claude/skills/syn-*): now, the project's likely ones from its files, and later those routed for a prompt (usable from the next session); only ones you approved or already installed, at most 12, removed on disconnect")
     .option('--inline', "(beta) include the core of the top capability in the prompt context when routing confidence is very high (0.85+, at most 1,500 tokens); only capabilities you approved or already installed")
     .action(
-      action((ctx, projectDir: string, opts: { hook: boolean; observe: boolean; statusLine?: boolean; materialize?: boolean; inline?: boolean }) => {
-        const { dir, mcpPath, skillPath, createdMcp, hook, preplaced } = bridgeInit(ctx.sys, projectDir, { hook: opts.hook, observe: opts.observe, statusLine: !!opts.statusLine, materialize: !!opts.materialize, inline: !!opts.inline });
+      action((ctx, projectDir: string, opts: { hook: boolean; mcp?: boolean; observe: boolean; statusLine?: boolean; materialize?: boolean; inline?: boolean }) => {
+        const { dir, mcpPath, skillPath, createdMcp, hook, preplaced } = bridgeInit(ctx.sys, projectDir, { hook: opts.hook, mcp: opts.mcp, observe: opts.observe, statusLine: !!opts.statusLine, materialize: !!opts.materialize, inline: !!opts.inline });
         const settingsPath = hook?.path;
         const createdSettings = hook?.created;
-        ctx.out({ ok: true, dir, mcpPath, skillPath, createdMcp, hook: opts.hook ? { settingsPath, createdSettings } : null, preplaced }, () => `bridge initialised in ${dir}\n${kv([['mcp config', `${mcpPath} (${createdMcp ? 'created' : 'added "synaptome" server'})`], ['bridge skill', skillPath], ['prompt hook', opts.hook ? `${settingsPath} (${createdSettings ? 'created' : 'added one UserPromptSubmit entry'})` : 'not installed (--no-hook)'], ...(preplaced ? [['task skills', preplaced.error ? `not placed: ${preplaced.error}` : preplaced.placed.length ? preplaced.placed.map((p) => p.skill).join(', ') : 'none yet (nothing in the project points to a capability you accepted)'] as [string, string]] : []), ['observer hooks', opts.observe ? `${path.join(dir, '.claude', 'settings.local.json')} (${OBSERVED_EVENTS.length} events: session, skill use, permissions, subagents; leave out with --no-observe)` : 'not installed (--no-observe)'], ['takes effect', 'in Claude Code sessions started in this folder after now'], ['undo', `synaptome bridge remove "${dir}"`]])}`);
+        ctx.out({ ok: true, dir, mcpPath, skillPath, createdMcp, hook: opts.hook ? { settingsPath, createdSettings } : null, preplaced }, () => `bridge initialised in ${dir}\n${kv([...(mcpPath && skillPath ? [['mcp config', `${mcpPath} (${createdMcp ? 'created' : 'added "synaptome" server'})`], ['bridge skill', skillPath]] as [string, string][] : []), ['prompt hook', opts.hook ? `${settingsPath} (${createdSettings ? 'created' : 'added one UserPromptSubmit entry'})` : 'not installed (--no-hook)'], ...(preplaced ? [['task skills', preplaced.error ? `not placed: ${preplaced.error}` : preplaced.placed.length ? preplaced.placed.map((p) => p.skill).join(', ') : 'none yet (nothing in the project points to a capability you accepted)'] as [string, string]] : []), ['observer hooks', opts.observe ? `${path.join(dir, '.claude', 'settings.local.json')} (${OBSERVED_EVENTS.length} events: session, skill use, permissions, subagents; leave out with --no-observe)` : 'not installed (--no-observe)'], ['takes effect', 'in Claude Code sessions started in this folder after now'], ['undo', `synaptome bridge remove "${dir}"`]])}`);
       }),
     );
   bridge
@@ -337,8 +338,9 @@ export function registerRouting(program: Command) {
         const before = ctx.sys.db.get<{ m: number }>('SELECT COALESCE(MAX(id),0) m FROM activations')!.m;
         const beforeDecision = ctx.sys.db.get<{ m: number }>('SELECT COALESCE(MAX(id),0) m FROM route_decisions')!.m;
         const { spawnSync } = await import('node:child_process');
+        const reading = state.parts.some((p) => p.name === 'MCP server entry') ? `--mcp-config .mcp.json --allowedTools mcp__${PRODUCT.mcpName}__get_capability` : `--allowedTools ${JSON.stringify(`Bash(node "${state.launcher}" --home "${state.home}" activate:*)`.replaceAll('\\', '/'))}`;
         if (!ctx.json) process.stderr.write('running one headless Claude Code prompt (this uses your Claude Code login)...\n');
-        const r = spawnSync(`claude -p --output-format json --no-session-persistence --mcp-config .mcp.json --allowedTools mcp__${PRODUCT.mcpName}__get_capability mcp__${PRODUCT.mcpName}__record_outcome`, { cwd: dir, input: opts.task, encoding: 'utf8', shell: true, timeout: 240000 });
+        const r = spawnSync(`claude -p --output-format json --no-session-persistence ${reading}`, { cwd: dir, input: opts.task, encoding: 'utf8', shell: true, timeout: 240000 });
         let reply: any = null;
         try {
           reply = JSON.parse((r.stdout ?? '').trim().split(/\r?\n/).pop() ?? '');

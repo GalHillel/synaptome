@@ -107,10 +107,27 @@ describe('upgrading the database', () => {
       db.run('INSERT INTO schema_migrations VALUES (?,?,?)', m.version, m.name, '2026-11-11T00:00:00Z');
     }
     for (const key of ['routing.semanticGate', 'routing.semanticGate.enabled', 'routing.minConfidence']) db.run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', key, '0.6', '2026-11-11');
-    expect(migrate(db).applied).toEqual([25]);
+    expect(migrate(db).applied).toEqual(MIGRATIONS.map((m) => m.version).filter((version) => version >= 25));
     expect(db.all('SELECT key FROM settings')).toEqual([{ key: 'routing.minConfidence' }]);
     expect(db.get("SELECT name FROM sqlite_master WHERE name = 'capability_embeddings'")).toBeUndefined();
     db.close();
+  });
+
+  it('counts every change to a skill or to its vectors, and no other change', () => {
+    const count = () => sys.db.get<{ n: number }>('SELECT n FROM skill_changes')!.n;
+    const rises = (change: () => unknown) => {
+      const before = count();
+      change();
+      return count() > before;
+    };
+    const add = () => upsertCapability(sys, { id: 't.notes', name: 'notes', description: 'Write notes', kind: 'skill', domain: 'docs', entryFile: 'SKILL.md' } as any, { status: 'approved' });
+    expect(rises(add)).toBe(true);
+    expect(rises(() => sys.db.run("UPDATE capabilities SET status = 'blocked' WHERE id = 't.notes'"))).toBe(true);
+    expect(rises(() => sys.db.run("INSERT INTO skill_meanings (capability_id, model, about, head, sentences, details, created_at) VALUES ('t.notes', 'm', 'a', x'00', 0, x'', '')"))).toBe(true);
+    expect(rises(() => sys.db.run("UPDATE skill_meanings SET about = 'b'"))).toBe(true);
+    expect(rises(() => sys.db.run("DELETE FROM skill_meanings"))).toBe(true);
+    expect(rises(() => sys.db.run("DELETE FROM capabilities"))).toBe(true);
+    expect(rises(() => setSetting(sys.db, 'routing.minConfidence', 0.6))).toBe(false);
   });
 
   it('opening waits for a program that holds the file for a moment', async () => {

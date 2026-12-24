@@ -133,7 +133,7 @@ it('INSTALLATION.md names every file that connecting a project writes', () => {
   fs.mkdirSync(project);
   const sys = openSystem(path.join(home, 'data'));
   try {
-    bridgeInit(sys, project, { hook: true });
+    bridgeInit(sys, project, { hook: true, mcp: true });
     const written = fs.readdirSync(project, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.relative(project, path.join(e.parentPath, e.name)).replaceAll('\\', '/').replace(/SKILL\.md$/, ''));
     const text = read('INSTALLATION.md');
     expect(written.length).toBeGreaterThan(3);

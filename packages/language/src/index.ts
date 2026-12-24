@@ -1,9 +1,11 @@
 import { splitWords } from '@synaptome/core';
 import { LEXICONS, PHRASE_WORDS } from './lexicon';
+import { inHebrewLetters } from './latin-hebrew';
 import { packFolder } from './places';
 import { type Match, WordVectors } from './vectors';
 
 export * from './places';
+export { isSmallStep } from './small-step';
 export * from './vectors';
 
 const CLOSE_ENOUGH = 0.4;
@@ -33,6 +35,10 @@ function vectors(folder: string | null): WordVectors | null {
     loaded = { folder, vectors: folder ? open(folder) : null };
   }
   return loaded!.vectors;
+}
+
+export function writtenInHebrew(text: string): string | null {
+  return inHebrewLetters(text, (word) => word.length > 2 && !!vectors(packFolder())?.isEnglish(word));
 }
 
 const PIECE = /[\p{Script=Latin}\p{N}][\p{Script=Latin}\p{M}\p{N}+#.'’-]*|\p{Script=Katakana}[\p{Script=Katakana}ー]*|(?:(?![\p{Script=Latin}\p{Script=Katakana}])[\p{L}\p{M}]|(?<=\p{L}\p{M}*)["'׳״-](?=\p{L}))+|[?？؟]|[.!,:;。、，；：！।](?=\s|$|\p{L})/gu;

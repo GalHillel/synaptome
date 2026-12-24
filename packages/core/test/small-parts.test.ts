@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { classifyProviderFailure, inferDomain, isSealed, killProcessTree, parseFrontmatter, scoreDomains, sealRecord } from '../src/index';
+import { classifyProviderFailure, getCapabilities, inferDomain, isSealed, killProcessTree, parseFrontmatter, scoreDomains, sealRecord, splitWords, tempSystem, tokenize, upsertCapability } from '../src/index';
 import { settingProblem } from '../src/setting-rules';
 
 let home: string;
@@ -101,6 +101,27 @@ describe('the head of a skill file', () => {
     expect(read("a: 'it''s'\nb: \"say \\\"hi\\\" # not a comment\" # comment\nc: pdf-tools # main\nd: C#\ne: 'x' # y")).toEqual({ a: "it's", b: 'say "hi" # not a comment', c: 'pdf-tools', d: 'C#', e: 'x' });
     expect(read("tags: ['a, b', \"c]\", d] # list\ntools: # below\n  - Read # why\n  - 'Bash # x'")).toEqual({ tags: ['a, b', 'c]', 'd'], tools: ['Read', 'Bash # x'] });
   });
+});
+
+describe('the words of a text', () => {
+  it('are the same whether or not the text has a letter outside English', () => {
+    const plain = 'Fix  the API-v2.0 of C++ and node.js.\tThen RUN tests/unit, twice; use #tags_here...';
+    expect(tokenize(`${plain} é`).filter((word) => word !== 'é')).toEqual(tokenize(plain));
+    expect(tokenize(plain)).toEqual(expect.arrayContaining(['c++', 'node.js']));
+  });
+
+  it('are split at every kind of space, with nothing empty between them', () => {
+    expect(splitWords('  one\u00a0two\n\nthree ')).toEqual(['one', 'two', 'three']);
+    expect(splitWords('')).toEqual([]);
+  });
+});
+
+it('skills asked for together come in the order of the question, without those that do not exist', () => {
+  const sys = tempSystem();
+  for (const id of ['a', 'b', 'c']) upsertCapability(sys, { id: `t.${id}`, name: id, description: `Skill ${id}`, kind: 'skill', domain: 'docs', entryFile: 'SKILL.md' } as any, { status: 'approved' });
+  expect(getCapabilities(sys, ['t.c', 't.none', 't.a']).map((c) => c.name)).toEqual(['c', 'a']);
+  expect(getCapabilities(sys, [])).toEqual([]);
+  sys.dispose();
 });
 
 describe('areas of work', () => {

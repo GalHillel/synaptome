@@ -16,6 +16,15 @@
       "{root}"
     ]
   },
+  "start": {
+    "args": [
+      "chat",
+      "--query",
+      "$message"
+    ],
+    "stays": true,
+    "docs": "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+  },
   "root": {
     "path": "{home}/.hermes",
     "env": "HERMES_HOME"

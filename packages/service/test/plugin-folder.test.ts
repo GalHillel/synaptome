@@ -73,7 +73,7 @@ describe('the plugin of an agent that takes only plugins', () => {
     fs.writeFileSync(file, '{\n  "plugin": ["other"]\n}\n');
     const { plan, folder } = connected(host);
     expect(JSON.parse(fs.readFileSync(file, 'utf8')).plugin).toEqual(['other', pathToFileURL(folder).href]);
-    expect(fs.readdirSync(project).sort()).toEqual(['.agents', settings].sort());
+    expect(fs.readdirSync(project)).toEqual([settings]);
     expect(fs.readdirSync(folder).sort()).toEqual(['package.json', 'server.js', 'tui.js']);
     disconnectHost(sys, plan.id);
     expect(fs.readFileSync(file, 'utf8')).toBe('{\n  "plugin": ["other"]\n}\n');

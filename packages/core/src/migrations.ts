@@ -629,4 +629,13 @@ DROP TABLE capability_embeddings;
 DELETE FROM settings WHERE key = 'routing.semanticGate' OR key LIKE 'routing.semanticGate.%';
 `,
   },
+  {
+    version: 26,
+    name: 'a count of the changes to skills, for a process that keeps them in memory (D-115)',
+    sql: `
+CREATE TABLE skill_changes (id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL);
+INSERT INTO skill_changes (id, n) VALUES (1, 0);
+${['capabilities', 'skill_meanings'].flatMap((table) => ['INSERT', 'UPDATE', 'DELETE'].map((change) => `CREATE TRIGGER ${table}_${change.toLowerCase()}_counted AFTER ${change} ON ${table} BEGIN UPDATE skill_changes SET n = n + 1; END;`)).join('\n')}
+`,
+  },
 ];

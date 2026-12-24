@@ -3,6 +3,7 @@ import path from 'node:path';
 import { KEEPS_LINE, worthRouting } from './hook-text';
 import type { NotRun } from './hook-state';
 import type { HookAnswer, HookHost, HookRequest } from './ranker-client';
+import { checksIn } from '@synaptome/core/checks';
 import { windowsPowerShell } from '@synaptome/core/powershell';
 
 export async function noteHook(home: string | undefined, level: 'problem' | 'note', message: string) {
@@ -150,6 +151,13 @@ async function tell(home: string | undefined, session: string, host: HookHost, t
   return hookOutput(host, `Synaptome ${notRun.once || notRun.passing ? 'chose no skills for this request' : 'chooses no skills in this session'}: ${notRun.why}. To check: synaptome doctor`, '');
 }
 
+function exitCodeOf(p: any): number | null {
+  if (p.tool_input?.run_in_background === true) return null;
+  if (p.hook_event_name === 'PostToolUse') return p.tool_response?.interrupted || p.tool_response?.backgroundTaskId ? null : 0;
+  const code = /^Exit code (\d+)/.exec(String(p.error ?? ''))?.[1];
+  return p.is_interrupt || !code || String(p.error).includes('Command timed out') ? null : Number(code);
+}
+
 export function observedRecord(p: any): import('@synaptome/core').SpoolRecord | null {
   const sid = typeof p?.session_id === 'string' ? p.session_id : null;
   const name = String(p?.hook_event_name ?? '');
@@ -157,6 +165,11 @@ export function observedRecord(p: any): import('@synaptome/core').SpoolRecord | 
   const base = { ts: new Date().toISOString(), sid, host: 'claude-code', project: typeof p.cwd === 'string' ? p.cwd : undefined };
   const tool = typeof p.tool_name === 'string' ? p.tool_name : undefined;
   const subject = tool === 'Skill' ? String(p.tool_input?.skill ?? p.tool_input?.command ?? '') || undefined : tool === 'mcp__synaptome__get_capability' ? String(p.tool_input?.capability_id ?? '') || undefined : undefined;
+  if ((tool === 'Bash' || tool === 'PowerShell') && /^PostToolUse/.test(name)) {
+    const code = exitCodeOf(p);
+    const kinds = code === null || typeof p.tool_input?.command !== 'string' ? [] : checksIn(p.tool_input.command, code);
+    return kinds.length ? { ...base, ev: 'check', subject: kinds.join('+'), reason: code === 0 ? 'passed' : 'failed' } : null;
+  }
   switch (name) {
     case 'SessionStart': return { ...base, ev: 'session-start', reason: typeof p.source === 'string' ? p.source : undefined };
     case 'SessionEnd': return { ...base, ev: 'session-end', reason: typeof p.reason === 'string' ? p.reason : undefined };

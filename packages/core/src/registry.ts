@@ -12,9 +12,12 @@ export const STOPWORDS = new Set(
     ' ',
   ),
 );
+const PLAIN = /^[\x00-\x7f]*$/;
+const wordsIn = (text: string) => (PLAIN.test(text) ? text.toLowerCase().split(/[^a-z0-9+#.]+/) : splitWords(text.normalize('NFKC')).join(' ').toLowerCase().split(/[^\p{L}\p{M}\p{N}+#.]+/u));
+
 export function tokenize(text: string): string[] {
   const out: string[] = [];
-  for (const raw of splitWords(text.normalize('NFKC')).join(' ').toLowerCase().split(/[^\p{L}\p{M}\p{N}+#.]+/u)) {
+  for (const raw of wordsIn(text)) {
     const t = raw.replace(/^[.]+|[.]+$/g, '');
     if (t.length < 2 || STOPWORDS.has(t)) continue;
     out.push(t);
@@ -236,6 +239,10 @@ export function upsertCapability(sys: Sys, input: unknown, extras: UpsertExtras 
 export function getCapability(sys: Sys, id: string): CapabilityRow | null {
   const r = sys.db.get<any>(`SELECT c.*, ${INSTALLED_SQL} AS installed FROM capabilities c WHERE c.id = ?`, id);
   return r ? mapCap(r) : null;
+}
+
+export function getCapabilities(sys: Sys, ids: string[]): CapabilityRow[] {
+  return sys.db.all<any>(`SELECT c.*, ${INSTALLED_SQL} AS installed FROM json_each(?) j CROSS JOIN capabilities c ON c.id = j.value ORDER BY j.key`, JSON.stringify(ids)).map(mapCap);
 }
 
 export interface CapabilityFilter {

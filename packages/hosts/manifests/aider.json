@@ -16,6 +16,14 @@
       "{home}/.aider.conf.yml"
     ]
   },
+  "start": {
+    "args": [
+      "--message",
+      "$message"
+    ],
+    "stays": false,
+    "docs": "https://aider.chat/docs/scripting.html"
+  },
   "instructions": {
     "project": {
       "file": "{project}/AGENTS.md",

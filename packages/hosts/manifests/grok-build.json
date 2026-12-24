@@ -16,6 +16,14 @@
       "{root}"
     ]
   },
+  "start": {
+    "args": [
+      "-p",
+      "$message"
+    ],
+    "stays": false,
+    "docs": "https://docs.x.ai/build/cli/headless-scripting"
+  },
   "root": {
     "path": "{home}/.grok",
     "env": "GROK_HOME"

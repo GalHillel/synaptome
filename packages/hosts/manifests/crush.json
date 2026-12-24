@@ -16,6 +16,14 @@
       "{config}/crush"
     ]
   },
+  "start": {
+    "args": [
+      "run",
+      "$message"
+    ],
+    "stays": false,
+    "docs": "https://github.com/charmbracelet/crush"
+  },
   "mcp": {
     "project": {
       "file": "{project}/crush.json",

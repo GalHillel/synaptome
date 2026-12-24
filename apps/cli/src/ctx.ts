@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { Command } from 'commander';
-import { AuthorityError, PRODUCT, type Sys, env, openSystem, pathsFor, resolveHome, setOrigin, terminalJson, terminalText } from '@synaptome/core';
+import { AuthorityError, PRODUCT, type Sys, cannotWrite, env, openSystem, openToRead, pathsFor, resolveHome, setOrigin, terminalJson, terminalText } from '@synaptome/core';
 import { refreshAudits } from '@synaptome/acquisition';
 import { appContainerCopies } from '@synaptome/service';
 
@@ -71,7 +71,25 @@ export function reportError(err: any, json: boolean, home?: string) {
   process.exitCode = code;
 }
 
-export function action<A extends any[]>(fn: (ctx: Ctx, ...args: A) => Promise<void> | void) {
+function openAnyway(home?: string): Sys {
+  try {
+    return openSystem(home);
+  } catch (e) {
+    if (!cannotWrite(e)) throw e;
+    return openToRead(home);
+  }
+}
+
+function checkAgain(sys: Sys, reads: boolean) {
+  try {
+    refreshAudits(sys);
+  } catch (e) {
+    if (reads && cannotWrite(e)) throw new CliError('Approved skills wait for a check by newer rules, and the data folder cannot be written from here, so nothing was served', EXIT.blocked, `run this once in a terminal of your own: ${PRODUCT.bin} status`);
+    throw e;
+  }
+}
+
+export function action<A extends any[]>(fn: (ctx: Ctx, ...args: A) => Promise<void> | void, { reads = false } = {}) {
   return async (...args: any[]) => {
     const cmd: Command = args[args.length - 1];
     const g = cmd.optsWithGlobals();
@@ -79,8 +97,8 @@ export function action<A extends any[]>(fn: (ctx: Ctx, ...args: A) => Promise<vo
     let sys: Sys | undefined;
     try {
       setOrigin('cli');
-      sys = openSystem(g.home);
-      refreshAudits(sys);
+      sys = reads ? openAnyway(g.home) : openSystem(g.home);
+      checkAgain(sys, reads);
       const ctx: Ctx = {
         sys,
         json,

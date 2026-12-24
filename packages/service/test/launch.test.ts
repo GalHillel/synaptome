@@ -32,7 +32,7 @@ const launch = (...words: string[]) => spawnSync(process.execPath, [launchFile(s
 it('keeps the hook that a person trusted, byte for byte, when the program moves to another folder', () => {
   const first = program('one');
   install(first);
-  const plan = connectHost(sys, { host: 'codex', project });
+  const plan = connectHost(sys, { host: 'codex', project, parts: { mcp: true } });
   expect(plan.notes.join('\n')).toMatch(/type \/hooks.*trust it/);
   const before = fs.readFileSync(hookFile(), 'utf8');
   expect(before).toContain('launch.mjs');

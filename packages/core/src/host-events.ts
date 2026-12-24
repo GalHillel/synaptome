@@ -5,7 +5,7 @@ import type { Sys } from './db';
 import { emit, nowIso } from './db';
 import { deriveSignals } from './signals';
 
-export type HostEventKind = 'session-start' | 'prompt' | 'tool' | 'tool-failed' | 'permission' | 'notification' | 'stop' | 'session-end' | 'subagent-start' | 'subagent-stop';
+export type HostEventKind = 'session-start' | 'prompt' | 'tool' | 'tool-failed' | 'permission' | 'notification' | 'stop' | 'session-end' | 'subagent-start' | 'subagent-stop' | 'check';
 
 export interface SpoolRecord {
   ts: string;

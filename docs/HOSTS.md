@@ -106,6 +106,28 @@ and why.
 | Zed | when the model decides to, by MCP and instructions | no | – | none documented |
 <!-- asked:end -->
 
+### Agents without a hook
+
+An agent that has no hook asks Synaptome only when its model decides to. `synaptome run <agent> "<request>"` asks before the
+agent starts: it shows the line of Synaptome in the terminal and starts the agent with the request and the skill that fits it.
+When Synaptome fails, the line says why and the agent starts with the request alone. This covers the first message of a
+session, not the later ones. `--dry-run` shows what the agent would get and starts nothing.
+
+The commands were written from the documentation of each agent. They were tried with a stand-in program, not with the agents.
+
+<!-- started:start -->
+| Agent | What `synaptome run` starts | After the answer | Source |
+|---|---|---|---|
+| Aider | `aider --message <request>` | ends | [documentation](https://aider.chat/docs/scripting.html) |
+| Amp | `amp -x <request>` | ends | [documentation](https://ampcode.com/docs/cli/execute-mode) |
+| GitHub Copilot CLI | `copilot -i <request>` | stays open | [documentation](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) |
+| Crush | `crush run <request>` | ends | [documentation](https://github.com/charmbracelet/crush) |
+| Goose | `goose run -s -t <request>` | stays open | [documentation](https://goose-docs.ai/docs/guides/goose-cli-commands) |
+| Grok Build | `grok -p <request>` | ends | [documentation](https://docs.x.ai/build/cli/headless-scripting) |
+| Hermes Agent | `hermes chat --query <request>` | stays open | [documentation](https://hermes-agent.nousresearch.com/docs/reference/cli-commands) |
+| JetBrains Junie | `junie --prompt <request>` | stays open | [documentation](https://junie.jetbrains.com/docs/junie-cli.html) |
+<!-- started:end -->
+
 Every full round that was run, also the ones that failed. The first two used an earlier, less strict check. The numbers are in
 [`evidence/host-messages.json`](evidence/host-messages.json). To repeat one: `node scripts/host-lab/messages.mjs <agent>`.
 
@@ -131,9 +153,10 @@ Every full round that was run, also the ones that failed. The first two used an 
 
 ## What connecting writes
 
-Depending on the host: an entry for the MCP server, one short skill or a marked block in the instructions file that tells
-the agent when to ask Synaptome, and a prompt hook where the host has one. A host with a plugin format gets all of it as one
-plugin folder.
+A host whose hook sees every message gets the hook and nothing else. The hook adds what a request needs, so an MCP server or a
+skill would only take room in every turn. `--mcp` and `--skill` add them. Other hosts get an entry for the MCP server, and one
+short skill or a marked block in the instructions file that tells the agent when to ask Synaptome. A host with a plugin format
+gets all of it as one plugin folder. A connection that an earlier version wrote keeps its parts when it is renewed.
 
 - Every change is shown before it is written. For your account's settings (`--user`), a script must also pass back the
   fingerprint of the plan it was shown.

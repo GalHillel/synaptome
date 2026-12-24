@@ -25,7 +25,7 @@ export interface RankerNote {
 
 export interface HookNote { level: 'problem' | 'note'; message: string }
 
-export interface HookHost { id: string; event: string; plain: boolean; steps?: boolean }
+export interface HookHost { id: string; event: string; plain: boolean; steps?: boolean; shown?: boolean }
 export interface HookRequest {
   text: string;
   host: HookHost;

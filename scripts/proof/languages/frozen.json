@@ -1,0 +1,241 @@
+{
+  "sources": {
+    "requests": "4cba5faa11c71437928e17cb1b9b3d8b8e727e7ea363a3a9a8045e19c0491577",
+    "transliterated.jsonl": "0df59921fcf32cca54a35b0a678a633e0a2942be45ff1c960720b0b6d010034a",
+    "none.jsonl": "f4d42f65ebab5009b0052fec9cd02f81000bbd4ecf5ec176f2b8f29ff1934a5e"
+  },
+  "groups": {
+    "he-latin he-IL": {
+      "requests": 60,
+      "ids": "2ba3cc74e4ada703a56c53bff72c689cc37994b2b43c44130567dd0557fb3c62"
+    },
+    "mixed he-IL": {
+      "requests": 216,
+      "ids": "0d9331255af7e285a66d803843ff566dbe65bdd0d8568ca96b13bf3b7b5adc9e"
+    },
+    "none all": {
+      "requests": 40,
+      "ids": "755d8c19a0520114aba248f10e77206a66d91b76cd34958e34f4f3fe0a495e5e"
+    },
+    "public af-ZA": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public am-ET": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public ar-SA": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public az-AZ": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public bn-BD": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public ca-ES": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public cy-GB": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public da-DK": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public de-DE": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public el-GR": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public en-US": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public es-ES": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public fa-IR": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public fi-FI": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public fr-FR": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public he-IL": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public hi-IN": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public hu-HU": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public hy-AM": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public id-ID": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public is-IS": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public it-IT": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public ja-JP": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public jv-ID": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public ka-GE": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public km-KH": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public kn-IN": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public ko-KR": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public lv-LV": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public ml-IN": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public mn-MN": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public ms-MY": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public my-MM": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public nb-NO": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public nl-NL": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public pl-PL": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public pt-PT": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public ro-RO": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public ru-RU": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public sl-SL": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public sq-AL": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public sv-SE": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public sw-KE": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public ta-IN": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public te-IN": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public th-TH": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public tl-PH": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public tr-TR": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public ur-PK": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public vi-VN": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public zh-CN": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "public zh-TW": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "slips en-US": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "slips he-IL": {
+      "requests": 232,
+      "ids": "bf6631bc65105b83d5e62827e2ca8c45bca0ccde3ad8dff6acc473a874a5ce39"
+    },
+    "terms-in-hebrew he-IL": {
+      "requests": 60,
+      "ids": "abfefaa6a9aa1f5d74c5e7bf3e446087b3ba6fe6655bf90923a522be85dfda70"
+    }
+  }
+}

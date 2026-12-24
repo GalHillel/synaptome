@@ -138,7 +138,7 @@ reaches it through:
    2026-07-28 protocol and the older handshake. Approved skills are also served through MCP's own skills extension, with
    their SHA-256 digests. When the router is unsure it adds near matches, so the host's model can choose (D-080).
 2. **Hook** (`synaptome hook user-prompt`): deterministic injection of the routed capability for a prompt, and one line for the person (D-101). For an agent whose hook runs before every model call, it answers once for each message (D-102). OpenCode and Kilo Code take only plugins: their settings name a folder in the home folder, and the small plugin there starts the same hook (D-104).
-3. **Bridge skill**: one small skill that tells the model to call the above.
+3. **Bridge skill**: one small skill that tells the model to call the above. It and the MCP server are written where no hook sees every message, or on request (D-113).
 
 Native installation of a skill into a host directory is a separate, explicit, per-host step. Limits and what was
 observed are in `docs/INTELLIGENCE_KERNEL.md`.

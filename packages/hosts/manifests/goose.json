@@ -20,6 +20,16 @@
       }
     ]
   },
+  "start": {
+    "args": [
+      "run",
+      "-s",
+      "-t",
+      "$message"
+    ],
+    "stays": true,
+    "docs": "https://goose-docs.ai/docs/guides/goose-cli-commands"
+  },
   "mcp": {
     "user": {
       "file": {

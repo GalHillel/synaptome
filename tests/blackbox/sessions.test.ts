@@ -24,7 +24,7 @@ describe('observing a session', () => {
   it('connecting a project registers async observer hooks for the documented events, alongside the prompt hook', () => {
     const { project } = setup();
     const s = readJson(path.join(project, '.claude', 'settings.local.json'));
-    expect(Object.keys(s.hooks).sort()).toEqual(['Notification', 'PermissionRequest', 'PostToolUseFailure', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit']);
+    expect(Object.keys(s.hooks).sort()).toEqual(['Notification', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit']);
     for (const ev of ['Notification', 'SubagentStart', 'SubagentStop']) expect(s.hooks[ev][0].hooks[0]).toMatchObject({ type: 'command', async: true });
     const [helper, watched] = ['Agent', 'Skill|mcp__synaptome__.*'].map((matcher) => s.hooks.PreToolUse.find((e: any) => e.matcher === matcher).hooks[0]);
     expect(s.hooks.PreToolUse).toHaveLength(2);

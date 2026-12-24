@@ -3,15 +3,26 @@ import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readCapabilityEntry } from '@synaptome/acquisition';
 import { PRODUCT, type Sys, openForHook, parseFrontmatter } from '@synaptome/core';
-import { readRequest } from '@synaptome/language';
-import { MEANINGS_ASKED, type MeaningMatch, analyzeTask, decideRoute, excerpt, joinMeaning, learnMeaning, rankByMeaning, withoutMeaning } from '@synaptome/router';
+import { isSmallStep, readRequest, writtenInHebrew } from '@synaptome/language';
+import { MEANINGS_ASKED, type MeaningMatch, analyzeTask, decideRoute, excerpt, joinMeaning, learnMeaning, namesASkill, rankByMeaning, readHeads, skillsVersion, smallStep, withoutMeaning } from '@synaptome/router';
 import { aboutHook, deliver } from './hook-route';
 import { writeHookLog } from './hook-state';
+import { neededPart } from './needed-part';
 import { type HookAnswer, type HookRequest, isProof, onLines, proofOf, readNote, removeNote, sendLine, writeNote } from './ranker-client';
 
 const LOOKS_AGAIN_AFTER = 2000;
 const LONGEST_REQUEST = 1 << 20;
 const MOST_MATCHES = 100;
+const SKILLS_PER_WAITED_MS = 50;
+const LONGEST_EXTRA_WAIT = 500;
+const KEPT_PAGES = 'PRAGMA cache_size=-65536';
+const PRACTICE = [
+  'Review the accessibility of the checkout form and list what fails and why',
+  'Agrega pruebas para el servicio de pagos y explica los casos que faltan',
+  'Find out why the database query on the orders page is slow and make it faster',
+  'תבדוק למה הבנייה נכשלת בשרת ותסביר מה צריך לתקן',
+  'tasbir li lama habdika nichshelet',
+];
 
 export interface Encodes {
   encode(text: string): Promise<Float32Array>;
@@ -42,18 +53,27 @@ function oneAtATime<T, R>(work: (input: T) => Promise<R>): (input: T) => Promise
   };
 }
 
-type Rank = (text: string, limit: number) => Promise<MeaningMatch[]>;
-
-async function decided(hook: Sys, rank: Rank, request: HookRequest, elapsed: number): Promise<() => Promise<HookAnswer>> {
-  const started = performance.now() - elapsed;
-  const asked = performance.now();
-  const matches = await rank(request.text, MEANINGS_ASKED);
-  const meaningMs = Number((performance.now() - asked).toFixed(1));
-  const decision = joinMeaning(hook, decideRoute(hook, request.text, aboutHook(request)), matches);
-  return () => deliver(hook, request, decision, { started, meaningMs, notes: [] });
+interface Meanings {
+  encode(text: string): Promise<Float32Array>;
+  isSmall(text: string, vector: Float32Array): boolean;
+  closest(text: string, vector: Float32Array, limit: number): MeaningMatch[];
 }
 
-function answering(hook: Sys | null, rank: Rank, secret: string, asked: () => void): net.Server {
+const asRead = (text: string) => writtenInHebrew(text) ?? text;
+
+async function decided(hook: Sys, meanings: Meanings, request: HookRequest, elapsed: number): Promise<() => Promise<HookAnswer>> {
+  const started = performance.now() - elapsed;
+  const asked = performance.now();
+  const text = asRead(request.text);
+  const vector = await meanings.encode(text);
+  const small = meanings.isSmall(text, vector) && !namesASkill(hook, request.text);
+  const matches = small ? [] : meanings.closest(text, vector, MEANINGS_ASKED);
+  const meaningMs = Number((performance.now() - asked).toFixed(1));
+  const decision = small ? smallStep(text) : joinMeaning(hook, decideRoute(hook, text, aboutHook(request)), matches);
+  return () => deliver(hook, request, { ...decision, task: request.text }, { started, meaningMs, notes: [], neededPart });
+}
+
+function answering(hook: Sys | null, meanings: Meanings, secret: string, asked: () => void): net.Server {
   return net.createServer((socket) => {
     const nonce = randomBytes(16).toString('hex');
     const refuse = () => void socket.destroy();
@@ -72,21 +92,35 @@ function answering(hook: Sys | null, rank: Rank, secret: string, asked: () => vo
       if (!isProof(message.proof, proofOf(secret, 'asks', nonce))) return refuse();
       asked();
       if (typeof message.text === 'string') {
-        return void rank(message.text, Math.min(MOST_MATCHES, Number(message.limit) || 1)).then((matches) => sendLine(socket, { matches }), refuse);
+        const text = asRead(message.text);
+        return void meanings.encode(text).then((vector) => sendLine(socket, { matches: meanings.closest(text, vector, Math.min(MOST_MATCHES, Number(message.limit) || 1)) })).catch(refuse);
       }
       if (typeof message.hook?.text !== 'string' || !hook?.settings().routing.meaning.enabled) return refuse();
-      decided(hook, rank, message.hook, Number(message.elapsed) || 0).then((go) => {
+      decided(hook, meanings, message.hook, Number(message.elapsed) || 0).then((go) => {
         deliverNow = go;
         sendLine(socket, { ready: true });
-      }, refuse);
+      }, (e) => {
+        writeHookLog(hook.home, 'problem', `ranking by meaning gave no decision: ${e?.message ?? e}`);
+        refuse();
+      });
     });
   });
+}
+
+function waitFor(sys: Sys): number {
+  const { waitMs } = sys.settings().routing.meaning;
+  const skills = sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM capabilities')!.n;
+  return waitMs && waitMs + Math.min(LONGEST_EXTRA_WAIT, Math.round(skills / SKILLS_PER_WAITED_MS));
+}
+
+async function practise(hook: Sys, meanings: Meanings): Promise<void> {
+  for (const text of [...PRACTICE, ...PRACTICE]) await decided(hook, meanings, { text, host: { id: 'practice', event: '', plain: true } }, 0);
 }
 
 export async function runRanker(sys: Sys, options: RankerOptions): Promise<void> {
   const { home } = sys;
   const secret = randomBytes(32).toString('hex');
-  const note = { pid: process.pid, at: Date.now(), secret, version: PRODUCT.version, waitMs: sys.settings().routing.meaning.waitMs };
+  const note = { pid: process.pid, at: Date.now(), secret, version: PRODUCT.version, waitMs: waitFor(sys) };
   const stillMine = () => readNote(home)?.secret === secret;
   writeNote(home, note);
   let encoder: Encodes;
@@ -99,9 +133,14 @@ export async function runRanker(sys: Sys, options: RankerOptions): Promise<void>
   }
   const encode = oneAtATime((text: string) => encoder.encode(text));
   let lastUse = Date.now();
-  const rank: Rank = async (text, limit) => rankByMeaning(sys, options.model, await encode(text), analyzeTask(readRequest(excerpt(text)).text).terms, limit);
   const hook = openForHook(home);
-  const server = answering(hook, rank, secret, () => (lastUse = Date.now()));
+  hook?.db.raw.exec(KEPT_PAGES);
+  const meanings: Meanings = {
+    encode,
+    isSmall: (text, vector) => isSmallStep(options.model, text, vector),
+    closest: (text, vector, limit) => rankByMeaning(hook ?? sys, options.model, vector, analyzeTask(readRequest(excerpt(text)).text).terms, limit),
+  };
+  const server = answering(hook, meanings, secret, () => (lastUse = Date.now()));
   const unreadable = new Set<string>();
   const patient = async (text: string) => {
     const started = performance.now();
@@ -109,12 +148,18 @@ export async function runRanker(sys: Sys, options: RankerOptions): Promise<void>
     await sleep(performance.now() - started);
     return vector;
   };
+  let allLearned = '';
+  readHeads(hook ?? sys, options.model);
+  if (hook) await practise(hook, meanings).catch((e) => writeHookLog(home, 'problem', `ranking by meaning could not practise: ${e?.message ?? e}`));
   try {
     await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
     if (stillMine()) writeNote(home, { ...note, port: (server.address() as net.AddressInfo).port });
     while (stillMine() && Date.now() - lastUse < options.idleMs) {
-      const skill = withoutMeaning(sys, options.model, unreadable.size + 1).find((s) => !unreadable.has(s.id));
+      const version = skillsVersion(sys);
+      const skill = version === allLearned ? undefined : withoutMeaning(sys, options.model, unreadable.size + 1).find((s) => !unreadable.has(s.id));
       if (!skill) {
+        readHeads(hook ?? sys, options.model);
+        allLearned = version;
         await sleep(Math.min(LOOKS_AGAIN_AFTER, options.idleMs));
         continue;
       }

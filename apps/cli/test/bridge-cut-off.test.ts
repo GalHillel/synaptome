@@ -45,7 +45,7 @@ describe('an update of a connected project', () => {
     const [mcp, own] = ['{"mcpServers":{}, "note": 1}', '{"language":   "en"}'];
     put(mcpFile(), mcp);
     put(settings(), own);
-    bridgeInit(sys, project, { hook: true });
+    bridgeInit(sys, project, { hook: true, mcp: true });
     programAt('two');
     const write = ownership.Transaction.prototype.write;
     const rollback = vi.spyOn(ownership.Transaction.prototype, 'rollback').mockReturnValue([]);
@@ -64,7 +64,7 @@ describe('an update of a connected project', () => {
 
   it('that creates the settings file again removes it again', () => {
     put(settings(), '{}');
-    bridgeInit(sys, project, { hook: true });
+    bridgeInit(sys, project, { hook: true, mcp: true });
     fs.rmSync(settings());
     bridgeUpdate(sys, project);
     bridgeRemove(sys, project);
@@ -96,7 +96,7 @@ it('settings that only held hooks of Synaptome leave with the last of them', () 
 });
 
 it('a removal that stops at the task skills can be repeated', () => {
-  bridgeInit(sys, project, { hook: true });
+  bridgeInit(sys, project, { hook: true, mcp: true });
   const rm = fs.rmSync.bind(fs);
   const stopped = vi.spyOn(fs, 'rmSync').mockImplementation((f, o) => {
     if (path.basename(String(f)) === '.synaptome-materialized.json') throw new Error('stopped');
@@ -110,7 +110,7 @@ it('a removal that stops at the task skills can be repeated', () => {
 });
 
 it('a hook the person changed is named, left in place, and not joined by a second one', () => {
-  bridgeInit(sys, project, { hook: true });
+  bridgeInit(sys, project, { hook: true, mcp: true });
   put(settings(), text(settings()).replace('hook user-prompt', 'hook user-prompt --verbose'));
   expect(bridgeStatus(project, sys.home).parts.find((p) => p.name === 'prompt hook')!.state).toBe('changed');
   expect(bridgeUpdate(sys, project).kept).toContainEqual(expect.stringContaining('UserPromptSubmit'));
@@ -128,7 +128,7 @@ describe('the servers a project already had', () => {
   const mine = '{"mcpServers":{"mine":{"command":"x","env":{"TOKEN":"do-not-copy"}}}, "note": 1}';
   it('are never written into the record inside the project, and come back byte for byte', () => {
     put(mcpFile(), mine);
-    bridgeInit(sys, project, { hook: true });
+    bridgeInit(sys, project, { hook: true, mcp: true });
     expect(text(marker())).not.toContain('do-not-copy');
     programAt('two');
     bridgeUpdate(sys, project);
@@ -140,7 +140,7 @@ describe('the servers a project already had', () => {
 
   it('move out of a record that version 1.0.0 wrote', () => {
     put(mcpFile(), mine);
-    bridgeInit(sys, project, { hook: true });
+    bridgeInit(sys, project, { hook: true, mcp: true });
     const record = JSON.parse(text(marker()));
     delete record.mcp.kept;
     delete record.seal;
@@ -164,14 +164,14 @@ it('a change of the project waits for another change of the same files', () => {
     if (sql.startsWith('INSERT INTO host_locks')) held.push(String(args[1]));
     return run(sql, ...args);
   });
-  bridgeInit(sys, project, { hook: true });
+  bridgeInit(sys, project, { hook: true, mcp: true });
   bridgeUpdate(sys, project);
   bridgeRemove(sys, project);
   expect(held.filter((t) => t === mcpFile())).toHaveLength(3);
 });
 
 it('names the record of an update that cannot be read, and writes that record through to the disk', () => {
-  bridgeInit(sys, project, { hook: true });
+  bridgeInit(sys, project, { hook: true, mcp: true });
   programAt('two');
   const written = vi.spyOn(ownership, 'writeAtomic');
   bridgeUpdate(sys, project);
@@ -184,5 +184,5 @@ it('names the record of an update that cannot be read, and writes that record th
 
 it('the place of the program has to be a whole path', () => {
   vi.stubEnv('SYNAPTOME_LAUNCHER', 'bin/synaptome.mjs');
-  expect(() => bridgeInit(sys, project, { hook: true })).toThrow(/SYNAPTOME_LAUNCHER must be an absolute path/);
+  expect(() => bridgeInit(sys, project, { hook: true, mcp: true })).toThrow(/SYNAPTOME_LAUNCHER must be an absolute path/);
 });

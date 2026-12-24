@@ -115,7 +115,10 @@ describe('the word table', () => {
     const table = new WordVectors(folder);
     expect(table.vector('???')).toBeNull();
     expect(table.nearest('???')).toEqual([]);
-    expect(table.nearest('Datenbank', 2).map((m) => m.word)).toEqual(['database', 'security']);
+    for (const _ of [1, 2]) {
+      expect(table.nearest('Datenbank', 2).map((m) => m.word)).toEqual(['database', 'security']);
+      expect(table.nearest('Datenbank').map((m) => m.word)).toEqual(['database']);
+    }
     table.close();
   });
 });

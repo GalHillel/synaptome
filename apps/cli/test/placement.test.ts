@@ -82,10 +82,10 @@ describe('placing a skill in a project', () => {
 
 describe('what a prompt is told', () => {
   const context = async () => JSON.parse((await routeForHook(sys.home, { text: 'Write integration tests for the payment webhook handler', session: { id: 's', project }, host: { id: 'claude-code', event: 'UserPromptSubmit', plain: false } }, performance.now())).output ?? '{}').hookSpecificOutput?.additionalContext ?? '';
-  it('a skill that was placed a moment ago is offered through the tool, and as a project skill from then on', async () => {
+  it('a skill that was placed a moment ago is offered through the command, and as a project skill from then on', async () => {
     add('webhook-tests');
     fs.writeFileSync(path.join(project, PRODUCT.bridgeFile), JSON.stringify(sealRecord(sys.home, project, 'bridge', { materialize: true })));
-    expect(await context()).toMatch(/get_capability/);
+    expect(await context()).toMatch(/To load one, run: .* activate <id> --decision \d+\n/);
     expect(await context()).toContain('project skill "syn-webhook-tests" (Skill tool)');
   });
 
@@ -95,7 +95,7 @@ describe('what a prompt is told', () => {
     const told = async () => (await routeForHook(sys.home, { text: 'Write integration tests for the payment webhook handler', session: { id: 's', project }, host: { id: 'codex', event: 'UserPromptSubmit', plain: true } }, performance.now())).output ?? '';
     await told();
     const second = await told();
-    expect(second).toMatch(/get_capability/);
+    expect(second).toMatch(/To load one, run: .* activate <id> --decision \d+ --host codex\n/);
     expect(second).not.toMatch(/Skill tool/);
     expect(fs.existsSync(path.join(project, '.claude'))).toBe(false);
   });

@@ -53,8 +53,8 @@ synaptome bridge init <project-dir>     # writes only inside that project
 synaptome bridge remove <project-dir>   # takes out what it wrote and you did not change
 ```
 
-It writes `.mcp.json`, `.claude/skills/synaptome/`, `.claude/settings.local.json` (the prompt hook) and
-`.synaptome-bridge.json`. Settings of your account change only with `synaptome hosts connect <host> --user`, which shows
+It writes `.claude/settings.local.json` (the prompt hook and the observer hooks) and `.synaptome-bridge.json`. With
+`--mcp`, or without the prompt hook (`--no-hook`), also `.mcp.json` and `.claude/skills/synaptome/`. Settings of your account change only with `synaptome hosts connect <host> --user`, which shows
 every change and asks first.
 
 ## Upgrade

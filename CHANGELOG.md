@@ -2,13 +2,19 @@
 
 ## 2.0.0 — unreleased
 
-The database moves to schema 25; the upgrade makes a copy first.
+The database moves to schema 26; the upgrade makes a copy first.
 
 ### Changed
 
+- **A host whose hook sees every message is connected by the hook alone.** The MCP server and the skill took room in every
+  turn. `--mcp` and `--skill` add them, for `bridge init` and `init --project` only `--mcp`. Existing connections keep theirs.
+- Ranking keeps what has not changed in memory, so libraries of 1,000 and 10,000 skills are answered in time.
+- A small step, such as correcting a word or changing one value, gets no skill and adds nothing to the context.
+- `synaptome activate` also works where the data folder cannot be written, and then says that nothing was recorded.
 - **Skills are ranked by meaning and by words together, in any language.** A small multilingual encoder comes with the
   package; nothing is downloaded later. Skills that are close but not certain are named to the agent as not verified.
   `routing.meaning.enabled` turns it off, and `doctor` says when it cannot run.
+- Hebrew written in Latin letters (`tasbir li eich osim et ze`) is read as Hebrew before skills are ranked.
 - The `semantic` command and its download are gone. The upgrade removes its settings and vectors, and `repair --fix`
   deletes its files.
 - **An approval belongs to the content that was shown.** `capabilities.approve` in the API needs `contentHash`;
@@ -131,6 +137,8 @@ upgrade makes a copy first.
   [docs/HOSTS.md](docs/HOSTS.md).
 - **An autonomy policy** you sign: within its limits capabilities are approved and installed without asking, every decision
   is recorded in a signed chain, and an emergency stop ends it ([docs/AUTONOMY.md](docs/AUTONOMY.md)).
+- **`synaptome run <agent> "<request>"`** starts an agent that has no hook with a request and the skill that fits it. Eight
+  agents: [docs/HOSTS.md](docs/HOSTS.md#agents-without-a-hook).
 - **`synaptome demo`**: the life of a capability in one command, on example data, without a network.
 - **The MCP server speaks the 2026-07-28 protocol** as well as the older one, and offers approved skills through MCP's own
   skills extension.

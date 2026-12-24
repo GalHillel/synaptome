@@ -65,14 +65,15 @@ describe('init', () => {
     const r = await cli('init', '--project', project);
     expect(r.code, r.err).toBe(0);
     expect(r.json.project).toMatchObject({ dir: project });
-    expect(fs.existsSync(path.join(project, '.mcp.json'))).toBe(true);
+    expect(fs.existsSync(path.join(project, PRODUCT.bridgeFile))).toBe(true);
+    expect(fs.existsSync(path.join(project, '.mcp.json'))).toBe(false);
     expect((await cli('events', '--type', 'bridge.initialised')).out).toContain(project.replace(/\\/g, '\\\\'));
   });
 });
 
 describe('repair', () => {
   it('finds connections and projects with files of another version, and renews them', async () => {
-    await cli('init', '--project', project);
+    await cli('init', '--project', project, '--mcp');
     const skill = path.join(project, '.claude', 'skills', 'synaptome', 'SKILL.md');
     const marker = path.join(project, PRODUCT.bridgeFile);
     const { seal: _, ...record } = JSON.parse(fs.readFileSync(marker, 'utf8'));
@@ -113,7 +114,7 @@ describe('repair', () => {
 
   it('reports nothing on a healthy home, then finds and fixes a deleted install, a deleted installation record and a broken project link', async () => {
     seedApproved();
-    expect((await cli('init', '--project', project)).code).toBe(0);
+    expect((await cli('init', '--project', project, '--mcp')).code).toBe(0);
     expect((await cli('install', 'acme.internal-comms')).code).toBe(0);
     const healthy = await cli('repair');
     expect(healthy.code, healthy.out).toBe(0);
@@ -170,8 +171,8 @@ describe('setting up again', () => {
     const other = path.join(root, 'other');
     fs.mkdirSync(other);
     const shown = execFileSync(process.execPath, [BIN, '--home', home, 'init', '--project', other, '--no-hook'], { encoding: 'utf8' });
-    expect(shown).toMatch(/observer hooks \(9\/9\)/);
-    expect(Object.keys(JSON.parse(fs.readFileSync(path.join(other, '.claude', 'settings.local.json'), 'utf8')).hooks)).toHaveLength(9);
+    expect(shown).toMatch(/observer hooks \(10\/10\)/);
+    expect(Object.keys(JSON.parse(fs.readFileSync(path.join(other, '.claude', 'settings.local.json'), 'utf8')).hooks)).toHaveLength(10);
     const again = await cli('init', '--project', project);
     expect(again.code, again.out).toBe(0);
     expect(again.json.project).toMatchObject({ dir: project, already: true });
@@ -286,7 +287,7 @@ describe('uninstall --everything', () => {
     expect(r.code).toBe(3);
     expect(r.json.error.message).toMatch(/photos, thesis\.docx/);
     expect(fs.readFileSync(path.join(home, 'thesis.docx'), 'utf8')).toBe('mine');
-    expect(fs.existsSync(path.join(project, '.mcp.json'))).toBe(true);
+    expect(fs.existsSync(path.join(project, PRODUCT.bridgeFile))).toBe(true);
   });
 
   it('never deletes a folder that the folder of the person lies in, however the path is written', async () => {

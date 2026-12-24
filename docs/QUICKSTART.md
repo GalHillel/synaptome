@@ -17,7 +17,7 @@ gives machine-readable output. These are also the steps of the clean-room check 
 | 10 | Install (sandbox) | `synaptome install <capability>` | staged into a sandbox copy of the host, verified |
 | 11 | Undo | `synaptome rollback <installation>` | the sandbox is back to what it was |
 | 12 | Route a task | `synaptome route "write release notes from the merged changes"` | the capabilities that fit, or none, with reasons |
-| 13 | Connect a project | `synaptome init --project <folder>` | MCP entry, bridge skill and hook in that folder only |
+| 13 | Connect a project | `synaptome init --project <folder>` | prompt hook and observer hooks in that folder only |
 | 14 | Interfaces | `synaptome` and `synaptome dashboard` | the Terminal Workbench and the Web Command Center, both opening on Get started the first time |
 | 15 | Remove | `synaptome uninstall --everything --yes --delete-data`, then `npm uninstall -g synaptome` | the project folder back to what it was, no data folder, no program |
 

@@ -5,7 +5,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { PRODUCT, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
+import { PRODUCT, setSetting, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
 import { askRanker, isProof, proofOf, rankerNeeded, readNote, startRanker, writeNote } from '../src/ranker-client';
 import { type Encodes, runRanker } from '../src/ranker';
 
@@ -107,6 +107,35 @@ describe('the process that ranks skills by meaning', () => {
     expect(rankerNeeded(sys.home)).toBe(false);
     writeNote(sys.home, { ...readNote(sys.home)!, at: Date.now() - 3_700_000 });
     expect(rankerNeeded(sys.home)).toBe(true);
+  });
+
+  it('practises before it says that it is ready, and leaves no trace of that', async () => {
+    add('notes', 'Write release notes');
+    const heard: string[] = [];
+    let heardWhenReady = 0;
+    start({ open: async () => ({ ...encoder(), encode: async (text) => { if (!readNote(sys.home)?.port) heardWhenReady = heard.push(text); return encoder().encode(text); } }) });
+    await learned(1);
+    expect(heardWhenReady).toBeGreaterThan(4);
+    expect(sys.db.get('SELECT COUNT(*) n FROM route_decisions')).toEqual({ n: 0 });
+    expect(sys.db.get('SELECT COUNT(*) n FROM gaps')).toEqual({ n: 0 });
+  });
+
+  it('answers also when practice fails, and writes down why', async () => {
+    add('notes', 'Write release notes');
+    start({ open: async () => ({ ...encoder(), encode: async (text) => { if (!readNote(sys.home)?.port) throw new Error('too early'); return encoder().encode(text); } }) });
+    await learned(1);
+    expect(hookLog()).toContain('ranking by meaning could not practise: too early');
+    expect(await ask('release')).toEqual(['t.notes']);
+  });
+
+  it('asks the hook to wait a little longer when there are many skills, and not at all when waiting is off', async () => {
+    sys.db.tx(() => { for (let k = 0; k < 200; k++) upsertCapability(sys, { id: `t.s${k}`, name: `s${k}`, description: 'x', kind: 'skill', domain: 'docs', entryFile: 'SKILL.md' } as any, { status: 'blocked' }); });
+    start();
+    await ready();
+    expect(readNote(sys.home)!.waitMs).toBe(124);
+    setSetting(sys.db, 'routing.meaning.waitMs', 0);
+    start();
+    await until(() => readNote(sys.home)?.waitMs === 0);
   });
 
   it('goes on with the other skills when one cannot be learned', async () => {

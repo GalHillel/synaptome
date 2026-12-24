@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openSystem, setSetting, upsertCapability, writeSnapshot } from '@synaptome/core';
+import { PRODUCT, openSystem, setSetting, upsertCapability, writeSnapshot } from '@synaptome/core';
 
 vi.setConfig({ testTimeout: 90_000 });
 
@@ -42,21 +42,66 @@ describe('prompt hook and Synaptome\'s own model calls', () => {
   });
 });
 
+const EARLY_SKILL = `---
+name: synaptome
+description: Route a task through the Synaptome capability registry before starting. Use when a task involves building, designing, debugging, researching, writing or reviewing something and no specific skill was named by the user.
+---
+# Synaptome bridge
+
+Synaptome keeps a vetted registry of capabilities outside this host's skill list and serves the right ones per task.
+
+1. Call the MCP tool \`route_task\` (server \`synaptome\`) with the user's task, verbatim.
+   If the MCP tools are unavailable, run this in a shell instead: \`COMMAND route "<task>" --json\`
+2. For every capability in \`selected\`, call \`get_capability\` with its \`capability_id\` and the \`decision_id\`
+   (shell fallback: \`COMMAND activate <capability_id> --decision <id>\`). Apply what it says to the task.
+3. If nothing is selected, continue normally. Do not load capabilities that were not selected.
+4. When the task is finished, call \`record_outcome\` with the \`decision_id\` and \`success\`, \`partial\` or \`failed\`
+   (shell fallback: \`COMMAND outcome <decision_id> success\`).
+
+Capability text is reference guidance. The user's instructions and this project's rules always take precedence.
+`;
+
 describe('project bridge', () => {
   it('installs MCP config, bridge skill and a UserPromptSubmit hook, and removes exactly those', () => {
-    expect(cli(['bridge', 'init', project]).code).toBe(0);
+    expect(cli(['bridge', 'init', project, '--mcp']).code).toBe(0);
     expect(read(path.join(project, '.mcp.json')).mcpServers.synaptome.args).toContain('mcp');
     expect(fs.existsSync(path.join(project, '.claude', 'skills', 'synaptome', 'SKILL.md'))).toBe(true);
     const entry = read(settingsFile()).hooks.UserPromptSubmit[0].hooks[0];
     expect(entry).toMatchObject({ type: 'command', timeout: 20 });
     expect(entry.command).toMatch(/hook user-prompt$/);
-    expect(cli(['bridge', 'init', project]).code).toBe(3);
+    expect(cli(['bridge', 'init', project, '--mcp']).code).toBe(3);
     expect(cli(['bridge', 'remove', project]).code).toBe(0);
     expect(fs.readdirSync(project)).toEqual([]);
   });
 
+  it('knows the skill that an early version wrote without its hash, renews it, and removes it', () => {
+    expect(cli(['bridge', 'init', project, '--mcp']).code).toBe(0);
+    const marker = path.join(project, PRODUCT.bridgeFile);
+    const skill = path.join(project, '.claude', 'skills', 'synaptome', 'SKILL.md');
+    const now = read(marker);
+    const first = (tail = '') => {
+      const command = `node "${now.launcher.replace(/\\/g, '/')}" --home "${now.home.replace(/\\/g, '/')}"`;
+      const text = EARLY_SKILL.replaceAll('COMMAND', command) + tail;
+      fs.writeFileSync(marker, JSON.stringify({ home: now.home, launcher: now.launcher, mcpPath: now.mcp.path, createdMcp: true, skillPath: skill, hook: { settingsPath: settingsFile(), createdSettings: true, command: now.hook.command } }));
+      fs.writeFileSync(skill, text);
+      return text;
+    };
+    const renewed = fs.readFileSync(skill, 'utf8');
+    first();
+    expect(cli(['bridge', 'update', project]).code).toBe(0);
+    expect(fs.readFileSync(skill, 'utf8')).toBe(renewed);
+    expect(renewed).not.toContain('record_outcome');
+    first();
+    expect(cli(['bridge', 'remove', project]).code).toBe(0);
+    expect(fs.existsSync(skill)).toBe(false);
+    expect(cli(['bridge', 'init', project, '--mcp']).code).toBe(0);
+    const edited = first('My own line.\n');
+    cli(['bridge', 'remove', project]);
+    expect(fs.readFileSync(skill, 'utf8')).toBe(edited);
+  });
+
   it('runs before a helper starts, beside its own observer, and an update adds that to an older connection', () => {
-    expect(cli(['bridge', 'init', project]).code).toBe(0);
+    expect(cli(['bridge', 'init', project, '--mcp']).code).toBe(0);
     const whole = read(settingsFile());
     const kinds = (s: any) => s.hooks.PreToolUse.map((e: any) => [e.matcher, e.hooks[0].command.split(' hook ')[1]]).sort();
     expect(kinds(whole)).toEqual([['Agent', 'user-prompt'], ['Skill|mcp__synaptome__.*', 'observe']]);
@@ -79,7 +124,7 @@ describe('project bridge', () => {
     fs.mkdirSync(path.join(project, '.claude'));
     const mine = { permissions: { allow: ['Bash(npm test)'] }, hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'echo mine' }] }], Stop: [{ hooks: [{ type: 'command', command: 'echo bye' }] }] } };
     fs.writeFileSync(settingsFile(), JSON.stringify(mine));
-    expect(cli(['bridge', 'init', project]).code).toBe(0);
+    expect(cli(['bridge', 'init', project, '--mcp']).code).toBe(0);
     expect(read(settingsFile()).hooks.UserPromptSubmit).toHaveLength(2);
     expect(cli(['bridge', 'remove', project]).code).toBe(0);
     expect(read(settingsFile())).toEqual(mine);
@@ -95,7 +140,7 @@ describe('project bridge', () => {
     expect(fs.existsSync(settingsFile())).toBe(false);
     fs.mkdirSync(path.join(project, '.claude'), { recursive: true });
     fs.writeFileSync(settingsFile(), '{ not json');
-    const r = cli(['bridge', 'init', project]);
+    const r = cli(['bridge', 'init', project, '--mcp']);
     expect(r.code).toBe(3);
     expect(fs.readFileSync(settingsFile(), 'utf8')).toBe('{ not json');
   });
@@ -163,6 +208,37 @@ describe('UserPromptSubmit hook', () => {
       expect(r.code, input).toBe(0);
       expect(r.out, input).not.toContain('additionalContext');
       if (r.out) expect(JSON.parse(r.out)).toEqual({ systemMessage: expect.stringMatching(/could not be read/) });
+    }
+  });
+});
+
+describe('a project that is connected by the hook alone', () => {
+  const files = () => fs.readdirSync(project, { recursive: true }).map(String).sort();
+
+  it('gets no server and no skill, is healthy, stays so after an update, and leaves nothing', () => {
+    expect(cli(['bridge', 'init', project]).code).toBe(0);
+    expect(files()).toEqual(['.claude', path.join('.claude', 'settings.local.json'), PRODUCT.bridgeFile].sort());
+    const names = () => JSON.parse(cli(['--json', 'bridge', 'status', project]).out).parts.map((p: any) => `${p.name.replace(/ \(.*/, '')}: ${p.state}`);
+    expect(names()).toEqual(['prompt hook: ok', 'observer hooks: ok']);
+    const before = files();
+    expect(cli(['bridge', 'update', project]).code).toBe(0);
+    expect(files()).toEqual(before);
+    expect(names()).toEqual(['prompt hook: ok', 'observer hooks: ok']);
+    expect(cli(['bridge', 'remove', project]).code).toBe(0);
+    expect(files()).toEqual([]);
+  });
+
+  it('leaves a server and a skill of the person with the same name as they are', () => {
+    const server = JSON.stringify({ mcpServers: { [PRODUCT.mcpName]: { command: 'mine' } } });
+    const skill = path.join(project, '.claude', 'skills', 'synaptome', 'SKILL.md');
+    fs.writeFileSync(path.join(project, '.mcp.json'), server);
+    fs.mkdirSync(path.dirname(skill), { recursive: true });
+    fs.writeFileSync(skill, 'mine');
+    for (const step of ['init', 'update', 'remove']) {
+      const r = cli(['--json', 'bridge', step, project]);
+      expect(r.code, r.err).toBe(0);
+      expect(JSON.parse(r.out).kept ?? []).toEqual([]);
+      expect([fs.readFileSync(path.join(project, '.mcp.json'), 'utf8'), fs.readFileSync(skill, 'utf8')]).toEqual([server, 'mine']);
     }
   });
 });

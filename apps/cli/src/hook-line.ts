@@ -92,7 +92,7 @@ export function hookOutput(host: HookHost, context: string, line: string): strin
   if (host.plain) return context || null;
   if (host.steps) return context ? JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: context } }] }) : null;
   const output = {
-    ...(SHOWS_LINE.includes(host.id) ? { systemMessage: line } : {}),
+    ...(host.shown || SHOWS_LINE.includes(host.id) ? { systemMessage: line } : {}),
     ...(context ? { hookSpecificOutput: { hookEventName: host.event, additionalContext: context } } : {}),
   };
   return Object.keys(output).length ? JSON.stringify(output) : null;

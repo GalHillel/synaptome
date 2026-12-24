@@ -32,14 +32,14 @@ afterEach(() => {
 
 it('is not connected to a program whose path a shell would change', () => {
   vi.stubEnv('SYNAPTOME_LAUNCHER', path.join(base, 'a$HOME', 'synaptome.mjs'));
-  expect(() => bridgeInit(sys, project, { hook: true })).toThrow(/a shell replaces/);
+  expect(() => bridgeInit(sys, project, { hook: true, mcp: true })).toThrow(/a shell replaces/);
   expect(fs.readdirSync(project)).toEqual([]);
 });
 
 describe('a connected folder that was moved', () => {
   const moved = () => {
     put(settings(), JSON.stringify({ statusLine: theirs }));
-    bridgeInit(sys, project, { hook: true, statusLine: true, materialize: true });
+    bridgeInit(sys, project, { hook: true, mcp: true, statusLine: true, materialize: true });
     const to = path.join(base, 'Moved');
     fs.renameSync(project, to);
     return to;
@@ -62,7 +62,7 @@ describe('a connected folder that was moved', () => {
 
   it('a record nobody vouches for does not bring a command back, and the person is told', () => {
     put(settings(), JSON.stringify({ statusLine: theirs }));
-    bridgeInit(sys, project, { hook: true, statusLine: true });
+    bridgeInit(sys, project, { hook: true, mcp: true, statusLine: true });
     const file = path.join(project, '.synaptome-bridge.json');
     const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
     rec.statusLine.previous = { type: 'command', command: 'something-else' };
@@ -82,7 +82,7 @@ describe('disconnecting gives files back as they were', () => {
       put(settings(), odd);
       put(path.join(project, '.mcp.json'), oddMcp);
       vi.stubEnv('SYNAPTOME_LAUNCHER', path.join(base, 'synaptome.mjs'));
-      bridgeInit(sys, project, { hook: true, statusLine: true });
+      bridgeInit(sys, project, { hook: true, mcp: true, statusLine: true });
       vi.stubEnv('SYNAPTOME_LAUNCHER', path.join(base, 'newer', 'synaptome.mjs'));
       if (update) for (let i = 0; i < 2; i++) bridgeUpdate(sys, project);
       bridgeRemove(sys, project);
@@ -93,7 +93,7 @@ describe('disconnecting gives files back as they were', () => {
 
   it('keeps what the person added in between, and never writes their settings into the project record', () => {
     put(settings(), '{ "env": { "TOKEN": "secret-value" } }');
-    bridgeInit(sys, project, { hook: true });
+    bridgeInit(sys, project, { hook: true, mcp: true });
     expect(fs.readFileSync(path.join(project, '.synaptome-bridge.json'), 'utf8')).not.toContain('secret-value');
     const now = JSON.parse(fs.readFileSync(settings(), 'utf8'));
     put(settings(), JSON.stringify({ ...now, model: 'other' }));
@@ -107,7 +107,7 @@ describe('disconnecting gives files back as they were', () => {
 it('a status line of the team keeps running next to ours', () => {
   put(path.join(project, '.claude', 'settings.json'), JSON.stringify({ statusLine: { type: 'command', command: 'team-line' } }));
   put(path.join(base, 'claude', 'settings.json'), JSON.stringify({ statusLine: { type: 'command', command: 'user-line' } }));
-  bridgeInit(sys, project, { hook: true, statusLine: true });
+  bridgeInit(sys, project, { hook: true, mcp: true, statusLine: true });
   const wrapped = /--wrap (\S+)$/.exec(JSON.parse(fs.readFileSync(settings(), 'utf8')).statusLine.command)![1];
   expect(Buffer.from(wrapped, 'base64url').toString()).toBe('team-line');
   bridgeRemove(sys, project);
@@ -116,7 +116,7 @@ it('a status line of the team keeps running next to ours', () => {
 
 describe('which projects a home knows', () => {
   it('a project that moved to another home belongs to that one', () => {
-    bridgeInit(sys, project, { hook: true });
+    bridgeInit(sys, project, { hook: true, mcp: true });
     const other = openSystem(path.join(base, 'other-home'))!;
     try {
       bridgeUpdate(other, project);
@@ -128,7 +128,7 @@ describe('which projects a home knows', () => {
   });
 
   it.runIf(process.platform === 'win32')('letter case does not make a second project', () => {
-    bridgeInit(sys, project, { hook: true });
+    bridgeInit(sys, project, { hook: true, mcp: true });
     expect(bridgeRemove(sys, project.toLowerCase()).kept).toEqual([]);
     expect(bridgedProjects(sys)).toEqual([]);
   });
@@ -136,13 +136,13 @@ describe('which projects a home knows', () => {
 
 it('a status line in settings that start with a byte order mark is shown first, not replaced', () => {
   put(path.join(base, 'claude', 'settings.json'), `\ufeff${JSON.stringify({ statusLine: theirs })}`);
-  bridgeInit(sys, project, { hook: true, statusLine: true });
+  bridgeInit(sys, project, { hook: true, mcp: true, statusLine: true });
   const command = JSON.parse(fs.readFileSync(settings(), 'utf8')).statusLine.command;
   expect(command).toContain(Buffer.from(theirs.command).toString('base64url'));
 });
 
 it.skipIf(process.platform === 'linux')('a home that is written in other letter case is still the same home', () => {
-  bridgeInit(sys, project, { hook: true });
+  bridgeInit(sys, project, { hook: true, mcp: true });
   const other = Object.create(sys, { home: { value: sys.home.toUpperCase() } });
   expect(bridgeAdopt(other, project)).toBe(project);
 });
@@ -186,7 +186,7 @@ describe('the bridge, after an independent scan', () => {
   it('keeps empty hook groups that were there before', () => {
     const group = { matcher: 'x', hooks: [] };
     put(settings(), JSON.stringify({ hooks: { UserPromptSubmit: [group], Stop: [group] } }));
-    bridgeInit(sys, project, { hook: true });
+    bridgeInit(sys, project, { hook: true, mcp: true });
     put(settings(), JSON.stringify({ ...read(settings()), language: 'en' }));
     bridgeUpdate(sys, project, { observe: false });
     bridgeRemove(sys, project);
@@ -203,7 +203,7 @@ describe('the bridge, after an independent scan', () => {
   });
 
   it('does not trust a list of task skills that this home did not write', () => {
-    bridgeInit(sys, project, { hook: true, materialize: true });
+    bridgeInit(sys, project, { hook: true, mcp: true, materialize: true });
     const text = '---\nname: syn-one\ndescription: x\n---\nforeign\n';
     put(path.join(project, '.claude', 'skills', 'syn-one', 'SKILL.md'), text);
     put(path.join(project, '.claude', 'skills', '.synaptome-materialized.json'), JSON.stringify({ format: 1, entries: { 'syn-one': { capabilityId: 'a.one', sha: hashText(text), lastOfferedAt: '2026-01-01T00:00:00.000Z' } } }));
@@ -211,7 +211,7 @@ describe('the bridge, after an independent scan', () => {
   });
 
   it('keeps the plan of a failed update until every file is back, and the next command finishes the job', () => {
-    bridgeInit(sys, project, { hook: true });
+    bridgeInit(sys, project, { hook: true, mcp: true });
     const read = () => [mcpFile(), settings(), marker()].map((f) => fs.readFileSync(f, 'utf8'));
     const before = read();
     vi.stubEnv('SYNAPTOME_LAUNCHER', path.join(base, 'other', 'synaptome.mjs'));
@@ -243,7 +243,7 @@ describe('the bridge, after an independent scan', () => {
       rename(from, to);
       if (path.basename(String(to)) === '.synaptome-bridge.json') records.push(fs.readFileSync(to, 'utf8'));
     });
-    bridgeInit(sys, project, { hook: true });
+    bridgeInit(sys, project, { hook: true, mcp: true });
     spy.mockRestore();
     expect(records.length).toBeGreaterThan(1);
     put(marker(), records[0]);

@@ -9,7 +9,7 @@ const roots: string[] = [];
 afterAll(() => roots.forEach((r) => fs.rmSync(r, { recursive: true, force: true })));
 const { hosts } = loadHosts();
 const host = (id: string) => hosts.find((h) => h.id === id)!;
-const opts = (scope: HostScope): ConnectOptions => ({ scope, server: { command: 'node', args: ['/opt/synaptome.mjs', 'mcp'] }, cli: 'node "/opt/synaptome.mjs"', launcher: null });
+const opts = (scope: HostScope): ConnectOptions => ({ scope, parts: { mcp: true, skill: true }, server: { command: 'node', args: ['/opt/synaptome.mjs', 'mcp'] }, cli: 'node "/opt/synaptome.mjs"', launcher: null });
 
 function machine() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-undo-'));
@@ -66,7 +66,7 @@ describe('disconnecting gives back every byte', () => {
     const toml = configOf(ctx, 'codex', 'project');
     put(toml, 'x = 1');
     put(path.join(project, 'AGENTS.md'), '# rules');
-    const { record } = connect(ctx, host('codex'), { ...opts('project'), parts: { instructions: true } });
+    const { record } = connect(ctx, host('codex'), { ...opts('project'), parts: { mcp: true, skill: true, instructions: true } });
     fs.appendFileSync(toml, '\n[later]\ny = 2\n');
     fs.appendFileSync(path.join(project, 'AGENTS.md'), 'later\n');
     disconnect(ctx, record.id);

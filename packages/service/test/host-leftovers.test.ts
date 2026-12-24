@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { tempSystem } from '@synaptome/core';
 import { view } from '../../../apps/terminal-workbench/src/views/hosts';
 import { createApi } from '../src/index';
+import { connectHost } from '../src/hosts';
 
 let sys: ReturnType<typeof tempSystem>;
 let api: ReturnType<typeof createApi>;
@@ -16,9 +17,8 @@ afterEach(() => sys.dispose());
 it('does not call a host connected when only what the owner changed is left of it', async () => {
   const project = path.join(sys.home, 'project');
   fs.mkdirSync(project);
-  const target = { host: 'claude-code', scope: 'project', project };
-  const plan: any = await api.call('hosts.plan', target);
-  await api.call('hosts.connect', { ...target, expect: plan.fingerprint });
+  const target = { host: 'claude-code', scope: 'project' as const, project, parts: { mcp: true } };
+  connectHost(sys, target);
   const host = async () => ((await api.call('hosts.list')) as any).hosts.find((h: any) => h.id === 'claude-code');
   const [c] = (await host()).connections;
   const file = c.parts.find((p: any) => p.file.endsWith('.mcp.json')).file;

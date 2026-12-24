@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { type RouteDecision, tempSystem, upsertCapability } from '@synaptome/core';
-import { type MeaningMatch, decideRoute, droppedByMeaning, getDecision, joinMeaning, routeTask } from '../src/index';
+import { type MeaningMatch, decideRoute, droppedByMeaning, getDecision, joinMeaning, namesASkill, routeTask, smallStep } from '../src/index';
 
 let sys: ReturnType<typeof tempSystem>;
 beforeEach(() => { sys = tempSystem(); });
 afterEach(() => sys.dispose());
 const TASK = 'Build a FastAPI service in Python with pytest tests for the routers';
 const add = (id: string, description: string) => upsertCapability(sys, { id: `t.${id}`, name: id, description, kind: 'skill', domain: 'backend', entryFile: 'SKILL.md' } as any, { status: 'approved' });
-const matches = (ids: string[], closeness = 0.5): MeaningMatch[] => ids.map((id, i) => ({ capabilityId: `t.${id}`, score: 20 - i, sentence: closeness, part: closeness }));
+const matches = (ids: string[], closeness = 0.5): MeaningMatch[] => ids.map((id, i) => ({ capabilityId: `t.${id}`, score: 20 - i, sentence: closeness, part: closeness, parts: [] }));
 const chosen = (d: RouteDecision) => d.selected.map((s) => s.capabilityId);
 const offered = (d: RouteDecision) => d.near?.map((n) => n.capabilityId);
 const two = () => {
@@ -73,4 +73,44 @@ it('stores why a skill was dropped', () => {
   const stored = getDecision(sys, d.id)!;
   expect(chosen(stored as any)).toEqual(['t.fastapi-patterns']);
   expect(JSON.stringify(stored)).toContain('meaning check: matched on words, but another skill is closer');
+});
+
+const clearly = (ids: string[], gap: number, closeness = 0.5): MeaningMatch[] => matches(ids, closeness).map((m, i) => ({ ...m, score: 20 - i * gap, parts: [2, 0] }));
+
+it('chooses the skill that is much closer than every other, with its closest parts', () => {
+  for (const id of ['bills', 'a-one', 'b-two', 'c-three', 'd-four']) add(id, 'Prepare invoices for customers');
+  const ids = ['bills', 'a-one', 'b-two', 'c-three', 'd-four'];
+  const before = decideRoute(sys, 'Summarise the quarterly numbers for our accountant please');
+  const d = joinMeaning(sys, before, clearly(ids, 2.75));
+  expect(d.selected).toMatchObject([{ capabilityId: 't.bills', confidence: 0.9, parts: [2, 0] }]);
+  expect(offered(d)).toEqual(['t.a-one', 't.b-two', 't.c-three']);
+  const unsure = joinMeaning(sys, before, clearly(ids, 2.65));
+  expect(unsure.selected).toEqual([]);
+  expect(offered(unsure)).toHaveLength(5);
+  expect(joinMeaning(sys, before, clearly(ids, 9, 0.3)).selected).toEqual([]);
+  expect(joinMeaning(sys, before, clearly(['bills'], 9)).selected).toEqual([]);
+});
+
+it('keeps the reasons of a skill that words chose too, and never chooses one that rules the task out', () => {
+  const before = two();
+  const words = before.selected.find((s) => s.capabilityId === 't.fastapi-patterns')!;
+  expect(joinMeaning(sys, before, clearly(['fastapi-patterns', 'python-testing'], 5)).selected).toEqual([{ ...words, parts: [2, 0] }]);
+  add('no-python', 'Build web services. Never: python');
+  sys.db.run("UPDATE capabilities SET record = json_set(record, '$.activation', json('[\"never: python\"]')) WHERE id = 't.no-python'");
+  expect(chosen(joinMeaning(sys, before, clearly(['no-python', 'fastapi-patterns'], 5)))).toEqual([]);
+});
+
+it('gives nothing for a small step', () => {
+  expect(smallStep('Set the port to 8080')).toMatchObject({ task: 'Set the port to 8080', selected: [], near: [], plan: [], gaps: [], analysis: { intent: { kind: 'trivial' } } });
+});
+
+it('knows when the person named a skill that may be used', () => {
+  add('python-testing', 'Testing Python code');
+  add('ship', 'Ship a change');
+  const named = (task: string) => namesASkill(sys, task);
+  expect(['use python-testing here', 'Python testing please', '/ship', 'ship it', 'my-python-testing-list', '/shipping'].map(named)).toEqual([true, true, true, false, true, false]);
+  add('year-in-review', 'Look back at a year');
+  expect(named('my year in review')).toBe(true);
+  sys.db.run("UPDATE capabilities SET status = 'blocked' WHERE id = 't.ship'");
+  expect(named('/ship')).toBe(false);
 });

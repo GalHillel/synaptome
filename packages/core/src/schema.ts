@@ -232,6 +232,7 @@ export interface RouteSelection {
   installed: boolean;
   confidence?: number;
   evidence?: string[];
+  parts?: number[];
 }
 export interface NearMatch {
   capabilityId: string;

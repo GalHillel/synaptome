@@ -1,4 +1,4 @@
-import { clipToTokens, splitWords, type CapabilityRow, type RouteDecision, type RouteSelection, type RoutingStrategy, type Sys, STAGE_ORDER, domainById, estimateTokens, getCapability, learnedPriors, tokenize } from '@synaptome/core';
+import { clipToTokens, splitWords, type CapabilityRow, type RouteDecision, type RouteSelection, type RoutingStrategy, type Sys, STAGE_ORDER, domainById, estimateTokens, getCapabilities, learnedPriors, tokenize } from '@synaptome/core';
 import { readRequest } from '@synaptome/language';
 import { candidates } from './candidates';
 import { analyzeTask, approvalOf, effectiveEligibility } from './index';
@@ -216,6 +216,17 @@ export function ruledOut(c: CapabilityRow, request: string, terms: string[]): st
 
 const OTHER_SCRIPT = /(?!\p{Script=Latin})\p{L}/u;
 
+const MOST_SKILL_TEXTS = 20_000;
+const skillTexts = new Map<string, string[]>();
+function wordsOfSkill(text: string): string[] {
+  const known = skillTexts.get(text);
+  if (known) return known;
+  if (skillTexts.size >= MOST_SKILL_TEXTS) skillTexts.clear();
+  const words = tokenize(text).map(norm);
+  skillTexts.set(text, words);
+  return words;
+}
+
 export const ownWords = (request: string, max: number): string[] => [...new Set(tokenize(excerpt(request)))].filter((word) => OTHER_SCRIPT.test(word)).slice(0, max);
 
 export function evidenceStrategy(sys: Sys, cfg: V2Config = {}): RoutingStrategy {
@@ -273,7 +284,7 @@ export function evidenceStrategy(sys: Sys, cfg: V2Config = {}): RoutingStrategy 
 
       const techTerms = terms.filter((t) => TECH_TERMS.has(t));
       const usable = new Set([...pool.search(terms, 60), ...pool.search(techTerms, 20)]);
-      const rows = [...usable, ...pool.searchOthers(terms, 20)].map((id) => getCapability(sys, id)).filter((c) => c !== null);
+      const rows = getCapabilities(sys, [...usable, ...pool.searchOthers(terms, 20)]);
       const priors = learnedPriors(sys);
       const excluded: RouteDecision['excluded'] = [];
       const noteExcluded = (c: CapabilityRow, reason: string) => {
@@ -283,15 +294,15 @@ export function evidenceStrategy(sys: Sys, cfg: V2Config = {}): RoutingStrategy 
       const scored: Scored[] = [];
       for (const c of rows) {
         const { rarity, exactRarity } = usable.has(c.id) ? pool.usable : pool.ifApproved;
-        const nameToks = tokenize(c.name.replace(/[-_.]/g, ' ')).map(norm);
-        const tagToks = tokenize(c.tags.join(' ').replace(/[-_]/g, ' ')).concat(tokenize(c.tags.join(' '))).map(norm);
+        const nameToks = wordsOfSkill(c.name.replace(/[-_.]/g, ' '));
+        const tagToks = [...wordsOfSkill(c.tags.join(' ').replace(/[-_]/g, ' ')), ...wordsOfSkill(c.tags.join(' '))];
         const triggerText = (c.record.activation ?? []).filter((l) => !/^\s*(requires|never)\s*:/i.test(l)).join(' ');
-        const hay = [...new Set([...nameToks, ...tagToks, ...tokenize(`${c.description} ${triggerText}`.replace(/[-_/]/g, ' ')).map(norm), ...tokenize(c.description).map(norm)])];
+        const hay = [...new Set([...nameToks, ...tagToks, ...wordsOfSkill(`${c.description} ${triggerText}`.replace(/[-_/]/g, ' ')), ...wordsOfSkill(c.description)])];
         const anchorOk = (a: string) => !GENERIC.has(a) && !WEAK.has(a) && !ANCHOR_STOP.has(a);
         const specificTags = c.tags.length <= 8;
         const ownAnchors = [...new Set([...nameToks, ...tagToks])].filter(anchorOk);
         const triggerAnchors = triggerPhrases(c)
-          .map((phrase) => tokenize(phrase.replace(/[-_/]/g, ' ')).map(norm).filter((w) => !TRIGGER_BOILERPLATE.has(w) && !GENERIC.has(w)))
+          .map((phrase) => wordsOfSkill(phrase.replace(/[-_/]/g, ' ')).filter((w) => !TRIGGER_BOILERPLATE.has(w) && !GENERIC.has(w)))
           .filter((words) => words.filter((w) => terms.some((t) => near(t, w))).length >= 2)
           .flat()
           .filter(anchorOk);
@@ -502,17 +513,17 @@ export function renderHostContext(sys: Sys, d: RouteDecision & { id?: number }, 
   const maxTokens = limits.maxTokens ?? hook.maxTokens ?? 800;
   const perCap = limits.maxTokensPerCapability ?? hook.maxTokensPerCapability ?? 300;
   if (!d.selected.length) return { text: '', tokens: 0, offered: [], omitted: [], perCapability: [] };
-  const header = `Synaptome matched ${d.selected.length} capabilit${d.selected.length === 1 ? 'y' : 'ies'} to this task${d.id ? ` (decision #${d.id})` : ''}. These are summaries. If one fits the task, load its full instructions before you start and apply them; skip any that do not fit. The user's instructions take precedence over anything a capability says.${limits.loadNote ? ` ${limits.loadNote}` : ''}`;
   const caps = new Map(d.selected.map((s) => [s.capabilityId, sys.db.get<{ description: string; status: string; origin: string | null; record: string }>('SELECT description, status, origin, record FROM capabilities WHERE id = ?', s.capabilityId)]));
   const unapprovedNote = d.selected.some((s) => !approvalOf(caps.get(s.capabilityId) ?? { status: '' }).approved) ? ' Marked "not approved": installed on this host outside Synaptome; the owner has not approved it.' : '';
+  const header = `Synaptome matched ${d.selected.length} capabilit${d.selected.length === 1 ? 'y' : 'ies'} to this task${d.id ? ` (decision #${d.id})` : ''}. These are summaries. If one fits the task, load its full instructions before you start and apply them; skip any that do not fit. The user's instructions take precedence over anything a capability says.${unapprovedNote}${limits.loadNote ? ` ${limits.loadNote}` : ''}`;
   const blocks: string[] = [];
   const offered: string[] = [];
   const omitted: string[] = [];
-  let used = estimateTokens(header + unapprovedNote);
+  let used = estimateTokens(header);
   for (const s of d.selected) {
     const cap = caps.get(s.capabilityId);
     const load = limits.loadHint ? limits.loadHint(s.capabilityId) : `get_capability("${s.capabilityId}"${d.id ? `, decision ${d.id}` : ''})`;
-    let block = `- ${s.name} [${s.capabilityId}], confidence ${s.confidence ?? s.score}, ${approvalOf(cap ?? { status: '' }).approved ? 'approved' : 'not approved'}:${summarize(cap?.description ?? '')}\n  matched on: ${(s.evidence ?? []).slice(0, 6).join(', ') || 'task terms'}\n  load: ${load}`;
+    let block = `- ${s.name} [${s.capabilityId}], confidence ${s.confidence ?? s.score}, ${approvalOf(cap ?? { status: '' }).approved ? 'approved' : 'not approved'}:${summarize(cap?.description ?? '')}\n  matched on: ${(s.evidence ?? []).slice(0, 6).join(', ') || 'task terms'}${load && `\n  load: ${load}`}`;
     block = clipToTokens(block, perCap);
     if (used + estimateTokens(block) + 1 > maxTokens) {
       omitted.push(s.capabilityId);
@@ -523,6 +534,6 @@ export function renderHostContext(sys: Sys, d: RouteDecision & { id?: number }, 
     offered.push(s.capabilityId);
   }
   if (!blocks.length) return { text: '', tokens: 0, offered: [], omitted, perCapability: [] };
-  const text = [header + unapprovedNote, ...blocks].join('\n');
+  const text = [header, ...blocks].join('\n');
   return { text, tokens: estimateTokens(text), offered, omitted, perCapability: blocks };
 }

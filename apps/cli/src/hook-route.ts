@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PRODUCT, type RouteDecision, type Sys, appendSpool, estimateTokens, isSealed, openForHook } from '@synaptome/core';
+import { PRODUCT, type RouteDecision, type RouteSelection, type Sys, appendSpool, estimateTokens, isSealed, openForHook } from '@synaptome/core';
 import { decideRoute, droppedByMeaning, nearMatches, recordHostContext, renderHostContext, storeDecision } from '@synaptome/router';
 import { type Told, hookOutput, lineFor } from './hook-line';
 import { meaningFor } from './meaning';
@@ -35,7 +35,14 @@ export async function routeForHook(home: string | undefined, r: HookRequest, sta
   }
 }
 
-export async function deliver(sys: Sys, r: HookRequest, decided: RouteDecision, { started, meaningMs, notes }: { started: number; meaningMs?: number; notes: HookNote[] }): Promise<HookAnswer> {
+export interface Delivery {
+  started: number;
+  meaningMs?: number;
+  notes: HookNote[];
+  neededPart?: (sys: Sys, s: RouteSelection, about: { decisionId: number; host: string; read: string; maxTokens: number }) => string | null;
+}
+
+export async function deliver(sys: Sys, r: HookRequest, decided: RouteDecision, { started, meaningMs, notes, neededPart }: Delivery): Promise<HookAnswer> {
   const { text, launcher, session, host } = r;
   const problem = (message: string) => notes.push({ level: 'problem', message });
   const d = { ...decided, id: 0 };
@@ -65,12 +72,22 @@ export async function deliver(sys: Sys, r: HookRequest, decided: RouteDecision, 
   }
   const fwd = (p: string) => p.replace(/\\/g, '/');
   const cli = launcher ? `node "${fwd(launcher)}" --home "${fwd(sys.home)}"` : PRODUCT.bin;
-  const sent = renderHostContext(sys, d, {
-    loadNote: ready.size ? 'Those marked as project skills are available now: load them with the Skill tool by that name.' : `To load one: MCP tool get_capability, or run: ${cli} activate <id>${d.id ? ` --decision ${d.id}` : ''}`,
-    loadHint: ready.size ? (id) => (ready.has(id) ? `project skill "${ready.get(id)}" (Skill tool)` : `get_capability("${id}", decision ${d.id})`) : undefined,
+  const read = `${cli} activate <id>${d.id ? ` --decision ${d.id}` : ''}${host.id === 'claude-code' ? '' : ` --host ${host.id}`}`;
+  const { maxTokens } = sys.settings().routing.hook;
+  let given: string | null = null;
+  if (neededPart && d.id && d.selected[0]?.parts && !ready.size) {
+    try {
+      given = neededPart(sys, d.selected[0], { decisionId: d.id, host: host.id, read, maxTokens });
+    } catch (e) {
+      problem(`the needed part of ${d.selected[0].capabilityId} was not given: ${(e as Error).message}`);
+    }
+  }
+  const sent = given ? { text: given, offered: [d.selected[0].capabilityId] } : renderHostContext(sys, d, {
+    loadNote: [ready.size && 'Those marked as project skills are available now: load them with the Skill tool by that name.', ready.size < d.selected.length && `To load one, run: ${read}`].filter(Boolean).join(' '),
+    loadHint: (id) => (ready.has(id) ? `project skill "${ready.get(id)}" (Skill tool)` : ''),
   });
   let inline: { capabilityId: string; tokens: number; confidence: number; block: string } | null = null;
-  if (sent.text && options.inline) {
+  if (sent.text && !given && options.inline) {
     try {
       const { inlineForDecision } = await import('./inline');
       inline = inlineForDecision(sys, d.selected).inlined;
@@ -80,8 +97,8 @@ export async function deliver(sys: Sys, r: HookRequest, decided: RouteDecision, 
   }
   let near = d.near ?? (sent.text || d.selected.length ? [] : nearMatches(sys, text, { max: 3, minShared: 3, exclude: droppedByMeaning(d) }));
   const others = `not verified for this task: ${near.map((n) => n.capabilityId).join(', ')}`;
-  const closest = sent.text ? `${sent.text}\nAlso close, ${others}` : `Synaptome selected no skill. Closest by name and description, ${others}. To read one: MCP tool get_capability, or run: ${cli} activate <id>`;
-  if (inline || estimateTokens(closest) > sys.settings().routing.hook.maxTokens) near = [];
+  const closest = sent.text ? `${sent.text}\nAlso close, ${others}` : `Synaptome selected no skill. Closest by name and description, ${others}. To read one, run: ${read}`;
+  if (inline || estimateTokens(closest) > maxTokens) near = [];
   const context = near.length ? closest : inline ? `${sent.text}
 
 ${inline.block}` : sent.text;

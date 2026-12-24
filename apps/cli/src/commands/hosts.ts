@@ -41,7 +41,7 @@ export function planText(p: ConnectionPlan): string {
 interface TargetOpts { project?: string; user?: boolean; hook?: boolean; skill?: boolean; mcp?: boolean; instructions?: boolean; observe?: boolean; portable?: boolean }
 const targetOf = (host: string, o: TargetOpts): HostTarget => ({
   host, scope: o.user ? 'user' : 'project', project: o.project, observe: o.observe, portable: o.portable,
-  parts: { ...(o.hook === false ? { hook: false } : {}), ...(o.skill === false ? { skill: false } : {}), ...(o.mcp === false ? { mcp: false } : {}), ...(o.instructions !== undefined ? { instructions: o.instructions } : {}) },
+  parts: { ...(o.hook === false ? { hook: false } : {}), ...(o.skill === undefined ? {} : { skill: o.skill }), ...(o.mcp === undefined ? {} : { mcp: o.mcp }), ...(o.instructions === undefined ? {} : { instructions: o.instructions }) },
 });
 
 export function registerHosts(program: Command) {
@@ -83,7 +83,9 @@ export function registerHosts(program: Command) {
 
   target(hosts.command('connect <host>'))
     .description('connect a host: shows every change first, writes nothing without your yes, and can be undone exactly')
+    .option('--mcp', 'add the MCP server (default: only where the host has no prompt hook)')
     .option('--no-mcp', 'without the MCP server')
+    .option('--skill', 'add the bridge skill (default: only where the host has no prompt hook)')
     .option('--no-skill', 'without the bridge skill')
     .option('--no-hook', 'without the prompt hook')
     .option('--no-observe', 'without session observation (names of loaded skills only)')

@@ -22,18 +22,20 @@ nothing was selected, or the router is unsure, near matches are added and marked
 **Ranking by meaning.** A small multilingual encoder comes with the package (D-097, D-098). A background process of this
 home holds it and compares the task with the description and the text of every approved skill. A skill that was selected by
 words stays selected only when it is also the closest by meaning. Up to ten close skills are named as not verified, and the
-agent decides. Without an answer in time the words decide alone. `routing.meaning.enabled`, `routing.meaning.waitMs` and
+agent decides. The process keeps the skills in memory and reads them again when one has changed (D-115). The hook waits for
+it 120 ms, and one more for every 50 skills. Without an answer in time the words decide alone. `routing.meaning.enabled`, `routing.meaning.waitMs` and
 `routing.meaning.idleMinutes` control it.
 
 ## Known weaknesses
 
 - A selection still needs words. A task that describes its subject without naming it gets close skills as names only: on
-  200 real requests the right skill was selected 6 times and delivered, selected or named, 132 times (measured, on the set
-  used for tuning).
+  200 real requests the right skill was given with its text 55 times and delivered, given or named, 129 times (measured, on
+  the set used for tuning).
 - No encoder that fits the package finds the right skill among the first three for 90 of 100 requests in every language. The
   one that ships reaches 70 on average over 52 languages, 86 in English and 65 in Hebrew (measured on a development set).
-- In a registry of about a thousand skills a fitting skill is missed about half the time. Figures:
-  [BENCHMARKS.md](BENCHMARKS.md).
+- More skills make it harder. For the 200 requests above, the right skill is among the first three 146 times and among the
+  first ten 178 times with 200 skills, and 127 and 161 times with 1,005 real public skills (measured, same set). Other
+  figures: [BENCHMARKS.md](BENCHMARKS.md).
 - Hebrew comes from a word list that ships with the program. Other languages need a table that this version does not
   install yet.
 
@@ -42,11 +44,22 @@ agent decides. Without an answer in time the words decide alone. `routing.meanin
 | Way | What it does | Who decides |
 |---|---|---|
 | Prompt hook, `synaptome hook user-prompt` | routes a prompt and adds a short summary of what fits, at most 800 tokens; adds nothing when nothing fits | the host, on every prompt |
+| Shell command, `synaptome activate` | prints an approved skill; the hook names the command where it offers one | the model |
 | MCP server, `synaptome mcp` | `route_task`, `get_capability`, `search_capabilities`, `record_outcome` | the model |
 | Skill or instructions file | tells the model when to ask | the model |
 
+In Claude Code, the hook also notes how checks ended. After a shell command that ran tests, a type check, a linter or a build,
+it keeps the kind of check and whether it passed, and never the command or its output. From these it sets the outcome of the
+last routed request: `success` when the last result of every kind passed, `failed` when the last check failed, otherwise
+`partial`. When a pipe or another command could have changed the exit code, nothing is noted. The model is not asked to report.
+
+When one approved skill is much closer in meaning to the request than every other, the hook adds the parts of it that are closest
+to the request, within the same limit. When it is less clear, the hook adds only names, and the model chooses. A small step, such as
+correcting a word or asking for a version number, gets nothing (D-114).
+
 The full text of a capability is sent only when it is asked for by `get_capability` or `synaptome activate`. Each delivery
-is recorded with the decision, the host and its size. The text starts with a note that it is reference material and that
+is recorded with the decision, the host and its size. Some agents run shell commands in a sandbox that cannot write the data
+folder. There `synaptome activate` still prints the skill, and says that the delivery was not recorded. The text starts with a note that it is reference material and that
 the user's instructions come first.
 
 In Claude Code, Codex, Droid, Gemini CLI, Kilo Code, Kimi Code, OpenCode, Pi and Qwen Code the person also sees one line for
@@ -58,8 +71,8 @@ Which hosts have a prompt hook, and what was seen in each, is in [HOSTS.md](HOST
 
 ## Claude Code in one project
 
-`synaptome bridge init <project>` writes the server entry in `.mcp.json`, one skill, and hooks in
-`.claude/settings.local.json`. `--no-hook` leaves the hooks out and `--no-observe` only those that record events. The
+`synaptome bridge init <project>` writes hooks in `.claude/settings.local.json`. `--mcp` adds the server entry in `.mcp.json`
+and one skill. `--no-hook` leaves the prompt hook out and adds those two, and `--no-observe` leaves out the hooks that record events. The
 account's own settings are not touched. `synaptome bridge remove <project>` takes out what was added and keeps the rest. A
 settings file that cannot be read is left as it is.
 
