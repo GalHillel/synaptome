@@ -1,0 +1,28 @@
+{
+  "host": "antigravity",
+  "hostVersion": "documentation of 2026-12-24",
+  "synaptome": "1.0.0",
+  "os": "Windows 11",
+  "date": "2026-12-24",
+  "method": "fixture",
+  "checks": [
+    {
+      "feature": "mcp",
+      "stage": "placed",
+      "result": "pass",
+      "detail": "the server entry has the documented place and form; Antigravity itself was not started"
+    },
+    {
+      "feature": "skills",
+      "stage": "placed",
+      "result": "pass",
+      "detail": "the skill folder has the documented place and form; Antigravity itself was not started"
+    },
+    {
+      "feature": "hooks",
+      "stage": "placed",
+      "result": "pass",
+      "detail": "the documented PreInvocation input gives the documented output, once for each message; Antigravity itself was not started"
+    }
+  ]
+}

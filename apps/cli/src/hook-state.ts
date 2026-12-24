@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { PRODUCT, DATABASE_VERSION, resolveHome } from '@synaptome/core';
+import type { Reason } from './hook-line';
 
 const KEEP_BYTES = 128 * 1024;
 const REMEMBER_MS = 2 * 864e5;
@@ -57,25 +58,27 @@ export function recentHookLog(homeArg: string | undefined): { at: number; level:
     .sort((a, b) => a.at - b.at);
 }
 
-const BUSY = { why: 'its database is busy', passing: true };
+export interface NotRun { why: string; passing: boolean; reason?: Reason }
+
+const BUSY: NotRun = { why: 'its database is busy', passing: true, reason: 'busy' };
 const isBusy = (e: any) => [5, 6].includes(e?.errcode & 255);
 
-export function failedReason(e: any): { why: string; passing: boolean } {
+export function failedReason(e: any): NotRun {
   return isBusy(e) ? BUSY : { why: `choosing failed (${e?.message ?? e})`, passing: false };
 }
 
-export function closedReason(homeArg: string | undefined): { why: string; passing: boolean } {
+export function closedReason(homeArg: string | undefined): NotRun {
   const home = resolveHome(homeArg);
-  if (!fs.existsSync(home)) return { why: `its data folder ${home} is missing`, passing: false };
+  if (!fs.existsSync(home)) return { why: `its data folder ${home} is missing`, passing: false, reason: 'missing' };
   const file = path.join(home, PRODUCT.dbFile);
-  if (!fs.existsSync(file)) return { why: `the database ${file} is missing`, passing: false };
+  if (!fs.existsSync(file)) return { why: `the database ${file} is missing`, passing: false, reason: 'missing' };
   try {
     const db = new DatabaseSync(file, { readOnly: true });
     try {
       const has = (db.prepare('SELECT MAX(version) v FROM schema_migrations').get() as { v: number }).v;
       const knows = DATABASE_VERSION;
-      if (has > knows) return { why: `the data in ${home} was written by a newer version`, passing: false };
-      if (has < knows) return { why: `the data in ${home} is from an older version and is upgraded by the next command`, passing: false };
+      if (has > knows) return { why: `the data in ${home} was written by a newer version`, passing: false, reason: 'version' };
+      if (has < knows) return { why: `the data in ${home} is from an older version and is upgraded by the next command`, passing: false, reason: 'version' };
     } finally {
       db.close();
     }
@@ -85,16 +88,55 @@ export function closedReason(homeArg: string | undefined): { why: string; passin
   return BUSY;
 }
 
-export function firstTime(key: string): boolean {
-  const dir = outsideFolder();
-  if (!dir) return false;
+const shortHash = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 24);
+
+export function keepLine(homeArg: string | undefined, session: string, line: string): void {
+  const home = resolveHome(homeArg);
+  if (!fs.existsSync(home)) return;
+  const dir = path.join(home, 'cache', 'lines');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${shortHash(session)}.txt`);
+  if (!fs.existsSync(file)) forgetOld(dir);
+  fs.writeFileSync(file, line);
+}
+
+function forgetOld(dir: string) {
   for (const f of fs.readdirSync(dir)) {
-    if (!f.endsWith('.told')) continue;
+    if (!/\.(told|turn|txt)$/.test(f)) continue;
     const file = path.join(dir, f);
     if ((fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) < Date.now() - REMEMBER_MS) fs.rmSync(file, { force: true });
   }
+}
+
+export interface ModelCall { conversation: string; message: string; call: number; steps: number }
+
+const STEPS_WE_ADD = 1;
+
+export function isNewMessage(home: string | undefined, { conversation, message, call, steps }: ModelCall): boolean {
+  const dir = outsideFolder();
+  if (!dir) return call === 0;
+  const file = path.join(dir, `${shortHash(`${resolveHome(home)}\n${conversation}`)}.turn`);
+  const said = shortHash(message);
+  let last: { said: string; call: number; steps: number } | null = null;
   try {
-    fs.writeFileSync(path.join(dir, `${createHash('sha256').update(key).digest('hex').slice(0, 24)}.told`), '', { flag: 'wx' });
+    last = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    forgetOld(dir);
+  }
+  try {
+    fs.writeFileSync(file, JSON.stringify({ said, call, steps }));
+  } catch {
+    return call === 0;
+  }
+  return !last || last.said !== said || call < last.call || (call === last.call && steps > last.steps + STEPS_WE_ADD);
+}
+
+export function firstTime(key: string): boolean {
+  const dir = outsideFolder();
+  if (!dir) return false;
+  forgetOld(dir);
+  try {
+    fs.writeFileSync(path.join(dir, `${shortHash(key)}.told`), '', { flag: 'wx' });
     return true;
   } catch {
     return false;

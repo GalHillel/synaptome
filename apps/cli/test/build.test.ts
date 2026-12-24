@@ -53,8 +53,9 @@ describe('built distribution', () => {
     expect(all).toContain('encoder/ort-wasm-simd-threaded.wasm');
     expect(files).toEqual(['LICENSE', 'NOTICE', 'README.md', 'THIRD_PARTY_LICENSES.md', 'build-info.json', 'cli.mjs', 'hook', 'hook/index.mjs', 'package.json', `${PRODUCT.bin}.mjs`, 'web', 'web/app.css', 'web/app.js']);
     expect(all.filter((f) => f.startsWith('hook/chunk-')).length).toBeGreaterThan(0);
-    const hookBytes = all.filter((f) => f.startsWith('hook/') && f.endsWith('.mjs')).reduce((n, f) => n + fs.statSync(path.join(out, f)).size, 0);
-    expect(hookBytes).toBeLessThan(150_000);
+    const hook = all.filter((f) => f.startsWith('hook/') && f.endsWith('.mjs')).map((f) => fs.readFileSync(path.join(out, f)));
+    expect(hook.reduce((n, f) => n + f.length, 0)).toBeLessThan(150_000);
+    expect(hook.join('\n')).not.toMatch(/Dynamic require of/);
     const cli = fs.readFileSync(path.join(out, 'cli.mjs'), 'utf8');
     expect(cli).not.toMatch(/from ["']tsx/);
     for (const p of [ROOT, ROOT.replace(/\\/g, '/'), ROOT.replace(/\\/g, '\\\\'), os.homedir()]) expect(cli.includes(p), `absolute path ${p} in the bundle`).toBe(false);

@@ -6,7 +6,7 @@
   "kind": "cli",
   "lifecycle": "active",
   "docs": "https://pi.dev/docs",
-  "checked": "2026-12-17",
+  "checked": "2026-12-24",
   "detect": {
     "programs": [
       "pi"
@@ -72,8 +72,30 @@
       "file": "{root}/AGENTS.md"
     }
   },
+  "hooks": {
+    "project": {
+      "file": "{project}/.pi/settings.json",
+      "key": [
+        "extensions"
+      ],
+      "item": "$pluginFile",
+      "contract": "plugin-folder",
+      "line": "systemMessage",
+      "event": "before_agent_start",
+      "trust": "Pi reads a project's .pi folder only after you trust the project."
+    },
+    "user": {
+      "file": "{root}/settings.json",
+      "key": [
+        "extensions"
+      ],
+      "item": "$pluginFile",
+      "contract": "plugin-folder",
+      "line": "systemMessage",
+      "event": "before_agent_start"
+    }
+  },
   "unsupported": {
-    "hooks": "only TypeScript extensions can add context; Synaptome installs no code into a host",
     "agents": "not documented",
     "commands": "not documented"
   },

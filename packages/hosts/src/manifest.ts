@@ -28,14 +28,20 @@ const mcpTarget = z.object({
 const fileTarget = z.object({ dir: perOs, format: z.enum(['markdown', 'toml']).default('markdown') }).strict();
 const hookTarget = z.object({
   file: perOs,
+  alternatives: z.array(location).max(6).optional(),
+  format: z.enum(['json', 'jsonc', 'toml']).default('json'),
   key: z.array(z.string().min(1).max(60)).min(1).max(4),
-  item: template,
-  contract: z.enum(['additional-context', 'plain-stdout']),
+  item: z.union([template, z.enum(['$plugin', '$pluginFile'])]),
+  contract: z.enum(['additional-context', 'plain-stdout', 'inject-steps', 'plugin-folder']),
+  line: z.enum(['systemMessage', 'status-line']).optional(),
+  status: z.object({ file: perOs.optional(), key: z.array(z.string().min(1).max(60)).min(1).max(4), name: z.string().min(1).max(60), value: z.union([template, z.literal('$line')]), taken: z.string().max(400) }).strict().optional(),
   event: z.string().max(60),
   create: template.optional(),
   observe: z.array(z.object({ key: z.array(z.string().min(1).max(60)).min(1).max(4), item: template }).strict()).max(12).optional(),
+  helpers: z.object({ key: z.array(z.string().min(1).max(60)).min(1).max(4), item: template }).strict().optional(),
   trust: z.string().max(400).optional(),
 }).strict();
+const pluginTarget = z.object({ dir: perOs, file: z.string().regex(/^[\w.-]{1,40}$/), mcp: z.string().regex(/^[\w.-]{1,40}$/), value: template }).strict();
 const scoped = <T extends z.ZodTypeAny>(t: T) => z.object({ project: t.optional(), user: t.optional() }).strict().refine((v) => (v as any).project || (v as any).user, 'needs a project or a user location');
 
 export const manifestSchema = z.object({
@@ -56,6 +62,7 @@ export const manifestSchema = z.object({
   agents: scoped(fileTarget).optional(),
   commands: scoped(fileTarget).optional(),
   hooks: scoped(hookTarget).optional(),
+  plugin: scoped(pluginTarget).optional(),
   approvals: z.array(z.object({ file: perOs, key: z.array(z.string().min(1).max(60)).min(1).max(4) }).strict()).max(4).optional(),
   clientNames: z.array(z.string().max(80)).max(8).default([]),
   inspect: z.object({ mcp: z.array(word).max(8).optional(), skills: z.array(word).max(8).optional(), env: z.record(z.string().regex(/^[A-Z][A-Z0-9_]*$/), z.string().max(80)).optional() }).strict().optional(),
@@ -141,7 +148,7 @@ function outsideProblems(m: HostManifest): string[] {
     const folder = rest[0] ?? '';
     return rest.length > 1 && names.has(folder.replace(/^\./, '').toLowerCase()) && !TAKEN.test(folder) && !rest.some((r) => RUN_BY_OTHERS.test(r));
   };
-  const places: unknown[] = [m.root?.path && Object.values(typeof m.root.path === 'string' ? { x: m.root.path } : m.root.path).map((r) => `${r}/x`), m.mcp, m.skills, m.instructions, m.agents, m.commands, m.hooks, m.approvals];
+  const places: unknown[] = [m.root?.path && Object.values(typeof m.root.path === 'string' ? { x: m.root.path } : m.root.path).map((r) => `${r}/x`), m.mcp, m.skills, m.instructions, m.agents, m.commands, m.hooks, m.plugin, m.approvals];
   const walk = (v: unknown) => {
     if (typeof v === 'string') {
       if (ROOT.test(v) && !own(v)) bad.push(`it may not write to ${v} (only to a folder named after the host, .agents/skills, AGENTS.md or .mcp.json)`);
@@ -163,7 +170,10 @@ function outsideProblems(m: HostManifest): string[] {
     template(m.mcp?.[s]?.remote);
     template(m.hooks?.[s]?.item);
     template(m.hooks?.[s]?.create);
+    template(m.plugin?.[s]?.value);
     if (m.hooks?.[s]?.observe) bad.push('observation hooks are for built-in hosts');
+    if (m.hooks?.[s]?.contract === 'plugin-folder') bad.push('plugins are for built-in hosts');
+    if (m.hooks?.[s]?.status) bad.push('status lines are for built-in hosts');
   }
   return [...new Set(bad)];
 }

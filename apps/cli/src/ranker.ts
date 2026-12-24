@@ -2,11 +2,12 @@ import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readCapabilityEntry } from '@synaptome/acquisition';
-import { PRODUCT, type Sys, parseFrontmatter } from '@synaptome/core';
+import { PRODUCT, type Sys, openForHook, parseFrontmatter } from '@synaptome/core';
 import { readRequest } from '@synaptome/language';
-import { type MeaningMatch, analyzeTask, excerpt, learnMeaning, rankByMeaning, withoutMeaning } from '@synaptome/router';
+import { MEANINGS_ASKED, type MeaningMatch, analyzeTask, decideRoute, excerpt, joinMeaning, learnMeaning, rankByMeaning, withoutMeaning } from '@synaptome/router';
+import { aboutHook, deliver } from './hook-route';
 import { writeHookLog } from './hook-state';
-import { isProof, onLines, proofOf, readNote, removeNote, sendLine, writeNote } from './ranker-client';
+import { type HookAnswer, type HookRequest, isProof, onLines, proofOf, readNote, removeNote, sendLine, writeNote } from './ranker-client';
 
 const LOOKS_AGAIN_AFTER = 2000;
 const LONGEST_REQUEST = 1 << 20;
@@ -41,17 +42,43 @@ function oneAtATime<T, R>(work: (input: T) => Promise<R>): (input: T) => Promise
   };
 }
 
-function answering(sys: Sys, model: string, secret: string, encode: Encodes['encode'], asked: () => void): net.Server {
-  const answer = async (text: string, limit: number): Promise<MeaningMatch[]> =>
-    rankByMeaning(sys, model, await encode(text), analyzeTask(readRequest(excerpt(text)).text).terms, limit);
+type Rank = (text: string, limit: number) => Promise<MeaningMatch[]>;
+
+async function decided(hook: Sys, rank: Rank, request: HookRequest, elapsed: number): Promise<() => Promise<HookAnswer>> {
+  const started = performance.now() - elapsed;
+  const asked = performance.now();
+  const matches = await rank(request.text, MEANINGS_ASKED);
+  const meaningMs = Number((performance.now() - asked).toFixed(1));
+  const decision = joinMeaning(hook, decideRoute(hook, request.text, aboutHook(request)), matches);
+  return () => deliver(hook, request, decision, { started, meaningMs, notes: [] });
+}
+
+function answering(hook: Sys | null, rank: Rank, secret: string, asked: () => void): net.Server {
   return net.createServer((socket) => {
     const nonce = randomBytes(16).toString('hex');
-    socket.on('error', () => socket.destroy());
+    const refuse = () => void socket.destroy();
+    let deliverNow: (() => Promise<HookAnswer>) | undefined;
+    socket.on('error', refuse);
     onLines(socket, LONGEST_REQUEST, (message) => {
+      if (deliverNow && message.take) {
+        const answer = deliverNow();
+        deliverNow = undefined;
+        return void answer.then(
+          (given) => sendLine(socket, { answer: given }),
+          (e) => sendLine(socket, { failed: { message: String(e?.message ?? e), errcode: e?.errcode } }),
+        );
+      }
       if (typeof message.nonce === 'string') return sendLine(socket, { proof: proofOf(secret, 'answers', message.nonce), nonce });
-      if (!isProof(message.proof, proofOf(secret, 'asks', nonce)) || typeof message.text !== 'string') return void socket.destroy();
+      if (!isProof(message.proof, proofOf(secret, 'asks', nonce))) return refuse();
       asked();
-      answer(message.text, Math.min(MOST_MATCHES, Number(message.limit) || 1)).then((matches) => sendLine(socket, { matches }), () => socket.destroy());
+      if (typeof message.text === 'string') {
+        return void rank(message.text, Math.min(MOST_MATCHES, Number(message.limit) || 1)).then((matches) => sendLine(socket, { matches }), refuse);
+      }
+      if (typeof message.hook?.text !== 'string' || !hook?.settings().routing.meaning.enabled) return refuse();
+      decided(hook, rank, message.hook, Number(message.elapsed) || 0).then((go) => {
+        deliverNow = go;
+        sendLine(socket, { ready: true });
+      }, refuse);
     });
   });
 }
@@ -59,7 +86,7 @@ function answering(sys: Sys, model: string, secret: string, encode: Encodes['enc
 export async function runRanker(sys: Sys, options: RankerOptions): Promise<void> {
   const { home } = sys;
   const secret = randomBytes(32).toString('hex');
-  const note = { pid: process.pid, at: Date.now(), secret, version: PRODUCT.version };
+  const note = { pid: process.pid, at: Date.now(), secret, version: PRODUCT.version, waitMs: sys.settings().routing.meaning.waitMs };
   const stillMine = () => readNote(home)?.secret === secret;
   writeNote(home, note);
   let encoder: Encodes;
@@ -72,7 +99,9 @@ export async function runRanker(sys: Sys, options: RankerOptions): Promise<void>
   }
   const encode = oneAtATime((text: string) => encoder.encode(text));
   let lastUse = Date.now();
-  const server = answering(sys, options.model, secret, encode, () => (lastUse = Date.now()));
+  const rank: Rank = async (text, limit) => rankByMeaning(sys, options.model, await encode(text), analyzeTask(readRequest(excerpt(text)).text).terms, limit);
+  const hook = openForHook(home);
+  const server = answering(hook, rank, secret, () => (lastUse = Date.now()));
   const unreadable = new Set<string>();
   const patient = async (text: string) => {
     const started = performance.now();
@@ -100,6 +129,7 @@ export async function runRanker(sys: Sys, options: RankerOptions): Promise<void>
   } finally {
     removeNote(home, secret);
     server.close();
+    hook?.close();
     await encoder.close();
   }
 }

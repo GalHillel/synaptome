@@ -26,8 +26,11 @@ describe('observing a session', () => {
     const s = readJson(path.join(project, '.claude', 'settings.local.json'));
     expect(Object.keys(s.hooks).sort()).toEqual(['Notification', 'PermissionRequest', 'PostToolUseFailure', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit']);
     for (const ev of ['Notification', 'SubagentStart', 'SubagentStop']) expect(s.hooks[ev][0].hooks[0]).toMatchObject({ type: 'command', async: true });
-    expect(s.hooks.PreToolUse[0]).toMatchObject({ matcher: 'Skill|mcp__synaptome__.*', hooks: [{ type: 'command', async: true }] });
-    expect(s.hooks.PreToolUse[0].hooks[0].command).toMatch(/hook observe$/);
+    const [helper, watched] = ['Agent', 'Skill|mcp__synaptome__.*'].map((matcher) => s.hooks.PreToolUse.find((e: any) => e.matcher === matcher).hooks[0]);
+    expect(s.hooks.PreToolUse).toHaveLength(2);
+    expect(watched).toMatchObject({ type: 'command', async: true, command: expect.stringMatching(/hook observe$/) });
+    expect(helper).toMatchObject({ type: 'command', command: expect.stringMatching(/hook user-prompt$/) });
+    expect(helper.async).toBeUndefined();
     expect(s.statusLine).toBeUndefined();
   });
 

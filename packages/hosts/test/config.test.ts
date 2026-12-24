@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type ConfigFormat, type EntryAddress, addEntry, parseConfig, readEntry, removeEntry, removeItem } from '../src/config';
+import { type ConfigFormat, type EntryAddress, addEntry, addItem, editBetween, parseConfig, readEntry, removeEntry, removeItem, undoItem } from '../src/config';
 import { addBlock, readBlock, removeBlock } from '../src/block';
 
 const VALUE = { command: 'node', args: ['C:\\Program Files\\x\\synaptome.mjs', '--home', '/home/user/a b', 'mcp'], env: { A: '1' } };
@@ -61,6 +61,44 @@ describe('one entry in a person\'s configuration file', () => {
       ['{"on": [{"u":1}, {"run":"synaptome"}, {"v":1}]}', '{"on": [{"u":1}, {"v":1}]}'],
     ];
     for (const [before, after] of cases) expect(removeItem(before, at, ours)).toBe(after);
+  });
+
+  it('adds and removes one table of a TOML list, and keeps the tables of the person around it', () => {
+    const hooks = { format: 'toml' as const, key: ['hooks'] };
+    const [ours, helper] = [{ event: 'UserPromptSubmit', command: 'synaptome "x"', timeout: 20 }, { event: 'PreToolUse', command: 'synaptome "x"', timeout: 20 }];
+    const mine = '# mine\n[[hooks]]\nevent = "Stop" # when it stops\ncommand = "beep"\n\n[hooks.more]\nloud = true\n';
+    for (const text of ['', 'model = "x"\n', mine, mine.replaceAll('\n', '\r\n'), `${mine}\n[theme]\nname = "dark"`]) {
+      const added = addItem(addItem(text, hooks, ours), hooks, helper);
+      expect(parseConfig(added, 'toml').hooks).toEqual([...((parseConfig(text, 'toml').hooks as unknown[]) ?? []), ours, helper]);
+      expect(added.startsWith(text)).toBe(true);
+      expect(/[^\r]\n/.test(added)).toBe(!text.includes('\r\n'));
+      expect(parseConfig(removeItem(removeItem(added, hooks, ours), hooks, helper), 'toml')).toEqual(parseConfig(text, 'toml'));
+      const later = `${added}\n# later\n[[hooks]]\nevent = "Notification"\ncommand = "ring"\n`;
+      const left = removeItem(removeItem(later, hooks, ours), hooks, helper);
+      expect((parseConfig(left, 'toml').hooks as any[]).map((x) => x.event)).toEqual(text.includes('Stop') ? ['Stop', 'Notification'] : ['Notification']);
+      for (const kept of ['# later', ...(text.includes('Stop') ? ['# mine', '# when it stops'] : [])]) expect(left).toContain(kept);
+    }
+    const once = addItem(mine, hooks, ours);
+    expect(undoItem(once, editBetween(mine, once), hooks, ours)).toBe(mine);
+    expect(removeItem(mine, hooks, ours)).toBe(mine);
+    expect(() => addItem(once, hooks, ours)).toThrow(/already has/);
+    expect(() => addItem('hooks = [{ event = "Stop" }]\n', hooks, ours)).toThrow(/left exactly as it is.*Add this by hand[\s\S]*\[\[hooks\]\]/);
+    expect(() => removeItem('hooks = [{ event = "UserPromptSubmit", command = "synaptome \\"x\\"", timeout = 20 }]\n', hooks, ours)).toThrow(/remove it by hand/);
+  });
+
+  it('puts one value into a TOML table that is there or not, and takes only that value out', () => {
+    const line = { format: 'toml' as const, key: ['status_line'], name: 'command' };
+    const cases = ['', 'theme = "dark"\n', 'theme = "dark"\n\n[status_line]\nitems = ["git"] # mine\n\n[editor]\ncommand = "vi"\n', '[status_line]', '[status_line]\r\nitems = []\r\n'];
+    for (const text of cases) {
+      const added = addEntry(text, line, 'node "a b" line');
+      expect(readEntry(added, line)).toBe('node "a b" line');
+      const removed = removeEntry(added, line, 'x', text.includes('[status_line]') ? 1 : 0);
+      expect(parseConfig(removed, 'toml')).toEqual(parseConfig(text, 'toml'));
+      expect(removed.trim()).toBe(text.trim());
+      expect(added.includes('\r\n')).toBe(text.includes('\r\n'));
+    }
+    expect(() => addEntry('status_line = { items = [] }\n', line, 'x')).toThrow(/left exactly as it is/);
+    expect(() => removeEntry('status_line = { command = "x" }\n', line)).toThrow(/remove it by hand/);
   });
 
   it('never replaces an entry of the same name, and never edits a file it cannot read', () => {

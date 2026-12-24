@@ -222,8 +222,50 @@ function tomlHeader(line: string): string[] | null {
   return path;
 }
 
+const linesOf = (body: string) => body.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+const isHeaderOf = (line: string, path: string[]) => !/^\s*\[\[/.test(line) && stableJson(tomlHeader(line)) === stableJson(path);
+const namesValue = (line: string, name: string) => {
+  try {
+    return Object.keys(parseToml(line)).join() === name && !tomlHeader(line);
+  } catch {
+    return false;
+  }
+};
+
+function insertTomlValue(body: string, a: EntryAddress, value: unknown, eol: string): string | null {
+  const lines = linesOf(body);
+  const at = lines.findIndex((line) => isHeaderOf(line, a.key));
+  if (at < 0) return null;
+  const head = lines[at].endsWith('\n') ? lines[at] : lines[at] + eol;
+  return [...lines.slice(0, at), head, stringifyToml({ [a.name]: value }).trimEnd() + eol, ...lines.slice(at + 1)].join('');
+}
+
+function removeTomlValue(body: string, a: EntryAddress, keep: number): string | null {
+  const lines = linesOf(body);
+  const at = lines.findIndex((line) => isHeaderOf(line, a.key));
+  if (at < 0) return null;
+  const until = lines.findIndex((line, i) => i > at && tomlHeader(line));
+  const end = until < 0 ? lines.length : until;
+  const mine = lines.findIndex((line, i) => i > at && i < end && namesValue(line, a.name));
+  if (mine < 0) return null;
+  const alone = keep < a.key.length && lines.slice(at + 1, end).every((line, i) => at + 1 + i === mine || !line.trim());
+  if (!alone) return [...lines.slice(0, mine), ...lines.slice(mine + 1)].join('');
+  return [...lines.slice(0, at > 0 && !lines[at - 1].trim() ? at - 1 : at), ...lines.slice(end)].join('');
+}
+
+function removeTomlItem(body: string, a: ListAddress, n: number): string | null {
+  const lines = linesOf(body);
+  const starts = lines.flatMap((line, i) => (/^\s*\[\[/.test(line) && stableJson(tomlHeader(line)) === stableJson(a.key) ? [i] : []));
+  if (starts[n] === undefined) return null;
+  const from = starts[n];
+  let end = lines.findIndex((line, i) => i > from && tomlHeader(line) && (starts.includes(i) || !a.key.every((k, d) => tomlHeader(line)![d] === k)));
+  if (end < 0) end = lines.length;
+  while (end > from + 1 && /^\s*(#.*)?\s*$/.test(lines[end - 1])) end--;
+  return [...lines.slice(0, from > 0 && !lines[from - 1].trim() ? from - 1 : from), ...lines.slice(end)].join('');
+}
+
 function removeToml(body: string, path: string[]): string | null {
-  const lines = body.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const lines = linesOf(body);
   const out: string[] = [];
   let found = false;
   for (let i = 0; i < lines.length; ) {
@@ -270,7 +312,7 @@ export function existingLevels(text: string, format: ConfigFormat, key: string[]
 
 const byHand = (a: EntryAddress, value: unknown) => (a.format === 'toml' ? tomlBlock(a, value) : a.format === 'yaml' ? yamlLines(a.key[0] ?? a.name, nest([...a.key, a.name].slice(1), value), '', '\n').trimEnd() : JSON.stringify(nest([...a.key, a.name], value), null, 2));
 
-export function addEntry(text: string, a: EntryAddress, value: Record<string, unknown>, file = 'configuration'): string {
+export function addEntry(text: string, a: EntryAddress, value: unknown, file = 'configuration'): string {
   if (readEntry(text, a, file) !== undefined) throw new OwnershipError(`${file} already has an entry "${a.name}"; it was left as it is`, file);
   const bom = text.startsWith(BOM) ? BOM : '';
   const body = text.slice(bom.length);
@@ -278,7 +320,7 @@ export function addEntry(text: string, a: EntryAddress, value: Record<string, un
   const path = [...a.key, a.name];
   try {
     let next: string;
-    if (a.format === 'toml') next = body + (!body.trim() ? '' : body.endsWith('\n') ? eol : eol + eol) + tomlBlock(a, value).replace(/\n/g, eol) + eol;
+    if (a.format === 'toml') next = (isTable(value) ? null : insertTomlValue(body, a, value, eol)) ?? body + (!body.trim() ? '' : body.endsWith('\n') ? eol : eol + eol) + tomlBlock(a, value).replace(/\n/g, eol) + eol;
     else if (a.format === 'yaml') next = insertYaml(body, path, value, eol);
     else {
       const source = parseTree(body, [], { allowTrailingComma: true }) ? body : `${body.trim() ? body.replace(/\r?\n?$/, eol) : ''}{}${eol}`;
@@ -303,7 +345,7 @@ export function removeEntry(text: string, a: EntryAddress, file = 'configuration
   const path = [...a.key, a.name];
   let next: string | null = null;
   try {
-    if (a.format === 'toml') next = removeToml(body, path);
+    if (a.format === 'toml') next = removeToml(body, path) ?? removeTomlValue(body, a, keep);
     else if (a.format === 'yaml') next = removeYaml(body, path, keep);
     else {
       const nodeAt = (n: number) => (n ? findNodeAtLocation(treeOf(body), a.key.slice(0, n))! : treeOf(body));
@@ -333,7 +375,7 @@ export function undoEntry(text: string, e: TextEdit, a: EntryAddress, file = 'co
   }
 }
 
-export interface ListAddress { format: 'json' | 'jsonc'; key: string[] }
+export interface ListAddress { format: 'json' | 'jsonc' | 'toml'; key: string[] }
 
 function listAt(root: Record<string, unknown>, key: string[], file: string): unknown[] | null {
   const table = tableAt(root, key.slice(0, -1), file);
@@ -350,7 +392,16 @@ export function addItem(text: string, a: ListAddress, item: Record<string, unkno
   const name = a.key.at(-1)!;
   const table = { format: a.format, key: a.key.slice(0, -1), name } as EntryAddress;
   const current = listAt(parseConfig(text, a.format, file), a.key, file);
-  if (!current) return addEntry(text, table, [item] as any, file);
+  if (a.format === 'toml') {
+    const eol = text.includes('\r\n') ? '\r\n' : '\n';
+    const after = `${text}${!text.trim() ? '' : text.endsWith('\n') ? eol : eol + eol}${tomlBlock(table, [item]).replace(/\n/g, eol)}${eol}`;
+    try {
+      return checkedList(text, after, a, [...(current ?? []), item], file);
+    } catch {
+      throw new OwnershipError(`${file}: Synaptome cannot add to "${a.key.join('.')}" in the form it is written here. The file is valid and was left exactly as it is. Add this by hand, then connect again:\n${byHand(table, [item])}`, file);
+    }
+  }
+  if (!current) return addEntry(text, table, [item], file);
   const bom = text.startsWith(BOM) ? BOM : '';
   const body = text.slice(bom.length);
   const eol = body.includes('\r\n') ? '\r\n' : '\n';
@@ -369,6 +420,11 @@ export function removeItem(text: string, a: ListAddress, item: unknown, file = '
   const current = listItems(text, a, file);
   const i = current.findIndex((x) => stableJson(x) === stableJson(item));
   if (i < 0) return text;
+  if (a.format === 'toml') {
+    const next = removeTomlItem(text, a, i);
+    if (next == null) throw new OwnershipError(`${file}: the handler was rewritten since it was added, in a form Synaptome cannot take out; remove it by hand`, file);
+    return checkedList(text, next, a, current.length > 1 ? current.filter((_, n) => n !== i) : undefined, file);
+  }
   const bom = text.startsWith(BOM) ? BOM : '';
   const body = text.slice(bom.length);
   const list = findNodeAtLocation(treeOf(body), a.key)!;
@@ -399,7 +455,7 @@ export function undoItem(text: string, e: TextEdit, a: ListAddress, item: unknow
   }
 }
 
-function checkedList(before: string, after: string, a: ListAddress, expected: unknown[], file: string) {
+function checkedList(before: string, after: string, a: ListAddress, expected: unknown[] | undefined, file: string) {
   assertOnlyEntryChanged(before, after, { format: a.format, key: a.key.slice(0, -1), name: a.key.at(-1)! }, expected, file);
   return after;
 }

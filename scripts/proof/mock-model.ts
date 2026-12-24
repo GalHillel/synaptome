@@ -10,7 +10,7 @@ import { type ProtocolName, protocolOf, textOf } from './protocols.ts';
 const SECRET_HEADERS = /^(authorization|x-api-key|x-goog-api-key|cookie|proxy-authorization)$/i;
 const LARGEST_REQUEST = 64 * 1024 * 1024;
 
-interface ToolCall { name: string; arguments?: Record<string, unknown> }
+interface ToolCall { name: string; namespace?: string; arguments?: Record<string, unknown> }
 interface Answer { text?: string; tools?: ToolCall[] }
 export interface AnswerRule extends Answer { when?: string; times?: number }
 interface Usage { input: number; output: number }
@@ -21,18 +21,20 @@ interface Protocol {
   stream(body: any, answer: Answer, usage: Usage): string;
 }
 export interface MockRequest { n: number; at: string; protocol: string | null; url: string; headers: Record<string, unknown>; bytes: number; sha256: string; body: any; answer?: Answer }
-export interface MockOptions { port?: number; host?: string; folder?: string; answers?: AnswerRule[]; fallback?: string; model?: string }
+export interface MockOptions { port?: number; host?: string; folder?: string; answers?: AnswerRule[]; fallback?: string; model?: string; thinkMs?: number }
 
 const block = (event: string | null, data: unknown) => `${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(data)}\n\n`;
 const tokensOf = (text: string) => Math.ceil(Buffer.byteLength(text) / 4);
-const callId = (n: number) => `call_${n}`;
+const callId = () => `call_${crypto.randomUUID().slice(0, 8)}`;
+
+const since = (said: any[] | undefined, role: string) => (said ?? []).slice((said ?? []).findLastIndex((x) => x.role === role) + 1).map(textOf).join('\n');
 
 const chat: Protocol = {
   streams: (body) => body.stream === true,
-  last: (body) => textOf(body.messages?.at(-1)),
+  last: (body) => since(body.messages, 'assistant'),
   whole(body, answer, usage) {
     const message: Record<string, unknown> = { role: 'assistant', content: answer.text ?? null };
-    if (answer.tools) message.tool_calls = answer.tools.map((t, i) => ({ id: callId(i), type: 'function', function: { name: t.name, arguments: JSON.stringify(t.arguments ?? {}) } }));
+    if (answer.tools) message.tool_calls = answer.tools.map((t) => ({ id: callId(), type: 'function', function: { name: t.name, arguments: JSON.stringify(t.arguments ?? {}) } }));
     return { id: 'mock', object: 'chat.completion', created: 0, model: body.model, choices: [{ index: 0, message, finish_reason: answer.tools ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: usage.input, completion_tokens: usage.output, total_tokens: usage.input + usage.output } };
   },
   stream(body, answer, usage) {
@@ -46,10 +48,10 @@ const chat: Protocol = {
 
 const responses: Protocol = {
   streams: (body) => body.stream === true,
-  last: (body) => (typeof body.input === 'string' ? body.input : textOf(body.input?.at(-1))),
+  last: (body) => (typeof body.input === 'string' ? body.input : (body.input ?? []).slice((body.input ?? []).findLastIndex((x: any) => x.role === 'assistant' || x.type === 'function_call') + 1).map(textOf).join('\n')),
   whole(body, answer, usage) {
     const output = answer.tools
-      ? answer.tools.map((t, i) => ({ type: 'function_call', id: `fc_${i}`, call_id: callId(i), name: t.name, arguments: JSON.stringify(t.arguments ?? {}), status: 'completed' }))
+      ? answer.tools.map((t, i) => ({ type: 'function_call', id: `fc_${i}`, call_id: callId(), name: t.name, namespace: t.namespace, arguments: JSON.stringify(t.arguments ?? {}), status: 'completed' }))
       : [{ type: 'message', id: 'msg_0', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: answer.text, annotations: [] }] }];
     return { id: 'resp_mock', object: 'response', created_at: 0, model: body.model, status: 'completed', output, usage: { input_tokens: usage.input, input_tokens_details: { cached_tokens: 0 }, output_tokens: usage.output, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: usage.input + usage.output } };
   },
@@ -69,9 +71,9 @@ const responses: Protocol = {
 
 const messages: Protocol = {
   streams: (body) => body.stream === true,
-  last: (body) => textOf(body.messages?.at(-1)),
+  last: (body) => since(body.messages, 'assistant'),
   whole(body, answer, usage) {
-    const content = answer.tools ? answer.tools.map((t, i) => ({ type: 'tool_use', id: `toolu_${i}`, name: t.name, input: t.arguments ?? {} })) : [{ type: 'text', text: answer.text }];
+    const content = answer.tools ? answer.tools.map((t) => ({ type: 'tool_use', id: callId(), name: t.name, input: t.arguments ?? {} })) : [{ type: 'text', text: answer.text }];
     return { id: 'msg_mock', type: 'message', role: 'assistant', model: body.model, content, stop_reason: answer.tools ? 'tool_use' : 'end_turn', stop_sequence: null, usage: { input_tokens: usage.input, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: usage.output } };
   },
   stream(body, answer, usage) {
@@ -89,7 +91,7 @@ const messages: Protocol = {
 
 const gemini: Protocol = {
   streams: (_body, url) => url.endsWith(':streamGenerateContent'),
-  last: (body) => textOf(body.contents?.at(-1)),
+  last: (body) => since(body.contents, 'model'),
   whole(_body, answer, usage) {
     const parts = answer.tools ? answer.tools.map((t) => ({ functionCall: { name: t.name, args: t.arguments ?? {} } })) : [{ text: answer.text }];
     return { candidates: [{ index: 0, content: { role: 'model', parts }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: usage.input, candidatesTokenCount: usage.output, totalTokenCount: usage.input + usage.output } };
@@ -99,7 +101,7 @@ const gemini: Protocol = {
 
 const PROTOCOLS: Record<ProtocolName, Protocol> = { chat, responses, messages, gemini };
 
-export async function startMockModel({ port = 0, host = '127.0.0.1', folder, answers = [], fallback = 'Done.', model = 'mock-model' }: MockOptions = {}) {
+export async function startMockModel({ port = 0, host = '127.0.0.1', folder, answers = [], fallback = 'Done.', model = 'mock-model', thinkMs = 0 }: MockOptions = {}) {
   if (folder) fs.mkdirSync(folder, { recursive: true });
   const rules = answers.map((rule) => ({ ...rule, left: rule.times ?? 1, when: rule.when === undefined ? null : new RegExp(rule.when, 'su') }));
   const requests: MockRequest[] = [];
@@ -149,6 +151,7 @@ export async function startMockModel({ port = 0, host = '127.0.0.1', folder, ans
     if (!shape) return send(404, 'application/json', '{"error":{"message":"this address is not a model request"}}');
     if (!body) return send(400, 'application/json', '{"error":{"message":"the request is not JSON"}}');
     const answer = pick(shape.last(body));
+    if (thinkMs) await new Promise((resolve) => setTimeout(resolve, thinkMs));
     record.answer = answer;
     const usage = { input: tokensOf(raw.toString('utf8')), output: tokensOf(JSON.stringify(answer)) };
     if (shape.streams(body, url)) return send(200, 'text/event-stream', shape.stream(body, answer, usage));

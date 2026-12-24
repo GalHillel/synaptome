@@ -6,7 +6,7 @@
   "kind": "cli",
   "lifecycle": "active",
   "docs": "https://qwenlm.github.io/qwen-code-docs",
-  "checked": "2026-12-17",
+  "checked": "2026-12-24",
   "detect": {
     "programs": [
       "qwen"
@@ -104,7 +104,25 @@
           }
         ]
       },
-      "contract": "additional-context"
+      "helpers": {
+        "key": [
+          "hooks",
+          "PreToolUse"
+        ],
+        "item": {
+          "matcher": "^agent$",
+          "hooks": [
+            {
+              "type": "command",
+              "name": "synaptome",
+              "command": "$hook",
+              "timeout": 20000
+            }
+          ]
+        }
+      },
+      "contract": "additional-context",
+      "trust": "Qwen Code shows Synaptome's line only for an account-wide connection (--user): it takes a status line from the settings of the account and not from a project."
     },
     "user": {
       "file": "{root}/settings.json",
@@ -123,7 +141,36 @@
           }
         ]
       },
-      "contract": "additional-context"
+      "helpers": {
+        "key": [
+          "hooks",
+          "PreToolUse"
+        ],
+        "item": {
+          "matcher": "^agent$",
+          "hooks": [
+            {
+              "type": "command",
+              "name": "synaptome",
+              "command": "$hook",
+              "timeout": 20000
+            }
+          ]
+        }
+      },
+      "contract": "additional-context",
+      "line": "status-line",
+      "status": {
+        "key": [
+          "ui"
+        ],
+        "name": "statusLine",
+        "value": {
+          "type": "command",
+          "command": "$line"
+        },
+        "taken": "Your settings already have a status line, so it stays, and Qwen Code shows no line from Synaptome."
+      }
     }
   },
   "unsupported": {

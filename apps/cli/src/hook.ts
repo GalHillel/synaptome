@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { worthRouting } from './hook-text';
+import { KEEPS_LINE, worthRouting } from './hook-text';
+import type { NotRun } from './hook-state';
+import type { HookAnswer, HookHost, HookRequest } from './ranker-client';
 import { windowsPowerShell } from '@synaptome/core/powershell';
 
 export async function noteHook(home: string | undefined, level: 'problem' | 'note', message: string) {
@@ -45,7 +47,7 @@ async function readPayload(home: string | undefined, event: string): Promise<any
   return null;
 }
 
-export interface HookOptions { launcher?: string; wrap?: string; host?: string; plain?: boolean }
+export interface HookOptions { launcher?: string; wrap?: string; host?: string; plain?: boolean; steps?: boolean }
 
 export async function runHook(event: string, home: string | undefined, opts: HookOptions = {}) {
   try {
@@ -59,38 +61,93 @@ export async function runHook(event: string, home: string | undefined, opts: Hoo
 }
 
 async function promptHook(home: string | undefined, opts: HookOptions) {
-  if (process.env.SYNAPTOME_INTERNAL_CALL === '1') return;
+  const output = process.env.SYNAPTOME_INTERNAL_CALL === '1' ? null : await promptOutput(home, opts);
+  if (output || opts.steps) process.stdout.write((output || '{}') + '\n');
+}
+
+async function promptOutput(home: string | undefined, opts: HookOptions): Promise<string | null> {
   const payload = await readPayload(home, 'user-prompt');
-  if (!payload) return say(home, 'unreadable', !!opts.plain, true, UNREADABLE);
-  const prompt = String(payload?.prompt ?? '');
+  const id = opts.host ?? 'claude-code';
+  const message = messageOf(payload, opts.steps, id);
+  const host: HookHost = { id, event: message.event, plain: !!opts.plain, steps: opts.steps };
+  const answer = payload ? await promptAnswer(home, opts, payload, message, host) : await tell(home, 'unreadable', host, '', { why: UNREADABLE, passing: true });
+  const keep = message.id && KEEPS_LINE.includes(host.id);
+  if (!answer || (!keep && !message.input)) return answer;
+  const { systemMessage, hookSpecificOutput } = JSON.parse(answer);
+  if (keep && systemMessage) (await import('./hook-state')).keepLine(home, message.id!, systemMessage);
+  const context = hookSpecificOutput?.additionalContext;
+  const input = message.input && { ...message.input, [message.field!]: `${message.text}\n\n${context}` };
+  const output = {
+    ...(systemMessage && !keep ? { systemMessage } : {}),
+    ...(context ? { hookSpecificOutput: input ? { hookEventName: host.event, [host.event === 'BeforeTool' ? 'tool_input' : 'updatedInput']: input } : hookSpecificOutput } : {}),
+  };
+  return Object.keys(output).length ? JSON.stringify(output) : null;
+}
+
+const given = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+
+const wordsOf = (prompt: unknown) => (Array.isArray(prompt) ? prompt.map((part) => given(part?.text) ?? '').join('\n') : String(prompt ?? ''));
+
+interface Message { text: string; id?: string; project?: string; event: string; input?: Record<string, unknown>; field?: string }
+
+function messageOf(payload: any, steps: boolean | undefined, host: string): Message {
+  const event = given(payload?.hook_event_name);
+  if (event === 'PreToolUse' || event === 'BeforeTool') {
+    const input = payload.permission_mode === 'auto' && host === 'claude-code' ? {} : (payload.tool_input ?? {});
+    const field = given(input.prompt) ? 'prompt' : 'prompt_template';
+    return { text: given(input[field]) ?? '', field, id: given(payload.session_id), project: given(payload.cwd), event, input };
+  }
+  return steps
+    ? { text: String(payload?.lastUserInput ?? ''), id: given(payload?.conversationId), project: given(payload?.cwd) ?? given(payload?.workspacePaths?.[0]), event: given(payload?.hookEventName) ?? 'PreInvocation' }
+    : { text: wordsOf(payload?.prompt), id: given(payload?.session_id), project: given(payload?.cwd), event: event ?? 'UserPromptSubmit' };
+}
+
+async function promptAnswer(home: string | undefined, opts: HookOptions, payload: any, message: Message, host: HookHost): Promise<string | null> {
   const started = performance.now();
-  const text = prompt.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' ').trim();
-  if (!worthRouting(text)) return;
-  const session = typeof payload?.session_id === 'string' ? { id: payload.session_id, project: typeof payload.cwd === 'string' ? payload.cwd : undefined } : undefined;
-  let r: Awaited<ReturnType<typeof import('./hook-route').routeForHook>>;
+  const text = message.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' ').trim();
+  if (!text) return null;
+  if (opts.steps) {
+    const { isNewMessage } = await import('./hook-state');
+    if (!isNewMessage(home, { conversation: message.id ?? '', message: text, call: Number(payload.invocationNum) || 0, steps: Number(payload.initialNumSteps) || 0 })) return null;
+  }
+  if (!worthRouting(text)) {
+    const { hookOutput, lineFor } = await import('./hook-line');
+    return hookOutput(host, '', lineFor({ kind: 'none' }, text));
+  }
+  const session = message.id ? { id: message.id, project: message.project } : undefined;
+  const request: HookRequest = { text, launcher: opts.launcher, session, project: process.env.CLAUDE_PROJECT_DIR, host };
+  let r: HookAnswer;
   try {
-    const { routeForHook } = await import('./hook-route');
-    r = await routeForHook(home, text, opts.launcher, started, session, { id: opts.host ?? 'claude-code', event: typeof payload?.hook_event_name === 'string' ? payload.hook_event_name : 'UserPromptSubmit', plain: !!opts.plain });
+    r = await answerFor(home, request, started);
   } catch (e) {
-    return sayWhyNot(home, session?.id ?? '', !!opts.plain, e);
+    return whyNot(home, session?.id ?? '', host, text, e);
   }
   for (const n of r.notes) await noteHook(home, n.level, n.message);
-  if (r.output) process.stdout.write(r.output + '\n');
-  else if (r.closed) await sayWhyNot(home, session?.id ?? '', !!opts.plain);
+  return r.closed ? whyNot(home, session?.id ?? '', host, text) : r.output;
 }
 
-async function sayWhyNot(home: string | undefined, session: string, plain: boolean, error?: unknown) {
-  const { closedReason, failedReason, firstTime } = await import('./hook-state');
-  const { why, passing } = error ? failedReason(error) : closedReason(home);
-  await noteHook(home, 'problem', `${why}; prompt passed through unrouted`);
-  if (passing && firstTime(`busy ${home} ${session}`)) return;
-  await say(home, session, plain, !!error || passing, why);
+export async function answerFor(home: string | undefined, request: HookRequest, started: number): Promise<HookAnswer> {
+  const { askHookAnswer, resolveHome } = await import('./ranker-client');
+  const reply = await askHookAnswer(resolveHome(home), request, performance.now() - started);
+  if ('answer' in reply) return reply.answer;
+  if ('failed' in reply) throw Object.assign(new Error(reply.failed.message), { errcode: reply.failed.errcode });
+  return (await import('./hook-route')).routeForHook(home, request, started, !reply.late);
 }
 
-async function say(home: string | undefined, session: string, plain: boolean, once: boolean, why: string) {
-  if (!(await import('./hook-state')).firstTime(`${home} ${session}`)) return;
-  const message = `Synaptome ${once ? 'chose no skills for this request' : 'chooses no skills in this session'}: ${why}. To check: synaptome doctor`;
-  process.stdout.write((plain ? message : JSON.stringify({ systemMessage: message })) + '\n');
+async function whyNot(home: string | undefined, session: string, host: HookHost, text: string, error?: unknown): Promise<string | null> {
+  const { closedReason, failedReason } = await import('./hook-state');
+  const notRun = error ? { ...failedReason(error), once: true } : closedReason(home);
+  await noteHook(home, 'problem', `${notRun.why}; prompt passed through unrouted`);
+  return tell(home, session, host, text, notRun);
+}
+
+async function tell(home: string | undefined, session: string, host: HookHost, text: string, notRun: NotRun & { once?: boolean }): Promise<string | null> {
+  const { SHOWS_LINE, hookOutput, lineFor } = await import('./hook-line');
+  if (!host.plain && SHOWS_LINE.includes(host.id)) return hookOutput(host, '', lineFor({ kind: 'failed', ...notRun }, text));
+  const { firstTime } = await import('./hook-state');
+  if (notRun.reason === 'busy' && firstTime(`busy ${home} ${session}`)) return null;
+  if (!firstTime(`${home} ${session}`)) return null;
+  return hookOutput(host, `Synaptome ${notRun.once || notRun.passing ? 'chose no skills for this request' : 'chooses no skills in this session'}: ${notRun.why}. To check: synaptome doctor`, '');
 }
 
 export function observedRecord(p: any): import('@synaptome/core').SpoolRecord | null {

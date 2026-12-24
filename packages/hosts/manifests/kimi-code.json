@@ -6,7 +6,7 @@
   "kind": "cli",
   "lifecycle": "active",
   "docs": "https://www.kimi.com/code/docs",
-  "checked": "2026-12-17",
+  "checked": "2026-12-24",
   "detect": {
     "programs": [
       "kimi"
@@ -66,8 +66,45 @@
       ]
     }
   },
+  "hooks": {
+    "user": {
+      "file": "{root}/config.toml",
+      "format": "toml",
+      "key": [
+        "hooks"
+      ],
+      "event": "UserPromptSubmit",
+      "item": {
+        "event": "UserPromptSubmit",
+        "command": "$hook",
+        "timeout": 20
+      },
+      "helpers": {
+        "key": [
+          "hooks"
+        ],
+        "item": {
+          "event": "PreToolUse",
+          "matcher": "^(Agent|AgentSwarm)$",
+          "command": "$hook",
+          "timeout": 20
+        }
+      },
+      "contract": "additional-context",
+      "line": "status-line",
+      "status": {
+        "file": "{root}/tui.toml",
+        "key": [
+          "status_line"
+        ],
+        "name": "command",
+        "value": "$line",
+        "taken": "Your settings already have a status line, so it stays, and Kimi Code shows no line from Synaptome."
+      },
+      "trust": "Kimi Code shows the line of Synaptome in the footer of its screen and reads it again only when the screen changes, so after a very short answer it can still be the line of the message before. A single command (kimi -p) has no footer, so it shows no line."
+    }
+  },
   "unsupported": {
-    "hooks": "its hooks are a TOML list, which Synaptome does not write yet",
     "instructions": "not researched",
     "agents": "not researched",
     "commands": "not researched"

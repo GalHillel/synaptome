@@ -8,7 +8,7 @@ import { serveStdio } from '@synaptome/mcp-server';
 import { ActivationError, BENCH_TASKS, activate, compareCapabilities, evidenceStrategy, overlappingPairs, supersede, explain, formatBenchmark, getDecision, nearMatches, listActivations, listDecisions, listGaps, planOnlyExecutor, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark } from '@synaptome/router';
 import { CliError, EXIT, action, kv, print, printJson, table, tell, whole } from '../ctx';
 import { depsFor } from './acquisition';
-import { skillsForProject } from '../materialize';
+import { skillsForProject } from '../project-skills';
 import { meaningFor, wakeRanker } from '../meaning';
 
 import { OBSERVED_EVENTS, bridgeAdopt, bridgeInit, bridgeRefresh, bridgeRemove, bridgeStatus, bridgeUpdate } from './bridge';

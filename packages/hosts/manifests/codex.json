@@ -6,7 +6,7 @@
   "kind": "cli",
   "lifecycle": "active",
   "docs": "https://learn.chatgpt.com/docs",
-  "checked": "2026-12-17",
+  "checked": "2026-12-24",
   "detect": {
     "programs": [
       "codex"
@@ -97,7 +97,8 @@
         ]
       },
       "contract": "additional-context",
-      "trust": "Codex skips a new or changed hook until you review and trust it (in Codex: /hooks)."
+      "line": "systemMessage",
+      "trust": "One step is left: start Codex, type /hooks, open the Synaptome hook and trust it. Codex skips a hook until you do. An update of Synaptome does not change the hook, so once is enough."
     },
     "user": {
       "file": "{root}/hooks.json",
@@ -115,7 +116,8 @@
         ]
       },
       "contract": "additional-context",
-      "trust": "Codex skips a new or changed hook until you review and trust it (in Codex: /hooks)."
+      "line": "systemMessage",
+      "trust": "One step is left: start Codex, type /hooks, open the Synaptome hook and trust it. Codex skips a hook until you do. An update of Synaptome does not change the hook, so once is enough."
     }
   },
   "unsupported": {

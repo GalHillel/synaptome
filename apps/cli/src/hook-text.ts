@@ -9,3 +9,5 @@ export function worthRouting(text: string): boolean {
   if (text.length >= 12 || unspaced(text) + (text.match(/\p{Script=Hangul}/gu)?.length ?? 0) >= 4) return true;
   return text.length >= 7 && /[^\x00-\u024f]/.test(text) && /\S\s+\S/.test(text);
 }
+
+export const KEEPS_LINE = ['kimi-code', 'qwen-code'];

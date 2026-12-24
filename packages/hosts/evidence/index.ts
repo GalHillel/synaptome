@@ -1,4 +1,5 @@
 import h_amp from './amp.json';
+import h_antigravity from './antigravity.json';
 import h_claude_code from './claude-code.json';
 import h_cline from './cline.json';
 import h_codex from './codex.json';
@@ -14,4 +15,4 @@ import h_opencode from './opencode.json';
 import h_pi from './pi.json';
 import h_qwen_code from './qwen-code.json';
 
-export default [h_amp, h_claude_code, h_cline, h_codex, h_copilot_cli, h_droid, h_gemini_cli, h_goose, h_grok_build, h_kilo_code, h_openclaw, h_opencode_autonomy, h_opencode, h_pi, h_qwen_code] as unknown[];
+export default [h_amp, h_antigravity, h_claude_code, h_cline, h_codex, h_copilot_cli, h_droid, h_gemini_cli, h_goose, h_grok_build, h_kilo_code, h_openclaw, h_opencode_autonomy, h_opencode, h_pi, h_qwen_code] as unknown[];

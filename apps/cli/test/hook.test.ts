@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Db, PRODUCT, openSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
+import { loadHosts } from '@synaptome/hosts';
 import { noteHook } from '../src/hook';
 import { outsideFolder } from '../src/hook-state';
 import { wordsIn, worthRouting } from '../src/hook-text';
@@ -31,17 +32,26 @@ const prompt = (session: string, text = 'Write integration tests for the payment
 const doctor = () => JSON.parse(spawnSync(process.execPath, [BIN, '--home', home, '--json', 'doctor', 'host', base], { encoding: 'utf8', env: { ...env } as any }).stdout);
 
 describe('a prompt hook that cannot run', () => {
-  it('tells the person once per session why, and never stops the prompt', () => {
+  it('tells the person why on every message, and never stops the prompt', () => {
     const first = hook(['user-prompt'], prompt('a'));
     expect(first.code).toBe(0);
     const said = JSON.parse(first.out);
     expect(said.systemMessage).toContain(home);
     expect(said.systemMessage).toMatch(/missing.*synaptome doctor/s);
     expect(said.hookSpecificOutput).toBeUndefined();
-    expect(hook(['user-prompt'], prompt('a'))).toMatchObject({ code: 0, out: '' });
-    expect(JSON.parse(hook(['user-prompt'], prompt('b')).out).systemMessage).toContain(home);
+    expect(hook(['user-prompt'], prompt('a'))).toEqual(first);
+    expect(JSON.parse(hook(['user-prompt'], prompt('a', 'כתוב בדיקות אינטגרציה לשרת התשלומים')).out).systemMessage).toBe('Synaptome לא רץ: הנתונים חסרים. synaptome doctor');
     expect(fs.existsSync(home)).toBe(false);
     expect(doctor().findings.find((f: any) => f.code === 'hook-failed')?.message).toMatch(/missing/);
+  });
+
+  it.each(loadHosts().hosts.filter((h) => h.hooks).map((h) => [h.id, (h.hooks!.user ?? h.hooks!.project)!.contract] as const))('never stops %s, whatever is broken', (id, contract) => {
+    fs.mkdirSync(home);
+    fs.writeFileSync(path.join(home, 'synaptome.db'), 'not a database');
+    const flag = { 'plain-stdout': ['--plain'], 'inject-steps': ['--steps'] }[contract as string] ?? [];
+    const { code, out } = hook(['user-prompt', '--host', id, ...flag], prompt('a'));
+    expect(code).toBe(0);
+    if (contract !== 'plain-stdout' && out.trim()) expect(JSON.parse(out).decision).toBeUndefined();
   });
 
   it('names a version that does not fit, also for hosts that read plain text', () => {
@@ -51,9 +61,12 @@ describe('a prompt hook that cannot run', () => {
     db.close();
     expect(JSON.parse(hook(['user-prompt'], prompt('a')).out).systemMessage).toMatch(/newer version/);
     expect(hook(['user-prompt', '--host', 'kiro', '--plain'], prompt('c')).out).toMatch(/^Synaptome .*newer version/);
+    expect(hook(['user-prompt', '--host', 'kiro', '--plain'], prompt('c')).out).toBe('');
+    expect(JSON.parse(hook(['user-prompt', '--host', 'devin'], prompt('d')).out)).toEqual({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: expect.stringMatching(/newer version/) } });
+    expect(hook(['user-prompt', '--host', 'devin'], prompt('d')).out).toBe('');
   });
 
-  it('does not alarm about a database that is busy for a moment', () => {
+  it('says that the database is busy, and tells an agent without a line for the person only when it lasts', () => {
     openSystem(home)!.close();
     const db = new Db(path.join(home, PRODUCT.dbFile));
     db.raw.exec('PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE');
@@ -61,10 +74,11 @@ describe('a prompt hook that cannot run', () => {
     db.raw.exec('COMMIT');
     db.seize();
     const once = hook(['user-prompt'], prompt('a'));
-    const again = hook(['user-prompt'], prompt('a'));
+    const plain = [1, 2].map(() => hook(['user-prompt', '--host', 'kiro', '--plain'], prompt('a')).out);
     db.close();
-    expect(once).toMatchObject({ code: 0, out: '' });
-    expect(JSON.parse(again.out).systemMessage).toMatch(/chose no skills for this request.*busy/);
+    expect(once.code).toBe(0);
+    expect(JSON.parse(once.out)).toEqual({ systemMessage: 'Synaptome did not run: its database is busy. synaptome doctor' });
+    expect(plain).toEqual(['', expect.stringMatching(/chose no skills for this request.*busy/)]);
   });
 });
 
@@ -105,30 +119,28 @@ describe('a prompt hook that fails while it chooses', () => {
     db.raw.exec('BEGIN IMMEDIATE');
     db.run("INSERT INTO settings (key, value, updated_at) VALUES ('x', '1', '2030-01-01')");
     const once = hook(['user-prompt'], prompt('a'));
-    const again = hook(['user-prompt'], prompt('a'));
     db.raw.exec('ROLLBACK');
     db.close();
-    expect(once).toMatchObject({ code: 0, out: '' });
-    expect(JSON.parse(again.out).systemMessage).toMatch(/chose no skills for this request.*busy/);
+    expect(once.code).toBe(0);
+    expect(JSON.parse(once.out)).toEqual({ systemMessage: 'Synaptome did not run: its database is busy. synaptome doctor' });
   });
 
-  it('names any other error once per session', () => {
+  it('names any other error on every message', () => {
     openSystem(home)!.close();
     const db = new Db(path.join(home, PRODUCT.dbFile));
     db.raw.exec('PRAGMA foreign_keys=OFF; DROP TABLE route_decisions');
     db.close();
     expect(JSON.parse(hook(['user-prompt'], prompt('a')).out).systemMessage).toMatch(/route_decisions.*synaptome doctor/s);
-    expect(hook(['user-prompt'], prompt('a')).out).toBe('');
+    expect(JSON.parse(hook(['user-prompt'], prompt('a')).out).systemMessage).toMatch(/route_decisions/);
     expect(hook(['user-prompt', '--host', 'kiro', '--plain'], prompt('b')).out).toMatch(/^Synaptome .*route_decisions/);
   });
 });
 
 describe('what the hook reads', () => {
-  it('says once that a request could not be read, and logs each one', () => {
+  it('says that a request could not be read, and logs each one', () => {
     openSystem(home)!.close();
-    expect(JSON.parse(hook(['user-prompt'], '{"prompt": "never fin').out).systemMessage).toMatch(/no skills for this request.*could not be read.*synaptome doctor/s);
-    expect(hook(['user-prompt'], '')).toEqual({ code: 0, out: '', err: '' });
-    expect(hook(['user-prompt'], 'null')).toEqual({ code: 0, out: '', err: '' });
+    expect(JSON.parse(hook(['user-prompt'], '{"prompt": "never fin').out).systemMessage).toMatch(/did not run.*could not be read.*synaptome doctor/s);
+    for (const input of ['', 'null']) expect(hook(['user-prompt'], input)).toMatchObject({ code: 0, out: expect.stringMatching(/could not be read/), err: '' });
     expect(hook(['observe'], 'no json')).toEqual({ code: 0, out: '', err: '' });
     expect(fs.readFileSync(path.join(home, 'logs', 'hook.log'), 'utf8').match(/problem .*could not be read/g)).toHaveLength(4);
   });

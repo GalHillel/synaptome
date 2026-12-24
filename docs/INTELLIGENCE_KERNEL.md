@@ -49,6 +49,11 @@ The full text of a capability is sent only when it is asked for by `get_capabili
 is recorded with the decision, the host and its size. The text starts with a note that it is reference material and that
 the user's instructions come first.
 
+In Claude Code, Codex, Droid, Gemini CLI, Kilo Code, Kimi Code, OpenCode, Pi and Qwen Code the person also sees one line for
+every message: the chosen skill, that none is needed, or that Synaptome did not run and why (D-101, D-104, D-105, D-107, D-108). A helper that one of
+these agents starts gets the context of its own task (D-106). The hook does not give that line to the model. Cline has no place
+for a line: there the agent is told when Synaptome did not run, and nothing is shown.
+
 Which hosts have a prompt hook, and what was seen in each, is in [HOSTS.md](HOSTS.md).
 
 ## Claude Code in one project

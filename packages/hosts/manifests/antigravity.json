@@ -5,9 +5,9 @@
   "vendor": "Google",
   "kind": "ide",
   "lifecycle": "active",
-  "note": "App, IDE and the agy CLI. It shares the ~/.gemini folder with Gemini CLI but uses other files in it.",
+  "note": "App, IDE and the agy CLI. It shares the ~/.gemini folder with Gemini CLI but uses other files in it. The connection is one plugin folder. Antigravity has no field that shows a line to the person without an error on the turn, so the choice is seen in the dashboard.",
   "docs": "https://antigravity.google/docs",
-  "checked": "2026-12-17",
+  "checked": "2026-12-24",
   "detect": {
     "programs": [
       "agy",
@@ -38,7 +38,7 @@
         "serverUrl": "$url",
         "headers": "$headers"
       },
-      "trust": "Antigravity blocks project servers until the project folder is trusted."
+      "trust": "Antigravity blocks the plugin of a project until you trust the project folder."
     },
     "user": {
       "file": "{root}/mcp_config.json",
@@ -81,8 +81,61 @@
       "dir": "{root}/agents"
     }
   },
+  "hooks": {
+    "project": {
+      "file": "{project}/.agents/plugins/synaptome/hooks.json",
+      "key": [
+        "synaptome",
+        "PreInvocation"
+      ],
+      "event": "PreInvocation",
+      "contract": "inject-steps",
+      "item": {
+        "type": "command",
+        "command": "$hook",
+        "timeout": 20
+      }
+    },
+    "user": {
+      "file": "{root}/plugins/synaptome/hooks.json",
+      "key": [
+        "synaptome",
+        "PreInvocation"
+      ],
+      "event": "PreInvocation",
+      "contract": "inject-steps",
+      "item": {
+        "type": "command",
+        "command": "$hook",
+        "timeout": 20
+      }
+    }
+  },
+  "plugin": {
+    "project": {
+      "dir": "{project}/.agents/plugins/synaptome",
+      "file": "plugin.json",
+      "mcp": "mcp_config.json",
+      "value": {
+        "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+        "name": "synaptome",
+        "displayName": "Synaptome",
+        "description": "Chooses the skill that fits each request and gives it to the agent."
+      }
+    },
+    "user": {
+      "dir": "{root}/plugins/synaptome",
+      "file": "plugin.json",
+      "mcp": "mcp_config.json",
+      "value": {
+        "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+        "name": "synaptome",
+        "displayName": "Synaptome",
+        "description": "Chooses the skill that fits each request and gives it to the agent."
+      }
+    }
+  },
   "unsupported": {
-    "hooks": "its hook runs before every model call, not once per prompt; the instruction block is used instead",
     "commands": "not confirmed"
   },
   "clientNames": [

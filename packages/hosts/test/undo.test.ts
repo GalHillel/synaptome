@@ -168,7 +168,7 @@ describe('what the plan says', () => {
     expect(plan.notes.join('\n')).toMatch(/No MCP entry/);
   });
 
-  it.each(['antigravity', 'copilot-cli', 'grok-build', 'claude-code'])('%s for the account: nothing reminds the agent, and the plan says it', (id) => {
+  it.each(['copilot-cli', 'grok-build', 'claude-code'])('%s for the account: nothing reminds the agent, and the plan says it', (id) => {
     const { ctx } = machine();
     expect(planConnection(ctx, host(id), opts('user')).notes.join('\n')).toMatch(/--instructions/);
   });

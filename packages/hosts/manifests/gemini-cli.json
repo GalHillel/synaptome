@@ -7,7 +7,7 @@
   "lifecycle": "active",
   "note": "Since June 2026 it needs a paid API key or Code Assist; Google points other users to Antigravity CLI.",
   "docs": "https://geminicli.com/docs",
-  "checked": "2026-12-17",
+  "checked": "2026-12-24",
   "detect": {
     "programs": [
       "gemini"
@@ -115,7 +115,25 @@
           }
         ]
       },
-      "contract": "additional-context"
+      "contract": "additional-context",
+      "line": "systemMessage",
+      "helpers": {
+        "key": [
+          "hooks",
+          "BeforeTool"
+        ],
+        "item": {
+          "matcher": "^invoke_agent$",
+          "hooks": [
+            {
+              "type": "command",
+              "name": "synaptome",
+              "command": "$hook",
+              "timeout": 20000
+            }
+          ]
+        }
+      }
     },
     "user": {
       "file": "{root}/settings.json",
@@ -134,7 +152,25 @@
           }
         ]
       },
-      "contract": "additional-context"
+      "contract": "additional-context",
+      "line": "systemMessage",
+      "helpers": {
+        "key": [
+          "hooks",
+          "BeforeTool"
+        ],
+        "item": {
+          "matcher": "^invoke_agent$",
+          "hooks": [
+            {
+              "type": "command",
+              "name": "synaptome",
+              "command": "$hook",
+              "timeout": 20000
+            }
+          ]
+        }
+      }
     }
   },
   "clientNames": [

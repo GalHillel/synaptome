@@ -7,7 +7,7 @@
   "lifecycle": "active",
   "note": "CLI, VS Code and JetBrains share these files. The configuration follows OpenCode version 1.",
   "docs": "https://kilo.ai/docs",
-  "checked": "2026-12-17",
+  "checked": "2026-12-24",
   "detect": {
     "programs": [
       "kilo",
@@ -96,8 +96,40 @@
       "dir": "{config}/kilo/agents"
     }
   },
+  "hooks": {
+    "project": {
+      "file": "{project}/kilo.json",
+      "alternatives": [
+        "{project}/kilo.jsonc",
+        "{project}/.kilo/kilo.jsonc",
+        "{project}/.kilo/kilo.json"
+      ],
+      "format": "jsonc",
+      "key": [
+        "plugin"
+      ],
+      "item": "$plugin",
+      "contract": "plugin-folder",
+      "line": "systemMessage",
+      "event": "chat.message"
+    },
+    "user": {
+      "file": "{config}/kilo/kilo.json",
+      "alternatives": [
+        "{config}/kilo/kilo.jsonc",
+        "{config}/kilo/config.json"
+      ],
+      "format": "jsonc",
+      "key": [
+        "plugin"
+      ],
+      "item": "$plugin",
+      "contract": "plugin-folder",
+      "line": "systemMessage",
+      "event": "chat.message"
+    }
+  },
   "unsupported": {
-    "hooks": "hooks exist only as plugins; Synaptome installs no code into a host",
     "commands": "not confirmed"
   },
   "clientNames": [

@@ -73,9 +73,24 @@ it('keeps the choices of the person and the approval of the server', () => {
   expect(renewHosts(sys, [id])).toEqual([{ id, error: null }]);
   const now = JSON.parse(text(settings));
   expect(now.enabledMcpjsonServers).toEqual([PRODUCT.mcpName]);
-  expect(Object.keys(now.hooks)).toEqual(['UserPromptSubmit']);
+  expect(Object.keys(now.hooks).sort()).toEqual(['PreToolUse', 'UserPromptSubmit']);
+  expect(now.hooks.PreToolUse).toHaveLength(1);
   expect(connections()[0]).toMatchObject({ outdated: null });
   expect(connections()[0].parts.map((p) => p.part).sort()).toEqual(['hook', 'mcp']);
+});
+
+it('keeps two hooks under one event apart when the person changed one of them', () => {
+  const target = { host: 'claude-code', project };
+  connectHost(sys, { ...target, expect: planHost(sys, target).fingerprint });
+  const { id } = connections()[0];
+  const settings = path.join('.claude', 'settings.local.json');
+  const now = JSON.parse(text(settings));
+  now.hooks.PreToolUse.find((e: any) => e.matcher === 'Agent').hooks[0].timeout = 7;
+  fs.writeFileSync(at(settings), JSON.stringify(now));
+  expect(connections()[0].parts.filter((p) => p.state !== 'ok')).toHaveLength(1);
+  const { kept } = disconnectHost(sys, id);
+  expect(kept).toHaveLength(1);
+  expect(JSON.parse(text(settings)).hooks).toEqual({ PreToolUse: [expect.objectContaining({ matcher: 'Agent' })] });
 });
 
 it.each(['a$HOME', 'a`id`', '%TEMP%'])('does not write commands that a shell would change: %s', (name) => {

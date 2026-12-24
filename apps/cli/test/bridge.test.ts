@@ -55,6 +55,26 @@ describe('project bridge', () => {
     expect(fs.readdirSync(project)).toEqual([]);
   });
 
+  it('runs before a helper starts, beside its own observer, and an update adds that to an older connection', () => {
+    expect(cli(['bridge', 'init', project]).code).toBe(0);
+    const whole = read(settingsFile());
+    const kinds = (s: any) => s.hooks.PreToolUse.map((e: any) => [e.matcher, e.hooks[0].command.split(' hook ')[1]]).sort();
+    expect(kinds(whole)).toEqual([['Agent', 'user-prompt'], ['Skill|mcp__synaptome__.*', 'observe']]);
+    const old = { ...whole, hooks: { ...whole.hooks, PreToolUse: whole.hooks.PreToolUse.filter((e: any) => e.matcher !== 'Agent') } };
+    fs.writeFileSync(settingsFile(), JSON.stringify(old));
+    const updated = JSON.parse(cli(['--json', 'bridge', 'update', project]).out);
+    expect(updated.kept).toEqual([]);
+    expect(kinds(read(settingsFile()))).toEqual(kinds(whole));
+    expect(read(settingsFile()).hooks.UserPromptSubmit).toHaveLength(1);
+    const edited = read(settingsFile());
+    edited.hooks.PreToolUse.find((e: any) => e.matcher === 'Agent').hooks[0].command += ' --mine';
+    fs.writeFileSync(settingsFile(), JSON.stringify(edited));
+    expect(JSON.parse(cli(['--json', 'bridge', 'update', project]).out).kept).toEqual([expect.stringContaining('PreToolUse')]);
+    expect(kinds(read(settingsFile()))).toEqual([['Agent', 'user-prompt --mine'], ['Skill|mcp__synaptome__.*', 'observe']]);
+    expect(JSON.parse(cli(['--json', 'bridge', 'remove', project]).out).kept).toEqual([expect.stringContaining('PreToolUse')]);
+    expect(Object.keys(read(settingsFile()).hooks)).toEqual(['PreToolUse']);
+  });
+
   it('preserves existing local settings and hooks when adding and removing its own entry', () => {
     fs.mkdirSync(path.join(project, '.claude'));
     const mine = { permissions: { allow: ['Bash(npm test)'] }, hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'echo mine' }] }], Stop: [{ hooks: [{ type: 'command', command: 'echo bye' }] }] } };
@@ -82,12 +102,14 @@ describe('project bridge', () => {
 });
 
 describe('UserPromptSubmit hook', () => {
+  const NOT_NEEDED = { systemMessage: 'Synaptome: no skill needed' };
   const payload = (prompt: string) => JSON.stringify({ session_id: 's', hook_event_name: 'UserPromptSubmit', cwd: project, prompt });
 
   it('offers a compact summary of the routed capability, within budget, and loads the full text only on demand', () => {
     const r = cli(['hook', 'user-prompt'], payload('Write a 3P status update for the leadership team about the billing migration'));
     expect(r.code).toBe(0);
     const out = JSON.parse(r.out);
+    expect(out.systemMessage).toBe('Synaptome: chosen skill: internal-comms');
     expect(out.hookSpecificOutput.hookEventName).toBe('UserPromptSubmit');
     const ctx: string = out.hookSpecificOutput.additionalContext;
     expect(ctx).toContain('internal-comms [acme.internal-comms]');
@@ -115,21 +137,22 @@ describe('UserPromptSubmit hook', () => {
     const near = JSON.parse(cli(['hook', 'user-prompt'], payload('Collect the internal updates of every team, with their status, and turn them into slides')).out).hookSpecificOutput.additionalContext;
     expect(near).toMatch(/selected no skill\. Closest by name and description, not verified for this task: acme\.internal-comms\./);
     expect(JSON.parse(cli(['decisions', '--json']).out)[0].metrics).toMatchObject({ near: ['acme.internal-comms'], offered: [] });
-    for (const simple of ['Rename the folder to notes', 'What time is it in Tokyo?', 'thanks']) expect(cli(['hook', 'user-prompt'], payload(simple)).out.trim(), simple).toBe('');
+    for (const simple of ['Rename the folder to notes', 'What time is it in Tokyo?', 'thanks']) expect(JSON.parse(cli(['hook', 'user-prompt'], payload(simple)).out), simple).toEqual(NOT_NEEDED);
   });
 
   it('ignores host-added reminder blocks when routing a prompt', () => {
     const wrapped = '<system-reminder>Write a 3P status update for the leadership team about the billing migration</system-reminder> thanks, that works';
     const r = cli(['hook', 'user-prompt'], payload(wrapped));
     expect(r.code).toBe(0);
-    expect(r.out).toBe('');
+    expect(JSON.parse(r.out)).toEqual(NOT_NEEDED);
+    expect(cli(['hook', 'user-prompt'], payload('<system-reminder>Write a 3P status update</system-reminder>')).out).toBe('');
   });
 
-  it('stays silent and exits 0 for trivial, unmatched and slash-command input', () => {
+  it('says that no skill is needed, adds nothing and exits 0 for trivial, unmatched and slash-command input', () => {
     for (const input of [payload('Fix the null check in the Python date parser'), payload('thanks'), payload('commit the status update file'), payload('what did you just change in the leadership update?'), payload('/compact'), payload('Translate this paragraph into formal Japanese')]) {
       const r = cli(['hook', 'user-prompt'], input);
       expect(r.code, input).toBe(0);
-      expect(r.out, input).toBe('');
+      expect(JSON.parse(r.out), input).toEqual(NOT_NEEDED);
     }
     expect(JSON.parse(cli(['activations', '--json']).out)).toEqual([]);
   });

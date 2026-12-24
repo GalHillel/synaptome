@@ -47,7 +47,6 @@ const hookBundle = await build({
   bundle: true, platform: 'node', format: 'esm', target: 'node24', minify: true,
   tsconfig: path.join(root, 'tsconfig.json'),
   define: { 'process.env.NODE_ENV': '"production"' },
-  banner: { js: "import { createRequire as __synaptomeRequire } from 'node:module'; const require = __synaptomeRequire(import.meta.url);" },
   external: ['esbuild'],
   legalComments: 'eof',
   charset: 'utf8',

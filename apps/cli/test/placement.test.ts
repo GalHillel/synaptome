@@ -81,7 +81,7 @@ describe('placing a skill in a project', () => {
 });
 
 describe('what a prompt is told', () => {
-  const context = async () => JSON.parse((await routeForHook(sys.home, 'Write integration tests for the payment webhook handler', undefined, performance.now(), { id: 's', project })).output ?? '{}').hookSpecificOutput?.additionalContext ?? '';
+  const context = async () => JSON.parse((await routeForHook(sys.home, { text: 'Write integration tests for the payment webhook handler', session: { id: 's', project }, host: { id: 'claude-code', event: 'UserPromptSubmit', plain: false } }, performance.now())).output ?? '{}').hookSpecificOutput?.additionalContext ?? '';
   it('a skill that was placed a moment ago is offered through the tool, and as a project skill from then on', async () => {
     add('webhook-tests');
     fs.writeFileSync(path.join(project, PRODUCT.bridgeFile), JSON.stringify(sealRecord(sys.home, project, 'bridge', { materialize: true })));
@@ -92,7 +92,7 @@ describe('what a prompt is told', () => {
   it('a host other than Claude Code is never sent to a project skill', async () => {
     add('webhook-tests');
     fs.writeFileSync(path.join(project, PRODUCT.bridgeFile), JSON.stringify(sealRecord(sys.home, project, 'bridge', { materialize: true })));
-    const told = async () => (await routeForHook(sys.home, 'Write integration tests for the payment webhook handler', undefined, performance.now(), { id: 's', project }, { id: 'codex', event: 'UserPromptSubmit', plain: true })).output ?? '';
+    const told = async () => (await routeForHook(sys.home, { text: 'Write integration tests for the payment webhook handler', session: { id: 's', project }, host: { id: 'codex', event: 'UserPromptSubmit', plain: true } }, performance.now())).output ?? '';
     await told();
     const second = await told();
     expect(second).toMatch(/get_capability/);

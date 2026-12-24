@@ -94,6 +94,22 @@
           }
         ]
       },
+      "helpers": {
+        "key": [
+          "hooks",
+          "PreToolUse"
+        ],
+        "item": {
+          "matcher": "Agent",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "$hook",
+              "timeout": 20
+            }
+          ]
+        }
+      },
       "contract": "additional-context",
       "observe": [
         {
@@ -249,7 +265,8 @@
             ]
           }
         }
-      ]
+      ],
+      "line": "systemMessage"
     }
   },
   "clientNames": [

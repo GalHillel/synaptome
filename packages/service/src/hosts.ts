@@ -4,6 +4,8 @@ import { stripVTControlCharacters } from 'node:util';
 import { PRODUCT, type Sys, emit, envPath, samePlace } from '@synaptome/core';
 import { withHostLock } from '@synaptome/acquisition';
 import { type ConnectContext, type ConnectOptions, type ConnectionRecord, FEATURES, type HostManifest, type HostScope, type PartKind, connect, connectionAt, connectionState, damagedConnections, detectHost, disconnect, findProgram, featureStatus, hostEnv, hostVersion, isOutdated, listConnections, loadHosts, planConnection, recoverConnections, renewConnections, runHost } from '@synaptome/hosts';
+import { launchFile, launchIsCurrent, writeLaunch } from './launch';
+import { pluginsIn } from './plugin-folder';
 
 export const launcherPath = () => envPath('LAUNCHER') ?? path.join(envPath('ROOT') ?? process.cwd(), 'apps', 'cli', 'bin', 'synaptome.mjs');
 export const cliFor = (bin: string, home: string) => `node "${bin.replace(/\\/g, '/')}" --home "${home.replace(/\\/g, '/')}"`;
@@ -20,16 +22,18 @@ export function hostManifest(sys: Sys, id: string): HostManifest {
 function options(sys: Sys, t: HostTarget): ConnectOptions {
   const bin = launcherPath();
   const portable = `${PRODUCT.bin}@${PRODUCT.version}`;
+  const cli = t.portable ? `npx -y ${portable}` : cliFor(bin, sys.home);
   return {
     scope: t.scope ?? 'project', parts: t.parts, observe: t.observe, launcher: t.portable ? null : bin,
     server: t.portable ? { command: 'npx', args: ['-y', portable, 'mcp'] } : { command: 'node', args: [bin, '--home', sys.home, 'mcp'] },
-    cli: t.portable ? `npx -y ${portable}` : cliFor(bin, sys.home),
+    cli, ...(t.portable ? { hookCli: cli } : { hookCli: cliFor(launchFile(sys.home), sys.home), plugins: pluginsIn(sys.home), lineCli: `${cliFor(launchFile(sys.home), sys.home)} line` }),
   };
 }
 const projectOf = (t: HostTarget) => ((t.scope ?? 'project') === 'project' ? path.resolve(t.project ?? process.cwd()) : undefined);
 
 export const planHost = (sys: Sys, t: HostTarget) => planConnection(context(sys, projectOf(t)), hostManifest(sys, t.host), options(sys, t));
 export function connectHost(sys: Sys, t: HostTarget & { expect?: string }) {
+  if (!t.portable) writeLaunch(sys.home, launcherPath());
   const r = connect(context(sys, projectOf(t)), hostManifest(sys, t.host), { ...options(sys, t), expect: t.expect });
   emit(sys.db, 'host.connected', t.host, { connection: r.record.id, scope: r.record.scope, project: r.record.project, parts: r.record.artifacts.map((a) => a.part) });
   return r.plan;
@@ -44,15 +48,17 @@ export const connectionOf = (sys: Sys, t: HostTarget) => connectionAt(sys.home, 
 export const recoverHosts = (sys: Sys) => recoverConnections(context(sys));
 
 function launchOf(sys: Sys, r: ConnectionRecord) {
-  const { server, cli, launcher } = options(sys, { host: r.host, portable: !r.launcher });
-  return { server, cli, launcher };
+  const { server, cli, hookCli, plugins, lineCli, launcher } = options(sys, { host: r.host, portable: !r.launcher });
+  return { server, cli, hookCli, plugins, lineCli, launcher };
 }
 
 function outdated(sys: Sys, r: ConnectionRecord, hosts: HostManifest[]): string | null {
   const m = hosts.find((h) => h.id === r.host);
-  if (!m || !isOutdated(m, r, launchOf(sys, r), hostEnv(r.project ?? undefined))) return null;
+  const moved = !!r.launcher && r.status === 'connected' && r.artifacts.some((a) => a.part === 'hook') && !launchIsCurrent(sys.home, launcherPath());
+  if (!m || (!moved && !isOutdated(m, r, launchOf(sys, r), hostEnv(r.project ?? undefined)))) return null;
   if (r.launcher && !fs.existsSync(r.launcher)) return `it starts ${r.launcher}, which no longer exists`;
   if (r.launcher && !samePlace(r.launcher, launcherPath())) return `it starts another copy (${r.launcher})`;
+  if (moved) return `a file that its hooks start, in ${sys.home}, is missing or old`;
   return 'its files were written by another version';
 }
 
@@ -63,6 +69,7 @@ export function renewHosts(sys: Sys, ids: string[]): { id: string; error: string
     return manifest ? [{ id: r.id, manifest, env: hostEnv(r.project ?? undefined), launch: launchOf(sys, r) }] : [];
   });
   const renew = (some: typeof renewals) => {
+    if (some.some((x) => x.launch.launcher)) writeLaunch(sys.home, launcherPath());
     renewConnections(context(sys), some);
     for (const x of some) emit(sys.db, 'host.renewed', x.manifest.id, { connection: x.id });
   };

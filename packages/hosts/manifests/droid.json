@@ -107,7 +107,23 @@
           }
         ]
       },
-      "contract": "additional-context"
+      "helpers": {
+        "key": [
+          "PreToolUse"
+        ],
+        "item": {
+          "matcher": "Task",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "$hook",
+              "timeout": 20
+            }
+          ]
+        }
+      },
+      "contract": "additional-context",
+      "line": "systemMessage"
     },
     "user": {
       "file": "{root}/hooks.json",
@@ -124,7 +140,23 @@
           }
         ]
       },
-      "contract": "additional-context"
+      "helpers": {
+        "key": [
+          "PreToolUse"
+        ],
+        "item": {
+          "matcher": "Task",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "$hook",
+              "timeout": 20
+            }
+          ]
+        }
+      },
+      "contract": "additional-context",
+      "line": "systemMessage"
     }
   },
   "unsupported": {

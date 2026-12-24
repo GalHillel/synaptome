@@ -13,14 +13,14 @@ it('the built program cannot reach the network in these tests', () => {
 });
 
 describe('prompt hook', () => {
-  it('stays silent and exits 0 for a trivial prompt', () => {
+  it('says that no skill is needed, adds nothing and exits 0 for a trivial prompt', () => {
     const home = tempDir('home');
     const r = syn(home, ['hook', 'user-prompt'], { input: hookPayload('thanks') });
     expect(r.code).toBe(0);
-    expect(r.out).toBe('');
+    expect(JSON.parse(r.out)).toEqual({ systemMessage: 'Synaptome: no skill needed' });
   });
 
-  it('H4 fixed: exits 0, adds nothing to the prompt and says why once when the data was written by a newer version', () => {
+  it('H4 fixed: exits 0, adds nothing to the prompt and says why each time when the data was written by a newer version', () => {
     const home = tempDir('home');
     expect(syn(home, ['status']).code).toBe(0);
     const db = new DatabaseSync(path.join(home, 'synaptome.db'));
@@ -30,10 +30,10 @@ describe('prompt hook', () => {
     expect(r.code).toBe(0);
     expect(Object.keys(JSON.parse(r.out))).toEqual(['systemMessage']);
     expect(r.out).toMatch(/newer version/);
-    expect(syn(home, ['hook', 'user-prompt'], { input: hookPayload('Write integration tests for the payment webhook handler') })).toMatchObject({ code: 0, out: '' });
+    expect(syn(home, ['hook', 'user-prompt'], { input: hookPayload('Write integration tests for the payment webhook handler') })).toMatchObject({ code: 0, out: r.out });
   });
 
-  it('never creates a home: with none, it exits 0, says why once and leaves the folder absent', () => {
+  it('never creates a home: with none, it exits 0, says why and leaves the folder absent', () => {
     const home = path.join(tempDir('parent'), 'not-there');
     const r = syn(home, ['hook', 'user-prompt'], { input: hookPayload('Write integration tests for the payment webhook handler') });
     expect(r.code).toBe(0);

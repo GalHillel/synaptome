@@ -83,7 +83,7 @@
     }
   },
   "unsupported": {
-    "hooks": "only TypeScript plugins can add context; Synaptome installs no code into a host",
+    "hooks": "only TypeScript plugins can add context; Synaptome has none for it yet",
     "agents": "not documented",
     "commands": "not documented"
   },

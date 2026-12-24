@@ -1,0 +1,663 @@
+{
+ "limits": {
+  "amp": "It needs an account, so no plugin was written or tried.",
+  "antigravity": "It has no place for a line from a hook.",
+  "claude-code": "Never started in a check.",
+  "cline": "It has no place for a line from a plugin; the agent itself is told when Synaptome did not run. It leaves out a plugin that does not start in 8 seconds.",
+  "codex": "It runs a hook only after you accept it once in /hooks. The line appears in the terminal interface.",
+  "devin": "It shows no line.",
+  "droid": "It needs an account, so it was not tried.",
+  "kimi-code": "The line is in the footer. Kimi Code drops it when its command takes more than 0.3 seconds, and the line before stays.",
+  "kiro": "It shows no line.",
+  "openclaw": "A plugin can add context to a message that starts a turn, but a message sent while a turn runs reaches no prompt hook, and a plugin has no place for a line in its terminal interface (2026.12.19). No plugin was written.",
+  "pi": "It has no helpers.",
+  "qwen-code": "The line is in the footer, and only when Synaptome is connected for the whole account."
+ },
+ "rounds": [
+  {
+   "agent": "opencode",
+   "host": "opencode",
+   "version": "1.19.6",
+   "date": "2026-12-24",
+   "build": "5ca296e with changes",
+   "package": null,
+   "kinds": {
+    "new": [
+     80,
+     80
+    ],
+    "resumed": [
+     48,
+     48
+    ],
+    "simple": [
+     24,
+     24
+    ],
+    "locked": [
+     16,
+     16
+    ],
+    "missing": [
+     16,
+     16
+    ],
+    "helper": [
+     16,
+     16
+    ],
+    "compacted": [
+     8,
+     8
+    ]
+   },
+   "failures": []
+  },
+  {
+   "agent": "opencode2",
+   "host": "opencode",
+   "version": "2.6.7",
+   "date": "2026-12-24",
+   "build": "5ca296e with changes",
+   "package": null,
+   "kinds": {
+    "new": [
+     80,
+     80
+    ],
+    "resumed": [
+     48,
+     48
+    ],
+    "simple": [
+     24,
+     24
+    ],
+    "locked": [
+     16,
+     16
+    ],
+    "missing": [
+     16,
+     16
+    ],
+    "helper": [
+     16,
+     16
+    ],
+    "compacted": [
+     0,
+     8
+    ]
+   },
+   "failures": [
+    {
+     "count": 8,
+     "why": "the agent ended with an error after a compaction",
+     "cause": "not known"
+    }
+   ]
+  },
+  {
+   "agent": "codex",
+   "host": "codex",
+   "version": "0.180.0",
+   "date": "2026-12-24",
+   "build": "5ca296e with changes",
+   "package": null,
+   "kinds": {
+    "new": [
+     80,
+     80
+    ],
+    "resumed": [
+     48,
+     48
+    ],
+    "simple": [
+     24,
+     24
+    ],
+    "locked": [
+     16,
+     16
+    ],
+    "missing": [
+     16,
+     16
+    ],
+    "helper": [
+     16,
+     16
+    ],
+    "compacted": [
+     4,
+     8
+    ]
+   },
+   "failures": [
+    {
+     "count": 4,
+     "why": "the line was not found on the screen after a very long message",
+     "cause": "the lab, not the agent or Synaptome: it did not read a message that the screen folds"
+    }
+   ]
+  },
+  {
+   "agent": "opencode",
+   "host": "opencode",
+   "version": "1.19.6",
+   "date": "2026-12-24",
+   "build": "5ca296e with changes",
+   "package": null,
+   "kinds": {
+    "new": [
+     80,
+     80
+    ],
+    "resumed": [
+     48,
+     48
+    ],
+    "simple": [
+     24,
+     24
+    ],
+    "locked": [
+     16,
+     16
+    ],
+    "missing": [
+     16,
+     16
+    ],
+    "helper": [
+     16,
+     16
+    ],
+    "compacted": [
+     8,
+     8
+    ]
+   },
+   "failures": []
+  },
+  {
+   "agent": "opencode2",
+   "host": "opencode",
+   "version": "2.6.7",
+   "date": "2026-12-24",
+   "build": "5ca296e with changes",
+   "package": null,
+   "kinds": {
+    "new": [
+     80,
+     80
+    ],
+    "resumed": [
+     48,
+     48
+    ],
+    "simple": [
+     24,
+     24
+    ],
+    "locked": [
+     16,
+     16
+    ],
+    "missing": [
+     16,
+     16
+    ],
+    "helper": [
+     16,
+     16
+    ],
+    "compacted": [
+     8,
+     8
+    ]
+   },
+   "failures": []
+  },
+  {
+   "agent": "kilo-code",
+   "host": "kilo-code",
+   "version": "7.11.3",
+   "date": "2026-12-24",
+   "build": "5ca296e with changes",
+   "package": null,
+   "kinds": {
+    "new": [
+     72,
+     80
+    ],
+    "resumed": [
+     46,
+     48
+    ],
+    "simple": [
+     16,
+     24
+    ],
+    "locked": [
+     16,
+     16
+    ],
+    "missing": [
+     16,
+     16
+    ],
+    "helper": [
+     16,
+     16
+    ],
+    "compacted": [
+     8,
+     8
+    ]
+   },
+   "failures": [
+    {
+     "count": 18,
+     "why": "the lab stopped the agent before it answered",
+     "cause": "the lab, not the agent or Synaptome: its time limit was too short for this agent on a busy computer"
+    }
+   ]
+  },
+  {
+   "agent": "codex",
+   "host": "codex",
+   "version": "0.180.0",
+   "date": "2026-12-24",
+   "build": "c59347c",
+   "package": null,
+   "kinds": {
+    "new": [
+     80,
+     80
+    ],
+    "resumed": [
+     48,
+     48
+    ],
+    "simple": [
+     24,
+     24
+    ],
+    "locked": [
+     16,
+     16
+    ],
+    "missing": [
+     16,
+     16
+    ],
+    "helper": [
+     16,
+     16
+    ],
+    "compacted": [
+     8,
+     8
+    ]
+   },
+   "failures": []
+  },
+  {
+   "agent": "qwen-code",
+   "host": "qwen-code",
+   "version": "0.31.0",
+   "date": "2026-12-24",
+   "build": "c59347c",
+   "package": null,
+   "kinds": {
+    "new": [
+     80,
+     80
+    ],
+    "resumed": [
+     48,
+     48
+    ],
+    "simple": [
+     24,
+     24
+    ],
+    "locked": [
+     16,
+     16
+    ],
+    "missing": [
+     16,
+     16
+    ],
+    "helper": [
+     16,
+     16
+    ],
+    "compacted": [
+     4,
+     8
+    ]
+   },
+   "failures": [
+    {
+     "count": 4,
+     "why": "the line was not found on the screen after a very long message",
+     "cause": "the lab, not the agent or Synaptome: it did not read a message that the screen folds. Later, this kind alone passed 8 of 8"
+    }
+   ]
+  },
+  {
+   "agent": "kilo-code",
+   "host": "kilo-code",
+   "version": "7.11.3",
+   "date": "2026-12-24",
+   "build": "c59347c",
+   "package": null,
+   "kinds": {
+    "new": [
+     80,
+     80
+    ],
+    "resumed": [
+     48,
+     48
+    ],
+    "simple": [
+     24,
+     24
+    ],
+    "locked": [
+     16,
+     16
+    ],
+    "missing": [
+     16,
+     16
+    ],
+    "helper": [
+     16,
+     16
+    ],
+    "compacted": [
+     8,
+     8
+    ]
+   },
+   "failures": []
+  },
+  {
+   "agent": "pi",
+   "host": "pi",
+   "version": "1.11.0",
+   "date": "2026-12-24",
+   "build": "c59347c with changes",
+   "package": null,
+   "kinds": {
+    "new": [
+     76,
+     76
+    ],
+    "resumed": [
+     48,
+     48
+    ],
+    "simple": [
+     24,
+     24
+    ],
+    "locked": [
+     16,
+     16
+    ],
+    "missing": [
+     16,
+     16
+    ],
+    "compacted": [
+     8,
+     8
+    ]
+   },
+   "failures": []
+  },
+  {
+   "agent": "cline",
+   "host": "cline",
+   "version": "3.0.77",
+   "date": "2026-12-24",
+   "build": "c59347c with changes",
+   "package": null,
+   "kinds": {
+    "new": [
+     59,
+     80
+    ],
+    "resumed": [
+     36,
+     48
+    ],
+    "simple": [
+     24,
+     24
+    ],
+    "locked": [
+     12,
+     16
+    ],
+    "missing": [
+     12,
+     16
+    ],
+    "helper": [
+     12,
+     16
+    ],
+    "compacted": [
+     6,
+     8
+    ]
+   },
+   "failures": [
+    {
+     "count": 46,
+     "why": "the plugin did not run in one of the four sessions",
+     "cause": "the agent: it leaves out a plugin that does not start in 8 seconds, on a busy computer"
+    },
+    {
+     "count": 1,
+     "why": "the context was missing",
+     "cause": "not known"
+    }
+   ]
+  },
+  {
+   "agent": "kimi-code",
+   "host": "kimi-code",
+   "version": "2.11.0",
+   "date": "2026-12-24",
+   "build": "c59347c with changes",
+   "package": null,
+   "kinds": {
+    "new": [
+     79,
+     80
+    ],
+    "resumed": [
+     48,
+     48
+    ],
+    "simple": [
+     24,
+     24
+    ],
+    "locked": [
+     16,
+     16
+    ],
+    "missing": [
+     16,
+     16
+    ],
+    "helper": [
+     16,
+     16
+    ],
+    "compacted": [
+     4,
+     8
+    ]
+   },
+   "failures": [
+    {
+     "count": 4,
+     "why": "the lab saw no compaction",
+     "cause": "the lab, not the agent or Synaptome: it looked before the answer was complete. Later, this kind alone passed 8 of 8"
+    },
+    {
+     "count": 1,
+     "why": "the line was not shown",
+     "cause": "the agent: it drops a footer command that takes more than 0.3 seconds"
+    }
+   ]
+  },
+  {
+   "agent": "pi",
+   "host": "pi",
+   "version": "1.11.0",
+   "date": "2026-12-24",
+   "build": "c59347c with changes",
+   "package": null,
+   "kinds": {
+    "new": [
+     95,
+     95
+    ],
+    "resumed": [
+     60,
+     60
+    ],
+    "simple": [
+     30,
+     30
+    ],
+    "locked": [
+     20,
+     20
+    ],
+    "missing": [
+     20,
+     20
+    ],
+    "compacted": [
+     10,
+     10
+    ]
+   },
+   "failures": []
+  },
+  {
+   "agent": "cline",
+   "host": "cline",
+   "version": "3.0.77",
+   "date": "2026-12-24",
+   "build": "93e10eb with changes",
+   "package": null,
+   "kinds": {
+    "new": [
+     76,
+     80
+    ],
+    "resumed": [
+     47,
+     48
+    ],
+    "simple": [
+     24,
+     24
+    ],
+    "locked": [
+     15,
+     16
+    ],
+    "missing": [
+     16,
+     16
+    ],
+    "helper": [
+     8,
+     16
+    ],
+    "compacted": [
+     6,
+     8
+    ]
+   },
+   "failures": [
+    {
+     "count": 6,
+     "why": "the context was missing",
+     "cause": "the agent, seen on the screen for one of them: it waits 3 seconds for a plugin, on a busy computer; for the others not known"
+    },
+    {
+     "count": 8,
+     "why": "a helper got no context",
+     "cause": "not known"
+    },
+    {
+     "count": 2,
+     "why": "no compaction was seen",
+     "cause": "not known"
+    }
+   ]
+  },
+  {
+   "agent": "gemini-cli",
+   "host": "gemini-cli",
+   "version": "0.74.1",
+   "date": "2026-12-24",
+   "build": "93e10eb with changes",
+   "package": null,
+   "kinds": {
+    "new": [
+     80,
+     80
+    ],
+    "resumed": [
+     48,
+     48
+    ],
+    "simple": [
+     24,
+     24
+    ],
+    "locked": [
+     16,
+     16
+    ],
+    "missing": [
+     16,
+     16
+    ],
+    "helper": [
+     16,
+     16
+    ],
+    "compacted": [
+     4,
+     8
+    ]
+   },
+   "failures": [
+    {
+     "count": 4,
+     "why": "no compaction was seen",
+     "cause": "not known. Later, this kind alone passed 8 of 8"
+    }
+   ]
+  }
+ ]
+}

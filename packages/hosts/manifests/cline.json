@@ -7,7 +7,7 @@
   "lifecycle": "active",
   "note": "Cline is joining Replit: its own accounts end in January 2027; the local app keeps working with other model providers. It has no project-level MCP file.",
   "docs": "https://docs.cline.bot",
-  "checked": "2026-12-17",
+  "checked": "2026-12-24",
   "detect": {
     "programs": [
       "cline"
@@ -61,8 +61,55 @@
       "file": "{home}/.agents/AGENTS.md"
     }
   },
+  "hooks": {
+    "project": {
+      "file": "{project}/.cline/plugins/synaptome/package.json",
+      "key": [
+        "cline",
+        "plugins"
+      ],
+      "create": {
+        "name": "synaptome",
+        "version": "1.0.0",
+        "private": true
+      },
+      "item": {
+        "paths": [
+          "$pluginFile"
+        ],
+        "capabilities": [
+          "hooks"
+        ]
+      },
+      "contract": "plugin-folder",
+      "event": "beforeRun",
+      "trust": "Cline gives a plugin no place to show a line, so its screen does not say what Synaptome chose; when Synaptome does not run, the agent gets the reason. Only the CLI of Cline loads plugins; its editor extensions do not."
+    },
+    "user": {
+      "file": "{root}/plugins/synaptome/package.json",
+      "key": [
+        "cline",
+        "plugins"
+      ],
+      "create": {
+        "name": "synaptome",
+        "version": "1.0.0",
+        "private": true
+      },
+      "item": {
+        "paths": [
+          "$pluginFile"
+        ],
+        "capabilities": [
+          "hooks"
+        ]
+      },
+      "contract": "plugin-folder",
+      "event": "beforeRun",
+      "trust": "Cline gives a plugin no place to show a line, so its screen does not say what Synaptome chose; when Synaptome does not run, the agent gets the reason. Only the CLI of Cline loads plugins; its editor extensions do not."
+    }
+  },
   "unsupported": {
-    "hooks": "only TypeScript plugins can add context; Synaptome installs no code into a host",
     "agents": "its file format is not documented",
     "commands": "its workflows use another format"
   },

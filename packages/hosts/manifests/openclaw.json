@@ -54,7 +54,7 @@
     }
   },
   "unsupported": {
-    "hooks": "only TypeScript handlers can add context; Synaptome installs no code into a host",
+    "hooks": "a plugin can add context, but not to a message sent while a turn runs; Synaptome has none for it",
     "agents": "its agents live in openclaw.json",
     "commands": "not documented"
   },

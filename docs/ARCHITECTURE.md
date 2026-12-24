@@ -61,7 +61,8 @@ the hashed word pieces, their vectors and the vectors of the English words in `d
 The encoder that ranks by meaning is in `encoder/` (`SYNAPTOME_ENCODER`), written by `scripts/encoder-pack.py`. Only the
 process `synaptome ranker` loads it. The hook, the MCP server, the dashboard and `route` start that process when they need it
 and ask it over a connection on 127.0.0.1. `ranker.json` in the data folder, readable by its owner, holds the port and a
-secret; both sides prove that they know it before any text is sent. The process ends when nobody asked for
+secret; both sides prove that they know it before any text is sent. For the hook it makes the whole decision and stores it
+once the hook confirms that it still waits (D-100); without it the hook decides alone. The process ends when nobody asked for
 `routing.meaning.idleMinutes`, and before an upgrade, an uninstall or a purge. `SYNAPTOME_RANKER=off` never starts it.
 
 ## Distribution and lifecycle
@@ -136,7 +137,7 @@ reaches it through:
 1. **MCP server** (`synaptome mcp`): `route_task`, `get_capability`, `search_capabilities`, `record_outcome`; both the
    2026-07-28 protocol and the older handshake. Approved skills are also served through MCP's own skills extension, with
    their SHA-256 digests. When the router is unsure it adds near matches, so the host's model can choose (D-080).
-2. **Hook** (`synaptome hook user-prompt`): deterministic injection of the routed capability for a prompt.
+2. **Hook** (`synaptome hook user-prompt`): deterministic injection of the routed capability for a prompt, and one line for the person (D-101). For an agent whose hook runs before every model call, it answers once for each message (D-102). OpenCode and Kilo Code take only plugins: their settings name a folder in the home folder, and the small plugin there starts the same hook (D-104).
 3. **Bridge skill**: one small skill that tells the model to call the above.
 
 Native installation of a skill into a host directory is a separate, explicit, per-host step. Limits and what was

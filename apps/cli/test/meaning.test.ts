@@ -30,7 +30,7 @@ const start = async () => {
   while (sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM skill_meanings')!.n < 2 || !readNote(sys.home)?.port) await sleep(20);
 };
 const HEBREW = 'תכין בבקשה חשבונית מסודרת בשביל הלקוח החדש שלנו';
-const told = async (text: string) => (await routeForHook(sys.home, text, undefined, performance.now(), undefined, { id: 'x', event: 'e', plain: true })).output ?? '';
+const told = async (text: string) => (await routeForHook(sys.home, { text, host: { id: 'x', event: 'e', plain: true } }, performance.now())).output ?? '';
 
 it('a request in Hebrew reaches an English skill in the hook, by words alone it does not', async () => {
   expect(await told('תסדר לי את הניירת הזאת מהר ככל האפשר בבקשה')).toBe('');

@@ -166,7 +166,7 @@ describe('setting up again', () => {
   it('goes on when the project is already connected, and passes on what was left out', async () => {
     expect((await cli('init', '--project', project, '--no-observe')).json.project).toMatchObject({ already: false });
     const settings = path.join(project, '.claude', 'settings.local.json');
-    expect(Object.keys(JSON.parse(fs.readFileSync(settings, 'utf8')).hooks)).toEqual(['UserPromptSubmit']);
+    expect(Object.keys(JSON.parse(fs.readFileSync(settings, 'utf8')).hooks)).toEqual(['UserPromptSubmit', 'PreToolUse']);
     const other = path.join(root, 'other');
     fs.mkdirSync(other);
     const shown = execFileSync(process.execPath, [BIN, '--home', home, 'init', '--project', other, '--no-hook'], { encoding: 'utf8' });

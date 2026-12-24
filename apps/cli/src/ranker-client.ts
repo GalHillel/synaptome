@@ -7,6 +7,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { PRODUCT, env, processAlive, renameWithRetry } from '@synaptome/core';
 import type { MeaningMatch } from '@synaptome/router';
 
+export { resolveHome } from '@synaptome/core';
+
 const NOTE = 'ranker.json';
 const STARTS_WITHIN = 60_000;
 const TRIES_AGAIN_AFTER = 3_600_000;
@@ -16,9 +18,23 @@ export interface RankerNote {
   at: number;
   secret: string;
   version: string;
+  waitMs?: number;
   port?: number;
   problem?: string;
 }
+
+export interface HookNote { level: 'problem' | 'note'; message: string }
+
+export interface HookHost { id: string; event: string; plain: boolean; steps?: boolean }
+export interface HookRequest {
+  text: string;
+  host: HookHost;
+  launcher?: string;
+  session?: { id: string; project?: string };
+  project?: string;
+}
+
+export interface HookAnswer { output: string | null; closed?: boolean; notes: HookNote[] }
 
 const noteFile = (home: string) => path.join(home, NOTE);
 
@@ -61,31 +77,71 @@ export const sendLine = (socket: net.Socket, message: object) => void socket.wri
 
 const LONGEST_ANSWER = 1 << 20;
 
-export function askRanker(home: string, text: string, limit: number, waitMs: number, meanwhile?: () => unknown): Promise<MeaningMatch[] | null> {
+interface Talk<T> {
+  request: object;
+  waitMs: number;
+  take(message: any, reply: (message: object, waitMs: number) => void): T | undefined;
+  meanwhile?: () => unknown;
+}
+
+function talk<T>(home: string, { request, waitMs, take, meanwhile }: Talk<T>): Promise<T | null> {
   const note = readNote(home);
   if (!note?.port || note.version !== PRODUCT.version || !processAlive(note.pid)) return Promise.resolve(null);
   return new Promise((resolve) => {
     const nonce = randomBytes(16).toString('hex');
     const socket = net.connect({ port: note.port!, host: '127.0.0.1' });
-    const end = (matches: MeaningMatch[] | null) => {
+    let known = false;
+    const end = (result: T | null) => {
       clearTimeout(timer);
       socket.destroy();
-      resolve(matches);
+      resolve(result);
     };
-    const timer = setTimeout(() => setImmediate(() => end(null)), waitMs);
+    const within = (ms: number) => setTimeout(() => setImmediate(() => end(null)), ms);
+    let timer = within(waitMs);
+    const reply = (message: object, ms: number) => {
+      clearTimeout(timer);
+      timer = within(ms);
+      sendLine(socket, message);
+    };
     socket.on('error', (e: NodeJS.ErrnoException) => {
       if (e.code === 'ECONNREFUSED') removeNote(home, note.secret);
       end(null);
     });
     socket.on('close', () => end(null));
     onLines(socket, LONGEST_ANSWER, (message) => {
-      if (Array.isArray(message.matches)) return end(message.matches);
+      if (known) {
+        const result = take(message, reply);
+        return void (result !== undefined && end(result));
+      }
       if (!isProof(message.proof, proofOf(note.secret, 'answers', nonce))) return end(null);
-      sendLine(socket, { proof: proofOf(note.secret, 'asks', String(message.nonce)), text, limit });
+      known = true;
+      sendLine(socket, { proof: proofOf(note.secret, 'asks', String(message.nonce)), ...request });
       meanwhile?.();
     });
     sendLine(socket, { nonce });
   });
+}
+
+export const askRanker = (home: string, text: string, limit: number, waitMs: number, meanwhile?: () => unknown): Promise<MeaningMatch[] | null> =>
+  talk<MeaningMatch[]>(home, { request: { text, limit }, waitMs, meanwhile, take: (message) => (Array.isArray(message.matches) ? message.matches : undefined) });
+
+const WAIT_MS = 120;
+const DELIVERED_WITHIN = 1000;
+
+export type HookReply = { answer: HookAnswer } | { failed: { message: string; errcode?: number } } | { late: boolean };
+
+export async function askHookAnswer(home: string, hook: HookRequest, elapsed: number): Promise<HookReply> {
+  const waitMs = readNote(home)?.waitMs ?? WAIT_MS;
+  const started = performance.now();
+  const reply = await talk<HookReply>(home, {
+    request: { hook, elapsed },
+    waitMs,
+    take: (message, say) => {
+      if (message.ready) return void say({ take: true }, DELIVERED_WITHIN);
+      return message.answer || message.failed ? message : undefined;
+    },
+  });
+  return reply ?? { late: performance.now() - started >= waitMs };
 }
 
 export function rankerNeeded(home: string): boolean {

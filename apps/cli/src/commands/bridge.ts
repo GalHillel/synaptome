@@ -6,7 +6,8 @@ import { withHostLock } from '@synaptome/acquisition';
 import { connectionsLock } from '@synaptome/hosts';
 import { OwnershipError, Transaction, jsonText, readJsonStrict, readText, removeEmptyDirs, sameText, sha256, valueSha, withUnrestored, writeAtomic } from '@synaptome/ownership';
 import { CliError, EXIT } from '../ctx';
-import { placedSkills, preplaceForProject, removeAllPlaced, resealPlaced } from '../materialize';
+import { placedSkills, removeAllPlaced, resealPlaced } from '../materialize';
+import { preplaceForProject } from '../project-skills';
 
 const MARKER = PRODUCT.bridgeFile;
 
@@ -67,6 +68,8 @@ export const OBSERVED_EVENTS: { event: string; matcher: string }[] = [
   { event: 'SessionEnd', matcher: '' },
 ];
 
+const PROMPT_EVENTS: { event: string; matcher?: string }[] = [{ event: 'UserPromptSubmit' }, { event: 'PreToolUse', matcher: 'Agent' }];
+
 const sameValue = (a: unknown, b: unknown) => valueSha(a ?? null) === valueSha(b ?? null);
 
 function addOwnedSettings(s: any, observers: Observers | null, statusLine: StatusLineRecord | null) {
@@ -75,6 +78,17 @@ function addOwnedSettings(s: any, observers: Observers | null, statusLine: Statu
     for (const { event, matcher } of observers.events) s.hooks[event] = [...(s.hooks[event] ?? []), { matcher, hooks: [{ type: 'command', command: observers.command, async: true, timeout: 10 }] }];
   }
   if (statusLine) s.statusLine = statusLine.value;
+}
+
+function addPromptHook(s: any, command: string) {
+  s.hooks ??= {};
+  for (const { event, ...matcher } of PROMPT_EVENTS) s.hooks[event] = [...(s.hooks[event] ?? []), { ...matcher, hooks: [{ type: 'command', command, timeout: 20 }] }];
+}
+
+const hasHook = (s: any, event: string, command: string) => (s?.hooks?.[event] ?? []).some((e: any) => (e.hooks ?? []).some((h: any) => h.command === command));
+
+function removePromptHook(s: any, command: string) {
+  for (const { event } of PROMPT_EVENTS) removeHook(s, event, command);
 }
 
 function removeHook(s: any, event: string, command: string) {
@@ -177,9 +191,11 @@ function undoCutOffUpdate(home: string, dir: string) {
 const alone = <T,>(sys: Sys, dir: string, fn: () => T): T => withHostLock(sys, connectionsLock(sys.home), () => withHostLock(sys, path.join(dir, '.mcp.json'), fn));
 
 function editedHooks(s: any, event: string, command: string): string[] {
-  const program = `${command.slice(0, command.lastIndexOf(' hook '))} hook `;
+  const at = command.lastIndexOf(' hook ') + ' hook '.length;
+  const [program, purpose] = [command.slice(0, at), command.slice(at)];
+  const other = purpose === 'observe' ? 'user-prompt' : 'observe';
   const list: any[] = (s?.hooks?.[event] ?? []).flatMap((e: any) => e?.hooks ?? []);
-  return list.map((h) => h?.command).filter((c) => typeof c === 'string' && c !== command && c.includes(program));
+  return list.map((h) => h?.command).filter((c) => typeof c === 'string' && c !== command && c.includes(program) && !c.includes(program + other));
 }
 
 interface Loaded {
@@ -351,10 +367,7 @@ export function bridgeInit(sys: Sys, projectDir: string, opts: { hook: boolean; 
       let settingsText: string | null = null;
       if (touchesSettings) {
         const s = settings ?? {};
-        if (opts.hook) {
-          s.hooks ??= {};
-          s.hooks.UserPromptSubmit = [...(s.hooks.UserPromptSubmit ?? []), { hooks: [{ type: 'command', command: hookCommand, timeout: 20 }] }];
-        }
+        if (opts.hook) addPromptHook(s, hookCommand);
         addOwnedSettings(s, record.observers ?? null, record.statusLine ?? null);
         settingsText = jsonText(s);
         if (settings) record.settings = keepCopy(sys.home, fs.readFileSync(settingsPath, 'utf8'), settingsText);
@@ -425,8 +438,8 @@ export function bridgeRemove(sys: Sys, projectDir: string): BridgeRemoval {
       }
       if (settingsFile && settings) {
         const before = JSON.stringify(settings);
-        if (rec.hook) removeHook(settings, 'UserPromptSubmit', rec.hook.command);
-        const watched = [...(rec.hook ? [{ event: 'UserPromptSubmit', command: rec.hook.command }] : []), ...(rec.observers?.events ?? []).map(({ event }) => ({ event, command: rec.observers!.command }))];
+        if (rec.hook) removePromptHook(settings, rec.hook.command);
+        const watched = [...(rec.hook ? PROMPT_EVENTS.map(({ event }) => ({ event, command: rec.hook!.command })) : []), ...(rec.observers?.events ?? []).map(({ event }) => ({ event, command: rec.observers!.command }))];
         kept.push(...watched.filter((w) => editedHooks(settings, w.event, w.command).length).map((w) => `${settingsFile}#${w.event} (changed since it was added)`));
         kept.push(...stripOwnedSettings(settings, rec.observers, rec.statusLine));
         if (rec.lost != null) kept.push(`${settingsFile}#statusLine (the record names an earlier status line but cannot be trusted, so it was not put back: ${rec.lost})`);
@@ -482,9 +495,8 @@ export function bridgeStatus(projectDir: string, home: string): BridgeState {
     let edited = false;
     try {
       const s = readJsonStrict(rec.hook.path);
-      const list: any[] = s.hooks?.UserPromptSubmit ?? [];
       edited = editedHooks(s, 'UserPromptSubmit', rec.hook.command).length > 0;
-      present = list.some((e) => (e.hooks ?? []).some((h: any) => h.command === rec.hook!.command));
+      present = hasHook(s, 'UserPromptSubmit', rec.hook.command);
     } catch {
       present = false;
     }
@@ -498,7 +510,7 @@ export function bridgeStatus(projectDir: string, home: string): BridgeState {
       s = null;
     }
     if (rec.observers) {
-      const found = rec.observers.events.filter(({ event }) => (s?.hooks?.[event] ?? []).some((e: any) => (e.hooks ?? []).some((h: any) => h.command === rec.observers!.command))).length;
+      const found = rec.observers.events.filter(({ event }) => hasHook(s, event, rec.observers!.command)).length;
       const edited = rec.observers.events.filter(({ event }) => editedHooks(s, event, rec.observers!.command).length).length;
       parts.push({ name: `observer hooks (${found}/${rec.observers.events.length})`, state: found === rec.observers.events.length ? 'ok' : found + edited >= rec.observers.events.length ? 'changed' : 'missing' });
     }
@@ -578,13 +590,12 @@ export function bridgeUpdate(sys: Sys, projectDir: string, opts: { observe?: boo
       const s = settings ?? {};
       const before = JSON.stringify(s);
       if (rec.hook) {
-        const list: any[] = s.hooks?.UserPromptSubmit ?? [];
-        const present = list.some((e) => (e.hooks ?? []).some((h: any) => h.command === rec.hook!.command));
-        if (editedHooks(s, 'UserPromptSubmit', rec.hook.command).length) kept.push(`${settingsFile}#UserPromptSubmit (changed since it was added)`);
+        const present = PROMPT_EVENTS.every(({ event }) => hasHook(s, event, rec.hook!.command));
+        const edited = PROMPT_EVENTS.filter(({ event }) => editedHooks(s, event, rec.hook!.command).length);
+        if (edited.length) kept.push(...edited.map(({ event }) => `${settingsFile}#${event} (changed since it was added)`));
         else if (rec.hook.command !== hookCommand || !present) {
-          removeHook(s, 'UserPromptSubmit', rec.hook.command);
-          s.hooks ??= {};
-          s.hooks.UserPromptSubmit = [...(s.hooks.UserPromptSubmit ?? []), { hooks: [{ type: 'command', command: hookCommand, timeout: 20 }] }];
+          removePromptHook(s, rec.hook.command);
+          addPromptHook(s, hookCommand);
         }
       }
       const wantObserve = opts.observe ?? !!rec.observers;
@@ -648,12 +659,22 @@ export function bridgeUpdate(sys: Sys, projectDir: string, opts: { observe?: boo
   }));
 }
 
+function withoutHelpers(rec: Loaded): boolean {
+  if (!rec.hook) return false;
+  try {
+    const s = readJsonStrict(rec.hook.path);
+    return hasHook(s, 'UserPromptSubmit', rec.hook.command) && !hasHook(s, 'PreToolUse', rec.hook.command) && !editedHooks(s, 'PreToolUse', rec.hook.command).length;
+  } catch {
+    return false;
+  }
+}
+
 function isOld(rec: Loaded): boolean {
   if (!rec.launcher || !rec.home) return false;
   const text = bridgeSkill(cliFor(rec.launcher, rec.home));
   const now = fs.existsSync(rec.skill.path) ? fs.readFileSync(rec.skill.path, 'utf8') : null;
   const oldText = now != null && skillIsOurs(rec, now) && !sameText(now, sha256(text));
-  return oldText || (!!rec.observers && valueSha(rec.observers.events) !== valueSha(OBSERVED_EVENTS));
+  return oldText || withoutHelpers(rec) || (!!rec.observers && valueSha(rec.observers.events) !== valueSha(OBSERVED_EVENTS));
 }
 
 export interface BridgedProject { dir: string; present: boolean; launcher: string | null; home: string | null; old: boolean }

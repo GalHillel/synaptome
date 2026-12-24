@@ -7,7 +7,7 @@
   "lifecycle": "active",
   "note": "The entry uses the version 1 shape, which version 2 also reads.",
   "docs": "https://opencode.ai/docs",
-  "checked": "2026-12-17",
+  "checked": "2026-12-24",
   "detect": {
     "programs": [
       "opencode"
@@ -106,8 +106,39 @@
       "dir": "{config}/opencode/commands"
     }
   },
-  "unsupported": {
-    "hooks": "hooks exist only as JavaScript plugins; Synaptome installs no code into a host"
+  "hooks": {
+    "project": {
+      "file": "{project}/opencode.json",
+      "alternatives": [
+        "{project}/opencode.jsonc",
+        "{project}/.opencode/opencode.jsonc",
+        "{project}/.opencode/opencode.json"
+      ],
+      "format": "jsonc",
+      "key": [
+        "plugin"
+      ],
+      "item": "$plugin",
+      "contract": "plugin-folder",
+      "line": "systemMessage",
+      "event": "chat.message",
+      "trust": "Version 1 of OpenCode downloads its own plugin library (about 64 MB) the first time it starts with a plugin. That start takes about a minute longer, and so does every start without a network until the download has worked once."
+    },
+    "user": {
+      "file": "{config}/opencode/opencode.json",
+      "alternatives": [
+        "{config}/opencode/opencode.jsonc"
+      ],
+      "format": "jsonc",
+      "key": [
+        "plugin"
+      ],
+      "item": "$plugin",
+      "contract": "plugin-folder",
+      "line": "systemMessage",
+      "event": "chat.message",
+      "trust": "Version 1 of OpenCode downloads its own plugin library (about 64 MB) the first time it starts with a plugin. That start takes about a minute longer, and so does every start without a network until the download has worked once."
+    }
   },
   "clientNames": [
     "opencode"

@@ -28,7 +28,7 @@ are in `THREAT_MODEL.md`. Every control below names its test.
 | Hosts | only documented locations; MCP servers only into a named project's `.mcp.json`, never `~/.claude.json`; secrets as `${VARIABLE}` references that Synaptome names, never placeholders from a record; only full exact versions, valid package names and the public registries; no plain-http endpoints; global host configuration is never edited | `packages/adapters` | `adapter-kinds.test.ts`, `targets.test.ts` |
 | Removal | rollback and uninstall refuse when installed files were edited afterwards; `--force` keeps a copy; rollback restores from a verified backup or the stored snapshot, or refuses before changing anything | `removeInstall` | `install-matrix.test.ts` |
 | Routing | hosts receive short summaries labelled as reference material beneath the user's instructions; blocked or unapproved capabilities are never offered; budgets cannot be raised by capability content | `packages/router` | `v2.test.ts`, routing benchmark |
-| Other programs | started by the full path that PATH gives, never from the current folder | `findProgram` | `paths.test.ts` |
+| Other programs | started by the full path that PATH gives, never from the current folder. Hooks and MCP entries say `node`, and the agent's shell finds it (D-110) | `findProgram`; `nodeProgram` in the plugins | `paths.test.ts`, `plugin-folder.test.ts` |
 | Local service | loopback bind, per-start token sent in a header (also for the event stream, which is a fetch stream; no token in URLs, D-010), Host and Origin allow-lists, `sec-fetch-site` check, CSP with `frame-ancestors 'none'` | `packages/service` | `service.test.ts` (every command refuses a missing token, a foreign origin, a foreign Host) |
 
 ## What is not covered yet

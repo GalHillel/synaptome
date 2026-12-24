@@ -1654,3 +1654,222 @@ before the correction of a check in point 3), inside the wanted range of 40 to 7
    one group would be choosing by result.
 
 **Rejected:** any change to these files from now on. A mistake that is found later is reported beside the results.
+
+## D-100 — The ranking process makes the whole decision for the hook (2026-12-24)
+
+**Context:** the hook opened the database and loaded the router for every message, and asked the ranking process only for
+closeness. With 200 real skills this took 170 ms in the middle and 204 to 261 ms at p95 (measured). The limit is 200 ms.
+
+**Decided:**
+
+1. The hook sends the request to the ranking process, which decides, writes the text and measures. The hook reads its input,
+   asks and prints. It loads the router only when it has to work alone.
+2. The process first says that it is ready, and stores the decision only when the hook answers that it still waits. So no
+   request is stored twice, and none that the hook gave up on is stored by the process.
+3. Without a running process the hook works alone and starts one, as before. When the process is late, the hook decides by
+   words and does not ask again.
+4. The process holds a second connection to the database with the short waiting time of a hook, so a locked database is
+   reported in the same way in both cases.
+
+**Result:** 135 ms in the middle and 173 to 184 ms at p95, two series of 80 requests with other programs running (measured).
+
+## D-101 — The person sees one line for every message (2026-12-24)
+
+**Context:** the hook was silent when nothing fitted and told a failure once per session, so nobody could tell a request that
+needs no skill from a hook that did not run.
+
+**Decided:**
+
+1. For every message the hook prints one line: the chosen skill, skills that are close but not verified, that no skill is
+   needed, or that Synaptome did not run and why. The line is in the language of the request.
+2. The line uses `systemMessage`, and only for agents whose documentation says that this field is shown to the person: Claude
+   Code, Codex, Droid and Qwen Code. The manifest field `line` records it. It adds no text to what the hook gives the model.
+3. An agent whose hook output goes to the model gets no line. It is told about a failure once per session, as before.
+4. The language comes from a table of letters and frequent words in `packages/language/src/spoken.ts`. A library was tried: it
+   loads 950 kB in about 195 ms, too much for a hook, and does not know 8 of the 52 languages of the test set.
+
+**Result:** the table named the language of 81% of 6,136 short spoken commands in 52 languages (measured). It names English when
+nothing in a text tells. A reason outside the three known ones is shown in English. Most translations were not read by a speaker
+of the language.
+
+## D-102 — One plugin folder, and a hook that runs before every model call (2026-12-24)
+
+**Context:** Google Antigravity had no prompt hook here, because its `PreInvocation` hook runs before every call to the model
+and not once for each message. Its files were also spread over two places.
+
+**Decided:**
+
+1. A manifest may name a `plugin` folder. The connection then writes the server entry, the skill, the hook and the plugin file
+   into that one folder. `repair --fix` moves a connection that an earlier version wrote into separate files.
+2. A manifest may use the contract `inject-steps`: the hook gets `--steps`, reads the documented input fields of that agent and
+   answers with `injectSteps`, or with `{}` when there is nothing to add.
+3. A call starts a new message when the conversation is new, when its last request is another text, when the count of calls
+   starts again, or when the first call has more steps than the last answer can explain. Every other call is answered with `{}`
+   before anything else is loaded. A subagent has its own conversation, so its request is routed too.
+4. The state is one small file for each conversation in the temporary folder of the hook, with hashes and counts, no text. It
+   goes after two days.
+5. No line is shown to the person in this agent. Its only field for that, `errorMessage`, marks the turn as failed.
+
+**Limits:** checked against the documented input and output only; Antigravity itself was not started. If its count of calls does
+not start again with a message, the same text sent twice in a row is seen as one message, and the skill from the first time is
+still in the conversation.
+
+## D-103 — Hooks start a fixed file (2026-12-24)
+
+**Context:** Codex runs a hook only after a person trusted it, and ties the trust to the exact definition. The hook command held
+the path of the installed program, which changes when Synaptome runs from another folder, for example under another version of
+Node.js. The trust was then lost and the hook skipped.
+
+**Decided:**
+
+1. A connection writes `launch.mjs` into the home folder, and its hook commands start that file. The file holds the path of the
+   program. A new path changes the file and not the hook.
+2. If the program is gone, the file says so to the person in the agents that show a line, answers `{}` to an agent that expects
+   JSON, and is silent elsewhere. It never ends with an error.
+3. `repair --fix` writes the file again when it is missing or names another program.
+4. A connection made with `--portable` still names a version of the package, because its files are for other machines.
+5. Connecting Codex says in one step what is left to do: `/hooks`, and trust the Synaptome hook.
+
+**Limits:** connections of an earlier version get the new command at their first repair, and Codex asks once more. That Codex
+keeps the trust when only the launch file changes is taken from its documentation and was not run.
+
+## D-104 — A plugin for the agents that take nothing else (2026-12-24)
+
+**Context:** OpenCode and Kilo Code can add context to each message only through a plugin, a module that runs inside the agent.
+Until now Synaptome put no code into an agent, so these two read a block in `AGENTS.md`, and the model decided whether to ask.
+
+**Decided:**
+
+1. The connection adds one entry to the list `plugin` in the settings of the agent. It names a folder in the home folder,
+   `plugins/opencode` or `plugins/kilo-code`. So no code is written into the project, and an update of Synaptome changes the
+   folder and not the entry.
+2. The plugin has no logic of its own. It starts the same hook command as every other agent with the text of the message, adds
+   the context after the words of the person, and shows the line. It has no dependencies.
+3. One folder serves both generations of OpenCode. In version 1 the context becomes a part of the message. In version 2 it is
+   kept with the message and added when a request is built, so a later turn or a resumed session sends the same text again.
+   A compaction in the middle of a message moves that message into the summary without its data. The plugin remembers the newest
+   answer of each session and adds it to the summary.
+4. If the hook fails, gives no answer in 20 seconds (`SYNAPTOME_PLUGIN_MS`), or Node.js is gone, the agent goes on without the context and the line
+   says that Synaptome did not run and why. If the whole folder is gone, the agent also goes on, but nothing is shown.
+5. `repair --fix` writes the folder again when a file of it is missing or changed. `disconnect` removes the entry.
+6. A connection made with `--portable` has no plugin, because the folder is not on the other machine. It keeps the block.
+7. A manifest that a person adds may not name a plugin.
+
+**Limits:**
+
+- Version 1 of OpenCode downloads its own plugin library (about 64 MB) the first time it starts with any plugin. That start took
+  88 seconds instead of 4 (measured once). Without a network, and until that download has worked once, each start waits again, up
+  to 75 seconds.
+- `opencode run` of version 2 has no place for the line; it shows in the terminal interface.
+
+**Checked:** in containers without a network, against a mock model. `node scripts/host-lab/messages.mjs <agent>` sends 208
+messages: new and resumed sessions, simple messages, helpers, a compacted session, a locked database, and a missing program.
+
+## D-105 — The line of Qwen Code goes to its status line (2026-12-24)
+
+**Context:** D-101 counted Qwen Code among the agents that show `systemMessage`. Run in a container, version 0.31.0 gives the
+context to the model and shows that field nowhere, neither on the screen nor in the output of a single command.
+
+**Decided:**
+
+1. The hook keeps its last line for each session in `cache/lines` in the home folder, under a hash of the session, for two days.
+   It prints only the context.
+2. An account-wide connection sets `ui.statusLine` to a command that prints that line. `launch.mjs` answers it without loading
+   the program.
+3. A status line that the person already has is never replaced, whether it was there before the connection or came later. The
+   connection then says that no line is shown.
+4. Qwen Code ignores a status line in the settings of a project, so a project connection says that it shows no line.
+
+**Rejected:** the field `terminalSequence`, which could set the window title or send a desktop notification for every message.
+
+## D-106 — A helper gets its own context where its agent allows it (2026-12-24)
+
+**Context:** an agent can start a helper with a task of its own. In Codex, OpenCode and Kilo Code the message hook also runs for
+that task. In Qwen Code, Claude Code and Droid it does not: the helper starts without any skill.
+
+**Decided:**
+
+1. The manifest of a host may name a second place for the same hook command, `helpers`: the event before a tool call, limited to
+   the tool that starts a helper. The hook reads the task from the input of that call, adds the context after it, and returns the
+   input with every other field as it was.
+2. It gives no decision about permission, so the agent asks the person as it would have.
+3. A task that needs no skill is not changed.
+4. In the auto mode of Claude Code a changed input can make the agent refuse the call, so nothing is changed there and the helper
+   works without the context.
+5. An older connection is brought up to date like any other change. Two hooks under one event are told apart by their purpose, so
+   an edit of one does not stop the renewal or removal of the other.
+
+**Checked:** Qwen Code 0.31.0 in a container without a network, against a mock model. Claude Code and Droid only against their
+documentation.
+
+## D-107 — Pi, Cline and Kimi Code are asked on every message (2026-12-24)
+
+**Context:** these three agents were connected only through the server and a skill, so they asked Synaptome when the model chose
+to. Run in a container against a mock model, each of them can be asked on every message.
+
+**Decided:**
+
+1. **Pi** loads one JavaScript file that `extensions` in its settings names. The context comes before the agent starts, and also
+   for a message that the person sends while the agent works. The line goes to the footer, or to the error stream when there is no
+   screen.
+2. **Cline** loads one file through a small package of its own in its `plugins` folder. The context comes before each run, also
+   for a helper. The file answers within 2.5 seconds, because Cline stops a hook after 3 and turns a plugin off after five failures.
+3. Cline gives a plugin no place to show a line. The connection says so. When Synaptome did not run, the reason goes to the
+   agent as context, since nobody else would learn of it.
+4. **Kimi Code** has hooks in `config.toml`, as a list of tables, and a command for its footer in `tui.toml`. Both files belong to
+   the person: other tables, comments and line endings stay, and a command that is already there is never replaced. The hook also
+   runs before the two tools that start helpers.
+5. The command for the footer of Kimi Code replaces its first line, so the line of Synaptome is followed by the mode, the model,
+   the folder and the branch that stood there.
+
+**Rejected:** the title of the terminal window for Cline: a resumed session runs in a process without a terminal, so the title
+would show only in some sessions. The field `message` of Kimi Code: it is shown on the screen, but the model reads it too, and a
+simple task must cost no tokens.
+
+**Limits:** Kimi Code reads the footer again only when its screen changes, at most once a second, and drops a command that takes
+more than 0.3 seconds. After a very short answer, or on a busy computer, the line can be the one of the message before. `kimi -p` shows no line. The editor extensions of Cline load no plugins.
+
+**Checked:** Pi 1.11.0, Cline 3.0.77 and Kimi Code 2.11.0 on Linux in containers without a network, against a mock model.
+
+## D-108 — Gemini CLI shows the line, and its helpers get their own context (2026-12-24)
+
+**Context:** the connection of Gemini CLI added context to every message, but showed the person nothing and left out helpers.
+
+**Decided:**
+
+1. The hook gives `systemMessage`, which Gemini CLI prints under the message.
+2. A second hook runs before the tool `invoke_agent` and adds the context to the task of the helper, as in D-106.
+3. It returns every field of the call. The documentation of Gemini CLI says that the fields a hook returns are merged into the
+   call. Version 0.74.1 replaces the whole call instead and refuses one without the name of the helper.
+
+**Checked:** Gemini CLI 0.74.1 on Linux in a container without a network, against a mock model.
+
+## D-109 — What is asked of each agent, and the numbers as they came out (2026-12-24)
+
+**Context:** the goal was that every message reaches Synaptome in every agent. Some agents stop a plugin or a footer command
+after a few seconds, some have no place for a line, and some need an account. Work on them would not make Synaptome better.
+
+**Decided:**
+
+1. Codex and OpenCode must pass every one of at least 200 messages.
+2. In Gemini CLI, Qwen Code, Kimi Code, Kilo Code and Pi each kind of message must work, and the result is written down as it is.
+   Only a fault of Synaptome is corrected.
+3. Claude Code and Antigravity are checked against their documentation, and once by hand before a release.
+4. The other agents keep the connection they have. The table in `HOSTS.md` names the level and the limit of each. A plugin for
+   OpenClaw was tried and not written: a message sent while a turn runs reaches no prompt hook.
+5. In every agent, a failure of Synaptome never stops the agent.
+6. Every full round stays in `docs/evidence/host-messages.json`, also the failed ones. `scripts/v2-gate.mjs` counts the raw messages
+   again and refuses a round of another package, or a document that says other numbers.
+
+## D-110 — Starting Node.js from a plugin, and one speed test on a busy computer (2026-12-24)
+
+**Decided:**
+
+1. The plugins that Synaptome writes look for Node.js in the absolute folders of `PATH`. Before, they started `node` by its name,
+   and Windows would have taken a `node.exe` from the open project.
+2. Hooks and MCP entries still say `node`. They are command lines that the agent runs in a shell of its choice, and a full path
+   with spaces cannot be written in one way that cmd, PowerShell and sh all accept. When an agent uses cmd on Windows, a `node.exe`
+   in the open project would run, as it would for any other command the agent starts there.
+3. The test that audits 256 KB of hostile text keeps its limit of one second. It failed twice right after the computer was busy
+   (1,210 and 1,289 ms), and never on a free computer (about 500 ms). A profile showed linear work and no pattern that grows faster.
+   The test now takes the fastest of up to three attempts for each text: a text that is really slow is slow each time.
