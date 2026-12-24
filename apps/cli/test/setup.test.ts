@@ -95,6 +95,22 @@ describe('repair', () => {
     expect((await cli('repair')).json.findings).toEqual([]);
   });
 
+  it('deletes the files of the earlier meaning check, and nothing beside them', async () => {
+    await cli('init');
+    const old = ['addons/semantic/package.json', 'models/Xenova/all-MiniLM-L6-v2/model.onnx'].map((f) => path.join(home, f));
+    const own = [path.join(home, 'addons', 'mine', 'notes.txt'), path.join(home, 'models', 'Xenova', 'other', 'model.onnx')];
+    for (const file of [...old, ...own]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'x');
+    }
+    const found = await cli('repair');
+    expect(found.json.findings).toMatchObject([{ item: 'meaning check', fixed: false }]);
+    expect(old.every((f) => fs.existsSync(f))).toBe(true);
+    expect((await cli('repair', '--fix')).code).toBe(0);
+    expect([...old, ...own].map((f) => fs.existsSync(f))).toEqual([false, false, true, true]);
+    expect((await cli('repair')).json.findings).toEqual([]);
+  });
+
   it('reports nothing on a healthy home, then finds and fixes a deleted install, a deleted installation record and a broken project link', async () => {
     seedApproved();
     expect((await cli('init', '--project', project)).code).toBe(0);

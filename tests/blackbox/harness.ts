@@ -27,7 +27,7 @@ export interface Run { code: number; out: string; err: string; json: any }
 
 export function syn(home: string, args: string[], opts: { input?: string; env?: Record<string, string>; cwd?: string; claudeRoot?: string } = {}): Run {
   const bin = path.join(inject('dist'), 'synaptome.mjs');
-  const env = cleanEnv({ SYNAPTOME_CLAUDE_ROOT: opts.claudeRoot ?? path.join(home, 'no-claude'), ...(opts.env ?? {}) });
+  const env = cleanEnv({ SYNAPTOME_RANKER: 'off', SYNAPTOME_CLAUDE_ROOT: opts.claudeRoot ?? path.join(home, 'no-claude'), ...(opts.env ?? {}) });
   const r = spawnSync(process.execPath, [bin, '--home', home, ...args], { encoding: 'utf8', input: opts.input, env, cwd: opts.cwd ?? os.tmpdir(), maxBuffer: 64 << 20, timeout: 120_000 });
   let json: any = null;
   try {

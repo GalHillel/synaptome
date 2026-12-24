@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { Command } from 'commander';
 import { localTime, LEGACY, MigrationError, PRODUCT, defaultHome, exportPostMigrationDelta, migrateHome, postMigrationDelta, readMigrationMarker, resolveHome, rollbackMigration, terminalText } from '@synaptome/core';
 import { EXIT, kv, print, printJson } from '../ctx';
+import { stopRanker } from '../ranker-client';
 
 export function registerMigrate(program: Command) {
   program
@@ -41,6 +42,7 @@ export function registerMigrate(program: Command) {
           return out({ status: 'dry-run', to, source: marker.migratedFrom, changed }, `dry run: nothing was changed\n${changed ? `${to} has changed since the migration: a rollback stops, or sets it aside with --discard-new-data` : `a rollback would remove ${to}`}`);
         }
         if (opts.rollback) {
+          await stopRanker(to);
           const r = rollbackMigration(to, { discardNewData: opts.discardNewData, confirm: opts.confirm });
           return out(r, r.status === 'rolled-back' ? `rolled back: removed ${r.to}; the original home ${r.source} is intact` : `set aside, not deleted: ${r.preservedAt}\nthe original home ${r.source} is intact`);
         }

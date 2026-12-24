@@ -1,10 +1,9 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { env, splitWords } from '@synaptome/core';
+import { splitWords } from '@synaptome/core';
 import { LEXICONS, PHRASE_WORDS } from './lexicon';
-import { type Match, PACK_FILES, WordVectors } from './vectors';
+import { packFolder } from './places';
+import { type Match, WordVectors } from './vectors';
 
+export * from './places';
 export * from './vectors';
 
 const CLOSE_ENOUGH = 0.4;
@@ -17,13 +16,6 @@ export interface Reading {
   text: string;
   translated: { from: string; to: string }[];
   unknown: string[];
-}
-
-export function packFolder(): string | null {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const chosen = env('LANGUAGE_PACK');
-  const places = chosen ? [chosen] : [path.join(here, 'language'), path.join(here, '..', 'language'), path.join(here, '..', 'pack')];
-  return places.find((place) => PACK_FILES.every((file) => fs.existsSync(path.join(place, file)))) ?? null;
 }
 
 function open(folder: string): WordVectors | null {

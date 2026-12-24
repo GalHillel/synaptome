@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { MIGRATIONS, PRODUCT, resolveHome } from '@synaptome/core';
+import { PRODUCT, DATABASE_VERSION, resolveHome } from '@synaptome/core';
 
 const KEEP_BYTES = 128 * 1024;
 const REMEMBER_MS = 2 * 864e5;
@@ -73,7 +73,7 @@ export function closedReason(homeArg: string | undefined): { why: string; passin
     const db = new DatabaseSync(file, { readOnly: true });
     try {
       const has = (db.prepare('SELECT MAX(version) v FROM schema_migrations').get() as { v: number }).v;
-      const knows = Math.max(...MIGRATIONS.map((m) => m.version));
+      const knows = DATABASE_VERSION;
       if (has > knows) return { why: `the data in ${home} was written by a newer version`, passing: false };
       if (has < knows) return { why: `the data in ${home} is from an older version and is upgraded by the next command`, passing: false };
     } finally {

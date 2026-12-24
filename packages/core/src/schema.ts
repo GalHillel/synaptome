@@ -233,6 +233,13 @@ export interface RouteSelection {
   confidence?: number;
   evidence?: string[];
 }
+export interface NearMatch {
+  capabilityId: string;
+  name: string;
+  description: string;
+  covers: string[];
+}
+
 export interface RouteDecision {
   id?: number;
   task: string;
@@ -242,6 +249,7 @@ export interface RouteDecision {
   excluded: { capabilityId: string; name: string; reason: string }[];
   gaps: { domain: string; term: string; reason: string }[];
   plan: { step: number; stage: string; capabilityIds: string[]; verify: string }[];
+  near?: NearMatch[];
   metrics?: { ms: number; candidates: number; qualified: number; injectedTokens?: number; injectedBytes?: number; offered?: string[]; hookMs?: number };
 }
 export interface RoutingStrategy {

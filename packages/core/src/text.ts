@@ -143,9 +143,9 @@ export function clipToTokens(text: string, max: number): string {
   return `${text.slice(0, low).replace(/[\uD800-\uDBFF]$/, '')}…`;
 }
 
-const segmenter = new Intl.Segmenter('und', { granularity: 'word' });
+let segmenter: Intl.Segmenter | undefined;
 export function splitWords(text: string): string[] {
-  return text.split(/\s+/).flatMap((word) => (UNSPACED.test(word) ? [...segmenter.segment(word)].filter((s) => s.isWordLike).map((s) => s.segment) : word ? [word] : []));
+  return text.split(/\s+/).flatMap((word) => (UNSPACED.test(word) ? [...(segmenter ??= new Intl.Segmenter('und', { granularity: 'word' })).segment(word)].filter((s) => s.isWordLike).map((s) => s.segment) : word ? [word] : []));
 }
 
 export const searchable = (text: string): string => (UNSPACED.test(text) ? splitWords(text).join(' ') : text);

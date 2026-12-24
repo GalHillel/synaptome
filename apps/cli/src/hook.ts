@@ -50,7 +50,7 @@ export interface HookOptions { launcher?: string; wrap?: string; host?: string; 
 export async function runHook(event: string, home: string | undefined, opts: HookOptions = {}) {
   try {
     if (event === 'user-prompt') await promptHook(home, opts);
-    else if (event === 'observe') await observeHook(home);
+    else if (event === 'observe') await observeHook(home, opts.launcher);
     else if (event === 'status-line') await statusLineHook(home, opts.wrap);
   } catch (e: any) {
     await noteHook(home, 'problem', `${event}: ${e?.message ?? String(e)}`);
@@ -114,12 +114,13 @@ export function observedRecord(p: any): import('@synaptome/core').SpoolRecord | 
   }
 }
 
-async function observeHook(home: string | undefined) {
+async function observeHook(home: string | undefined, launcher?: string) {
   if (process.env.SYNAPTOME_INTERNAL_CALL === '1') return;
   const rec = observedRecord(await readPayload(home, 'observe'));
   if (!rec) return;
   const { appendSpool, resolveHome } = await import('./hook-spool');
   appendSpool(resolveHome(home), rec);
+  if (rec.ev === 'session-start') (await import('./meaning')).wakeRankerOf(home, launcher);
 }
 
 async function statusLineHook(home: string | undefined, wrap?: string) {

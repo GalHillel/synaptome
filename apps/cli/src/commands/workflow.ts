@@ -6,6 +6,7 @@ import { createApi, decideWorkflowStep } from '@synaptome/service';
 import { RUN_STATUS, type RunView, WorkflowError, cancelRun, resetStepEffect, defaultRunners, findWorkflow, getRun, listRuns, loadWorkflows, runHistory, runWorkflow, startRun, validateWorkflow } from '@synaptome/workflow';
 import { CliError, EXIT, action, kv, oneOf, table, tell } from '../ctx';
 import { readJsonFile } from '../json-file';
+import { meaningFor } from '../meaning';
 
 async function guard<T>(fn: () => T | Promise<T>): Promise<T> {
   try {
@@ -17,7 +18,7 @@ async function guard<T>(fn: () => T | Promise<T>): Promise<T> {
 }
 
 const runners = (sys: Sys) => {
-  const api = createApi(sys, { origin: 'workflow', gateFor: async (s, task) => (await import('../semantic')).gateFor(s, task) });
+  const api = createApi(sys, { origin: 'workflow', gateFor: (s, task) => meaningFor(s, task) });
   return defaultRunners({ api: { call: api.call, commands: api.commands }, model: () => chooseProvider(sys), agent: agentRunner({ providers: buildProviders(sys) }) });
 };
 

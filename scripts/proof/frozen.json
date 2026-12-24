@@ -1,0 +1,13 @@
+{
+  "analyse.ts": "8f3ac2f5e9342da9b0c481fb0eb6fd77c5a879a3d3474461f06fc73a87512334",
+  "plan.ts": "24f71464bd4ad9747fec0017c6aed1250ab0c1c4fc4e3ec15e983caa2d6124a4",
+  "routine-tasks.ts": "1eedea63ae39e13a16d75bc00d6340aaa3513e8c4ce3e7bd8564c40d2ca8f1ff",
+  "mixed/build.ts": "e00ca7949f16182eeaee160a4eb7d1580e1e221e804a2932c5c97f717aa05cf4",
+  "mixed/fix.ts": "9f9d0b20d1d5913bc92ff9e982d934d3f0f76456730ad4d75b489d193f2abdcf",
+  "mixed/index.ts": "00eef22b0bc4e57b01b36f7fff2dae661d322e506fb5a84b7c9c042070a46bfa",
+  "mixed/kit.ts": "2add5881e69a4d79d9157885c57436b6c8b55bd13ef8e9b179764c959ff0b061",
+  "mixed/operate.ts": "5e0519c7949aaaff7f025a150bee6aac712a568782934242c0a4dc12af6410e4",
+  "mixed/repeat.ts": "ef38a3aef51fcb6189818f7797405fe952ba432ed6f00224d5467f64b8695cfd",
+  "mixed/simple.ts": "35521842b275d0de009cc32cbb65e8d681d3fab41b4c0a5012ebd03cc8a25509",
+  "mixed/understand.ts": "7be580ee28c31898dcefd9fde1d4952c1327fce0c4067c7a8d34b1ab37bbd453"
+}

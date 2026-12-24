@@ -8,8 +8,9 @@ import { claimWatch, releaseWatch, runWatch, setWatchPaused, watchStatus } from 
 import { knownSource, watchPeriodicJobs } from './discovery';
 import { cachedVersionPanel, selfUpdateJob } from '../versions';
 import { CliError, DAY_SECONDS, EXIT, action, print, whole } from '../ctx';
+import { meaningFor } from '../meaning';
 
-const gateFor: GateFor = async (sys, task) => (await import('../semantic')).gateFor(sys, task);
+const gateFor: GateFor = (sys, task) => meaningFor(sys, task);
 
 const portInUse = (port: string) => new CliError(`Port ${port} is already in use`, EXIT.unavailable, 'another dashboard or service may be running; use --port <n> for a second one');
 

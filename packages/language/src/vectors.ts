@@ -5,6 +5,7 @@ export const DIMENSIONS = 256;
 export const PACK_FILES = ['tokens.bin', 'vectors.bin', 'english.bin'] as const;
 const EMPTY = 0xffffffff;
 const LONGEST_TOKEN = 24;
+const FINE = 8192;
 
 export function hashToken(token: string): [slot: number, mark: number] {
   let a = 0x811c9dc5;
@@ -47,6 +48,13 @@ export function encodeEnglish(words: { word: string; vector: Float32Array }[]): 
 export function unit(vector: Float32Array): Float32Array {
   const length = Math.hypot(...vector);
   return length ? vector.map((x) => x / length) : vector;
+}
+
+function product(wanted: Int32Array, rows: Int8Array, start: number): number {
+  let sum = 0;
+  for (let i = 0, at = start; i < DIMENSIONS; i += 4, at += 4)
+    sum = (sum + Math.imul(wanted[i], rows[at]) + Math.imul(wanted[i + 1], rows[at + 1]) + Math.imul(wanted[i + 2], rows[at + 2]) + Math.imul(wanted[i + 3], rows[at + 3])) | 0;
+  return sum;
 }
 
 export interface Match {
@@ -133,11 +141,11 @@ export class WordVectors {
   nearest(word: string, count = 1): Match[] {
     const vector = this.vector(word);
     if (!vector) return [];
+    const { rows } = this;
+    const wanted = Int32Array.from(vector, (x) => Math.round(x * FINE));
     const best: Match[] = [];
-    for (let w = 0; w < this.english.length; w++) {
-      let dot = 0;
-      for (let i = 0, at = w * DIMENSIONS; i < DIMENSIONS; i++, at++) dot += vector[i] * this.rows[at];
-      const similarity = dot / 127;
+    for (let w = 0, at = 0; w < this.english.length; w++, at += DIMENSIONS) {
+      const similarity = product(wanted, rows, at) / (127 * FINE);
       if (best.length === count && similarity <= best[count - 1].similarity) continue;
       best.push({ word: this.english[w], similarity });
       best.sort((a, b) => b.similarity - a.similarity);

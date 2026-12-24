@@ -1,7 +1,9 @@
 import type { Command } from 'commander';
 import { localTime, PRODUCT } from '@synaptome/core';
 import { CliError, type Ctx, EXIT, action, kv } from '../ctx';
+import fs from 'node:fs';
 import path from 'node:path';
+import { stopRanker } from '../ranker-client';
 import { downloadVerified, launcherStaleness, updateCheck, versionPanel } from '../versions';
 import { bridgeUpdate, bridgedProjects } from './bridge';
 import { locateInstallation, readRecords, rollbackUpgrade, upgrade } from './upgrade';
@@ -102,7 +104,9 @@ export function registerUpdate(program: Command) {
         if (w?.owner && w.heartbeat_at && Date.now() - Date.parse(w.heartbeat_at) < 120_000) throw new CliError(`The service is running for this home (process ${w.pid})`, EXIT.blocked, 'stop it (Ctrl+C in its terminal), apply, then start it again');
         const { r, file } = await fetchVerified(ctx, opts.channel, !!opts.acceptBreaking);
         if (!file) return ctx.out({ ok: true, changed: false, ...r }, () => `${PRODUCT.name} ${r.current} is up to date on the ${r.channel} channel`);
-        return upgrade(ctx, inst, file, readRecords(ctx.sys.home), { expect: r.available! });
+        await stopRanker(ctx.sys.home);
+        await upgrade(ctx, inst, file, readRecords(ctx.sys.home), { expect: r.available! });
+        fs.rmSync(file, { force: true });
       }),
     );
   update
@@ -110,9 +114,10 @@ export function registerUpdate(program: Command) {
     .description('return to the version before the last upgrade; a database changed since is kept unless --discard-newer-data')
     .option('--discard-newer-data', 'allow replacing a database changed after a schema-changing upgrade (the current one is copied to backups first)')
     .action(
-      action((ctx, opts: { discardNewerData?: boolean }) => {
+      action(async (ctx, opts: { discardNewerData?: boolean }) => {
         const inst = locateInstallation();
         if (!inst) throw new CliError('This copy runs from a development checkout; there is no installed version to roll back', EXIT.blocked);
+        await stopRanker(ctx.sys.home);
         return rollbackUpgrade(ctx, inst, readRecords(ctx.sys.home), !!opts.discardNewerData);
       }),
     );

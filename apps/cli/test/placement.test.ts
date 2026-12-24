@@ -9,7 +9,6 @@ import { recentHookLog } from '../src/hook-state';
 import { statusLine } from '../src/hook-status';
 import { extractCore } from '../src/inline';
 import { materializeSelection } from '../src/materialize';
-import { semanticPaths } from '../src/semantic';
 
 vi.mock('@synaptome/ownership', async (load) => ({ ...(await load<typeof ownership>()) }));
 
@@ -122,11 +121,6 @@ it('a skill whose loading failed is not shown as the last one loaded', () => {
 it('headings inside a code block with another kind of mark are not sections', () => {
   const body = '# Rules\n- keep it short\n- name things\n\n~~~md\n```\n# inner rules\n```\n~~~\n\n## Steps\n- one\n- two\n';
   expect(extractCore(body).sections).toEqual(['Rules', 'Steps']);
-});
-
-it('the meaning check is loaded only from an absolute place', () => {
-  vi.stubEnv('SYNAPTOME_SEMANTIC_RUNTIME', path.join('addons', 'x'));
-  expect(() => semanticPaths(sys.home)).toThrow(/absolute/);
 });
 
 it.skipIf(process.platform === 'win32')('a log in the shared temporary folder is read only from a folder of this person', () => {

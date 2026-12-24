@@ -2,7 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 const noNetwork = 'tests/setup/no-network.mjs';
-const shared = { pool: 'forks', setupFiles: [noNetwork], testTimeout: 20000, env: { NODE_NO_WARNINGS: '1', NODE_OPTIONS: `--import=${pathToFileURL(noNetwork).href}` } } as const;
+const shared = { pool: 'forks', setupFiles: [noNetwork], testTimeout: 20000, env: { NODE_NO_WARNINGS: '1', SYNAPTOME_RANKER: 'off', NODE_OPTIONS: `--import=${pathToFileURL(noNetwork).href}` } } as const;
 const timed = ['packages/core/test/scale.test.ts', 'packages/router/test/scale.test.ts', 'packages/security/test/speed.test.ts'];
 
 export default defineConfig({

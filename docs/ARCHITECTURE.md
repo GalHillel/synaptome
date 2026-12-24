@@ -58,6 +58,12 @@ record that arrives with a repository is not believed (D-079, D-081). See `docs/
 the hashed word pieces, their vectors and the vectors of the English words in `data/english.txt`.
 `SYNAPTOME_LANGUAGE_PACK` names the folder; by default it is `language/` beside the program.
 
+The encoder that ranks by meaning is in `encoder/` (`SYNAPTOME_ENCODER`), written by `scripts/encoder-pack.py`. Only the
+process `synaptome ranker` loads it. The hook, the MCP server, the dashboard and `route` start that process when they need it
+and ask it over a connection on 127.0.0.1. `ranker.json` in the data folder, readable by its owner, holds the port and a
+secret; both sides prove that they know it before any text is sent. The process ends when nobody asked for
+`routing.meaning.idleMinutes`, and before an upgrade, an uninstall or a purge. `SYNAPTOME_RANKER=off` never starts it.
+
 ## Distribution and lifecycle
 
 `npm run build` (`scripts/build.ts`, esbuild) writes `dist/`: `synaptome.mjs` (launcher: Node ≥ 24 check, warning
@@ -73,7 +79,7 @@ database), `uninstall --everything` (rollbacks newest first, `bridgeRemove` for 
 `bridge.initialised` events, every host connection and the scheduled task removed, data kept unless `--delete-data`). Commands live in `apps/cli/src/commands/setup.ts` and
 `upgrade.ts`. The update center (D-057) adds `versions` and `self-update check|stage|apply|rollback|history|launchers`
 (`apps/cli/src/versions.ts`, `commands/update.ts`): the package is downloaded and verified against the registry's
-published integrity before `upgrade` installs it, the installed version must be the one published, and a restore that
+published integrity before `upgrade` installs it (the packages of the last three upgrades are kept for a rollback, older ones are removed), the installed version must be the one published, and a restore that
 leaves a copy that does not start moves the half-written package aside and installs the saved one afresh.
 
 ## Identity

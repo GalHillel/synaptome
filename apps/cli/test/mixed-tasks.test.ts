@@ -49,6 +49,18 @@ describe('the mixed workload', () => {
     }
   });
 
+  it('accepts an answer with its keys in another order, except where the order is part of the task', async () => {
+    const turned = (v: unknown): unknown =>
+      Array.isArray(v) ? v.map(turned) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, turned(x)])) : v;
+    const refused: string[] = [];
+    for (const t of [...mixedTasks, ...developTasks]) {
+      const answers = Object.entries(t.solution).filter(([file, text]) => file.endsWith('.json') && JSON.stringify(turned(JSON.parse(text))) !== JSON.stringify(JSON.parse(text)));
+      if (!answers.length || (!python && t.language === 'python')) continue;
+      if (!(await passes(t, 'turned', { ...t.files, ...t.solution, ...Object.fromEntries(answers.map(([file, text]) => [file, JSON.stringify(turned(JSON.parse(text)))])) }))) refused.push(t.id);
+    }
+    expect(refused).toEqual(['operate-translations']);
+  });
+
   it.each(TYPES)('%s: the check refuses the untouched project and accepts a right one', async (type) => {
     const wrong: string[] = [];
     const left = [...tasks, ...developTasks].filter((t) => t.type === type && (python || t.language !== 'python'));

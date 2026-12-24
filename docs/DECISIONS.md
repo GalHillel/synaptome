@@ -1608,3 +1608,49 @@ public skills, twelve languages, a set used for tuning). Requests in other langu
 
 **Rejected:** a larger encoder that ranks worse on this set, an encoder in a service, and loading the encoder in the hook.
 It takes about one second to load (measured).
+
+## D-098 — One process of the home ranks by meaning, and only the closest skill keeps its selection (2026-12-24)
+
+**Context:** the encoder takes about a second to load, so a hook cannot load it (D-097). On 200 real requests, words
+alone selected a skill 58 times and the right one 6 times, and 15 of 40 requests that need no skill got one (measured, on
+the set used for tuning).
+
+**Decided:**
+
+1. The first question starts `synaptome ranker` in the background. It reads new and changed skills at half speed, answers
+   the hook, the MCP server, the dashboard and the command line, and ends after 20 idle minutes. Nothing is registered with
+   the system, and there is one process for each home.
+2. It listens on 127.0.0.1 only. The port and a random secret are in a file of the home that only its owner can read. Both
+   sides prove that they know the secret with a fresh nonce before the text of a request is sent.
+3. The asker waits 120 ms at most and matches the words in the meantime. Without an answer the words decide.
+4. A skill selected by words stays selected only when it is the closest by meaning. In both development sets this leaves
+   46 right selections of 54, against 51 of 116 without the rule (measured).
+5. Up to ten skills are named as close, and not verified, when the two closeness figures of the best one add up to more
+   than 0.74 or a selection by words is among the ten closest. The right skill then reaches the agent in 132 of 200
+   requests, against 79 before, and 2 of 40 requests that need no skill get names, against 15 (measured, same set).
+6. An upgrade, a rollback, an uninstall, a purge and the removal of a migrated home stop the process first, because it
+   holds files that they replace.
+7. Migration 25 drops the vectors and settings of the earlier add-on. `repair --fix` deletes its downloaded files.
+
+**Rejected:** a learned rule for when a skill is needed. It fitted one set and failed on the other, because it had learned
+the length of the requests.
+
+## D-099 — The workload of the proof is frozen before the first run with Synaptome (2026-12-24)
+
+**Context:** after D-096 the 60 mixed tasks ran again with the agent alone. It solved 28, or 47 percent (measured, 27
+before the correction of a check in point 3), inside the wanted range of 40 to 75.
+
+**Decided:**
+
+1. Tasks, checks, the order of the sessions, the settings and the analysis are signed in `scripts/proof/frozen.json`. A test
+   fails when one of them changes, and the script that signs refuses to sign twice.
+2. `scripts/proof/plan.ts` holds the model, the agent, the context and the time limit, all with exact versions, and draws the
+   twelve pilot tasks, the versions of the routine work that run without Synaptome, and the order of all sessions from one
+   fixed seed.
+3. Two corrections came first, from the failures of the agent alone. A check rejected a right answer because the keys of an
+   object were in another order; all checks now ignore that order, except the one task that asks for it. The description of
+   one service did not say what a change without a text does.
+4. The tasks with long output stay as hard as they are, although the agent alone solves 3 of 12. Making them easier because of
+   one group would be choosing by result.
+
+**Rejected:** any change to these files from now on. A mistake that is found later is reported beside the results.

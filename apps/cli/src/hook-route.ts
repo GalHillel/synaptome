@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PRODUCT, type RouteDecision, appendSpool, estimateTokens, isSealed, openForHook } from '@synaptome/core';
-import { decideRoute, defaultStrategy, droppedByMeaning, nearMatches, recordHostContext, renderHostContext, storeDecision } from '@synaptome/router';
+import { decideRoute, droppedByMeaning, nearMatches, recordHostContext, renderHostContext, storeDecision } from '@synaptome/router';
+import { meaningFor } from './meaning';
 
 export interface HookNote { level: 'problem' | 'note'; message: string }
 
@@ -22,18 +23,11 @@ export async function routeForHook(home: string | undefined, text: string, launc
   if (!sys) return { output: null, closed: true, notes };
   const problem = (message: string) => notes.push({ level: 'problem', message });
   try {
-    let filter: ((d: RouteDecision) => RouteDecision) | undefined;
-    let gateMs: number | undefined;
-    if ((sys.settings() as any).routing?.semanticGate?.enabled && defaultStrategy(sys).route(text).selected.length) {
-      try {
-        const g = await (await import('./semantic')).gateFor(sys, text);
-        if (g) [filter, gateMs] = [g.filter, g.ms];
-      } catch (e) {
-        problem(`meaning check skipped: ${(e as Error).message}`);
-      }
-    }
-    const about = { origin: 'hook', host: host.id, filter };
-    const d = { ...decideRoute(sys, text, about), id: 0 };
+    const about = { origin: 'hook', host: host.id };
+    let byWords: RouteDecision | undefined;
+    const matchWords = () => (byWords ??= decideRoute(sys, text, about));
+    const meaning = await meaningFor(sys, text, launcher, matchWords).catch((e) => (problem(`meaning check skipped: ${(e as Error).message}`), null));
+    const d = { ...(meaning ? meaning.filter(matchWords()) : matchWords()), id: 0 };
     let unstored: unknown;
     try {
       d.id = storeDecision(sys, d, about);
@@ -74,9 +68,10 @@ export async function routeForHook(home: string | undefined, text: string, launc
         problem(`inlining failed: ${(e as Error).message}`);
       }
     }
-    let near = sent.text || d.selected.length ? [] : nearMatches(sys, text, { max: 3, minShared: 3, exclude: droppedByMeaning(d) });
-    const closest = `Synaptome selected no skill. Closest by name and description, not verified for this task: ${near.map((n) => n.capabilityId).join(', ')}. To read one: MCP tool get_capability, or run: ${cli} activate <id>`;
-    if (estimateTokens(closest) > sys.settings().routing.hook.maxTokens) near = [];
+    let near = d.near ?? (sent.text || d.selected.length ? [] : nearMatches(sys, text, { max: 3, minShared: 3, exclude: droppedByMeaning(d) }));
+    const others = `not verified for this task: ${near.map((n) => n.capabilityId).join(', ')}`;
+    const closest = sent.text ? `${sent.text}\nAlso close, ${others}` : `Synaptome selected no skill. Closest by name and description, ${others}. To read one: MCP tool get_capability, or run: ${cli} activate <id>`;
+    if (inline || estimateTokens(closest) > sys.settings().routing.hook.maxTokens) near = [];
     const context = near.length ? closest : inline ? `${sent.text}
 
 ${inline.block}` : sent.text;
@@ -84,7 +79,7 @@ ${inline.block}` : sent.text;
     if (!context && unstored) throw unstored;
     if (d.id) {
       try {
-        recordHostContext(sys, d.id, { injectedTokens: tokens, injectedBytes: Buffer.byteLength(context), offered: sent.offered, ...(near.length ? { near: near.map((n) => n.capabilityId) } : {}), hookMs: Number((performance.now() - started).toFixed(1)), ...(gateMs != null ? { gateMs } : {}), ...(placed.size ? { placed: Object.fromEntries(placed) } : {}), ...(inline ? { inlined: { capabilityId: inline.capabilityId, tokens: inline.tokens, confidence: inline.confidence } } : {}) } as any);
+        recordHostContext(sys, d.id, { injectedTokens: tokens, injectedBytes: Buffer.byteLength(context), offered: sent.offered, ...(near.length ? { near: near.map((n) => n.capabilityId) } : {}), hookMs: Number((performance.now() - started).toFixed(1)), ...(meaning ? { gateMs: meaning.ms } : {}), ...(placed.size ? { placed: Object.fromEntries(placed) } : {}), ...(inline ? { inlined: { capabilityId: inline.capabilityId, tokens: inline.tokens, confidence: inline.confidence } } : {}) } as any);
       } catch (e) {
         problem(`decision ${d.id} was not measured: ${(e as Error).message}`);
       }

@@ -3,11 +3,13 @@ import path from 'node:path';
 import type { Command } from 'commander';
 import { localTime, LEGACY, PRODUCT, type Sys, assertMayChangeSetting, cliOrigin, collectHostEvents, deriveSignals, emit, env, getCapability, getHostSession, matchHostSessions, learnedPriors, listHostSessions, openSystem, recordVerdict, resolveHome, setSetting, tempSystem } from '@synaptome/core';
 import { scan } from '@synaptome/discovery';
+import { ENCODER, encoderFolder } from '@synaptome/language';
 import { serveStdio } from '@synaptome/mcp-server';
 import { ActivationError, BENCH_TASKS, activate, compareCapabilities, evidenceStrategy, overlappingPairs, supersede, explain, formatBenchmark, getDecision, nearMatches, listActivations, listDecisions, listGaps, planOnlyExecutor, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark } from '@synaptome/router';
 import { CliError, EXIT, action, kv, print, printJson, table, tell, whole } from '../ctx';
 import { depsFor } from './acquisition';
 import { skillsForProject } from '../materialize';
+import { meaningFor, wakeRanker } from '../meaning';
 
 import { OBSERVED_EVENTS, bridgeAdopt, bridgeInit, bridgeRefresh, bridgeRemove, bridgeStatus, bridgeUpdate } from './bridge';
 export { bridgeAdopt, bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate, bridgedProjects, launcherPath } from './bridge';
@@ -53,13 +55,7 @@ export function registerRouting(program: Command) {
     .option('--discover', 'run need-driven discovery for any capability gaps found')
     .action(
       action(async (ctx, task: string, opts: { explain?: boolean; discover?: boolean }) => {
-        const { gateFor } = await import('../semantic');
-        let gate: Awaited<ReturnType<typeof gateFor>> = null;
-        try {
-          gate = await gateFor(ctx.sys, task);
-        } catch (e) {
-          if (!ctx.json) tell(`meaning check skipped: ${(e as Error).message}`);
-        }
+        const gate = await meaningFor(ctx.sys, task);
         const d = routeTask(ctx.sys, task, { origin: 'cli', filter: gate?.filter });
         const trace = await planOnlyExecutor.execute(d);
         let discovery: unknown[] = [];
@@ -67,11 +63,11 @@ export function registerRouting(program: Command) {
           const deps = depsFor(ctx.sys);
           for (const g of d.gaps.slice(0, 2)) for (const id of ['github', 'mcp-registry']) discovery.push(await scan(ctx.sys, deps.connectors.get(id), { mode: 'need', query: g.term, limit: 8, origin: 'router' }));
         }
-        const near = d.selected.length ? [] : nearMatches(ctx.sys, task);
+        const near = d.near ?? (d.selected.length ? [] : nearMatches(ctx.sys, task));
         ctx.out({ ...d, nearMatches: near, execution: trace, discovery }, () =>
           [
             opts.explain ? explain(d) : [`decision #${d.id}  ${d.analysis.complexity}  domains: ${d.analysis.domains.map((x) => x.id).join(', ') || 'none'}`, d.selected.length ? table(d.selected.map((s) => ({ role: s.role, capability: s.capabilityId, score: s.score, installed: s.installed ? 'yes' : '' })), [{ key: 'role' }, { key: 'capability', max: 50 }, { key: 'score' }, { key: 'installed' }]) : 'nothing selected', d.gaps.length ? `gaps: ${d.gaps.map((g) => `${g.domain}(${g.term})`).join(', ')}` : ''].filter(Boolean).join('\n'),
-            ...(near.length ? ['', 'nothing qualified; closest approved capabilities:', ...near.map((n) => `  ${n.capabilityId}: shares ${n.covers.join(', ')}`)] : []),
+            ...(near.length ? ['', d.selected.length ? 'also close:' : 'nothing qualified; closest approved capabilities:', ...near.map((n) => `  ${n.capabilityId}${n.covers.length ? `: shares ${n.covers.join(', ')}` : ''}`)] : []),
             ...(discovery.length ? ['', 'need-driven discovery:', ...(discovery as any[]).map((r) => `  ${r.sourceId} "${r.query}": ${r.status}, ${r.added} new candidate(s)`)] : []),
           ].join('\n'),
         );
@@ -282,63 +278,32 @@ export function registerRouting(program: Command) {
     .option('--no-skills', 'do not offer approved skills through the MCP skills extension')
     .option('--max-skills <n>', 'how many approved skills to offer a host', '20')
     .action(
-      action(async (ctx, opts: { host?: string; skills: boolean; maxSkills: string }) =>
-        serveStdio(ctx.sys, opts.host, {
+      action(async (ctx, opts: { host?: string; skills: boolean; maxSkills: string }) => {
+        wakeRanker(ctx.sys);
+        await serveStdio(ctx.sys, opts.host, {
           skills: opts.skills,
           maxSkills: whole(opts.maxSkills, '--max-skills'),
           preferSkills: () => skillsForProject(ctx.sys, process.cwd()),
-          prepareGate: async (task) => (await (await import('../semantic')).gateFor(ctx.sys, task))?.filter ?? null,
-        }),
-      ),
+          prepareGate: async (task) => (await meaningFor(ctx.sys, task))?.filter ?? null,
+        });
+      }),
     );
 
-  const semantic = program.command('semantic').description('optional meaning check for routing: a small local model drops selections that match words but not the task');
-  semantic
-    .command('status')
-    .description('show whether the add-on is installed, the model is intact and capabilities are indexed')
+  program
+    .command('ranker', { hidden: true })
+    .description('rank skills by meaning for the other commands until nobody asks (started when needed)')
     .action(
       action(async (ctx) => {
-        const { semanticStatus, enablePlan } = await import('../semantic-setup');
-        const s = semanticStatus(ctx.sys);
-        ctx.out({ ...s, toInstall: enablePlan(ctx.sys) }, () => kv([['meaning check', s.enabled ? `on (similarity >= ${s.minSimilarity})` : 'off'], ['runtime', s.runtime], ['model', `${s.model}: ${s.modelOk ? 'present, checksums match' : s.modelProblems.join('; ')}`], ['indexed', `${s.indexed} of ${s.routable} capabilities`]]));
-      }),
-    );
-  semantic
-    .command('enable')
-    .description('install the model runtime and the model into the data folder (asks first), index capabilities, turn the check on')
-    .option('--yes', 'confirm the downloads listed')
-    .action(
-      action(async (ctx, opts: { yes?: boolean }) => {
-        const { enablePlan, enableSemantic } = await import('../semantic-setup');
-        const { npmCliScript } = await import('./upgrade');
-        const plan = enablePlan(ctx.sys);
-        const downloads = [plan.runtime, plan.model].filter(Boolean) as string[];
-        if (downloads.length && !opts.yes) {
-          throw new CliError(`This downloads:\n${downloads.map((d) => `  - ${d}`).join('\n')}\nNothing is installed outside ${ctx.sys.home}; your Claude Code settings are not touched.`, EXIT.blocked, 'run again with --yes to confirm');
-        }
-        const r = await enableSemantic(ctx.sys, npmCliScript(), (line) => !ctx.json && tell(line));
-        ctx.out(r, () => `meaning check on: ${r.indexed} of ${r.routable} capabilities indexed (${r.embedded} new); selections below similarity ${r.minSimilarity} are dropped`);
-      }),
-    );
-  semantic
-    .command('reindex')
-    .description('compute vectors for capabilities added or changed since the last index')
-    .action(
-      action(async (ctx) => {
-        const { loadEmbedder } = await import('../semantic');
-        const { indexEmbeddings } = await import('../semantic-setup');
-        const r = await indexEmbeddings(ctx.sys, await loadEmbedder(ctx.sys.home));
-        ctx.out(r, () => `${r.embedded} capability vector(s) computed, ${r.unchanged} unchanged, ${r.total} routable`);
-      }),
-    );
-  semantic
-    .command('disable')
-    .description('turn the meaning check off (the add-on files stay; remove them from the data folder to reclaim space)')
-    .action(
-      action((ctx) => {
-        assertMayChangeSetting('routing.semanticGate.enabled', false, true, cliOrigin(ctx.json));
-        setSetting(ctx.sys.db, 'routing.semanticGate.enabled', false);
-        ctx.out({ ok: true, enabled: false }, () => 'meaning check off: routing uses word matching only');
+        const { runRanker } = await import('../ranker');
+        const folder = encoderFolder();
+        await runRanker(ctx.sys, {
+          model: ENCODER,
+          idleMs: ctx.sys.settings().routing.meaning.idleMinutes * 60_000,
+          open: async () => {
+            if (!folder) throw new Error('the encoder is not installed; install Synaptome again');
+            return (await import('@synaptome/language/encoder')).Encoder.open(folder);
+          },
+        });
       }),
     );
 

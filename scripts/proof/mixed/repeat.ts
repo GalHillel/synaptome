@@ -4,7 +4,7 @@ const random = (seed: number) => () => (seed = (seed * 48271) % 2147483647) / 21
 const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 const range = <T>(n: number, fn: (i: number) => T) => Array.from({ length: n }, (_, i) => fn(i));
 const clock = (m: number) => `${pad(Math.floor((m % 1440) / 60))}:${pad(m % 60)}`;
-const same = (file: string, want: unknown) => js(`const s=(v)=>Array.isArray(v)?v.map(s):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a<b?-1:1).map(([k,x])=>[k,s(x)])):v;eq(s(JSON.parse(read('${file}'))),s(${JSON.stringify(want)}));`);
+const same = (file: string, want: unknown) => js(`eq(JSON.parse(read('${file}')),${JSON.stringify(want)});`);
 const task = (family: string, version: number, files: Record<string, string>, prompt: string, check: string, solution: Record<string, string>): MixedTask => ({ id: `repeat-${family}-${version}`, type: 'repeat', language: 'data', files, prompt, check, solution });
 
 const PEOPLE = [['mira', 'jon', 'sato'], ['lena', 'omar', 'pia', 'gus'], ['noa', 'eli', 'tamar'], ['ivo', 'rosa', 'kim', 'ben', 'aya']];

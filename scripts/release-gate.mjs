@@ -127,7 +127,10 @@ if (realCopy && realCopy !== '-') {
   const home = path.join(scratch, 'home-clean');
   check(`clean install starts as ${V}`, run(home, '--version').out === V);
   check('clean init', run(home, '--json', 'init').code === 0);
-  check('clean doctor', run(home, '--json', 'doctor').code === 0);
+  const doctor = run(home, '--json', 'doctor');
+  check('clean doctor', doctor.code === 0);
+  const info = JSON.parse(fs.readFileSync(path.join(path.dirname(launcher), 'build-info.json'), 'utf8'));
+  check('the package holds the models of ranking and languages', info.missingModels?.length === 0, `missing: ${info.missingModels?.join(', ') || 'none'}`);
   const sec = run(home, '--json', 'status');
   check('clean status', sec.code === 0);
   const un = run(home, '--json', 'uninstall', '--everything', '--yes');

@@ -5,7 +5,7 @@ export const isOwnerChannel = (origin: Origin) => OWNER_CHANNELS.has(origin);
 export const cliOrigin = (json: boolean) => (process.stdin.isTTY && process.stdout.isTTY && !json ? 'owner-cli' : 'cli');
 
 const PROTECTED_GROUPS = ['policy', 'autonomy', 'hosts', 'providers'];
-const PROTECTED_KEYS = ['discovery.sourceAdmission', 'discovery.curatedLists', 'discovery.disabledSources', 'routing.minConfidence', 'routing.semanticGate', 'workflow.approvalRequiredFor', 'workflow.policyApproves', 'workflow.shell', 'providers.privacy'];
+const PROTECTED_KEYS = ['discovery.sourceAdmission', 'discovery.curatedLists', 'discovery.disabledSources', 'routing.minConfidence', 'routing.meaning', 'workflow.approvalRequiredFor', 'workflow.policyApproves', 'workflow.shell', 'providers.privacy'];
 export const isProtectedSetting = (key: string) =>
   PROTECTED_GROUPS.some((g) => key === g || key.startsWith(`${g}.`)) || PROTECTED_KEYS.some((k) => key === k || key.startsWith(`${k}.`) || k.startsWith(`${key}.`));
 
@@ -18,9 +18,7 @@ export function isTightening(key: string, value: unknown, current: unknown): boo
   if (key === 'policy.legacyAutoApprove') return value === false;
   if (key === 'providers.privacy') return value === 'local-only';
   if (key === 'discovery.disabledSources') return Array.isArray(value) && Array.isArray(current) && current.every((id) => value.includes(id));
-  if (key === 'routing.semanticGate.enabled') return value === true;
-  if (key === 'routing.semanticGate.minSimilarity') return typeof value === 'number' && typeof current === 'number' && value >= current;
-  if (key === 'routing.semanticGate.minWords') return typeof value === 'number' && typeof current === 'number' && value <= current;
+  if (key === 'routing.meaning.enabled') return value === true;
   return false;
 }
 

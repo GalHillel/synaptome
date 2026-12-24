@@ -1,9 +1,7 @@
-import { type Sys, getCapability, tokenize } from '@synaptome/core';
+import { type NearMatch, type Sys, getCapability, tokenize } from '@synaptome/core';
 import { readRequest } from '@synaptome/language';
 import { classifyIntent, excerpt, ownWords, qualifierConflict } from './v2';
 import { eligibleWhere } from './candidates';
-
-export interface NearMatch { capabilityId: string; name: string; description: string; covers: string[] }
 
 const FILLER = new Set('add all also and any are can code create do does file files fix for from get give has have help how into its just like make me my need needs new not now of on one our out please project see set should show so some than that the their them then there these this to up us use using want was we what when where which will with work write you your'.split(' '));
 

@@ -2,10 +2,15 @@
 
 ## 2.0.0 — unreleased
 
-The database moves to schema 23; the upgrade makes a copy first.
+The database moves to schema 25; the upgrade makes a copy first.
 
 ### Changed
 
+- **Skills are ranked by meaning and by words together, in any language.** A small multilingual encoder comes with the
+  package; nothing is downloaded later. Skills that are close but not certain are named to the agent as not verified.
+  `routing.meaning.enabled` turns it off, and `doctor` says when it cannot run.
+- The `semantic` command and its download are gone. The upgrade removes its settings and vectors, and `repair --fix`
+  deletes its files.
 - **An approval belongs to the content that was shown.** `capabilities.approve` in the API needs `contentHash`;
   `synaptome approve` takes `--content`, and `synaptome inspect` prints it.
 - A new version is compared with the last approved one, also after an update or a suspension. A changed licence,

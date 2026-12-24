@@ -6,6 +6,7 @@ import { PRODUCT } from '@synaptome/core';
 import { tokensCss } from '@synaptome/ui-tokens';
 import { writeThirdPartyLicenses } from './licenses';
 import { fontCss } from '../apps/command-center/src/build';
+import { ENCODER_FILES, PACK_FILES } from '@synaptome/language';
 import { sourceRevision } from './revision.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -88,6 +89,16 @@ await main(process.argv);
 `,
 );
 
+const models = { encoder: ENCODER_FILES, language: PACK_FILES };
+const sources = { encoder: 'packages/language/encoder', language: 'packages/language/pack' };
+const without: string[] = [];
+for (const [name, files] of Object.entries(models) as [keyof typeof models, readonly string[]][]) {
+  fs.mkdirSync(path.join(out, name));
+  if (files.every((file) => fs.existsSync(path.join(root, sources[name], file)))) for (const file of files) fs.copyFileSync(path.join(root, sources[name], file), path.join(out, name, file));
+  else without.push(name);
+}
+fs.copyFileSync(path.join(root, 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm'), path.join(out, 'encoder', 'ort-wasm-simd-threaded.wasm'));
+
 const repoPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 fs.writeFileSync(
   path.join(out, 'package.json'),
@@ -95,7 +106,7 @@ fs.writeFileSync(
     name: PRODUCT.bin, version: PRODUCT.version, description: repoPkg.description, type: 'module', license: 'Apache-2.0',
     repository: repoPkg.repository, homepage: repoPkg.homepage, bugs: repoPkg.bugs,
     engines: { node: '>=24' }, bin: { [PRODUCT.bin]: `${PRODUCT.bin}.mjs` },
-    files: [`${PRODUCT.bin}.mjs`, 'cli.mjs', 'hook/', 'web/', 'build-info.json', 'README.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md'],
+    files: [`${PRODUCT.bin}.mjs`, 'cli.mjs', 'hook/', 'web/', 'encoder/', 'language/', 'build-info.json', 'README.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md'],
   }, null, 2) + '\n',
 );
 fs.copyFileSync(path.join(root, 'packaging', 'README.md'), path.join(out, 'README.md'));
@@ -117,6 +128,7 @@ const size = (f: string) => fs.statSync(path.join(out, f)).size;
 const info = {
   name: PRODUCT.name, version: PRODUCT.version, commit, sourceDirty, builtAt: new Date().toISOString(), node: '>=24',
   files: Object.fromEntries(['cli.mjs', `${PRODUCT.bin}.mjs`, 'web/app.js', 'web/app.css'].map((f) => [f, size(f)])),
+  missingModels: without,
   bundledPackages: Object.fromEntries([...packages].sort((a, b) => a[0].localeCompare(b[0]))),
   webBundledPackages: Object.fromEntries([...webPackages].sort((a, b) => a[0].localeCompare(b[0]))),
 };

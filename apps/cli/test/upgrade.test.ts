@@ -7,7 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Db, PRODUCT, openSystem } from '@synaptome/core';
-import { type UpgradeRecord, locateInstallation, npmCliScript, packageSpec, readRecords, rollbackDatabasePlan, upgradeToUndo } from '../src/commands/upgrade';
+import { readNote, writeNote } from '../src/ranker-client';
+import { type UpgradeRecord, dropOldCopies, failedChecks, locateInstallation, npmCliScript, packageSpec, readRecords, rollbackDatabasePlan, upgradeToUndo } from '../src/commands/upgrade';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const NPM_CLI = npmCliScript() ?? (() => { throw new Error('npm-cli.js not found for this Node'); })();
@@ -100,6 +101,24 @@ describe('rollback database rule', () => {
     expect(rollbackDatabasePlan(cut, 6, 14, false)).toEqual({ action: 'refuse', newerEvents: 4 });
   });
 
+  it('names the checks that failed, and nothing when the answer is not a report', () => {
+    const checks = [{ label: 'Node.js runtime', status: 'ok', detail: 'v24' }, { label: 'Database schema', status: 'fail', detail: 'version 999 of 25' }, { label: 'Hosts', status: 'warn', detail: 'none' }];
+    expect(failedChecks(JSON.stringify({ checks }))).toBe('Database schema: version 999 of 25');
+    expect(failedChecks('Error: no report')).toBe('');
+  });
+
+  it('keeps the packages of the last three upgrades and removes only its own older ones', () => {
+    const versions = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-copies-'));
+    const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-copies-')), 'mine.tgz');
+    const files = ['1', '2', '3', '4', '5'].map((n) => path.join(versions, `${n}.tgz`));
+    for (const f of [...files, outside]) fs.writeFileSync(f, 'x');
+    const used = [outside, files[0], files[1], files[2], files[3], files[1]].map((previousPackage) => ({ previousPackage }) as UpgradeRecord);
+    dropOldCopies(versions, used);
+    expect(fs.readdirSync(versions).sort()).toEqual(['2.tgz', '3.tgz', '4.tgz', '5.tgz']);
+    expect(fs.existsSync(outside)).toBe(true);
+    for (const d of [versions, path.dirname(outside)]) fs.rmSync(d, { recursive: true });
+  });
+
   it('an older version refuses to open a database written by a newer one', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-newer-'));
     openSystem(home).close();
@@ -131,6 +150,7 @@ describe('upgrade and rollback of an installed copy', () => {
     const dist = path.join(work, 'dist');
     const b = await exec(['--disable-warning=ExperimentalWarning', '--import', 'tsx', path.join(ROOT, 'scripts', 'build.ts'), dist], { cwd: ROOT, env });
     if (b.status !== 0) throw new Error(b.stderr);
+    for (const model of ['encoder', 'language']) fs.rmSync(path.join(dist, model), { recursive: true, force: true });
     const derive = (name: string, version: string, patch?: (cli: string) => string) => {
       const d = path.join(work, name);
       fs.cpSync(dist, d, { recursive: true });
@@ -146,7 +166,7 @@ describe('upgrade and rollback of an installed copy', () => {
     tarballs = {
       current: await pack(dist),
       next: await pack(derive('next', NEXT)),
-      migrating: await pack(derive('migrating', at(98), (cli) => cli.replace(/\bMIGRATIONS = \[/, (m) => `${m}{ version: 999, name: 'later', sql: 'CREATE TABLE later (a);' },`))),
+      migrating: await pack(derive('migrating', at(98), (cli) => cli.replace(/\bMIGRATIONS = \[/, (m) => `${m}{ version: 999, name: 'later', sql: 'CREATE TABLE later (a);' },`).replace(/\bDATABASE_VERSION = \d+/, 'DATABASE_VERSION = 999'))),
       other: await pack((() => {
         const d = path.join(work, 'other');
         fs.mkdirSync(d);
@@ -231,7 +251,8 @@ describe('upgrade and rollback of an installed copy', () => {
     expect([there.code, there.json.error.message]).toEqual([3, expect.stringMatching(/another program has .* open/)]);
     expect([(await run('--version')).out, schema()]).toEqual([PRODUCT.version, before]);
 
-    expect((await run('--json', 'upgrade', tarballs.migrating)).json).toMatchObject({ ok: true, to: at(98), toSchema: 999 });
+    const up = await run('--json', 'upgrade', tarballs.migrating);
+    expect(up.json, up.out + up.err).toMatchObject({ ok: true, to: at(98), toSchema: 999 });
     const back = await whileOpen('upgrade', '--rollback', '--discard-newer-data');
     expect([back.code, back.json.error.message]).toEqual([3, expect.stringMatching(/another program has .* open/)]);
     expect([(await run('--version')).out, schema()]).toEqual([at(98), 999]);
@@ -329,8 +350,11 @@ describe('upgrade and rollback of an installed copy', () => {
       const svc2 = new Db(path.join(home, PRODUCT.dbFile));
       svc2.run("UPDATE watch_state SET owner = NULL, stopped_at = ?, stop_reason = 'stopped' WHERE id = 'discover'", new Date().toISOString());
       svc2.close();
+      const ranking = { version: PRODUCT.version, pid: 999_999_999, at: Date.now(), port: 1, secret: 'ab'.repeat(32) };
+      writeNote(home, ranking);
       const ok = await runReg('--json', 'self-update', 'apply');
       expect(ok.code, ok.out + ok.err).toBe(0);
+      expect([readNote(home), fs.existsSync(staged.json.staged)]).toEqual([null, false]);
       expect(ok.json).toMatchObject({ ok: true, from: PRODUCT.version, to: NEXT, status: 'completed' });
       expect(path.basename(ok.json.spec)).toBe(`${PRODUCT.bin}-${NEXT}.tgz`);
       const panel = (await runReg('--json', 'versions')).json;
@@ -343,8 +367,10 @@ describe('upgrade and rollback of an installed copy', () => {
       const again = await runReg('--json', 'upgrade', 'latest');
       expect([again.code, again.json]).toEqual([0, expect.objectContaining({ ok: true, changed: false, to: NEXT })]);
 
+      writeNote(home, ranking);
       const back = await runReg('--json', 'self-update', 'rollback');
       expect(back.code, back.out + back.err).toBe(0);
+      expect(readNote(home)).toBeNull();
       expect((await runReg('--version')).out).toBe(PRODUCT.version);
       expect((await runReg('--json', 'self-update', 'history')).json.slice(-5).map((r: any) => r.status)).toEqual(['failed-restored', 'failed-restored', 'failed-restored', 'failed-restored', 'rolled-back']);
     } finally {

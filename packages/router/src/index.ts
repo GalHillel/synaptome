@@ -8,6 +8,7 @@ export * from './autonomy-task';
 export * from './benchmark/run';
 export * from './shortlist';
 export * from './meaning';
+export * from './join';
 export { BENCH_TASKS, type BenchTask, isHeldOut } from './benchmark/tasks';
 export { BENCH_CAPABILITIES } from './benchmark/registry';
 export { LANGUAGE_TASKS } from './benchmark/languages';

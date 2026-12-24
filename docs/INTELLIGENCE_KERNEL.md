@@ -19,12 +19,19 @@ The router is `lexical-graph-v2` in `packages/router/src/v2.ts`. It uses no mode
 `synaptome route "<task>" --explain` prints the decision with its reasons, and `synaptome decisions` lists all of them. When
 nothing was selected, or the router is unsure, near matches are added and marked as not verified.
 
-**Optional check by meaning.** `synaptome semantic enable` adds a small local model that removes selections which match only
-by words. It is off by default and is a separate installation.
+**Ranking by meaning.** A small multilingual encoder comes with the package (D-097, D-098). A background process of this
+home holds it and compares the task with the description and the text of every approved skill. A skill that was selected by
+words stays selected only when it is also the closest by meaning. Up to ten close skills are named as not verified, and the
+agent decides. Without an answer in time the words decide alone. `routing.meaning.enabled`, `routing.meaning.waitMs` and
+`routing.meaning.idleMinutes` control it.
 
 ## Known weaknesses
 
-- The router works on words. A task that describes its subject without naming it is often missed.
+- A selection still needs words. A task that describes its subject without naming it gets close skills as names only: on
+  200 real requests the right skill was selected 6 times and delivered, selected or named, 132 times (measured, on the set
+  used for tuning).
+- No encoder that fits the package finds the right skill among the first three for 90 of 100 requests in every language. The
+  one that ships reaches 70 on average over 52 languages, 86 in English and 65 in Hebrew (measured on a development set).
 - In a registry of about a thousand skills a fitting skill is missed about half the time. Figures:
   [BENCHMARKS.md](BENCHMARKS.md).
 - Hebrew comes from a word list that ships with the program. Other languages need a table that this version does not

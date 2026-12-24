@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  DEFAULT_SETTINGS, Db, type EventRow, MIGRATIONS, PRODUCT, assertMayChangeSetting, capabilitySkillName, emit, eventsSince, getCapability, getPath, getSettings, hashFiles, listCandidates, listCapabilities, migrate, notify, openSystem, readTree,
+  DEFAULT_SETTINGS, Db, type EventRow, MIGRATIONS, DATABASE_VERSION, PRODUCT, assertMayChangeSetting, capabilitySkillName, emit, eventsSince, getCapability, getPath, getSettings, hashFiles, listCandidates, listCapabilities, migrate, notify, openSystem, readTree,
   recentEvents, setSetting, tempSystem, transitionCapability, upsertCapability, watchEvents, writeSnapshot,
 } from '../src/index';
 
@@ -91,6 +91,25 @@ describe('upgrading the database', () => {
     const row = (id: string) => db.get<Record<string, unknown>>("SELECT c.repo, c.publisher_key AS holder, json_extract(c.signals, '$.statedRepo') AS stated, k.trust, json_extract(k.record, '$.security.trust') AS recorded FROM candidates c JOIN capabilities k ON k.candidate_id = c.id WHERE c.id = ?", id);
     for (const id of ['named', 'documented']) expect(row(id), id).toEqual({ repo: null, holder: null, stated: 'anthropics/x', trust: 'UNKNOWN', recorded: 'UNKNOWN' });
     expect(row('read')).toMatchObject({ repo: 'anthropics/x', trust: 'OFFICIAL_VERIFIED', recorded: 'OFFICIAL_VERIFIED' });
+    db.close();
+  });
+
+  it('the version that programs compare with is the one of the last step', () => {
+    expect(DATABASE_VERSION).toBe(MIGRATIONS.at(-1)!.version);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual(MIGRATIONS.map((_, i) => i + 1));
+  });
+
+  it('the earlier meaning check leaves neither vectors nor settings behind, and other settings stay', () => {
+    const db = new Db(path.join(dir, 'checked.db'));
+    db.raw.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
+    for (const m of MIGRATIONS.filter((x) => x.version < 25)) {
+      db.raw.exec(m.sql);
+      db.run('INSERT INTO schema_migrations VALUES (?,?,?)', m.version, m.name, '2026-11-11T00:00:00Z');
+    }
+    for (const key of ['routing.semanticGate', 'routing.semanticGate.enabled', 'routing.minConfidence']) db.run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', key, '0.6', '2026-11-11');
+    expect(migrate(db).applied).toEqual([25]);
+    expect(db.all('SELECT key FROM settings')).toEqual([{ key: 'routing.minConfidence' }]);
+    expect(db.get("SELECT name FROM sqlite_master WHERE name = 'capability_embeddings'")).toBeUndefined();
     db.close();
   });
 

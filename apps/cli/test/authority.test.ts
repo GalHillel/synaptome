@@ -152,7 +152,7 @@ describe('further ways around the boundary (D-079)', () => {
 
 describe('one stable code for everything that is the owner\'s', () => {
   it('every refusal exits 3 with reason owner-only', () => {
-    for (const args of [['config', 'set', 'autonomy.mode', 'autonomous'], ['autonomy', 'set', '--mode', 'autonomous'], ['autonomy', 'resume'], ['semantic', 'disable'], ['policy', 'grant', '--preset', 'balanced', '--publishers', 'x', '--yes'], ['source', 'enable', 'github']]) {
+    for (const args of [['config', 'set', 'autonomy.mode', 'autonomous'], ['autonomy', 'set', '--mode', 'autonomous'], ['autonomy', 'resume'], ['config', 'set', 'routing.meaning.enabled', 'false'], ['policy', 'grant', '--preset', 'balanced', '--publishers', 'x', '--yes'], ['source', 'enable', 'github']]) {
       const r = syn(...args);
       expect([r.code, r.json?.error?.data?.reason], args.join(' ')).toEqual([3, 'owner-only']);
     }

@@ -16,15 +16,15 @@ import { OwnershipError } from '@synaptome/ownership';
 import { checkHost, connectHost, disconnectHost, listHostConnections, listHosts, planHost } from './hosts';
 import { buildConnectorRegistry } from '@synaptome/connectors';
 import { inspectHost } from '@synaptome/host-doctor';
-import { packFolder } from '@synaptome/language';
-import { MIGRATIONS, type ModelProvider, PRODUCT, type RouteDecision, type Sys, collectHostEvents, env, envPath, getHostSession, listHostSessions, eventsSince, listNotifications, markNotificationsRead, facets, getCandidate, getSettings, listCandidates, listCapabilities, overview, pj, recentEvents, settingProblems, watchEvents, withOrigin } from '@synaptome/core';
+import { ENCODER, encoderFolder, packFolder } from '@synaptome/language';
+import { type ModelProvider, PRODUCT, DATABASE_VERSION, type RouteDecision, type Sys, collectHostEvents, env, envPath, getHostSession, listHostSessions, eventsSince, listNotifications, markNotificationsRead, facets, getCandidate, getSettings, listCandidates, listCapabilities, overview, pj, recentEvents, settingProblems, watchEvents, withOrigin } from '@synaptome/core';
 import { type ScanReport, checkAllSources, checkUpdates, closeInterruptedScans, loosensBudget, sourceBudget, withRequests, evaluationQueue, listSources, scan, scanHistory, setSourceBudget, setSourceEnabled, sourceChecks, sourceGate, sourceSyncState, syncSources, watchStatus } from '@synaptome/discovery';
 import { evalSetSummary, listEvalCases, listEvals } from '@synaptome/evaluation';
 import { ForgeError, forgeAuthor, forgeCheck, forgeDecide, forgeNew, getForge, listForge } from '@synaptome/forge';
 import { SPECIALISTS, agentRunner, trace } from '@synaptome/agents';
 import { buildProviders, checkProvider, chooseProvider, providerStatus } from '@synaptome/providers';
 import { type CallSource, INTERRUPTED, WorkflowError, approveStep, cancelRun, defaultRunners, findWorkflow, getRun, listRuns, runHistory, runWorkflow, startRun, loadWorkflows } from '@synaptome/workflow';
-import { ActivationError, autonomyForTask, explain, getDecision, listActivations, listDecisions, listGaps, routeTask } from '@synaptome/router';
+import { ActivationError, autonomyForTask, explain, getDecision, listActivations, listDecisions, listGaps, meaningsKept, routeTask } from '@synaptome/router';
 
 import { registeredTasks, schedulePlan } from './operations';
 export * from './operations';
@@ -80,7 +80,7 @@ export function runDiagnostics(sys: Sys, opts: { full?: boolean } = {}): Diagnos
     d.push({ id: 'sqlite-fts5', label: 'SQLite full-text search', status: 'fail', detail: e.message });
   }
   const cur = sys.db.get<{ v: number }>('SELECT MAX(version) v FROM schema_migrations')?.v ?? 0;
-  const want = Math.max(...MIGRATIONS.map((m) => m.version));
+  const want = DATABASE_VERSION;
   d.push({ id: 'schema', label: 'Database schema', status: cur === want ? 'ok' : 'fail', detail: `version ${cur} of ${want} at ${sys.paths.db}` });
   try {
     const probe = path.join(sys.home, `.write-probe-${process.pid}`);
@@ -116,6 +116,9 @@ export function runDiagnostics(sys: Sys, opts: { full?: boolean } = {}): Diagnos
   }
   const pack = packFolder();
   d.push({ id: 'language', label: 'Requests in any language', status: pack ? 'ok' : 'warn', detail: pack ? `word table at ${pack}` : 'the multilingual word table is not installed: requests are read in English and Hebrew only' });
+  const meaning = sys.settings().routing.meaning.enabled;
+  const encoder = encoderFolder();
+  d.push({ id: 'meaning', label: 'Ranking by meaning', status: encoder || !meaning ? 'ok' : 'warn', detail: !meaning ? 'turned off (routing.meaning.enabled): skills are ranked by words only' : encoder ? `encoder at ${encoder}; ${meaningsKept(sys, ENCODER)} skill(s) read` : 'the encoder is not installed: skills are ranked by words only. Install Synaptome again' });
   const wrong = settingProblems(sys.db);
   d.push({ id: 'settings', label: 'Stored settings', status: wrong.length ? 'warn' : 'ok', detail: wrong.length ? `${wrong.join('; ')}; set them again with: synaptome config set <key> <value>` : 'every stored setting has an allowed value' });
   const missing = sys.db.all<{ id: string; snapshot_path: string }>('SELECT id, snapshot_path FROM capabilities WHERE snapshot_path IS NOT NULL').filter((r) => !fs.existsSync(r.snapshot_path));

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { localTime, MIGRATIONS, PRODUCT, type Sys, listHostSessions, notify, samePlace } from '@synaptome/core';
+import { localTime, PRODUCT, DATABASE_VERSION, type Sys, listHostSessions, notify, samePlace } from '@synaptome/core';
 import { serviceState } from '@synaptome/discovery';
 import { listHostConnections } from '@synaptome/service';
 import { bridgedProjects, launcherPath } from './commands/bridge';
@@ -48,7 +48,7 @@ export async function versionPanel(sys: Sys, o: { fetchImpl?: FetchLike; launche
   const launcher = o.launcher ?? launcherPath();
   const inst = locateInstallation(launcher);
   const database = sys.db.get<{ v: number }>('SELECT MAX(version) v FROM schema_migrations')?.v ?? 0;
-  const code = Math.max(...MIGRATIONS.map((m) => m.version));
+  const code = DATABASE_VERSION;
   const npm: VersionPanel['npm'] = { latest: null, next: null, integrity: {}, tarball: {} };
   try {
     const f = o.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
@@ -179,9 +179,11 @@ export function selfUpdateJob(sys: Sys, fetchImpl?: FetchLike) {
   };
 }
 
+export const DOWNLOAD_MS = 30 * 60_000;
+
 export async function downloadVerified(url: string, integrity: string, dir: string, fetchImpl?: (url: string, init?: any) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>): Promise<string> {
   const f = fetchImpl ?? (globalThis.fetch as any);
-  const res = await f(url, { headers: { 'User-Agent': PRODUCT.userAgent }, signal: AbortSignal.timeout(120_000) });
+  const res = await f(url, { headers: { 'User-Agent': PRODUCT.userAgent }, signal: AbortSignal.timeout(DOWNLOAD_MS) });
   if (!res.ok) throw new Error(`downloading ${url} answered ${res.status}`);
   const bytes = Buffer.from(await res.arrayBuffer());
   const wanted = integrity.split(/\s+/).filter(Boolean).map((sri) => ({ alg: sri.slice(0, sri.indexOf('-')), hash: sri.slice(sri.indexOf('-') + 1) }));

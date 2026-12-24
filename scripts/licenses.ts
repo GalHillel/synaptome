@@ -26,6 +26,8 @@ export function licenceInventory(info: { bundledPackages: Record<string, number>
       entries.set(name, { name, version: pkg.version, license, where: [where], text: file ? fs.readFileSync(path.join(dir, file), 'utf8').trim() : null, author, repository });
     }
   }
+  const { models } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { models: Record<string, { version: string; license: string; folder: string; repository: string }> };
+  for (const [name, m] of Object.entries(models)) entries.set(name, { name, version: m.version, license: m.license, where: [m.folder], text: null, author: name.split('/')[0], repository: m.repository });
   return [...entries.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 

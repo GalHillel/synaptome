@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PRODUCT, emit, listNotifications, tempSystem } from '@synaptome/core';
 import { damagedDatabase } from '../src/ctx';
 import { cachedVersionPanel, compareVersions, downloadVerified, isBreaking, launcherStaleness, launcherVersion, selfUpdateJob, updateCheck, versionPanel } from '../src/versions';
@@ -246,6 +246,15 @@ describe('update check', () => {
     await expect(downloadVerified('https://registry.example/-/pkg-2.0.0.tgz', sri, dir, serve(Buffer.from('other bytes')))).rejects.toThrow(/does not match its published integrity/);
     expect(fs.existsSync(path.join(dir, 'pkg-2.0.0.tgz'))).toBe(false);
     await expect(downloadVerified('https://registry.example/-/pkg-3.0.0.tgz', sri, dir, serve(bytes, 404))).rejects.toThrow(/answered 404/);
+  });
+
+  it('gives a package of 200 MB time to arrive at one megabit a second', async () => {
+    const limit = vi.spyOn(AbortSignal, 'timeout');
+    const bytes = Buffer.from('package');
+    const sri = `sha512-${crypto.createHash('sha512').update(bytes).digest('base64')}`;
+    await downloadVerified('https://registry.example/-/pkg-1.0.0.tgz', sri, work, async () => ({ ok: true, status: 200, arrayBuffer: async () => new Uint8Array(bytes).buffer }));
+    expect(limit.mock.calls.at(-1)![0]).toBeGreaterThanOrEqual((200 * 8) * 1000);
+    limit.mockRestore();
   });
 
   it('runs as a daily service job', async () => {

@@ -67,9 +67,10 @@ export function packVectors(vectors: Float32Array[]): Buffer {
 export function closeness(packed: Uint8Array, request: Float32Array): number[] {
   const size = request.length + 4;
   const view = new DataView(packed.buffer, packed.byteOffset, packed.byteLength);
+  const values = new Int8Array(packed.buffer, packed.byteOffset, packed.byteLength);
   return Array.from({ length: Math.floor(packed.byteLength / size) }, (_, k) => {
     let sum = 0;
-    for (let i = 0, at = k * size + 4; i < request.length; i++, at++) sum += view.getInt8(at) * request[i];
+    for (let i = 0, at = k * size + 4; i < request.length; i++, at++) sum += values[at] * request[i];
     return sum * view.getFloat32(k * size, true);
   });
 }
@@ -90,6 +91,8 @@ export function withoutMeaning(sys: Sys, model: string, limit: number): Unread[]
   );
 }
 
+export const meaningsKept = (sys: Sys, model: string) => sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM skill_meanings WHERE model = ?', model)!.n;
+
 export async function learnMeaning(sys: Sys, model: string, skill: Unread, body: string, encode: (text: string) => Promise<Float32Array>): Promise<void> {
   const { head, sentences, parts } = textsOf({ ...skill, body });
   const vectors: Float32Array[] = [];
@@ -101,13 +104,32 @@ export async function learnMeaning(sys: Sys, model: string, skill: Unread, body:
   );
 }
 
+interface Head {
+  about: string;
+  head: Uint8Array;
+}
+const headsRead = new WeakMap<Sys, Map<string, Map<string, Head>>>();
+
+function headsOf(sys: Sys, model: string): { id: string; head: Uint8Array }[] {
+  const { sql, params } = eligibleWhere(sys);
+  const models = headsRead.get(sys) ?? new Map<string, Map<string, Head>>();
+  const known = models.get(model) ?? new Map<string, Head>();
+  headsRead.set(sys, models.set(model, known));
+  const skills = sys.db.all<{ id: string; about: string }>(`SELECT c.id, ${ABOUT} about FROM capabilities c WHERE ${sql}`, ...params);
+  const missing = skills.filter((s) => known.get(s.id)?.about !== s.about).map((s) => s.id);
+  if (missing.length)
+    for (const { id, ...head } of sys.db.all<Head & { id: string }>('SELECT m.capability_id id, m.about, m.head FROM json_each(?) j JOIN skill_meanings m ON m.capability_id = j.value AND m.model = ?', JSON.stringify(missing), model)) known.set(id, head);
+  return skills.flatMap(({ id, about }) => {
+    const kept = known.get(id);
+    return kept?.about === about ? [{ id, head: kept.head }] : [];
+  });
+}
+
 const mean = (values: number[]) => values.reduce((sum, x) => sum + x, 0) / values.length;
 
 export function rankByMeaning(sys: Sys, model: string, request: Float32Array, terms: string[], limit: number): MeaningMatch[] {
-  const { sql, params } = eligibleWhere(sys);
   const words = new Map(candidates(sys).search(terms, CLOSER_LOOK).map((id, place) => [id, (WEIGHTS.words * WORD_DECAY) / (WORD_DECAY + place)]));
-  const near = sys.db
-    .all<{ id: string; head: Uint8Array }>(`SELECT c.id, m.head FROM capabilities c JOIN skill_meanings m ON m.capability_id = c.id AND m.model = ? WHERE ${sql} AND m.about = ${ABOUT}`, model, ...params)
+  const near = headsOf(sys, model)
     .map(({ id, head }) => {
       const [similar] = closeness(head, request);
       return { id, similar, score: WEIGHTS.head * similar + (words.get(id) ?? 0) };
@@ -115,14 +137,15 @@ export function rankByMeaning(sys: Sys, model: string, request: Float32Array, te
     .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1))
     .slice(0, CLOSER_LOOK);
   return near
-    .map(({ id, similar, score }) => {
-      const row = sys.db.get<{ sentences: number; details: Uint8Array }>('SELECT sentences, details FROM skill_meanings WHERE capability_id = ? AND model = ?', id, model)!;
+    .flatMap(({ id, similar, score }) => {
+      const row = sys.db.get<{ sentences: number; details: Uint8Array }>('SELECT sentences, details FROM skill_meanings WHERE capability_id = ? AND model = ?', id, model);
+      if (!row) return [];
       const all = closeness(row.details, request);
       const parts = all.slice(row.sentences).sort((a, b) => b - a);
       const sentence = Math.max(similar, ...all.slice(0, row.sentences));
       const part = parts[0] ?? similar;
       const total = score + WEIGHTS.sentence * sentence + WEIGHTS.part * part + WEIGHTS.parts * (parts.length ? mean(parts.slice(0, 3)) : similar) - WEIGHTS.length * Math.log(1 + parts.length);
-      return { capabilityId: id, score: total, sentence, part };
+      return [{ capabilityId: id, score: total, sentence, part }];
     })
     .sort((a, b) => b.score - a.score || (a.capabilityId < b.capabilityId ? -1 : 1))
     .slice(0, limit);

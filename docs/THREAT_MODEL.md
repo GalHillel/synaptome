@@ -28,6 +28,7 @@ stated). Control details: `docs/SECURITY_MODEL.md`.
 | T-15 | **Database integrity** | WAL with busy timeout; transactions for multi-row changes; `integrity_check` in `doctor` and `repair` (reported, never "fixed" by rewriting); copy before every migration and upgrade; migration of a legacy home is copy-only with verification | `core.test.ts`, `migrate.test.ts`, `setup.test.ts` | Mitigated |
 | T-16 | **Concurrent writers** (CLI, TUI, dashboard, MCP server, scheduler at once) | Host-location locks with stale-lock takeover; unique index on live installations; SQLite WAL; events read only once committed | `install-matrix.test.ts` (two cross-process races), `watch.test.ts`, `stress.test.ts` | Mitigated |
 | T-17 | **Malformed input** to parsers (front matter, manifests, API arguments) | Input validation at the API boundary; parsers bounded by size; fuzzing of the front-matter parser, the dependency parsers and the HTTP API | `fuzz.test.ts` | Mitigated |
+| T-18 | **Another program on this computer talks to the ranking process**, or takes its port to read requests | 127.0.0.1 only; a random secret in a file that only the owner reads; both sides prove it with a fresh nonce before any text is sent; a line longer than 1 MB ends the connection (D-098) | `ranker.test.ts` | Mitigated |
 
 ## Findings of this review and what happened to them
 

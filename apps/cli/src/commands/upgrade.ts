@@ -7,6 +7,7 @@ import { localTime, Db, PRODUCT, type Sys, assertOwner, cliOrigin, emit, isProte
 import { CliError, type Ctx, EXIT, action, kv } from '../ctx';
 import { renameRetry, writeAtomic } from '@synaptome/ownership';
 import { launcherPath } from './routing';
+import { stopRanker } from '../ranker-client';
 
 export interface Installation { pkgDir: string; prefix: string; layout: 'local' | 'global'; version: string }
 export interface UpgradeRecord {
@@ -117,6 +118,24 @@ function restoreDatabase(dbFile: string, from: string, backupsDir: string): stri
   return aside;
 }
 
+export function failedChecks(report: string): string {
+  try {
+    const { checks } = JSON.parse(report) as { checks: { label: string; status: string; detail: string }[] };
+    return checks.filter((c) => c.status === 'fail').map((c) => `${c.label}: ${c.detail}`).join('; ');
+  } catch {
+    return '';
+  }
+}
+
+const KEPT_COPIES = 3;
+export function dropOldCopies(versions: string, records: UpgradeRecord[]): void {
+  const needed = new Set(records.slice(-KEPT_COPIES).map((r) => path.resolve(r.previousPackage)));
+  for (const r of records.slice(0, -KEPT_COPIES)) {
+    const file = path.resolve(r.previousPackage);
+    if (path.dirname(file) === path.resolve(versions) && !needed.has(file)) fs.rmSync(file, { force: true });
+  }
+}
+
 function keepCopy(inst: Installation, versions: string): string {
   fs.mkdirSync(versions, { recursive: true });
   const pack = npm(['pack', inst.pkgDir, '--pack-destination', versions, '--json'], versions);
@@ -184,6 +203,7 @@ export function registerUpgrade(program: Command) {
         }
         const inst = locateInstallation();
         if (!inst) throw new CliError('This copy runs from a source checkout, not an installed package', EXIT.blocked, 'upgrade applies to a copy installed with npm; in a checkout use git');
+        await stopRanker(ctx.sys.home);
         if (opts.rollback) return rollbackUpgrade(ctx, inst, records, !!opts.discardNewerData);
         return upgrade(ctx, inst, spec!, records);
       }),
@@ -230,7 +250,7 @@ export async function upgrade(ctx: Ctx, inst: Installation, spec: string, record
       sys.db.release();
     }
     const d = runInstalled(inst, sys.home, ['--json', 'doctor']);
-    if (d.status !== 0) throw new Error(`the new version's doctor failed: ${(d.stdout + d.stderr).trim().slice(0, 300)}`);
+    if (d.status !== 0) throw new Error(`the new version's doctor failed: ${failedChecks(d.stdout) || (d.stdout + d.stderr).trim().slice(0, 300)}`);
   } catch (e: any) {
     problem = e.message;
   }
@@ -265,6 +285,7 @@ export async function upgrade(ctx: Ctx, inst: Installation, spec: string, record
   db.close();
   rec.status = 'completed';
   saveRecords(home, records);
+  dropOldCopies(versions, records);
   ctx.out({ ok: true, ...rec }, () =>
     [`upgraded ${rec.from} -> ${rec.to} in ${inst.prefix}`, kv([['database', rec.toSchema === rec.fromSchema ? `schema ${rec.toSchema} (unchanged)` : `schema ${rec.fromSchema} -> ${rec.toSchema}`], ['previous version', previousPackage], ['database copy', dbBackup], ['undo', `${PRODUCT.bin} upgrade --rollback`]]), `connected projects and hosts keep the files of ${rec.from} until you run: ${PRODUCT.bin} repair --fix`].join('\n'),
   );

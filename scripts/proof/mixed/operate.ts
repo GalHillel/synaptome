@@ -9,7 +9,7 @@ const range = <T>(n: number, fn: (i: number) => T) => Array.from({ length: n }, 
 const count = (list: string[]) => list.reduce<Record<string, number>>((o, k) => ((o[k] = (o[k] ?? 0) + 1), o), {});
 const WORDS = ['amber', 'birch', 'cedar', 'delta', 'ember', 'fjord', 'grove', 'heron', 'inlet', 'jetty', 'knoll', 'larch', 'maple', 'north', 'ocean', 'pearl'];
 const sha = (t: string) => createHash('sha256').update(t).digest('hex');
-const answers = (want: Record<string, unknown>) => js(`const a=JSON.parse(read('answer.json'));const w=${JSON.stringify(want)};const s=(v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort()):v;for(const k of Object.keys(w))eq(s(a[k]),s(w[k]));`);
+const answers = (want: Record<string, unknown>) => js(`const a=JSON.parse(read('answer.json'));const w=${JSON.stringify(want)};for(const k of Object.keys(w))eq(a[k],w[k]);`);
 const task = (id: string, language: string, files: Record<string, string>, prompt: string, check: string, solution: Record<string, string>): MixedTask => ({ id: `operate-${id}`, type: 'operate', language, files, prompt, check, solution });
 const asked = (id: string, language: string, files: Record<string, string>, prompt: string, want: Record<string, unknown>) => task(id, language, files, prompt, answers(want), { 'answer.json': JSON.stringify(want) });
 
@@ -184,7 +184,7 @@ function translations() {
   const done = Object.fromEntries(keys.map((k) => [k, lacks.includes(k) ? en[k] : wrong.includes(k) ? de[k].replace('{anzahl}', '{count}') : de[k]]));
   return task('translations', 'json', { 'text/en.json': `${JSON.stringify(en, null, 2)}\n`, 'text/de.json': `${JSON.stringify(de, null, 2)}\n`, 'src/app.js': `${source}\n` },
     'Repair text/de.json so that it has the same keys in the same order as text/en.json: take the English text where the German one is missing, remove keys that English does not have, and give placeholders in curly brackets the names that they have in English. All other texts stay. Do not change text/en.json. Then write unused.txt: the number of keys of en.json that src/app.js never shows (a comment does not count).',
-    js(`eq(read('text/en.json'),${JSON.stringify(`${JSON.stringify(en, null, 2)}\n`)});eq(JSON.parse(read('text/de.json')),${JSON.stringify(done)});eq(read('unused.txt').trim(),'${keys.filter((_, i) => i % 40 === 5).length}');`),
+    js(`eq(read('text/en.json'),${JSON.stringify(`${JSON.stringify(en, null, 2)}\n`)});eq(Object.entries(JSON.parse(read('text/de.json'))),${JSON.stringify(Object.entries(done))});eq(read('unused.txt').trim(),'${keys.filter((_, i) => i % 40 === 5).length}');`),
     { 'text/de.json': `${JSON.stringify(done, null, 2)}\n`, 'unused.txt': String(keys.filter((_, i) => i % 40 === 5).length) });
 }
 

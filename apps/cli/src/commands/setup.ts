@@ -10,6 +10,7 @@ import { CliError, type Ctx, EXIT, action, kv, whole } from '../ctx';
 import { depsFor } from './acquisition';
 import { applyBootstrap, bootstrapFromLock, bootstrappedProjects, planBootstrap, rollbackBootstrap } from '../bootstrap';
 import { buildDesktopBundle } from '../mcpb';
+import { stopRanker } from '../ranker-client';
 import { bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate, bridgedProjects, launcherPath } from './routing';
 
 const INSTALL_RECORD = 'install.json';
@@ -82,7 +83,7 @@ export function registerSetup(program: Command) {
     .option('--backups', 'also delete the database copies in backups/ (they hold the same history)')
     .option('--yes', 'do it (without it, only shows what would be removed)')
     .action(
-      action((ctx, opts: { routing?: boolean; sessions?: boolean; workflows?: boolean; before?: string; backups?: boolean; yes?: boolean }) => {
+      action(async (ctx, opts: { routing?: boolean; sessions?: boolean; workflows?: boolean; before?: string; backups?: boolean; yes?: boolean }) => {
         const kinds = (['routing', 'sessions', 'workflows'] as const).filter((k) => opts[k]);
         if (!kinds.length) throw new CliError('Name what to purge', EXIT.usage, '--routing, --sessions and/or --workflows');
         if (opts.before && Number.isNaN(Date.parse(opts.before))) throw new CliError(`not a date: ${opts.before}`, EXIT.usage, 'write it as YYYY-MM-DD');
@@ -92,6 +93,7 @@ export function registerSetup(program: Command) {
           ctx.out({ dryRun: true, kinds, before: opts.before ?? null, categories: sel, backups: opts.backups ? r.backups.files : 0 }, () => [`would remove${opts.before ? ` records older than ${opts.before} from` : ''}:`, ...sel.map((c) => `  ${c.title}: up to ${c.rows} rows`), ...(opts.backups ? [`  ${r.backups.files} backup file(s)`] : []), '', 'nothing changed; add --yes to do it'].join('\n'));
           return;
         }
+        await stopRanker(ctx.sys.home);
         let res: ReturnType<typeof purgeHistory>;
         try {
           res = purgeHistory(ctx.sys, { kinds: [...kinds], before: opts.before, backups: opts.backups });
@@ -273,6 +275,9 @@ async function repair(ctx: Ctx, fix: boolean) {
   for (const [name, dir] of Object.entries(p).filter(([k]) => !['home', 'db'].includes(k))) if (!fs.existsSync(dir)) add({ area: 'home', item: name, problem: `${dir} is missing`, fix: 'recreate the empty folder' }, () => fs.mkdirSync(dir, { recursive: true }));
   if (!readInstallRecord(sys)) add({ area: 'home', item: INSTALL_RECORD, problem: fs.existsSync(installRecordPath(sys)) ? 'the installation record is damaged' : 'no installation record (init never ran here, or it was deleted)', fix: 'write it' }, () => writeInstallRecord(sys));
 
+  const retired = [path.join(sys.home, 'addons', 'semantic'), path.join(sys.home, 'models', 'Xenova', 'all-MiniLM-L6-v2')].filter((dir) => fs.existsSync(dir));
+  if (retired.length) add({ area: 'home', item: 'meaning check', problem: `files of the meaning check of an earlier version, which nothing uses: ${retired.join(', ')}`, fix: 'delete them' }, () => retired.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
+
   const integrity = sys.db.get<{ integrity_check: string }>('PRAGMA integrity_check')?.integrity_check;
   if (integrity !== 'ok') {
     const backup = newestBackup(p.backups);
@@ -342,7 +347,7 @@ async function repair(ctx: Ctx, fix: boolean) {
 const DATA_NAMES = new Set([
   ...Object.values(pathsFor('.')).map((p) => path.basename(p)),
   ...['addons', 'connections', 'connectors', 'hosts', 'logs', 'models', 'spool', 'versions', 'workflows'],
-  ...['.location', '.migration.json', 'autonomy.key', 'autonomy-head.json', 'autonomy-head.copy.json', INSTALL_RECORD, 'project.key', 'upgrades.json'],
+  ...['.location', '.migration.json', 'autonomy.key', 'autonomy-head.json', 'autonomy-head.copy.json', INSTALL_RECORD, 'project.key', 'ranker.json', 'upgrades.json'],
   ...['.ds_store', 'desktop.ini', 'thumbs.db'],
 ]);
 
@@ -408,6 +413,7 @@ export async function uninstallEverything(ctx: Ctx, opts: { yes?: boolean; delet
     return;
   }
 
+  await stopRanker(sys.home);
   const resolved = path.resolve(home);
   if (opts.deleteData) {
     if (!fs.existsSync(path.join(resolved, PRODUCT.dbFile)) || resolved === path.parse(resolved).root || isInside(os.homedir(), resolved)) throw new CliError(`${resolved} does not look like a ${PRODUCT.name} home folder; not deleting it`, EXIT.blocked);

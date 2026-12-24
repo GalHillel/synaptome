@@ -77,7 +77,7 @@ export function createMcpHandler(sys: Sys, hostLabel?: string, opts: McpOptions 
         const d = routeTask(sys, args.task, { origin: 'mcp', host, filter: opts.filterFor?.(args.task) });
         const row = (id: string) => sys.db.get<{ description: string; status: string; origin: string | null; record?: string }>('SELECT description, status, origin, record FROM capabilities WHERE id = ?', id) ?? { description: '', status: '', origin: null };
         const describe = (id: string) => row(id).description;
-        const near = !d.selected.length || (d.selected[0].confidence ?? 1) < 0.7 ? nearMatches(sys, args.task, { exclude: [...d.selected.map((s) => s.capabilityId), ...droppedByMeaning(d)] }) : [];
+        const near = d.near ?? (!d.selected.length || (d.selected[0].confidence ?? 1) < 0.7 ? nearMatches(sys, args.task, { exclude: [...d.selected.map((s) => s.capabilityId), ...droppedByMeaning(d)] }) : []);
         if (near.length) log('route.near', { offered: near.map((n) => n.capabilityId) }, String(d.id));
         return text(
           JSON.stringify({
@@ -89,7 +89,7 @@ export function createMcpHandler(sys: Sys, hostLabel?: string, opts: McpOptions 
             }),
             ...(near.length ? { near_matches: near.map((n) => ({ capability_id: n.capabilityId, summary: summarize(n.description, 130) })) } : {}),
             gaps: d.gaps.map((g) => g.term),
-            next: d.selected.length ? 'Call get_capability only for a capability you will actually use, then record_outcome when the task is done.' : near.length ? 'Nothing was selected with confidence. near_matches only share words with the task: load one with get_capability if its summary clearly describes this work, otherwise proceed without.' : 'Nothing qualified for this task. Proceed without added capabilities.',
+            next: d.selected.length ? 'Call get_capability only for a capability you will actually use, then record_outcome when the task is done.' : near.length ? 'Nothing was selected with confidence. near_matches are the closest by words or meaning: load one with get_capability if its summary clearly describes this work, otherwise proceed without.' : 'Nothing qualified for this task. Proceed without added capabilities.',
           }),
         );
       }

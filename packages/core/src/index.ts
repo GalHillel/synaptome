@@ -1,4 +1,5 @@
 export * from './db';
+export { MIGRATIONS } from './migrations';
 export * from './proc';
 export * from './host-events';
 export * from './signals';

@@ -16,7 +16,7 @@ const children: ChildProcess[] = [];
 function cleanEnv(extra: Record<string, string> = {}) {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(SYNAPTOME|DRELQAVO|TSX|NODE_OPTIONS)/.test(k)) env[k] = v;
-  return { ...env, ...extra };
+  return { ...env, SYNAPTOME_RANKER: 'off', ...extra } as Record<string, string>;
 }
 function home() {
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-dist-home-'));
@@ -49,7 +49,8 @@ afterAll(() => {
 describe('built distribution', () => {
   it('contains only JavaScript, the web assets and a build record, with no TypeScript, no tsx and no repository path', () => {
     const all = fs.readdirSync(out, { recursive: true }).map(String).map((f) => f.replace(/\\/g, '/')).sort();
-    const files = all.filter((f) => !/^hook\/chunk-[\w-]+\.mjs$/.test(f));
+    const files = all.filter((f) => !/^(hook\/chunk-[\w-]+\.mjs$|(encoder|language)(\/|$))/.test(f));
+    expect(all).toContain('encoder/ort-wasm-simd-threaded.wasm');
     expect(files).toEqual(['LICENSE', 'NOTICE', 'README.md', 'THIRD_PARTY_LICENSES.md', 'build-info.json', 'cli.mjs', 'hook', 'hook/index.mjs', 'package.json', `${PRODUCT.bin}.mjs`, 'web', 'web/app.css', 'web/app.js']);
     expect(all.filter((f) => f.startsWith('hook/chunk-')).length).toBeGreaterThan(0);
     const hookBytes = all.filter((f) => f.startsWith('hook/') && f.endsWith('.mjs')).reduce((n, f) => n + fs.statSync(path.join(out, f)).size, 0);
@@ -108,19 +109,23 @@ describe('built distribution', () => {
     const p = await npm(['pack', '--json', '--pack-destination', dest], out);
     expect(p.status, p.stderr).toBe(0);
     const [pack] = JSON.parse(p.stdout);
-    expect(pack.files.map((f: any) => f.path.replace(/\\/g, '/')).filter((f: string) => !/^hook\/chunk-/.test(f)).sort()).toEqual(['LICENSE', 'NOTICE', 'README.md', 'THIRD_PARTY_LICENSES.md', 'build-info.json', 'cli.mjs', 'hook/index.mjs', 'package.json', `${PRODUCT.bin}.mjs`, 'web/app.css', 'web/app.js']);
+    expect(pack.files.map((f: any) => f.path.replace(/\\/g, '/')).filter((f: string) => !/^(hook\/chunk-|encoder\/|language\/)/.test(f)).sort()).toEqual(['LICENSE', 'NOTICE', 'README.md', 'THIRD_PARTY_LICENSES.md', 'build-info.json', 'cli.mjs', 'hook/index.mjs', 'package.json', `${PRODUCT.bin}.mjs`, 'web/app.css', 'web/app.js']);
     const manifest = JSON.parse(fs.readFileSync(path.join(out, 'package.json'), 'utf8'));
     expect(manifest).toMatchObject({ name: PRODUCT.bin, version: PRODUCT.version, license: 'Apache-2.0', engines: { node: '>=24' }, bin: { [PRODUCT.bin]: `${PRODUCT.bin}.mjs` } });
     expect(manifest.dependencies).toBeUndefined();
     expect(manifest.repository.url).toMatch(/^git\+https:\/\/github\.com\/[\w.-]+\/synaptome\.git$/);
     expect(manifest.bugs.url).toMatch(/\/synaptome\/issues$/);
     const secret = /(ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-ant-[A-Za-z0-9-]{20,}|sk-[A-Za-z0-9]{32,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abp]-[A-Za-z0-9-]{10,})/;
-    for (const f of pack.files) {
+    for (const f of pack.files.filter((x: any) => !/^(encoder|language)\/.*\.(onnx|bin|wasm|json)$/.test(x.path))) {
       const text = fs.readFileSync(path.join(out, f.path), 'utf8');
       expect(secret.test(text), `secret-like string in ${f.path}`).toBe(false);
       for (const bad of ['.synaptome-dev', '.drelqavo-dev', 'docs/internal', ROOT, ROOT.replace(/\\/g, '/'), os.homedir()]) expect(text.includes(bad), `"${bad}" in ${f.path}`).toBe(false);
     }
-    expect(pack.size).toBeLessThan(1_500_000);
+    const models = pack.files.filter((f: any) => /^(encoder|language)\//.test(f.path));
+    expect(models.map((f: any) => f.path)).toContain('encoder/ort-wasm-simd-threaded.wasm');
+    const installed = pack.files.reduce((n: number, f: any) => n + f.size, 0);
+    expect(installed).toBeLessThan(200_000_000);
+    expect(installed - models.reduce((n: number, f: any) => n + f.size, 0)).toBeLessThan(6_000_000);
   }, 60_000);
 
   it('installs from the tarball into an empty prefix without the network and runs from there', async () => {

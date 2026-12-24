@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ENCODER_DIMENSIONS, ENCODER_FILES, ENCODER_TOKENS, Encoder, ROW_BYTES, readRow } from '../src/encoder';
+import { ENCODER_DIMENSIONS, ENCODER_TOKENS, Encoder, ROW_BYTES, readRow } from '../src/encoder';
+import { ENCODER_FILES } from '../src/index';
 import { rowOf, writeSmallEncoder } from './small-encoder';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-encoder-'));

@@ -148,7 +148,7 @@ Every command takes `--json`, `--home <folder>` and `--help`.
 | `signals` | | what routing learned, and from what |
 | `compare` | | capabilities for the same purpose, side by side |
 | `supersede` | | replaces one capability with another |
-| `semantic` | `status` `enable` `reindex` `disable` | an optional check by meaning |
+| `ranker` | | ranks the skills of this home by meaning until it is idle; it is started when needed and not listed in the help |
 | `bench` | | measures routing on the labelled tasks |
 
 ### Create and work together

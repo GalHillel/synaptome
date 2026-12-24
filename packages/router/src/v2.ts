@@ -198,6 +198,22 @@ export function qualifierConflict(c: { name: string }, task: string): string[] |
   return quals.length && !quals.some(named) ? quals : null;
 }
 
+export function ruledOut(c: CapabilityRow, request: string, terms: string[]): string | null {
+  const about = `${c.name.replace(/[-_]/g, ' ')}. ${c.description}`.toLowerCase();
+  const conflict = PURPOSE_CONFLICTS.find((p) => p.capability.test(about) && p.task.test(request) && !p.unless.test(request));
+  if (conflict) return conflict.reason;
+  const { requires, never, exclusionSentences } = conditions(c);
+  const forbidden = never.filter((n) => mentions(request, n));
+  if (forbidden.length) return `its exclusion condition matches the task (never: ${forbidden.join(', ')})`;
+  if (requires.length && !requires.some((r) => mentions(request, r) || terms.some((t) => near(t, r)))) return `its activation condition is not met (requires one of: ${requires.join(', ')})`;
+  const sentence = exclusionSentences.find((own) => {
+    const words = tokenize(own).map(norm).filter((x) => !GENERIC.has(x) && !WEAK.has(x));
+    const overlap = words.filter((x) => terms.some((t) => near(t, x)));
+    return words.length >= 2 && overlap.length >= 2 && overlap.length / words.length >= 0.6;
+  });
+  return sentence ? `excluded by its own guidance: "${sentence.slice(0, 90)}"` : null;
+}
+
 const OTHER_SCRIPT = /(?!\p{Script=Latin})\p{L}/u;
 
 export const ownWords = (request: string, max: number): string[] => [...new Set(tokenize(excerpt(request)))].filter((word) => OTHER_SCRIPT.test(word)).slice(0, max);
@@ -343,29 +359,9 @@ export function evidenceStrategy(sys: Sys, cfg: V2Config = {}): RoutingStrategy 
           noteExcluded(c, `about ${properNoun}, which the task does not mention`);
           continue;
         }
-        const capText = `${c.name.replace(/[-_]/g, ' ')}. ${c.description}`.toLowerCase();
-        const conflict = PURPOSE_CONFLICTS.find((p) => p.capability.test(capText) && p.task.test(lower) && !p.unless.test(lower));
-        if (conflict) {
-          noteExcluded(c, conflict.reason);
-          continue;
-        }
-
-        const cond = conditions(c);
-        if (cond.never.some((n) => mentions(lower, n))) {
-          noteExcluded(c, `its exclusion condition matches the task (never: ${cond.never.filter((n) => mentions(lower, n)).join(', ')})`);
-          continue;
-        }
-        if (cond.requires.length && !cond.requires.some((r) => mentions(lower, r) || terms.some((t) => near(t, r)))) {
-          noteExcluded(c, `its activation condition is not met (requires one of: ${cond.requires.join(', ')})`);
-          continue;
-        }
-        const blockedBy = cond.exclusionSentences.find((sentence) => {
-          const toks = tokenize(sentence).map(norm).filter((x) => !GENERIC.has(x) && !WEAK.has(x));
-          const overlap = toks.filter((x) => terms.some((t) => near(t, x)));
-          return toks.length >= 2 && overlap.length >= 2 && overlap.length / toks.length >= 0.6;
-        });
-        if (blockedBy) {
-          noteExcluded(c, `excluded by its own guidance: "${blockedBy.slice(0, 90)}"`);
+        const against = ruledOut(c, lower, terms);
+        if (against) {
+          noteExcluded(c, against);
           continue;
         }
 

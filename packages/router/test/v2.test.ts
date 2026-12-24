@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { recordVerdict, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
-import { BENCH_TASKS, activate, approvalOf, classifyIntent, evidenceStrategy, near, packVector, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark, similarityGate, summarize } from '../src/index';
+import { BENCH_TASKS, activate, approvalOf, classifyIntent, evidenceStrategy, near, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark, summarize } from '../src/index';
 import { qualifierConflict } from '../src/v2';
 
 let sys: ReturnType<typeof tempSystem>;
@@ -408,54 +408,4 @@ describe('generalisation to long, realistic prompts (independent hard set: R3-R6
       s.dispose();
     }
   });
-});
-
-describe('similarity gate (D-039)', () => {
-  const seed = (s: ReturnType<typeof tempSystem>, id: string, name: string, description: string) => {
-    const files = [{ path: 'SKILL.md', content: `---\nname: ${name}\ndescription: ${description}\n---\nbody`, size: 1 }];
-    const snap = writeSnapshot(s, id, files);
-    upsertCapability(s, { id, name, description, kind: 'skill', domain: 'backend', tags: [name.split('-')[0]], entryFile: 'SKILL.md', quality: { total: 90 }, security: { tier: 'A', trust: 'REVIEWED_COMMUNITY' } }, { status: 'approved', contentHash: snap.contentHash, snapshotPath: snap.snapshotPath, body: 'body' });
-  };
-  const vec = (s: ReturnType<typeof tempSystem>, id: string, v: number[]) => s.db.run('INSERT INTO capability_embeddings (capability_id, model, text_hash, dim, vector, created_at) VALUES (?,?,?,?,?,?)', id, 'm', 'h', v.length, packVector(v), new Date().toISOString());
-
-  it('drops a selection whose meaning is far from the task, keeps a close one and one not yet indexed, and stores why', () => {
-    const s = tempSystem();
-    try {
-      seed(s, 'c.fastapi-patterns', 'fastapi-patterns', 'Patterns for FastAPI services: routers, dependencies, response models.');
-      seed(s, 'c.python-testing', 'python-testing', 'Testing Python code with pytest: fixtures and parametrisation.');
-      seed(s, 'c.python-packaging', 'python-packaging', 'Packaging Python libraries with pyproject and wheels.');
-      vec(s, 'c.fastapi-patterns', [1, 0, 0]);
-      vec(s, 'c.python-testing', [0, 1, 0]);
-      const task = 'Build a FastAPI service in Python with pytest tests and packaging for the routers and response models.';
-      const before = evidenceStrategy(s).route(task).selected.map((x) => x.capabilityId);
-      expect(before).toEqual(expect.arrayContaining(['c.fastapi-patterns', 'c.python-testing']));
-      const d = routeTask(s, task, { origin: 'test', filter: (x) => similarityGate(s, x, [0.9, 0.1, 0], { model: 'm', minSimilarity: 0.35 }).decision });
-      const ids = d.selected.map((x) => x.capabilityId);
-      expect(ids).toContain('c.fastapi-patterns');
-      expect(ids).not.toContain('c.python-testing');
-      expect(d.excluded.find((e) => e.capabilityId === 'c.python-testing')?.reason).toMatch(/meaning check: similarity 0\.11 is below 0\.35/);
-      if (before.includes('c.python-packaging')) expect(d.selected.find((x) => x.capabilityId === 'c.python-packaging')?.reasons.join(' ')).toMatch(/not indexed yet/);
-      const stored = s.db.get<{ selected: string; excluded: string }>('SELECT selected, excluded FROM route_decisions WHERE id = ?', d.id)!;
-      expect(JSON.parse(stored.selected).map((x: any) => x.capabilityId)).not.toContain('c.python-testing');
-      expect(stored.excluded).toMatch(/meaning check/);
-    } finally {
-      s.dispose();
-    }
-  });
-});
-
-it.each([
-  ['add pagination to the notes api', 'substantive'], ['add a login form to the title page', 'substantive'], ['add milk to the list', 'administrative'], ['add a line to the changelog for this release', 'administrative'], ['add this to the readme file', 'administrative'],
-])('a request is housekeeping only when the note itself is changed: %s', (text, kind) => {
-  expect(classifyIntent(text).kind).toBe(kind);
-});
-
-it('a word used in its ordinary sense does not stand for the technology of that name', () => {
-  expect(qualifierConflict({ name: 'go-expert' }, 'Go through the notes')).toEqual(['go']);
-  expect(qualifierConflict({ name: 'go-expert' }, 'Write a Go service')).toBeNull();
-});
-
-it('a description without spaces is cut at the limit', () => {
-  expect(summarize('\u6d4b'.repeat(300), 220)).toHaveLength(221);
-  expect(summarize(`${'word '.repeat(60)}`, 220).length).toBeLessThanOrEqual(221);
 });

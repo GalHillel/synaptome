@@ -74,6 +74,22 @@ describe('ranking by meaning', () => {
     expect((await rank('something else', ['person'], 1))).toEqual(['t.diary']);
   });
 
+  it('follows what is stored after the first request: a skill read later, one read again, and one whose vectors are gone', async () => {
+    add('t.notes', 'Writes a release announcement');
+    await learnAll();
+    expect(await rank('גרסה')).toEqual(['t.notes']);
+    add('t.bill', 'Makes an invoice');
+    expect(await rank('חשבונית')).toEqual(['t.notes']);
+    await learnAll();
+    expect(await rank('חשבונית')).toEqual(['t.bill', 't.notes']);
+    add('t.notes', 'Restores a photo');
+    expect(await rank('תמונה')).toEqual(['t.bill']);
+    await learnAll();
+    expect((await rank('תמונה'))[0]).toBe('t.notes');
+    sys.db.run("DELETE FROM skill_meanings WHERE capability_id = 't.notes'");
+    expect(await rank('תמונה')).toEqual(['t.bill']);
+  });
+
   it('leaves out skills that may not be used and those whose text has changed since', async () => {
     add('t.notes', 'Write release notes from merged changes');
     add('t.old', 'Write release notes the old way', { status: 'deprecated' });
