@@ -14,12 +14,12 @@ const HEBREW = 'תכין בבקשה חשבונית מסודרת בשביל הל�
 const ENGLISH = 'Prepare an invoice for a customer of the shop, with the tax in a line of its own';
 let sys: ReturnType<typeof tempSystem>;
 let running: Promise<void> | undefined;
-let encodeMs: number;
+let mayAnswer: Promise<void> | undefined;
 let servers: net.Server[];
 
 beforeEach(() => {
   sys = tempSystem();
-  encodeMs = 0;
+  mayAnswer = undefined;
   servers = [];
   setSetting(sys.db, 'routing.meaning.waitMs', 5000);
   for (const [id, description] of [['bills', 'Prepare an invoice for a customer'], ['album', 'Sort the pictures of a family']])
@@ -37,7 +37,7 @@ afterEach(async () => {
 const subject = (text: string) => Float32Array.from(/invoice|חשבונית/i.test(text) ? [1, 0, 0] : /pictures/.test(text) ? [0, 1, 0] : [0, 0, 1]);
 const start = async (model = 'm', vectorOf = subject) => {
   const encode = async (text: string) => {
-    await sleep(encodeMs);
+    await mayAnswer;
     return vectorOf(text);
   };
   running = runRanker(sys, { model, idleMs: 60_000, open: async () => ({ encode, close: async () => undefined }) });
@@ -109,11 +109,11 @@ it('gives the same text as the hook on its own', async () => {
 it('a process that is too slow stores nothing, and the hook decides by words without asking again', async () => {
   await start();
   writeNote(sys.home, { ...readNote(sys.home)!, waitMs: 60 });
-  encodeMs = 400;
-  const started = performance.now();
-  const answer = await answerFor(sys.home, request(ENGLISH), started);
-  expect(performance.now() - started).toBeLessThan(400);
+  let answerNow = () => {};
+  mayAnswer = new Promise((resolve) => { answerNow = resolve; });
+  const answer = await answerFor(sys.home, request(ENGLISH), performance.now());
   expect(answer.closed).toBeUndefined();
+  answerNow();
   await sleep(600);
   expect(decisions().map((d) => d.task)).toEqual([ENGLISH]);
   expect(metrics().gateMs).toBeUndefined();

@@ -53,12 +53,14 @@ describe('secrets', () => {
 
 describe('links', () => {
   const link = (target: string, at: string, kind: 'junction' | 'file') => { try { fs.symlinkSync(target, at, kind); return true; } catch { return false; } };
-  it('a linked project file is refused, not followed', (t) => {
+  it.for(['.claude/settings.local.json', '.mcp.json'])('a linked %s of a project is refused, not followed', (file, t) => {
     const { project, outside, ctx } = machine();
     const victim = path.join(outside, 'settings.json');
     fs.writeFileSync(victim, '{}');
-    if (!link(victim, path.join(project, '.mcp.json'), 'file')) return t.skip();
-    expect(() => connect(ctx, host('claude-code'), opts())).toThrow(/outside the project/);
+    fs.mkdirSync(path.join(project, '.claude'));
+    if (!link(victim, path.join(project, file), 'file')) return t.skip();
+    expect(() => connect(ctx, host('claude-code'), { ...opts(), parts: { mcp: true } })).toThrow(/outside the project/);
+    expect(fs.readdirSync(project, { recursive: true }).map(String).sort()).toEqual(['.claude', path.normalize(file)].sort());
     expect(fs.readFileSync(victim, 'utf8')).toBe('{}');
   });
   it('disconnecting does not follow a folder that became a link afterwards', () => {

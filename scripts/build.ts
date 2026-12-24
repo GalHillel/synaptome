@@ -7,11 +7,13 @@ import { tokensCss } from '@synaptome/ui-tokens';
 import { writeThirdPartyLicenses } from './licenses';
 import { fontCss } from '../apps/command-center/src/build';
 import { ENCODER_FILES, HEBREW_WORDS, PACK_FILES } from '@synaptome/language';
+import { mayBeNamed } from './release-name.ts';
 import { sourceRevision } from './revision.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.resolve(process.argv[2] ?? path.join(root, 'dist'));
 const t0 = performance.now();
+mayBeNamed(PRODUCT.version, root);
 
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, 'web'), { recursive: true });
