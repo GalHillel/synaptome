@@ -742,6 +742,16 @@ UPDATE candidates SET signals = json_set(COALESCE(signals, '{}'), '$.statedRepo'
       }
     },
   },
+  {
+    version: 24,
+    name: 'the meaning of each skill as vectors (D-097)',
+    sql: `
+CREATE TABLE skill_meanings (
+  capability_id TEXT NOT NULL, model TEXT NOT NULL, about TEXT NOT NULL, head BLOB NOT NULL,
+  sentences INTEGER NOT NULL, details BLOB NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (capability_id, model)
+);
+`,
+  },
 ];
 
 export function migrate(db: Db, backupsDir?: string): { applied: number[]; current: number } {

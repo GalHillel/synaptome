@@ -411,11 +411,12 @@ describe('a skill found in a source', () => {
       });
 
       it('is tried again later when the host cannot be written, which is not a refusal', () => {
-        fs.rmSync(path.join(root, 'skills'), { recursive: true, force: true });
-        fs.writeFileSync(path.join(root, 'skills'), 'a file where the folder belongs');
-        const result = put();
-        expect(result).toMatchObject({ decision: 'ROLLBACK', installed: false });
-        expect(log().at(-1)).toMatchObject({ action: 'install', decision: 'ROLLBACK', reasons: [expect.stringMatching(/^install did not complete: /)] });
+        const parts = deps();
+        const adapter = parts.adapters.get('claude-code');
+        const full = { ...parts, adapters: { get: () => ({ ...adapter, materialize: () => { throw new Error('disk full'); } }) } } as never;
+        expect(put(full)).toMatchObject({ decision: 'ROLLBACK', installed: false });
+        expect(log().at(-1)).toMatchObject({ action: 'install', decision: 'ROLLBACK', reasons: [expect.stringMatching(/^install did not complete: .*disk full/)] });
+        expect(fs.existsSync(target())).toBe(false);
       });
 
       it.each([['another folder was written', 2], ['the folder moved right after', 3]])('is taken back when %s', (_, asked) => {

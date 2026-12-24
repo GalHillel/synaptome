@@ -1589,3 +1589,22 @@ percent, because a harder workload leaves no room to see an effect.
    high.
 
 **Rejected:** choosing tasks by their result, and any change after the first run with Synaptome.
+
+## D-097 — One small multilingual encoder comes with the install and ranks together with the words (2026-12-24)
+
+**Context:** matching on words finds the right skill among the first three for 105 of 200 requests (measured, 200 real
+public skills, twelve languages, a set used for tuning). Requests in other languages than the skill lose most.
+
+**Decided:**
+
+1. An encoder with an open licence is part of the package. Its word table is stored in 4 bits and read from the disk row by
+   row, so a request reads only the rows of its own words. Table, model, tokenizer and engine take 113 MB (measured).
+2. Six signals are added up with fixed weights: the description, its closest sentence, the closest part of the text, the
+   three closest parts, the words, and the length of the text, which counts against a skill. In a five-fold check this
+   finds 157 of 200 (measured on the same set). The weights are frozen before the sealed set is used once.
+3. The vectors of a skill are computed once for each version of its text, in small steps, by a process that already runs.
+   A hook never loads the encoder. It asks that process with a deadline and ranks by words when there is no answer.
+4. The optional add-on for a meaning check is replaced. It needed 285 MB and a model that knows only English.
+
+**Rejected:** a larger encoder that ranks worse on this set, an encoder in a service, and loading the encoder in the hook.
+It takes about one second to load (measured).

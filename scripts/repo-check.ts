@@ -5,7 +5,7 @@ import { HOME_PATH, PLACEHOLDER, hasSecret, localIdentifiers } from './proof/pri
 
 const SKIP = new Set(['node_modules', 'dist', 'coverage', 'test-results']);
 const local = (name: string) => name.startsWith('.') && name !== '.github';
-const GENERATED = new Set(['packages/language/pack']);
+const GENERATED = new Set(['packages/language/pack', 'packages/language/encoder']);
 export const BINARY_DIRS = ['branding/', 'docs/media/'];
 const MAX_BINARY = 1_500_000;
 const LINK = /!?\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|<(?:img|a|source|video)\b[^>]*?\b(?:src|href|srcset)="([^"]+)"/g;

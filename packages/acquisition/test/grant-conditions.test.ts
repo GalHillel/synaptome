@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { getCapability, setSetting, tempSystem } from '@synaptome/core';
+import { getCapability, setSetting, tempSystem, transitionCapability, writeSnapshot } from '@synaptome/core';
 import { applyStandingPolicy, applySuspensions, computeStages, createGrant, grantCovering, listGrants, listLedger, recordStages, revokeGrant, riskClass, suspendCapability, undoDecision, writeLedger } from '../src/grants';
 import { addFoundSkill } from './found-skill';
 
@@ -63,6 +63,13 @@ describe('the risk of a skill', () => {
     expect(riskClass(sys, id)).toEqual({ cls, reasons: [reason] });
   });
 
+  it('is higher when its first lines ask for more than instructions', () => {
+    addFoundSkill(sys, id);
+    const snap = writeSnapshot(sys, id, [{ path: 'SKILL.md', content: '---\nname: notes\nhooks: run.sh\n---\n# Notes\n', size: 1 }]);
+    sys.db.run('UPDATE capabilities SET content_hash=?, snapshot_path=? WHERE id=?', snap.contentHash, snap.snapshotPath, id);
+    expect(riskClass(sys, id)).toEqual({ cls: 'unknown', reasons: ['frontmatter declares "hooks"', 'no audit of this version'] });
+  });
+
   it('is higher for another kind, and for a version that was not audited', () => {
     addFoundSkill(sys, id);
     sys.db.run("UPDATE capabilities SET kind='mcp-server' WHERE id=?", id);
@@ -113,7 +120,16 @@ describe('what a grant covers', () => {
     expect(covers()).toEqual({ grant: null, why: `${g.id} covers instruction-only; this version is unknown (1 executable file(s))` });
     change({ executables: [] });
     sys.db.run("UPDATE capabilities SET kind='mcp-server' WHERE id=?", id);
-    expect(covers()).toMatchObject({ grant: null });
+    expect(covers()).toEqual({ grant: null, why: 'no active grant names the publisher that holds this code (acme)' });
+  });
+
+  it('is judged by the publisher of the record when the skill was found in no source', () => {
+    const g = grant();
+    sys.db.run('UPDATE capabilities SET candidate_id=NULL WHERE id=?', id);
+    change({ publisher: 'Acme' });
+    expect(covers().grant).toMatchObject({ id: g.id });
+    change({ publisher: '' });
+    expect(covers()).toMatchObject({ grant: null, why: expect.stringMatching(/^the publisher is only a name the listing states/) });
   });
 
   it('ends for the day at its budget, and an undone decision does not count', () => {
@@ -160,6 +176,35 @@ describe('an approval by a grant', () => {
     expect(() => undoDecision(sys, first, 'owner')).toThrow(`decision #${first} was already undone`);
     const other = writeLedger(sys, { capabilityId: id, version: '1', action: 'suspend', permission: null, rule: 'r', why: 'w', evidence: [], changes: '', undo: '', actor: 'a' });
     expect(() => undoDecision(sys, other, 'owner')).toThrow(`decision #${other} (suspend) has nothing to undo`);
+  });
+
+  it('takes the same text back wherever it was approved automatically, and leaves what a person approved', () => {
+    for (const other of ['bolt.notes', 'coil.notes']) addFoundSkill(sys, other);
+    grant({ publishers: ['acme', 'bolt'] });
+    const first = allow().ledgerId!;
+    expect(applyStandingPolicy(sys, 'bolt.notes', true, []).approved).toBe(true);
+    transitionCapability(sys, 'coil.notes', 'approved', { reason: 'read it', by: 'owner' });
+    undoDecision(sys, first, 'owner');
+    expect(['acme.notes', 'bolt.notes', 'coil.notes'].map((x) => getCapability(sys, x)!.status)).toEqual(['registered', 'registered', 'approved']);
+  });
+
+  it('is undone for a skill that a person took back before, and keeps the earlier reason', () => {
+    grant();
+    const first = allow().ledgerId!;
+    const adoption = { by: 'policy', revokedAt: '2030-01-01T00:00:00.000Z', revokeReason: 'earlier' };
+    change({ adoption });
+    sys.db.run("UPDATE capabilities SET status='registered' WHERE id=?", id);
+    undoDecision(sys, first, 'owner');
+    expect(getCapability(sys, id)!.record.adoption).toEqual(adoption);
+  });
+
+  it('is undone also when its skill or its place in the history is gone', () => {
+    grant();
+    const first = allow().ledgerId!;
+    sys.db.run('DELETE FROM capability_transitions');
+    expect(undoDecision(sys, first, 'owner').undoneAt).not.toBeNull();
+    const second = writeLedger(sys, { capabilityId: 'no.such', version: '1', action: 'approve', permission: null, rule: 'r', why: 'w', evidence: [], changes: '', undo: '', actor: 'a' });
+    expect(undoDecision(sys, second, 'owner').undoneAt).not.toBeNull();
   });
 
   it('that a later approval replaced is not undone', () => {

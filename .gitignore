@@ -9,3 +9,4 @@ coverage/
 /.mcp.json
 /.synaptome-bridge.json
 packages/language/pack/
+packages/language/encoder/
