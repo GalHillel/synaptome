@@ -26,8 +26,17 @@ const must = (args: string[]) => {
   return ran.out;
 };
 
-function ask(host: string, prompt: string) {
-  const { ms, out, err } = node([path.join(home, 'launch.mjs'), '--home', home, 'hook', 'user-prompt', '--host', host], JSON.stringify({ session_id: crypto.randomUUID(), prompt, cwd: work, hook_event_name: 'UserPromptSubmit' }));
+function projectOf(files: Record<string, string>): string {
+  const project = fs.mkdtempSync(path.join(work, 'project-'));
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(project, file)), { recursive: true });
+    fs.writeFileSync(path.join(project, file), text);
+  }
+  return project;
+}
+
+function ask(host: string, prompt: string, project = work) {
+  const { ms, out, err } = node([path.join(home, 'launch.mjs'), '--home', home, 'hook', 'user-prompt', '--host', host], JSON.stringify({ session_id: crypto.randomUUID(), prompt, cwd: project, hook_event_name: 'UserPromptSubmit' }));
   const { systemMessage, ...rest } = out.trim() ? JSON.parse(out) : {};
   return { host, ms: Math.round(ms * 10) / 10, line: systemMessage ?? null, added: Object.keys(rest).length ? JSON.stringify(rest) : '', ...(err ? { err: err.slice(0, 300) } : {}) };
 }
@@ -53,7 +62,7 @@ try {
   await rankerIsReady();
   const lines: object[] = [{ package: crypto.createHash('sha256').update(fs.readFileSync(tarball)).digest('hex'), environment, skills, platform: process.platform, processor: os.cpus()[0].model, node: process.version, at: new Date().toISOString() }];
   for (let round = 0; round < Number(rounds); round++)
-    for (const { id, prompt } of simpleTasks) for (const host of HOSTS) lines.push({ task: id, round, ...ask(host, prompt) });
+    for (const { id, prompt, files } of simpleTasks) for (const host of HOSTS) lines.push({ task: id, round, ...ask(host, prompt, projectOf(files)) });
   fs.mkdirSync(path.join(evidence, 'simple'), { recursive: true });
   fs.writeFileSync(path.join(evidence, 'simple', `${environment}.jsonl`), `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`);
 } finally {

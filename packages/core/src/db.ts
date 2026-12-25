@@ -344,6 +344,7 @@ export const DEFAULT_SETTINGS = {
     hook: { maxTokens: 800, maxTokensPerCapability: 300, inlineMinConfidence: 0.85, inlineMaxTokens: 1500, shortSkillList: true },
     meaning: { enabled: true, waitMs: 120, idleMinutes: 20 },
   },
+  code: { inRequest: false },
   ui: { theme: 'auto' as 'auto' | 'light' | 'dark', mouse: false, onboarded: false },
   service: {
     retentionDays: 30,

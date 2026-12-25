@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import ignore, { type Ignore } from 'ignore';
 import { isIndexed } from './languages';
@@ -32,9 +33,37 @@ function isIgnored(place: string, isFolder: boolean, rules: Rules[]): boolean {
   return ignored;
 }
 
-export function projectFiles(root: string, most: number): { files: string[]; all: boolean } {
+const isLeftOut = (name: string, place: string, isFolder: boolean, rules: Rules[]) =>
+  (isFolder && (NEVER.has(name) || name.startsWith('.') || (!rules.length && OFTEN_BUILT.has(name)))) || isIgnored(place, isFolder, rules);
+
+export function isProjectFolder(folder: string): boolean {
+  const home = path.relative(folder, os.homedir());
+  const holdsHome = !home.startsWith('..') && !path.isAbsolute(home);
+  return path.isAbsolute(folder) && !holdsHome && !!fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory();
+}
+
+export interface Place { place: string; isFolder: boolean; size: number; rules: Rules[] }
+
+export function placeIn(root: string, asked: string): Place | null {
+  const names = asked.split('/');
+  let rules = rulesIn(root, '');
+  let place = '';
+  for (const [i, name] of names.entries()) {
+    if (!name || name === '..' || name.startsWith('.')) return null;
+    place = place ? `${place}/${name}` : name;
+    const stat = fs.lstatSync(path.join(root, place), { throwIfNoEntry: false });
+    const isFolder = !!stat?.isDirectory();
+    if (!stat || (!isFolder && !stat.isFile()) || isLeftOut(name, place, isFolder, rules)) return null;
+    if (isFolder) rules = [...rules, ...rulesIn(root, place)];
+    if (i === names.length - 1) return { place, isFolder, size: stat.size, rules };
+    if (!isFolder) return null;
+  }
+  return null;
+}
+
+export function projectFiles(root: string, most: number, from?: Place): { files: string[]; all: boolean } {
   const files: string[] = [];
-  const waiting: { folder: string; rules: Rules[] }[] = [{ folder: '', rules: [] }];
+  const waiting: { folder: string; rules: Rules[] }[] = [{ folder: from?.place ?? '', rules: from?.rules ?? [] }];
   for (const { folder, rules: above } of waiting) {
     let entries: fs.Dirent[];
     try {
@@ -46,8 +75,8 @@ export function projectFiles(root: string, most: number): { files: string[]; all
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const place = folder ? `${folder}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
-        if (!NEVER.has(entry.name) && !(rules.length === 0 && OFTEN_BUILT.has(entry.name)) && !entry.name.startsWith('.') && !isIgnored(place, true, rules)) waiting.push({ folder: place, rules });
-      } else if (entry.isFile() && isIndexed(place) && !isIgnored(place, false, rules)) {
+        if (!isLeftOut(entry.name, place, true, rules)) waiting.push({ folder: place, rules });
+      } else if (entry.isFile() && (from ? !entry.name.startsWith('.') : isIndexed(place)) && !isIgnored(place, false, rules)) {
         if (files.length === most) return { files, all: false };
         files.push(place);
       }

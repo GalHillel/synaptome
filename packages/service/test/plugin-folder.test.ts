@@ -20,7 +20,7 @@ afterEach(() => {
 
 const ANSWERS = `let input = '';
 for await (const part of process.stdin) input += part;
-const { prompt, session_id, cwd, skills } = JSON.parse(input);
+const { prompt, session_id, cwd, skills, compacted } = JSON.parse(input);
 if (process.argv.includes('skill-list')) {
   if (prompt === 'crash') process.exit(3);
   if (prompt !== 'silent') console.log(JSON.stringify({ near: prompt === 'thanks' ? [] : ['s7', 's3'], whole: skills.filter((name) => name === 'theirs') }));
@@ -31,7 +31,7 @@ if (prompt === 'garbage') { console.log('{"systemMessage":'); process.exit(0); }
 if (prompt === 'silent') process.exit(0);
 if (prompt === 'hang') await new Promise((r) => setTimeout(r, 60000));
 const said = { systemMessage: 'line for ' + prompt };
-if (prompt !== 'thanks') said.hookSpecificOutput = { additionalContext: [prompt, session_id, cwd, process.argv.at(-1)].join('|') };
+if (prompt !== 'thanks') said.hookSpecificOutput = { additionalContext: [prompt, session_id, cwd, process.argv.at(-1), ...(compacted ? ['compacted'] : [])].join('|') };
 console.log(JSON.stringify(said));
 `;
 
@@ -66,7 +66,8 @@ async function firstVersion(folder: string, asCommand = false) {
     await hooks['experimental.chat.system.transform']({ sessionID, model: {} }, { system });
     return system;
   };
-  return { send, toasts, errors, systemFor };
+  const compact = () => hooks['experimental.session.compacting']({ sessionID: 'ses_1' }, { context: [] });
+  return { send, toasts, errors, systemFor, compact };
 }
 const said = (text: string) => ({ id: 'prt_1', type: 'text', text });
 
@@ -86,6 +87,16 @@ describe('the plugin of an agent that takes only plugins', () => {
     expect(fs.readdirSync(folder).sort()).toEqual(['ask.js', 'package.json', 'server.js', 'skills.js', 'tools.js', 'tui.js']);
     disconnectHost(sys, plan.id);
     expect(fs.readFileSync(file, 'utf8')).toBe('{\n  "plugin": ["other"]\n}\n');
+  });
+
+  it('says once that the conversation was made shorter, so that what it lost is given again', async () => {
+    const { folder } = connected('opencode');
+    const { send, compact } = await firstVersion(folder);
+    const context = async () => (await send([{ id: 'p', type: 'text', text: 'hello' }])).at(-1).text;
+    const before = await context();
+    await compact();
+    expect(await context()).toBe(`${before}|compacted`);
+    expect(await context()).toBe(before);
   });
 
   it('is not written for files that go to other machines; the instructions take its place', () => {

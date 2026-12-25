@@ -40,9 +40,9 @@ export function run(event, input) {
   });
 }
 
-export async function ask(text, session, folder) {
+export async function ask(text, session, folder, compacted = false) {
   try {
-    const said = await run('user-prompt', { hook_event_name: 'UserPromptSubmit', session_id: session, cwd: folder, prompt: text });
+    const said = await run('user-prompt', { hook_event_name: 'UserPromptSubmit', session_id: session, cwd: folder, prompt: text, ...(compacted ? { compacted } : {}) });
     return { context: said.hookSpecificOutput?.additionalContext ?? '', line: said.systemMessage ?? '' };
   } catch (error) {
     return { context: '', line: 'Synaptome did not run: ' + error.message };

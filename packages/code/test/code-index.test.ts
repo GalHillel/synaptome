@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CodeIndex } from '../src/index';
 
 let folder: string;
@@ -16,6 +16,7 @@ beforeEach(() => {
   fs.mkdirSync(root);
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   index?.close();
   index = undefined;
   fs.rmSync(folder, { recursive: true, force: true });
@@ -102,15 +103,24 @@ describe('the index of a project', () => {
     expect([code.define('wide').length, code.define('fine').length]).toEqual([0, 1]);
   });
 
-  it('answers while it is being built', async () => {
-    const files = write(Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`src/f${i}.ts`, `export function made${i}() {\n${'  call(one, two);\n'.repeat(60)}}\n`])));
+  it('lets others run after every step of a build, and answers them from what it has read', async () => {
+    const files = write(Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`src/f${i}.ts`, `export function made${i}() {\n  call(one, two);\n}\n`])));
     index = new CodeIndex(db, root);
-    const building = index.update(files);
-    let turns = 0;
-    const timer = setInterval(() => { turns++; index!.search('made1 call'); }, 1);
-    expect(await building).toEqual({ read: 400, gone: 0 });
-    clearInterval(timer);
-    expect(turns).toBeGreaterThan(1);
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 25));
+    const known: number[] = [];
+    let isBuilding = true;
+    const answer = () => {
+      known.push(files.filter((_, i) => index!.define(`made${i}`).length).length);
+      if (isBuilding) setImmediate(answer);
+    };
+    setImmediate(answer);
+    expect(await index.update(files)).toEqual({ read: 50, gone: 0 });
+    isBuilding = false;
+    expect(known.length).toBeGreaterThanOrEqual(20);
+    expect(known).toEqual(known.toSorted((x, y) => x - y));
+    expect(known.some((n) => n > 0 && n < 50)).toBe(true);
+    expect(index.search('made1 call')[0].path).toBe('src/f1.ts');
   });
 
   it('takes a change of one file in the middle of an update of all', async () => {

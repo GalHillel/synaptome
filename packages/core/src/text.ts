@@ -121,6 +121,8 @@ const TOKEN_WEIGHTS: [RegExp, number][] = [
   [/(?:(?!\p{Script=Latin})[\p{L}\p{M}])+/gu, 0.4],
 ];
 
+export const LONGEST_SMALL_STEP = 24;
+
 export function estimateTokens(text: string): number {
   if (/^[\x00-\x7f]*$/.test(text)) return Math.ceil(text.length / 4);
   let rest = text;

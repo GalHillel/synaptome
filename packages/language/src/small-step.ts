@@ -1,8 +1,7 @@
-import { estimateTokens } from '@synaptome/core';
+import { LONGEST_SMALL_STEP, estimateTokens } from '@synaptome/core';
 import { ENCODER } from './places';
 import learned from '../data/small-step-weights.json' with { type: 'json' };
 
-const LONGEST_SMALL_STEP = 24;
 const SURELY_SMALL = 0.6;
 
 export function smallStepScore(vector: Float32Array): number {

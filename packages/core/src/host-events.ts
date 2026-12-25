@@ -5,7 +5,7 @@ import type { Sys } from './db';
 import { emit, nowIso } from './db';
 import { deriveSignals } from './signals';
 
-export type HostEventKind = 'session-start' | 'prompt' | 'tool' | 'tool-failed' | 'permission' | 'notification' | 'stop' | 'session-end' | 'subagent-start' | 'subagent-stop' | 'check';
+export type HostEventKind = 'session-start' | 'prompt' | 'tool' | 'tool-failed' | 'permission' | 'notification' | 'stop' | 'session-end' | 'subagent-start' | 'subagent-stop' | 'check' | 'code';
 
 export interface SpoolRecord {
   ts: string;
@@ -125,6 +125,7 @@ function storeRecord(sys: Sys, r: SpoolRecord) {
   if (r.ev === 'session-start') sys.db.run('UPDATE host_sessions SET started_at = COALESCE(started_at, ?) WHERE id=?', r.ts, r.sid);
   if (r.ev === 'session-start' || r.ev === 'prompt') sys.db.run('UPDATE host_sessions SET ended_at = NULL, end_reason = NULL WHERE id = ? AND ended_at <= ?', r.sid, r.ts);
   if (r.ev === 'prompt') sys.db.run('UPDATE host_sessions SET prompts = prompts + 1, routed = routed + ?, offered = offered + ?, tokens_offered = tokens_offered + ?, last_decision_id = COALESCE(?, last_decision_id) WHERE id=?', r.decision != null ? 1 : 0, r.offered?.length ?? 0, r.tokens ?? 0, r.decision ?? null, r.sid);
+  if (r.ev === 'code') sys.db.run('UPDATE host_sessions SET tokens_offered = tokens_offered + ? WHERE id=?', r.tokens ?? 0, r.sid);
   if (isLoad(r)) sys.db.run('UPDATE host_sessions SET loaded = loaded + 1 WHERE id=?', r.sid);
   if (isFailedLoad(r)) sys.db.run('UPDATE host_sessions SET loaded = MAX(loaded - 1, 0) WHERE id=?', r.sid);
   if (r.ev === 'session-end') sys.db.run('UPDATE host_sessions SET ended_at=?, end_reason=? WHERE id=?', r.ts, r.reason ?? null, r.sid);

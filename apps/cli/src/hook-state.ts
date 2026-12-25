@@ -100,9 +100,28 @@ export function keepLine(homeArg: string | undefined, session: string, line: str
   fs.writeFileSync(file, line);
 }
 
+const sentFile = (home: string, session: string) => path.join(home, 'cache', 'code', `${shortHash(session)}.sent`);
+
+export function sentTo(home: string, session: string): Record<string, string> {
+  try {
+    return JSON.parse(fs.readFileSync(sentFile(home, session), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+export function keepSent(home: string, session: string, sent: Record<string, string>): void {
+  const file = sentFile(home, session);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (!fs.existsSync(file)) forgetOld(path.dirname(file));
+  fs.writeFileSync(file, JSON.stringify(sent));
+}
+
+export const forgetSent = (homeArg: string | undefined, session: string) => fs.rmSync(sentFile(resolveHome(homeArg), session), { force: true });
+
 function forgetOld(dir: string) {
   for (const f of fs.readdirSync(dir)) {
-    if (!/\.(told|turn|txt)$/.test(f)) continue;
+    if (!/\.(told|turn|txt|sent)$/.test(f)) continue;
     const file = path.join(dir, f);
     if ((fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) < Date.now() - REMEMBER_MS) fs.rmSync(file, { force: true });
   }

@@ -115,6 +115,8 @@ function messageOf(payload: any, steps: boolean | undefined, host: string): Mess
     : { text: wordsOf(payload?.prompt), id: given(payload?.session_id), project: given(payload?.cwd), event: event ?? 'UserPromptSubmit' };
 }
 
+const SHORTEST_WITH_CODE = 40;
+
 async function promptAnswer(home: string | undefined, opts: HookOptions, payload: any, message: Message, host: HookHost): Promise<string | null> {
   const started = performance.now();
   const text = message.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' ').trim();
@@ -136,7 +138,14 @@ async function promptAnswer(home: string | undefined, opts: HookOptions, payload
     return whyNot(home, session?.id ?? '', host, text, e);
   }
   for (const n of r.notes) await noteHook(home, n.level, n.message);
-  return r.closed ? whyNot(home, session?.id ?? '', host, text) : r.output;
+  if (r.closed) return whyNot(home, session?.id ?? '', host, text);
+  if (!session?.project || message.input || text.length < SHORTEST_WITH_CODE) return r.output;
+  try {
+    return await (await import('./hook-code')).withNamedCode(home, r.output, { text, session: session.id, project: session.project, host, compacted: payload.compacted === true });
+  } catch (e: any) {
+    await noteHook(home, 'problem', `the code that the request names was not given: ${e?.message ?? e}`);
+    return r.output;
+  }
 }
 
 export async function answerFor(home: string | undefined, request: HookRequest, started: number): Promise<HookAnswer> {
@@ -202,6 +211,7 @@ async function observeHook(home: string | undefined, launcher?: string) {
   if (!rec) return;
   const { appendSpool, resolveHome } = await import('./hook-spool');
   appendSpool(resolveHome(home), rec);
+  if (rec.ev === 'session-start' && rec.reason === 'compact') (await import('./hook-state')).forgetSent(home, rec.sid);
   if (rec.ev === 'session-start') (await import('./meaning')).wakeRankerOf(home, launcher);
 }
 

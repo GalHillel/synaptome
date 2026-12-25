@@ -2356,3 +2356,32 @@ than the first three rows.
 **The measurement of D-128 is started again.** Its first run ended without a result because of two faults of the script, not of
 the product: it gave up a request after five minutes, and it stopped when the server could not read an answer of the model. Now it
 waits, and such an answer counts as a wrong choice, in both arms alike.
+
+## D-131: The code that a request names can be given with the request; off until it is measured (2026-12-25)
+
+**Problem.** "Make src/retry.js do what README.md says" costs the agent one or two turns that only read these files, and every
+turn sends the whole conversation again.
+
+**Decided.** `code.inRequest`, off by default. The prompt hook then adds the parts of the project that the request names:
+
+- a file, whole up to 6,000 characters; a larger source file as its definitions with their lines; other large text as its first
+  ten lines;
+- a folder, as its files when they are few and fit together, otherwise as at most 60 names;
+- a name of code (`readPlan`, `read_plan`, `plan()`), as the body of its one definition, or the places when there are several.
+
+The whole addition is at most 9,000 characters and never makes the context longer than 9,800, because an agent cuts at 10,000.
+The text is marked as data. A part is given once in a session, again when it changed, and again after the conversation was
+compacted (Claude Code and the first generation of the OpenCode plugin tell the hook; other agents do not).
+
+**Nothing is added** when the request is as short as a small step (24 estimated tokens), names nothing that exists, or names
+only an everyday word that is also a folder (`test`, `docs`, `build`). Hidden files, ignored files, links, binary files and files
+that hold a key are never sent, and nothing is read in the home folder or above it.
+
+**Why a bundle of its own.** The hook loads 28 KB more only when it needs them, so requests without this step start as fast as
+before. The limit of the hook bundle stays 150,000 bytes; the new bundle has its own limit of 40,000.
+
+**Bar, set before measuring.** 10% fewer tokens in a session, no task lost, at most 30% of the additions unused. If it is not
+met, the step goes out.
+
+**A stricter check of simple tasks.** `simple-check.ts` asked its twelve requests in an empty folder, where nothing can be added
+by mistake. Each request is now asked in a folder with the files of its task.

@@ -59,7 +59,11 @@ The plugins for agents that take no hook commands are the files in `packages/ser
 `packages/code` indexes the code of a project in one SQLite file (D-130). `project-files.ts` lists the files that ignore files do
 not leave out, `definitions.ts` finds definitions in thirteen languages after `mask.ts` has hidden comments and strings, and
 `code-index.ts` stores them with the words of each piece and answers `define`, `outline` and `search`. An update reads only
-files whose size, time or hash changed. No other package uses it yet.
+files whose size, time or hash changed. No other package uses the index yet.
+
+`named.ts` finds the files, folders and definitions that a request names and reads them from the disk (D-131). The prompt hook
+loads it from `code/index.mjs`, a bundle of its own, only when `code.inRequest` is on and the request is longer than a small
+step. `hook-code.ts` puts the text after the chosen skills and keeps in `cache/code` what a session was already given.
 
 ## Languages
 

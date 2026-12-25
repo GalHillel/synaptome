@@ -97,3 +97,11 @@ export function hookOutput(host: HookHost, context: string, line: string): strin
   };
   return Object.keys(output).length ? JSON.stringify(output) : null;
 }
+
+export function withContext(host: HookHost, output: string | null, more: string): string {
+  if (host.plain) return [output, more].filter(Boolean).join('\n\n');
+  const said = output ? JSON.parse(output) : {};
+  if (host.steps) return JSON.stringify({ ...said, injectSteps: [...(said.injectSteps ?? []), { systemMessage: { systemMessage: more } }] });
+  const context = said.hookSpecificOutput?.additionalContext;
+  return JSON.stringify({ ...said, hookSpecificOutput: { hookEventName: host.event, additionalContext: context ? `${context}\n\n${more}` : more } });
+}

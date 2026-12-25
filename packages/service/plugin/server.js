@@ -5,17 +5,19 @@ import { toolText, toolUsed } from './tools.js';
 const END_LENGTH = 200;
 
 async function server({ client, directory }) {
+  const compacted = new Set();
   return {
     'chat.message': async ({ sessionID }, { message, parts }) => {
       const text = parts.filter((part) => part.type === 'text' && !part.synthetic).map((part) => part.text).join('\n');
       if (!text.trim()) return;
       requested(sessionID, text);
-      const { context, line } = await ask(text, sessionID, directory);
+      const { context, line } = await ask(text, sessionID, directory, compacted.delete(sessionID));
       if (context) parts.push({ id: parts.at(-1).id + 's', sessionID, messageID: message.id, type: 'text', text: context, synthetic: true });
       if (!line) return;
       if (process.argv.includes('run')) process.stderr.write(line + '\n');
       else client.tui.showToast({ body: { message: line, variant: 'info', duration: 5000 } }).catch(() => {});
     },
+    'experimental.session.compacting': async ({ sessionID }) => { compacted.add(sessionID); },
     'tool.definition': async ({ toolID }, output) => {
       output.description = toolText(toolID, output.description);
     },

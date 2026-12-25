@@ -49,7 +49,7 @@ afterAll(() => {
 describe('built distribution', () => {
   it('contains only JavaScript, the web assets and a build record, with no TypeScript, no tsx and no repository path', () => {
     const all = fs.readdirSync(out, { recursive: true }).map(String).map((f) => f.replace(/\\/g, '/')).sort();
-    const files = all.filter((f) => !/^(hook\/chunk-[\w-]+\.mjs$|(encoder|language|plugin)(\/|$))/.test(f));
+    const files = all.filter((f) => !/^(hook\/chunk-[\w-]+\.mjs$|(code|encoder|language|plugin)(\/|$))/.test(f));
     expect(all).toContain('encoder/ort-wasm-simd-threaded.wasm');
     expect(all.filter((f) => f.startsWith('language/'))).toEqual(['language/english.txt', 'language/hebrew-words.txt']);
     expect(all.filter((f) => f.startsWith('plugin/'))).toEqual(fs.readdirSync(path.join(ROOT, 'packages/service/plugin')).sort().map((f) => `plugin/${f}`));
@@ -58,6 +58,10 @@ describe('built distribution', () => {
     const hook = all.filter((f) => f.startsWith('hook/') && f.endsWith('.mjs')).map((f) => fs.readFileSync(path.join(out, f)));
     expect(hook.reduce((n, f) => n + f.length, 0)).toBeLessThan(150_000);
     expect(hook.join('\n')).not.toMatch(/Dynamic require of/);
+    expect(all.filter((f) => f.startsWith('code/'))).toEqual(['code/index.mjs']);
+    expect(fs.statSync(path.join(out, 'code/index.mjs')).size).toBeLessThan(40_000);
+    expect(hook.join('\n')).toMatch(/import\("\.\.\/code\/index\.mjs"\)/);
+    expect(hook.join('\n')).not.toMatch(/from"\.\.\/code\/index\.mjs"/);
     const cli = fs.readFileSync(path.join(out, 'cli.mjs'), 'utf8');
     expect(cli).not.toMatch(/from ["']tsx/);
     for (const p of [ROOT, ROOT.replace(/\\/g, '/'), ROOT.replace(/\\/g, '\\\\'), os.homedir()]) expect(cli.includes(p), `absolute path ${p} in the bundle`).toBe(false);
@@ -112,7 +116,7 @@ describe('built distribution', () => {
     const p = await npm(['pack', '--json', '--pack-destination', dest], out);
     expect(p.status, p.stderr).toBe(0);
     const [pack] = JSON.parse(p.stdout);
-    expect(pack.files.map((f: any) => f.path.replace(/\\/g, '/')).filter((f: string) => !/^(hook\/chunk-|encoder\/|language\/|plugin\/)/.test(f)).sort()).toEqual(['LICENSE', 'NOTICE', 'README.md', 'THIRD_PARTY_LICENSES.md', 'build-info.json', 'cli.mjs', 'hook/index.mjs', 'package.json', `${PRODUCT.bin}.mjs`, 'web/app.css', 'web/app.js']);
+    expect(pack.files.map((f: any) => f.path.replace(/\\/g, '/')).filter((f: string) => !/^(hook\/chunk-|encoder\/|language\/|plugin\/)/.test(f)).sort()).toEqual(['LICENSE', 'NOTICE', 'README.md', 'THIRD_PARTY_LICENSES.md', 'build-info.json', 'cli.mjs', 'code/index.mjs', 'hook/index.mjs', 'package.json', `${PRODUCT.bin}.mjs`, 'web/app.css', 'web/app.js']);
     const manifest = JSON.parse(fs.readFileSync(path.join(out, 'package.json'), 'utf8'));
     expect(manifest).toMatchObject({ name: PRODUCT.bin, version: PRODUCT.version, license: 'Apache-2.0', engines: { node: '>=24' }, bin: { [PRODUCT.bin]: `${PRODUCT.bin}.mjs` } });
     expect(manifest.dependencies).toBeUndefined();

@@ -42,6 +42,24 @@ const cli = await build({
   logLevel: 'warning',
 });
 
+const codeBeside: Plugin = {
+  name: 'code-beside-the-hook',
+  setup(b) {
+    b.onResolve({ filter: /^@synaptome\/code\/request$/ }, () => ({ path: '../code/index.mjs', external: true }));
+  },
+};
+
+const codeBundle = await build({
+  entryPoints: { index: path.join(root, 'packages/code/src/request.ts') },
+  outdir: path.join(out, 'code'), outExtension: { '.js': '.mjs' },
+  bundle: true, platform: 'node', format: 'esm', target: 'node24', minify: true,
+  tsconfig: path.join(root, 'tsconfig.json'),
+  legalComments: 'eof',
+  charset: 'utf8',
+  metafile: true,
+  logLevel: 'warning',
+});
+
 const hookBundle = await build({
   entryPoints: { index: path.join(root, 'apps/cli/src/hook-main.ts') },
   outdir: path.join(out, 'hook'),
@@ -50,6 +68,7 @@ const hookBundle = await build({
   tsconfig: path.join(root, 'tsconfig.json'),
   define: { 'process.env.NODE_ENV': '"production"' },
   external: ['esbuild'],
+  plugins: [codeBeside],
   legalComments: 'eof',
   charset: 'utf8',
   metafile: true,
@@ -105,7 +124,7 @@ fs.writeFileSync(
     name: PRODUCT.bin, version: PRODUCT.version, description: repoPkg.description, type: 'module', license: 'Apache-2.0',
     repository: repoPkg.repository, homepage: repoPkg.homepage, bugs: repoPkg.bugs,
     engines: { node: '>=24' }, bin: { [PRODUCT.bin]: `${PRODUCT.bin}.mjs` },
-    files: [`${PRODUCT.bin}.mjs`, 'cli.mjs', 'hook/', 'web/', 'encoder/', 'language/', 'plugin/', 'build-info.json', 'README.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md'],
+    files: [`${PRODUCT.bin}.mjs`, 'cli.mjs', 'hook/', 'code/', 'web/', 'encoder/', 'language/', 'plugin/', 'build-info.json', 'README.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md'],
   }, null, 2) + '\n',
 );
 fs.copyFileSync(path.join(root, 'packaging', 'README.md'), path.join(out, 'README.md'));
@@ -119,7 +138,7 @@ const bundled = (meta: { inputs: Record<string, { bytes: number }> }) => {
   }
   return m;
 };
-const packages = new Map([...bundled(cli.metafile!), ...bundled(hookBundle.metafile!)]);
+const packages = new Map([...bundled(cli.metafile!), ...bundled(hookBundle.metafile!), ...bundled(codeBundle.metafile!)]);
 const webPackages = bundled(web.metafile!);
 webPackages.set('@fontsource-variable/instrument-sans', Buffer.byteLength(fontCss()));
 const { commit, dirty: sourceDirty } = sourceRevision(root);
