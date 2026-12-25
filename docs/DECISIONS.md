@@ -2120,3 +2120,20 @@ separately, so a session could name one package and run another. The workflow ga
    account only for sessions with Synaptome, before the clock starts. A person waits for that download once (D-104).
 
 **Checked:** tests of the unpacking and of the workflow file. The workflow itself has not run with Synaptome yet.
+
+## D-122: The estimate of tokens has a weight for each script (2026-12-25)
+
+**Problem.** What Synaptome adds to a conversation is cut by an estimate of its tokens. The estimate had one weight for every
+script that is not Latin or East Asian, and none for Latin letters with marks. It was never compared with a tokenizer. Measured
+on 600 requests in each of 52 languages with the public tokenizer of the proof model, it gave between 0.26 (Amharic) and 1.71
+(Russian) of the real number.
+
+**Decided.** Weights for five groups of letters, chosen on the training part of the same public set and checked on its development
+part: between 0.80 (Welsh) and 1.40 (Russian), and 51 of 52 languages at 1.21 or less.
+
+**A test changed.** One test required Hebrew to cost at least twice and Chinese four times as much as English per letter. On the
+development part the tokenizer gives 1.8 and 3.6 times per character, so the test asked for more than the real number. It is replaced by sentences in 15 languages with their real
+number of tokens, which the earlier estimate does not pass.
+
+**Known limit.** Other models have other tokenizers. The number stays an estimate and is shown as one. The proof counts tokens with
+the model's own reports, not with this.

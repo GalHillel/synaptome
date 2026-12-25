@@ -113,8 +113,11 @@ describe('rollback database rule', () => {
     const files = ['1', '2', '3', '4', '5'].map((n) => path.join(versions, `${n}.tgz`));
     for (const f of [...files, outside]) fs.writeFileSync(f, 'x');
     const used = [outside, files[0], files[1], files[2], files[3], files[1]].map((previousPackage) => ({ previousPackage }) as UpgradeRecord);
-    dropOldCopies(versions, used);
-    expect(fs.readdirSync(versions).sort()).toEqual(['2.tgz', '3.tgz', '4.tgz', '5.tgz']);
+    const kept = path.join(versions, `${PRODUCT.bin}-1.0.0.tgz`);
+    for (const f of [kept, path.join(versions, `${PRODUCT.bin}-1.5.0.tgz`), path.join(versions, 'half-written-notes')]) fs.writeFileSync(f, 'x');
+    fs.mkdirSync(path.join(versions, 'half-written-17', 'package'), { recursive: true });
+    dropOldCopies(versions, [...used.slice(0, -1), { previousPackage: kept } as UpgradeRecord, used.at(-1)!]);
+    expect(fs.readdirSync(versions).sort()).toEqual(['2.tgz', '4.tgz', '5.tgz', 'half-written-notes', path.basename(kept)].sort());
     expect(fs.existsSync(outside)).toBe(true);
     for (const d of [versions, path.dirname(outside)]) fs.rmSync(d, { recursive: true });
   });
@@ -132,7 +135,7 @@ describe('rollback database rule', () => {
 
 describe('upgrade and rollback of an installed copy', () => {
   let work: string;
-  let tarballs: { current: string; next: string; broken: string; migrating: string; other: string };
+  let tarballs: { current: string; next: string; broken: string; migrating: string; spoiled: string; other: string };
   let prefix: string;
   let home: string;
   const env: Record<string, string> = {};
@@ -163,10 +166,12 @@ describe('upgrade and rollback of an installed copy', () => {
       fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ ...pkg, version }, null, 2));
       return d;
     };
+    const migrates = (cli: string) => cli.replace(/\bMIGRATIONS = \[/, (m) => `${m}{ version: 999, name: 'later', sql: 'CREATE TABLE later (a);' },`).replace(/\bDATABASE_VERSION = \d+/, 'DATABASE_VERSION = 999');
     tarballs = {
       current: await pack(dist),
       next: await pack(derive('next', NEXT)),
-      migrating: await pack(derive('migrating', at(98), (cli) => cli.replace(/\bMIGRATIONS = \[/, (m) => `${m}{ version: 999, name: 'later', sql: 'CREATE TABLE later (a);' },`).replace(/\bDATABASE_VERSION = \d+/, 'DATABASE_VERSION = 999'))),
+      migrating: await pack(derive('migrating', at(98), migrates)),
+      spoiled: await pack(derive('spoiled', at(95), (cli) => `if (process.argv.includes('doctor')) { process.once('exit', () => (process.exitCode = 1)); }\n${migrates(cli)}`)),
       other: await pack((() => {
         const d = path.join(work, 'other');
         fs.mkdirSync(d);
@@ -257,6 +262,13 @@ describe('upgrade and rollback of an installed copy', () => {
     expect([back.code, back.json.error.message]).toEqual([3, expect.stringMatching(/another program has .* open/)]);
     expect([(await run('--version')).out, schema()]).toEqual([at(98), 999]);
 
+    const inTheWay = `${file}.part`;
+    fs.mkdirSync(inTheWay);
+    const full = await run('--json', 'upgrade', '--rollback', '--discard-newer-data');
+    expect([full.code, full.json.error.message]).toEqual([1, expect.stringMatching(/Nothing was rolled back; .*the database could not be replaced/)]);
+    expect([(await run('--version')).out, schema(), readRecords(home).at(-1)!.status]).toEqual([at(98), 999, 'completed']);
+    fs.rmdirSync(inTheWay);
+
     const records = readRecords(home);
     const kept = records.at(-1)!.previousPackage;
     const good = fs.readFileSync(kept);
@@ -281,7 +293,20 @@ describe('upgrade and rollback of an installed copy', () => {
     expect(aside.get<{ v: number }>('SELECT MAX(version) v FROM schema_migrations')!.v).toBe(999);
     aside.close();
     fs.rmSync(path.join(home, 'upgrades.json'));
-  }, 300_000);
+
+    const undone = await run('--json', 'upgrade', tarballs.spoiled);
+    expect([undone.code, undone.json.error.message]).toEqual([1, expect.stringMatching(/failed and was undone: [^]*database restored from before the upgrade/)]);
+    expect([(await run('--version')).out, schema()]).toEqual([PRODUCT.version, before]);
+    fs.mkdirSync(inTheWay);
+    const half = await run('--json', 'upgrade', tarballs.spoiled);
+    const { dbBackup } = readRecords(home).at(-1)!;
+    expect([half.code, half.json.error.message]).toEqual([1, expect.stringMatching(/could not be put back [^]*put this copy back as/)]);
+    expect(half.json.error.message).toContain(dbBackup);
+    fs.rmdirSync(inTheWay);
+    fs.copyFileSync(dbBackup, file);
+    expect([(await run('--version')).out, schema(), (await run('--json', 'doctor')).code]).toEqual([PRODUCT.version, before, 0]);
+    fs.rmSync(path.join(home, 'upgrades.json'));
+  }, 400_000);
 
   it('update check and apply go through the registry, npm rejects a package that does not match its published integrity, and a session started before the upgrade is shown on the old version', async () => {
     const sri = (f: string) => `sha512-${crypto.createHash('sha512').update(fs.readFileSync(f)).digest('base64')}`;

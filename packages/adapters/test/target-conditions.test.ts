@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashFiles } from '@synaptome/core';
 import { hostEnv, loadHosts } from '@synaptome/hosts';
 import { buildAdapterRegistry, claudeCodeAdapter, dirOps, fileOps, manifestAdapter, mcpEntryFor, mcpOps, shapeFor, sidecarOf, treeDigest, unsupportedHosts } from '../src/index';
@@ -217,6 +217,72 @@ describe('a server in a configuration', () => {
     expect(look([])).toBe('MCP package has no server.json record');
     fs.writeFileSync(config(), '{ broken');
     expect(look()).toBeTruthy();
+  });
+
+  it.each(['write', 'remove', 'restore'])('%s keeps what a person saved after the file was read', (step) => {
+    const real = fs.readFileSync;
+    const back = path.join(dir, 'kept');
+    const work = { write: () => mcpOps.write(asked, docs, at()), remove: () => mcpOps.remove(at(), true), restore: () => mcpOps.restore(back, at()) }[step]!;
+    fs.writeFileSync(config(), '{}\n');
+    mcpOps.backup(at(), back);
+    if (step !== 'write') mcpOps.write(asked, docs, at());
+    let reads = 0;
+    const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((where: fs.PathOrFileDescriptor, ...rest: [any?]) => {
+      const found = real(where, ...rest);
+      if (where === config() && ++reads === 1) fs.writeFileSync(config(), '{"mine": "kept"}\n');
+      return found;
+    }) as typeof fs.readFileSync);
+    try {
+      expect(work).toThrow(/changed while it was being updated/);
+    } finally {
+      spy.mockRestore();
+    }
+    mcpOps.discard(at());
+    expect(JSON.parse(fs.readFileSync(config(), 'utf8'))).toEqual({ mine: 'kept' });
+    expect(fs.existsSync(sidecarOf(config()))).toBe(false);
+  });
+
+  it.each(['write', 'remove', 'restore'])('%s can be done again after a disk refused at any moment', (step) => {
+    const own = '{ "mine": "kept" }\n';
+    const back = path.join(dir, 'kept');
+    let failures = 0;
+    for (let n = 1; ; n++) {
+      fs.writeFileSync(config(), own);
+      fs.rmSync(sidecarOf(config()), { force: true });
+      mcpOps.backup(at(), back);
+      if (step !== 'write') mcpOps.write(asked, docs, at());
+      const work = { write: () => mcpOps.write(asked, docs, at()), remove: () => mcpOps.remove(at(), true), restore: () => mcpOps.restore(back, at()) }[step]!;
+      let calls = 0;
+      const spies = (['writeFileSync', 'renameSync', 'mkdirSync', 'rmSync'] as const).map((name) => {
+        const real = fs[name] as (...a: any[]) => unknown;
+        return vi.spyOn(fs, name).mockImplementation(((...a: any[]) => {
+          if (++calls === n) throw Object.assign(new Error('EIO: the disk refused'), { code: 'EIO' });
+          return real(...a);
+        }) as never);
+      });
+      let failed: unknown = null;
+      try {
+        work();
+      } catch (e) {
+        failed = e;
+      } finally {
+        for (const s of spies) s.mockRestore();
+      }
+      if (failed) {
+        failures++;
+        if (step === 'write') mcpOps.discard(at());
+        work();
+      }
+      if (step === 'write') {
+        expect(mcpOps.verify(asked, at()).ok, `call ${n}`).toBe(true);
+        mcpOps.remove(at(), true);
+      }
+      expect(fs.readFileSync(config(), 'utf8'), `call ${n}: ${failed}`).toBe(own);
+      expect(fs.existsSync(sidecarOf(config())), `call ${n}: ${failed}`).toBe(false);
+      expect(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), `call ${n}`).toEqual([]);
+      if (calls < n) break;
+    }
+    expect(failures).toBeGreaterThan(0);
   });
 
   it('comes back to a folder that is gone', () => {

@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type ModelProvider, classifyProviderFailure, retryAfterMs, setSetting, settingProblems, tempSystem } from '@synaptome/core';
 import { claudeCliProvider } from '@synaptome/evaluation';
@@ -112,6 +114,30 @@ describe('headless Claude Code arguments', () => {
     await p.complete({ prompt: 'y' });
     expect(made.mock.calls.length).toBe(before + 1);
     made.mockRestore();
+  });
+
+  it('removes the folder that a stopped call left behind after a day, and nothing else', async () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-left-'));
+    for (const name of ['TMPDIR', 'TMP', 'TEMP']) vi.stubEnv(name, temp);
+    const make = (name: string, hours: number) => {
+      fs.mkdirSync(path.join(temp, name));
+      fs.writeFileSync(path.join(temp, name, 'system-1.md'), 'text');
+      const at = new Date(Date.now() - hours * 3_600_000);
+      fs.utimesSync(path.join(temp, name), at, at);
+    };
+    make('synaptome-model-old', 25);
+    make('synaptome-model-new', 23);
+    make('someone-else', 90);
+    try {
+      const exec = (async () => ({ code: 0, stdout: JSON.stringify({ result: 'ok', is_error: false }), stderr: '', timedOut: false })) as never;
+      expect((await claudeCliProvider({ exec }).complete({ prompt: 'x' })).ok).toBe(true);
+      expect(fs.existsSync(path.join(temp, 'synaptome-model-old'))).toBe(false);
+      expect(fs.existsSync(path.join(temp, 'synaptome-model-new', 'system-1.md'))).toBe(true);
+      expect(fs.existsSync(path.join(temp, 'someone-else', 'system-1.md'))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
   });
 
   it('refuses a model name or program path that carries shell syntax (they reach cmd.exe on Windows)', () => {

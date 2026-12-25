@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildAdapterRegistry } from '@synaptome/adapters';
 import { getCandidate, getCapability, realPathOf, setSetting, tempSystem } from '@synaptome/core';
 import { ConnectorRegistry } from '@synaptome/discovery';
 import { type Deps, approve, assertMayRollBack, checkInstallations, downgrade, getInstallation, hostLockKey, install, latestGate, reject, restoreMissingInstall, rollback, uninstall, withHostLock } from '../src/index';
 import { addFoundSkill } from './found-skill';
+import { refuseAt } from './refuse';
 
 const id = 'acme.notes';
 const sandbox = { host: 'claude-code', scope: 'sandbox' } as const;
@@ -242,4 +243,50 @@ it('a lock is taken over after ten minutes, also from a process that still runs'
   expect(code(() => withHostLock(sys, target, () => 'in', 50))).toBe('busy');
   held(11);
   expect(withHostLock(sys, target, () => 'in', 50)).toBe('in');
+});
+
+describe('a disk that refuses at any moment', { timeout: 60_000 }, () => {
+  const notices = () => sys.db.all('SELECT title FROM notifications WHERE title=?', `Files of ${id} could not be deleted`);
+  const all = () => fs.readdirSync(root, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(root, path.join(f.parentPath, f.name)).replace(/\\/g, '/')).sort();
+
+  const here = () => all().filter((f) => !f.includes('.removing-'));
+
+  it.each(['install', 'uninstall', 'repair'])('%s leaves a state that is known, and can be done again', (step) => {
+    uninstall(sys, deps, placed().id);
+    const place = () => install(sys, deps, id, real);
+    const before = here();
+    const first = place();
+    const installed = here();
+    uninstall(sys, deps, first.id);
+    expect(here()).toEqual(before);
+    let failures = 0;
+    let left = 0;
+    for (let n = 1; ; n++) {
+      const begun = step === 'install' ? null : place();
+      if (step === 'repair') fs.rmSync(begun!.targetPath, { recursive: true });
+      const work = { install: place, uninstall: () => uninstall(sys, deps, begun!.id), repair: () => restoreMissingInstall(sys, deps, begun!.id) }[step]!;
+      const r = refuseAt(n, work);
+      const known = checkInstallations(sys, deps);
+      if (r.failed) {
+        failures++;
+        const now = here();
+        expect([before, installed], `call ${n}: ${r.failed}`).toContainEqual(now);
+        if (now.length === installed.length) expect(known, `call ${n}: ${r.failed}`).toMatchObject([{ state: 'ok' }]);
+        else if (step !== 'repair') expect(known, `call ${n}: ${r.failed}`).toEqual([]);
+        if (now.length === (step === 'uninstall' ? installed : before).length) expect(work, `call ${n}: ${r.failed}`).not.toThrow();
+      }
+      expect(here(), `call ${n}: ${r.failed}`).toEqual(step === 'uninstall' ? before : installed);
+      if (all().length > here().length) {
+        left++;
+        expect(notices(), `call ${n}`).toHaveLength(left);
+        expect(work, `call ${n}`).toThrow(/not installed/);
+        place();
+      }
+      for (const c of checkInstallations(sys, deps)) uninstall(sys, deps, c.id);
+      expect(all(), `call ${n}: ${r.failed}`).toEqual(before);
+      if (r.calls < n) break;
+    }
+    expect(failures).toBeGreaterThan(0);
+    expect(left).toBe(step === 'uninstall' ? 1 : 0);
+  });
 });

@@ -405,3 +405,50 @@ describe('bootstrap inside the authorization boundary (D-079)', () => {
     expect(getCapability(sys, 'local.svelte-evil')).toBeNull();
   });
 });
+
+describe('a disk that refuses at any moment', () => {
+  const refuseAt = (n: number, work: () => unknown) => {
+    let calls = 0;
+    const spies = (['writeFileSync', 'renameSync', 'mkdirSync', 'rmSync'] as const).map((name) => {
+      const real = fs[name] as (...a: any[]) => unknown;
+      return vi.spyOn(fs, name).mockImplementation(((...a: any[]) => {
+        if (++calls === n) throw Object.assign(new Error('EIO: the disk refused'), { code: 'EIO' });
+        return real(...a);
+      }) as never);
+    });
+    try {
+      work();
+      return { calls, failed: null };
+    } catch (e) {
+      return { calls, failed: String(e) };
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
+  };
+
+  it.each(['the first set-up', 'a later one with another skill', 'the rollback'])('%s can be run again, and the project is then as it was', (step) => {
+    const dir = write(mk('synaptome-bs-disk-'), PROJECTS.terraform);
+    const before = snapshot(dir);
+    const setUp = () => applyBootstrap(sys, deps, planBootstrap(sys, dir));
+    let failures = 0;
+    for (let n = 1; ; n++) {
+      const more = path.join(dir, 'requirements.txt');
+      if (step !== 'the first set-up') setUp();
+      if (step === 'a later one with another skill') fs.writeFileSync(more, 'fastapi==0.110\n');
+      const work = step === 'the rollback' ? () => rollbackBootstrap(sys, dir) : setUp;
+      const r = refuseAt(n, work);
+      if (r.failed) {
+        failures++;
+        expect(work, `call ${n}: ${r.failed}`).not.toThrow();
+      }
+      if (step === 'a later one with another skill') {
+        expect(fs.readFileSync(path.join(dir, LOCKFILE), 'utf8'), `call ${n}`).toContain('acme.fastapi-backend');
+        fs.rmSync(more);
+      }
+      if (step !== 'the rollback') rollbackBootstrap(sys, dir);
+      expect(snapshot(dir), `call ${n}: ${r.failed}`).toEqual(before);
+      if (r.calls < n) break;
+    }
+    expect(failures).toBeGreaterThan(0);
+  });
+});

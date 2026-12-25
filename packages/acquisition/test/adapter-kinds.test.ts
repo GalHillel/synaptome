@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AdapterRegistry, buildAdapterRegistry, claudeCodeAdapter, mcpEntryFor, sidecarOf, treeDigest } from '@synaptome/adapters';
 import { type CandidateDraft, type DiscoveryConnector, type FetchedFile, type Kind, getCandidate, getCapability, sha256, tempSystem } from '@synaptome/core';
 import { ConnectorRegistry, scan, syncSources } from '@synaptome/discovery';
-import { type Deps, applyUpdate, approve, evaluateCandidate, install, listInstallations, rollback, uninstall } from '../src/index';
+import { type Deps, applyUpdate, approve, checkInstallations, evaluateCandidate, install, listInstallations, restoreMissingInstall, rollback, uninstall } from '../src/index';
 
 const MIT = 'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software';
 const f = (p: string, content: string): FetchedFile => ({ path: p, content, size: content.length });
@@ -13,6 +13,7 @@ const agentMd = (extra = '') => `---\nname: code-reviewer\ndescription: Reviews 
 const commandMd = (extra = '') => `---\ndescription: Summarise the staged changes as release notes grouped by type.\nargument-hint: [version]\n---\nSummarise the staged changes for release $ARGUMENTS. Group by Added, Changed, Fixed.\n${'Lead with what users notice. '.repeat(10)}\n${extra}`;
 const serverJson = (over: Record<string, unknown> = {}) => JSON.stringify({ name: 'io.example/weather', description: 'Weather forecasts for a place and date', version: '1.2.0', remotes: [{ type: 'streamable-http', url: 'https://mcp.example.test/weather' }], ...over }, null, 2);
 
+import { refuseAt } from './refuse';
 let sys: ReturnType<typeof tempSystem>;
 let claudeRoot: string;
 let projectRoot: string;
@@ -259,5 +260,67 @@ describe('project MCP entries (.mcp.json)', () => {
     const { capId } = await acquire('weather');
     ensureSandbox(capId);
     expect(() => install(sys, deps, capId, { host: 'claude-code', scope: 'real', confirmReal: true })).toThrow(/installed only into a project/);
+  });
+});
+
+describe.each(['code-reviewer', 'release-notes', 'weather'])('%s when things go wrong outside', { timeout: 60_000 }, (name) => {
+  const USER = '{\n  "mcpServers": {\n    "mine": { "command": "my-server" }\n  }\n}\n';
+  const everything = () => [claudeRoot, projectRoot].flatMap((root) => fs.readdirSync(root, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name))).sort().map((file) => [file, fs.readFileSync(file, 'utf8').replace(/"installedAt": ?"[^"]*"/g, '')]);
+  const removeByHand = (target: string) => {
+    if (name === 'weather') fs.writeFileSync(path.join(projectRoot, '.mcp.json'), USER);
+    else fs.rmSync(target);
+  };
+  const ready = async () => {
+    fs.writeFileSync(path.join(projectRoot, '.mcp.json'), USER);
+    const { capId } = await acquire(name);
+    ensureSandbox(capId);
+    for (const i of liveFor(capId)) uninstall(sys, deps, i.id);
+    const before = everything();
+    const place = () => install(sys, deps, capId, { host: 'claude-code', scope: 'real', confirmReal: true });
+    return { before, place };
+  };
+
+  it('is missing after its owner deleted it by hand, and can be put back, placed again or forgotten', async () => {
+    const { before, place } = await ready();
+    const first = place();
+    const placed = everything();
+    for (const next of [() => restoreMissingInstall(sys, deps, first.id), place]) {
+      removeByHand(first.targetPath);
+      expect(checkInstallations(sys, deps)).toMatchObject([{ state: 'missing' }]);
+      next();
+      expect(checkInstallations(sys, deps)).toMatchObject([{ state: 'ok' }]);
+      expect(everything()).toEqual(placed);
+    }
+    removeByHand(first.targetPath);
+    for (const c of checkInstallations(sys, deps)) uninstall(sys, deps, c.id);
+    expect(everything()).toEqual(before);
+  });
+
+  it.each(['install', 'uninstall', 'repair'])('leaves a known state when the disk refuses during %s, and can be done again', async (step) => {
+    const { before, place } = await ready();
+    const first = place();
+    const placed = everything();
+    uninstall(sys, deps, first.id);
+    expect(everything()).toEqual(before);
+    let failures = 0;
+    for (let n = 1; ; n++) {
+      const begun = step === 'install' ? null : place();
+      if (step === 'repair') removeByHand(begun!.targetPath);
+      const work = step === 'install' ? place : () => (step === 'repair' ? restoreMissingInstall : uninstall)(sys, deps, begun!.id);
+      const r = refuseAt(n, work);
+      if (r.failed) {
+        failures++;
+        const at = `call ${n}: ${r.failed}`;
+        const states = checkInstallations(sys, deps).map((c) => c.state);
+        expect([[], ['ok'], ['missing']], at).toContainEqual(states);
+        if (states[0] === 'ok') expect(everything(), at).toEqual(placed);
+        if (step === 'uninstall' ? states.length : states[0] !== 'ok') expect(work, at).not.toThrow();
+      }
+      expect(everything(), `call ${n}: ${r.failed}`).toEqual(step === 'uninstall' ? before : placed);
+      for (const c of checkInstallations(sys, deps)) uninstall(sys, deps, c.id);
+      expect(everything(), `call ${n}: ${r.failed}`).toEqual(before);
+      if (r.calls < n) break;
+    }
+    expect(failures).toBeGreaterThan(0);
   });
 });

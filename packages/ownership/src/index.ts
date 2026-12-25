@@ -112,6 +112,12 @@ export class ChangedMeanwhile extends OwnershipError {
   }
 }
 
+export function replaceText(file: string, text: string | null, was: string | null) {
+  if (readText(file) !== was) throw new ChangedMeanwhile(file);
+  if (text == null) fs.rmSync(file, { force: true });
+  else writeAtomic(file, text);
+}
+
 export class Transaction {
   private touched = new Map<string, Touched>();
   private madeDirs: string[] = [];

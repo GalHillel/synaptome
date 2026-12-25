@@ -134,7 +134,19 @@ function keptText(home: string, rec: FileCopy | null | undefined, now: string | 
   }
 }
 
-const dropCopy = (home: string, rec: FileCopy | null | undefined) => rec && fs.rmSync(copyFile(home, rec.copy), { force: true });
+function dropCopies(home: string, records: (FileCopy | null | undefined)[]): string[] {
+  const stay: string[] = [];
+  for (const rec of records) {
+    if (!rec) continue;
+    const file = copyFile(home, rec.copy);
+    try {
+      fs.rmSync(file, { force: true });
+    } catch (e) {
+      stay.push(`${file} (a copy of an earlier file, which could not be deleted: ${e instanceof Error ? e.message : e})`);
+    }
+  }
+  return stay;
+}
 
 interface Step { file: string; before: string | null; after: string | null }
 const updateFile = (home: string, dir: string) => copyFile(home, `${sha256(comparablePath(dir)).slice(0, 24)}.update`);
@@ -371,7 +383,7 @@ export function bridgeInit(sys: Sys, projectDir: string, opts: { hook: boolean; 
       record.status = 'installed';
       txn.write(markerPath, jsonText(sealRecord(sys.home, dir, 'bridge', record)));
     } catch (e) {
-      for (const c of [record.settings, record.mcp.kept]) dropCopy(sys.home, c);
+      dropCopies(sys.home, [record.settings, record.mcp.kept]);
       throw withUnrestored(e, txn.rollback());
     }
     emit(sys.db, 'bridge.initialised', dir, { ...(served ? { mcpPath, skillPath } : {}), hook: !!record.hook, launcher: bin });
@@ -449,7 +461,7 @@ export function bridgeRemove(sys: Sys, projectDir: string): BridgeRemoval {
     } catch (e) {
       throw withUnrestored(e, txn.rollback());
     }
-    for (const c of [rec.settings, rec.mcp.kept]) dropCopy(sys.home, c);
+    kept.push(...dropCopies(sys.home, [rec.settings, rec.mcp.kept]));
     removeEmptyDirs([...rec.dirs, ...projectDirs(dir)]);
     for (const d of [dir, ...(rec.movedFrom ? [rec.movedFrom] : [])]) emit(sys.db, 'bridge.removed', d, { kept });
     return { dir, removed, kept };
@@ -634,12 +646,11 @@ export function bridgeUpdate(sys: Sys, projectDir: string, opts: { observe?: boo
       const left = txn.rollback();
       if (!left.length) {
         fs.rmSync(updateFile(sys.home, dir), { force: true });
-        for (const c of newCopies) dropCopy(sys.home, c);
+        dropCopies(sys.home, newCopies);
       }
       throw withUnrestored(e, left);
     }
-    if (!settingsCopy) dropCopy(sys.home, rec.settings);
-    if (!mcpCopy) dropCopy(sys.home, rec.mcp.kept);
+    kept.push(...dropCopies(sys.home, [settingsCopy ? null : rec.settings, mcpCopy ? null : rec.mcp.kept]));
     if (rec.lost != null) kept.push(`${settingsFile}#statusLine (the record names an earlier status line but cannot be trusted: ${rec.lost})`);
     if (rec.movedFrom) {
       resealPlaced(sys, dir, rec.movedFrom);

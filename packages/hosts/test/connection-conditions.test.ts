@@ -339,4 +339,98 @@ describe('a file that a person saves while Synaptome works on it', () => {
     expect(refusals).toContain('changed');
     expect(refusals).not.toContain('other');
   });
+
+  it('is never lost when a connection that was cut off is taken back', () => {
+    let tried = 0;
+    for (let n = 1; ; n++, tried++) {
+      fs.writeFileSync(config(), '{}');
+      const { record } = connect(ctx, claude, opts());
+      const file = path.join(ctx.home, 'connections', `${record.id}.json`);
+      fs.writeFileSync(file, JSON.stringify({ ...record, status: 'applying', journal: [{ file: config(), before: Buffer.from('{}').toString('base64'), afterSha: createHash('sha256').update(fs.readFileSync(config())).digest('hex') }] }));
+      if (savedAtRead(n, () => recoverConnections(ctx)).reads < n) break;
+      expect(mine(), `read ${n}`).toContain('mine');
+      recoverConnections(ctx);
+      for (const c of listConnections(ctx.home)) disconnect(ctx, c.id, claude);
+    }
+    expect(tried).toBeGreaterThan(1);
+  });
+});
+
+describe('a disk that refuses at any moment', { timeout: 60_000 }, () => {
+  const names = ['writeFileSync', 'renameSync', 'mkdirSync', 'rmSync'] as const;
+  const fullAt = (n: number, work: () => unknown) => {
+    let calls = 0;
+    const spies = names.map((name) => {
+      const real = fs[name] as (...a: any[]) => unknown;
+      return vi.spyOn(fs, name).mockImplementation(((...a: any[]) => {
+        if (++calls === n) throw Object.assign(new Error('EIO: the disk refused'), { code: 'EIO' });
+        return real(...a);
+      }) as never);
+    });
+    try {
+      work();
+      return { calls, failed: null };
+    } catch (e) {
+      return { calls, failed: String(e) };
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
+  };
+  const state = () => Object.fromEntries(files().map((f) => [f, fs.readFileSync(path.join(project, f), 'utf8')]));
+
+  it.each(['claude-code', 'codex', 'opencode', 'cursor', 'gemini-cli', 'qwen-code'])('leaves the files of a person as they were with %s, and the next try works', (id) => {
+    const m = host(id);
+    fs.writeFileSync(config(), '{"mcpServers":{"mine":{"command":"mine"}}}');
+    fs.writeFileSync(path.join(project, 'AGENTS.md'), '# Mine\n');
+    const before = state();
+    for (const step of ['connect', 'disconnect'] as const) {
+      let failures = 0;
+      for (let n = 1; ; n++) {
+        const begun = step === 'disconnect' ? connect(ctx, m, opts()).record.id : null;
+        const connected = state();
+        const r = fullAt(n, () => (begun ? disconnect(ctx, begun, m) : connect(ctx, m, opts())));
+        if (r.failed) {
+          failures++;
+          expect([before, connected], `${step}, write ${n}: ${r.failed}`).toContainEqual(state());
+        }
+        recoverConnections(ctx);
+        for (const c of listConnections(ctx.home)) disconnect(ctx, c.id, m);
+        expect(state(), `${step}, write ${n}: ${r.failed}`).toEqual(before);
+        expect(listConnections(ctx.home)).toEqual([]);
+        if (r.calls < n) break;
+      }
+      expect(failures, step).toBeGreaterThan(0);
+    }
+  });
+
+  it.each(['claude-code', 'codex', 'opencode', 'gemini-cli'])('leaves %s connected as before or renewed, never in between', (id) => {
+    const m = host(id);
+    const newer = { server: { command: 'node', args: ['/opt/newer.mjs', 'mcp'] }, cli: 'node "/opt/newer.mjs"' };
+    fs.writeFileSync(config(), '{"mcpServers":{"mine":{"command":"mine"}}}');
+    const before = state();
+    const { record } = connect(ctx, m, opts());
+    const connected = state();
+    disconnect(ctx, record.id, m);
+    connect(ctx, m, { ...opts(), ...newer });
+    const renewed = state();
+    disconnect(ctx, record.id, m);
+    let failures = 0;
+    for (let n = 1; ; n++) {
+      connect(ctx, m, opts());
+      const renew = () => renewConnections(ctx, [{ id: record.id, manifest: m, env: ctx.env, launch: newer }]);
+      const r = fullAt(n, renew);
+      if (r.failed) {
+        failures++;
+        expect([connected, renewed], `call ${n}: ${r.failed}`).toContainEqual(state());
+        renew();
+      }
+      expect(state(), `call ${n}: ${r.failed}`).toEqual(renewed);
+      expect(connectionState(ctx.home, listConnections(ctx.home)[0]).every((x) => x.state === 'ok'), `call ${n}`).toBe(true);
+      expect(fs.readdirSync(path.join(ctx.home, 'connections')).filter((f) => !f.endsWith('.json')), `call ${n}: ${r.failed}`).toEqual([]);
+      disconnect(ctx, record.id, m);
+      expect(state()).toEqual(before);
+      if (r.calls < n) break;
+    }
+    expect(failures).toBeGreaterThan(0);
+  });
 });

@@ -415,7 +415,7 @@ export function registerAcquisition(program: Command) {
           if (name === 'rollback') assertMayRollBack(ctx.sys, id, cliOrigin(ctx.json));
           const r = await guard(() => fn(ctx.sys, depsFor(ctx.sys), id, { force: !!opts.force }));
           ctx.out({ ok: true, installation: r }, () =>
-            [`${r.status.replace('_', ' ')}: ${id}`, `  target ${r.targetPath} ${r.restored ? `restored to installation ${r.restored} (from ${r.restoredFrom})` : r.restoredFrom ? `restored to what was there before (from ${r.restoredFrom})` : 'removed'}`, ...(r.preserved ? [`  your edited files were copied to ${r.preserved}`] : [])].join('\n'),
+            [`${r.status.replace('_', ' ')}: ${id}`, `  target ${r.targetPath} ${r.restored ? `restored to installation ${r.restored} (from ${r.restoredFrom})` : r.restoredFrom ? `restored to what was there before (from ${r.restoredFrom})` : 'removed'}`, ...(r.preserved ? [`  your edited files were copied to ${r.preserved}`] : []), ...r.leftBehind.map((f) => `  could not delete ${f}: close the program that holds it and delete it, the host may still read it`)].join('\n'),
           );
         }),
       );

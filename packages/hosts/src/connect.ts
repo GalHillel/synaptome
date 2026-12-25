@@ -35,14 +35,19 @@ function writeRecord(home: string, r: ConnectionRecord) {
   fs.mkdirSync(recordsDir(home), { recursive: true, mode: 0o700 });
   const file = recordFile(home, r.id);
   const tmp = `${file}.${process.pid}.tmp`;
-  const fd = fs.openSync(tmp, 'w', 0o600);
   try {
-    fs.writeFileSync(fd, jsonText(r));
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
+    const fd = fs.openSync(tmp, 'w', 0o600);
+    try {
+      fs.writeFileSync(fd, jsonText(r));
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    renameRetry(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
   }
-  renameRetry(tmp, file);
 }
 const RENEWING = '.renewing';
 const renewingFile = (home: string, id: string) => path.join(recordsDir(home), `${id}${RENEWING}`);
@@ -324,6 +329,7 @@ export function connect(ctx: ConnectContext, m: HostManifest, o: ConnectOptions 
         txn.write(file, w.after, w.before);
       }
       for (const a of artifacts) if (shaOf(current(a, read(a.file))) !== a.sha) throw new OwnershipError(`${a.file} does not read back as written`, a.file);
+      writeRecord(ctx.home, { ...record, dirs: txn.createdDirs().filter((d) => d !== plan.project), status: 'connected', journal: undefined });
     } catch (e) {
       const unrestored = txn.rollback();
       if (!unrestored.length && behind) writeRecord(ctx.home, behind);
@@ -333,7 +339,6 @@ export function connect(ctx: ConnectContext, m: HostManifest, o: ConnectOptions 
     record.dirs = txn.createdDirs().filter((d) => d !== plan.project);
     record.status = 'connected';
     delete record.journal;
-    writeRecord(ctx.home, record);
     return { plan, record };
   });
 }
@@ -366,8 +371,8 @@ function recover(ctx: ConnectContext, r: ConnectionRecord): { file: string; resu
     const txn = new Transaction();
     if (now === before) out.push({ file: j.file, result: 'untouched' });
     else if (now != null && sha256(now) === j.afterSha) {
-      if (before == null) txn.remove(j.file);
-      else txn.write(j.file, before);
+      if (before == null) txn.remove(j.file, now);
+      else txn.write(j.file, before, now);
       out.push({ file: j.file, result: 'restored' });
     } else if (now != null) {
       let next: string | null = now;
@@ -377,8 +382,8 @@ function recover(ctx: ConnectContext, r: ConnectionRecord): { file: string; resu
       }
       if (next === now) out.push({ file: j.file, result: 'kept' });
       else {
-        if (next == null) txn.remove(j.file);
-        else txn.write(j.file, next);
+        if (next == null) txn.remove(j.file, now);
+        else txn.write(j.file, next, now);
         out.push({ file: j.file, result: 'part-removed' });
       }
     }

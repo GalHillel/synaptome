@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { type EntryAddress, type HostEnv, type HostEvidence, type HostManifest, type McpTarget, type TextEdit, addEntry, configFile, detectHost, editBetween, existingLevels, featureStatus, fill, hostEnv, loadHosts, parseConfig, readEntry, removeEntry, resolveLocation, stdioEntry, undoEntry } from '@synaptome/hosts';
-import { OwnershipError, readText, writeAtomic } from '@synaptome/ownership';
-import { AdapterRegistry, TargetTaken, retryTransient, treeDigest } from './base';
-import { type CapabilityRecord, type FetchedFile, type HostAdapter, type HostDetection, type Kind, type TargetOps, LEGACY, PRODUCT, defaultClaudeRoot, findProgram, hashFiles, isLicenceOrNotice, parseFrontmatter, readTree, safeRel, slug } from '@synaptome/core';
+import { OwnershipError, readText, replaceText, writeAtomic } from '@synaptome/ownership';
+import { AdapterRegistry, TargetTaken, leftBehind, retryTransient, treeDigest } from './base';
+import { type CapabilityRecord, type FetchedFile, type HostAdapter, type HostDetection, type Kind, type TargetOps, LEGACY, PRODUCT, defaultClaudeRoot, findProgram, hashFiles, isLicenceOrNotice, parseFrontmatter, processAlive, readTree, safeRel, slug } from '@synaptome/core';
 
 export * from './base';
 
@@ -41,6 +41,7 @@ const readJsonFile = (file: string): any => {
 
 export const dirOps: TargetOps = {
   exists: (t) => fs.existsSync(t),
+  onlyRecordLeft: () => false,
   owner(t) {
     const mp = markerPath(t);
     return (mp && readJsonFile(mp)?.capabilityId) || null;
@@ -62,7 +63,19 @@ export const dirOps: TargetOps = {
   discard: (t) => removeTree(t),
 };
 
+function clearLeftBehind(t: string) {
+  for (const dir of leftBehind(t)) {
+    const pid = Number(dir.slice(dir.lastIndexOf('-') + 1));
+    if (pid !== process.pid && processAlive(pid)) continue;
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+    }
+  }
+}
+
 export function removeTree(t: string) {
+  clearLeftBehind(t);
   if (!fs.lstatSync(t, { throwIfNoEntry: false })) return;
   const leaving = path.join(path.dirname(t), `.${path.basename(t)}.removing-${process.pid}`);
   try {
@@ -70,11 +83,12 @@ export function removeTree(t: string) {
   } catch (e: any) {
     throw new Error(`${t} is in use by another program and was left as it is (${e.code ?? e.message})`);
   }
-  fs.rmSync(leaving, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  clearLeftBehind(t);
 }
 
 function writeSkillDir(cap: CapabilityRecord, files: FetchedFile[], target: string, host: string) {
   if (fs.existsSync(target)) throw new TargetTaken(`Refusing to write into existing directory: ${target}`);
+  clearLeftBehind(target);
   fs.mkdirSync(target, { recursive: true });
   for (const f of files) {
     const dest = path.join(target, safeRel(f.path));
@@ -111,6 +125,7 @@ export const sidecarOf = (file: string) => `${file}.${PRODUCT.markerFile.replace
 
 export const fileOps: TargetOps = {
   exists: (t) => fs.existsSync(t) || fs.existsSync(sidecarOf(t)),
+  onlyRecordLeft: (t) => !fs.existsSync(t) && fs.existsSync(sidecarOf(t)),
   owner: (t) => readJsonFile(sidecarOf(t))?.capabilityId ?? null,
   fingerprint(t) {
     if (!fileOps.exists(t)) return null;
@@ -372,8 +387,8 @@ export function mcpOpsFor(place: McpPlace): TargetOps & { write(cap: CapabilityR
     const text = readText(file);
     if (text != null) {
       const next = withoutEntry(text, name, file, rec);
-      if (nothingIn(next, file) && (rec?.created || rec?.before === null)) fs.rmSync(file, { force: true });
-      else if (next !== text) writeAtomic(file, next);
+      if (nothingIn(next, file) && (rec?.created || rec?.before === null)) replaceText(file, null, text);
+      else if (next !== text) replaceText(file, next, text);
     }
     if (rec) {
       forget(ledger, name);
@@ -387,6 +402,14 @@ export function mcpOpsFor(place: McpPlace): TargetOps & { write(cap: CapabilityR
         return entryIn(readText(file), name, file) !== undefined || !!recordOf(ledgerOf(file), name);
       } catch {
         return true;
+      }
+    },
+    onlyRecordLeft(t) {
+      const { file, name } = splitEntry(t);
+      try {
+        return entryIn(readText(file), name, file) === undefined && !!recordOf(ledgerOf(file), name);
+      } catch {
+        return false;
       }
     },
     owner(t) {
@@ -420,8 +443,8 @@ export function mcpOpsFor(place: McpPlace): TargetOps & { write(cap: CapabilityR
       let next = text == null ? null : withoutEntry(text, name, file, recordOf(ledger, name));
       if (saved.entry !== null) next = addEntry(next ?? '', address(name), saved.entry, file);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      if (saved.hadFile === false && nothingIn(next, file)) fs.rmSync(file, { force: true });
-      else if (next != null && next !== text) writeAtomic(file, next);
+      if (saved.hadFile === false && nothingIn(next, file)) replaceText(file, null, text);
+      else if (next != null && next !== text) replaceText(file, next, text);
       if (saved.record) ledger.entries[name] = saved.record;
       else forget(ledger, name);
       writeLedger(file, ledger);
@@ -443,7 +466,7 @@ export function mcpOpsFor(place: McpPlace): TargetOps & { write(cap: CapabilityR
       fs.mkdirSync(path.dirname(file), { recursive: true });
       ledger.entries[name] = { capabilityId: cap.id, entryHash: sha(canon(entry)), contentHash: hashFiles(files), source: cap.provenance.url, installedAt: new Date().toISOString(), keep: existingLevels(text ?? '', place.format, place.key, file), edit: { removed, inserted, atEnd }, ...(text == null ? { created: true } : {}) };
       writeLedger(file, ledger);
-      writeAtomic(file, next);
+      replaceText(file, next, text);
     },
     verify(cap, target) {
       const { file, name } = splitEntry(target);
@@ -487,6 +510,7 @@ export function targetOpsFor(mcp: TargetOps): TargetOps {
     exists: (t) => ops[shapeOf(t)].exists(t),
     owner: (t) => ops[shapeOf(t)].owner(t),
     fingerprint: (t) => ops[shapeOf(t)].fingerprint(t),
+    onlyRecordLeft: (t) => ops[shapeOf(t)].onlyRecordLeft(t),
     payloadHash: (t) => ops[shapeOf(t)].payloadHash(t),
     backup: (t, d) => ops[shapeOf(t)].backup(t, d),
     restore: (d, t) => ops[shapeOf(t)].restore(d, t),

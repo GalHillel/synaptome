@@ -187,6 +187,7 @@ export interface HostDetection {
 }
 export interface TargetOps {
   exists(target: string): boolean;
+  onlyRecordLeft(target: string): boolean;
   owner(target: string): string | null;
   fingerprint(target: string): string | null;
   payloadHash(target: string): string | null;

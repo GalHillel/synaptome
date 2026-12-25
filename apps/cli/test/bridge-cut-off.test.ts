@@ -225,3 +225,47 @@ describe('a file that a person saves while the bridge works on it', () => {
     expect(tried).toBeGreaterThan(1);
   });
 });
+
+it.each(['init', 'update', 'remove'])('a disk that refuses at any moment of %s leaves the files as they were before or after it', (step) => {
+  const state = () => Object.fromEntries(fs.readdirSync(project, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name)).sort().map((f) => [path.relative(project, f), text(f)]));
+  const own = '{"mine": "kept"}\n';
+  put(mcpFile(), own);
+  put(settings(), own);
+  const before = state();
+  const hooks = { hook: true, mcp: true, observe: false };
+  let failures = 0;
+  for (let n = 1; ; n++) {
+    if (step !== 'init') bridgeInit(sys, project, hooks);
+    const start = state();
+    let calls = 0;
+    const spies = (['writeFileSync', 'renameSync', 'mkdirSync', 'rmSync'] as const).map((name) => {
+      const real = fs[name] as (...a: any[]) => unknown;
+      return vi.spyOn(fs, name).mockImplementation(((...a: any[]) => {
+        if (++calls === n) throw Object.assign(new Error('EIO: the disk refused'), { code: 'EIO' });
+        return real(...a);
+      }) as never);
+    });
+    let failed: unknown = null;
+    let named = '';
+    try {
+      if (step === 'init') bridgeInit(sys, project, hooks);
+      else if (step === 'update') named = bridgeUpdate(sys, project, { observe: true }).kept.join('\n');
+      else named = bridgeRemove(sys, project).kept.join('\n');
+    } catch (e) {
+      failed = e;
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
+    if (failed) {
+      failures++;
+      expect(state(), `call ${n}: ${failed}`).toEqual(start);
+    }
+    const told = copies().filter((c) => named.includes(c));
+    if (fs.existsSync(marker())) bridgeRemove(sys, project);
+    expect(state(), `call ${n}: ${failed}`).toEqual(before);
+    expect(copies().filter((c) => !told.includes(c)), `call ${n}: ${failed}`).toEqual([]);
+    for (const c of told) fs.rmSync(path.join(sys.home, 'backups', 'projects', c), { force: true });
+    if (calls < n) break;
+  }
+  expect(failures).toBeGreaterThan(0);
+});

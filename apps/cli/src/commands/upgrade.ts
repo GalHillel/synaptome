@@ -112,7 +112,15 @@ function restoreDatabase(dbFile: string, from: string, backupsDir: string): stri
   const aside = path.join(backupsDir, `${PRODUCT.bin}-pre-rollback-${Date.now()}.db`);
   fs.copyFileSync(dbFile, aside);
   const part = `${dbFile}.part`;
-  fs.copyFileSync(from, part);
+  try {
+    fs.copyFileSync(from, part);
+  } catch (e) {
+    try {
+      fs.rmSync(part, { force: true });
+    } catch {
+    }
+    throw e;
+  }
   for (const s of ['-wal', '-shm']) fs.rmSync(dbFile + s, { force: true });
   renameRetry(part, dbFile);
   return aside;
@@ -133,6 +141,11 @@ export function dropOldCopies(versions: string, records: UpgradeRecord[]): void 
   for (const r of records.slice(0, -KEPT_COPIES)) {
     const file = path.resolve(r.previousPackage);
     if (path.dirname(file) === path.resolve(versions) && !needed.has(file)) fs.rmSync(file, { force: true });
+  }
+  for (const name of fs.readdirSync(versions)) {
+    const file = path.resolve(versions, name);
+    const copy = name.startsWith(`${PRODUCT.bin}-`) && name.endsWith('.tgz') && !needed.has(file);
+    if (copy || /^half-written-\d+$/.test(name)) fs.rmSync(file, { recursive: true, force: true });
   }
 }
 
@@ -265,8 +278,12 @@ export async function upgrade(ctx: Ctx, inst: Installation, spec: string, record
     if (schemaOf(sys.db) > rec.fromSchema) {
       if (sys.db.seize()) {
         sys.close();
-        const aside = restoreDatabase(dbFile, dbBackup, backupsDir);
-        detail += `; database restored from before the upgrade (the migrated one is kept at ${aside})`;
+        try {
+          const aside = restoreDatabase(dbFile, dbBackup, backupsDir);
+          detail += `; database restored from before the upgrade (the migrated one is kept at ${aside})`;
+        } catch (e: any) {
+          detail += `; the database was already changed for the new version and could not be put back (${e.message}); make room on the disk and put this copy back as ${dbFile}: ${dbBackup}`;
+        }
       } else detail += `; the database was already changed for the new version and another program has it open, so it was left; close that program and put this copy back as ${dbFile}: ${dbBackup}`;
     }
     rec.status = ok ? 'failed-restored' : 'failed-unrestored';
@@ -329,7 +346,12 @@ export function rollbackUpgrade(ctx: Ctx, inst: Installation, records: UpgradeRe
   let aside: string | null = null;
   if (plan.action === 'restore') {
     sys.close();
-    aside = restoreDatabase(dbFile, rec.dbBackup, backupsDir);
+    try {
+      aside = restoreDatabase(dbFile, rec.dbBackup, backupsDir);
+    } catch (e: any) {
+      const back = putBack(inst, current, home, versions);
+      throw new CliError(`${back.ok ? `Nothing was rolled back; version ${inst.version} is in place` : `The rollback failed and version ${inst.version} could not be put back`}: the database could not be replaced (${e.message})${back.detail}`, EXIT.error);
+    }
   }
   const d = runInstalled(inst, home, ['--json', 'doctor']);
   rec.status = 'rolled-back';

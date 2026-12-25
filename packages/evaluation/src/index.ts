@@ -182,6 +182,23 @@ export function importedRunner(dir: string, producedBy: string, input?: string):
 
 const STOP_MS = 5000;
 const modelWorkDirs = new Set<string>();
+const WORK_DIR = 'synaptome-model-';
+const LEFT_BEHIND_MS = 24 * 60 * 60 * 1000;
+function removeLeftBehind() {
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith(WORK_DIR));
+  } catch {
+  }
+  for (const name of names) {
+    const dir = path.join(os.tmpdir(), name);
+    try {
+      const st = fs.lstatSync(dir);
+      if (st.isDirectory() && Date.now() - st.mtimeMs > LEFT_BEHIND_MS && (!process.getuid || st.uid === process.getuid())) fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+    }
+  }
+}
 process.once('exit', () => {
   for (const d of modelWorkDirs) fs.rmSync(d, { recursive: true, force: true });
 });
@@ -238,7 +255,8 @@ export function claudeCliProvider(opts: { model?: string; exec?: typeof runProce
   let work: string | null = null;
   const workDir = () => {
     if (!work || !fs.existsSync(path.join(work, 'no-mcp.json'))) {
-      work = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-model-'));
+      removeLeftBehind();
+      work = fs.mkdtempSync(path.join(os.tmpdir(), WORK_DIR));
       fs.writeFileSync(path.join(work, 'no-mcp.json'), '{"mcpServers":{}}');
       modelWorkDirs.add(work);
     }

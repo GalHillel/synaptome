@@ -5,7 +5,7 @@ import { type Deps, applyAutonomy, approve, evaluateCandidate, grantCovering } f
 import { type CandidateDraft, type DiscoveryConnector, PRODUCT, type Sys, comparablePath, emit, isOwnerChannel, estimateTokens, getCandidate, getCapability, listCapabilities } from '@synaptome/core';
 import { ConnectorRegistry, scan, syncSources } from '@synaptome/discovery';
 import { type HookEntry, foreignOrchestrators, foreignPromptTools, hooksFrom, mcpFrom } from '@synaptome/host-doctor';
-import { readJsonStrict, sha256 } from '@synaptome/ownership';
+import { jsonText, readJsonStrict, sha256, writeAtomic } from '@synaptome/ownership';
 import { defaultStrategy } from '@synaptome/router';
 import { bridgeInit, bridgeRemove, bridgeStatus } from './commands/bridge';
 import { CliError, EXIT } from './ctx';
@@ -188,17 +188,19 @@ export function applyBootstrap(sys: Sys, deps: Deps, plan: BootstrapPlan, o: { a
   return { placed: lock.items.map((i) => i.capabilityId), skipped, lockfile: file, bridged: true, withdrawn };
 }
 
+const wroteLock = (rec: any, now: string) => now === rec?.lockSha || (typeof rec?.replaces === 'string' && now === rec.replaces);
+
 function checkLockWritable(dir: string, reproduces?: string) {
   const file = path.join(dir, LOCKFILE);
   const rec = readJson(path.join(dir, RECORD));
   const now = fs.existsSync(file) ? sha(fs.readFileSync(file, 'utf8')) : null;
-  if (now && now !== reproduces && now !== rec?.lockSha) throw new Error(`${file} exists and was not written by ${PRODUCT.bin} bootstrap (or was edited since); nothing was changed. To set the project up from it: ${PRODUCT.bin} bootstrap --from-lock ${LOCKFILE}`);
+  if (now && now !== reproduces && !wroteLock(rec, now)) throw new Error(`${file} exists and was not written by ${PRODUCT.bin} bootstrap (or was edited since); nothing was changed. To set the project up from it: ${PRODUCT.bin} bootstrap --from-lock ${LOCKFILE}`);
 }
 function writeLock(dir: string, lock: Lockfile, reproduces?: string): string {
   checkLockWritable(dir, reproduces);
   const file = path.join(dir, LOCKFILE);
   const existing = readJson(path.join(dir, RECORD));
-  const record = (lockSha: string, created: boolean) => fs.writeFileSync(path.join(dir, RECORD), `${JSON.stringify({ lockSha, at: lock.generatedAt, ...(created ? {} : { created }) }, null, 2)}\n`);
+  const record = (lockSha: string, created: boolean, replaces?: string) => writeAtomic(path.join(dir, RECORD), jsonText({ lockSha, ...(replaces ? { replaces } : {}), at: lock.generatedAt, ...(created ? {} : { created }) }));
   if (reproduces && fs.existsSync(file) && sha(fs.readFileSync(file, 'utf8')) === reproduces) {
     if (existing?.lockSha !== reproduces) record(reproduces, false);
     return file;
@@ -207,8 +209,8 @@ function writeLock(dir: string, lock: Lockfile, reproduces?: string): string {
   const prev = fs.existsSync(file) ? readJson(file) : null;
   const same = (l: any) => JSON.stringify([l?.items, l?.coexistence, l?.contextTokens]);
   if (prev && same(prev) === same(lock)) return file;
-  fs.writeFileSync(file, text);
-  record(sha(text), existing?.created !== false);
+  record(sha(text), existing?.created !== false, prev ? sha(fs.readFileSync(file, 'utf8')) : undefined);
+  writeAtomic(file, text);
   return file;
 }
 
@@ -226,7 +228,7 @@ export function rollbackBootstrap(sys: Sys, projectDir: string): { removed: stri
   const file = path.join(dir, LOCKFILE);
   if (rec && fs.existsSync(file)) {
     if (rec.created === false) kept.push(`${file} (it was in the project before bootstrap)`);
-    else if (sha(fs.readFileSync(file, 'utf8')) === rec.lockSha) {
+    else if (wroteLock(rec, sha(fs.readFileSync(file, 'utf8')))) {
       fs.rmSync(file);
       removed.push(file);
     } else kept.push(`${file} (edited after bootstrap)`);

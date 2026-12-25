@@ -51,3 +51,13 @@ export function retryTransient<T>(fn: () => T): T {
     }
   }
 }
+
+export function leftBehind(t: string): string[] {
+  const start = `.${path.basename(t)}.removing-`;
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(path.dirname(t));
+  } catch {
+  }
+  return names.filter((n) => n.startsWith(start) && /^\d+$/.test(n.slice(start.length))).map((n) => path.join(path.dirname(t), n));
+}

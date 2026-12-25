@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { AdapterRegistry, TargetTaken, treeDigest } from '@synaptome/adapters/base';
+import { AdapterRegistry, TargetTaken, leftBehind, treeDigest } from '@synaptome/adapters/base';
 import { readHostPackage } from '@synaptome/connectors';
 import {
   type CandidateRow, type CapabilityRecord, type CapabilityRow, type FetchedFile, type FetchedPackage, type GateCheck, type HostAdapter, type PermissionPolicy, type Sys,
@@ -725,6 +725,7 @@ function versionToInstall(sys: Sys, capabilityId: string, contentHash?: string) 
 }
 
 const wasEdited = (adapter: HostAdapter, target: string, inst: { treeHash: string | null; contentHash: string }) => {
+  if (adapter.ops.onlyRecordLeft(target)) return false;
   if (inst.treeHash) return adapter.ops.fingerprint(target) !== inst.treeHash;
   const payload = adapter.ops.payloadHash(target);
   return payload !== null && payload !== inst.contentHash;
@@ -785,7 +786,7 @@ export function install(sys: Sys, deps: Deps, capabilityId: string, opts: Instal
     if (prev && ours) {
       const edited = wasEdited(adapter, target, mapInst(prev));
       if (edited && !opts.force) throw new AcquisitionError('modified', `${target} was changed after Synaptome installed it; nothing was replaced`, `copy your changes elsewhere, or repeat with --force: the changed files are then copied under ${path.join(sys.paths.backups, 'installs')} first`);
-      if (!edited && prev.content_hash === contentHash) return mapInst(prev);
+      if (!edited && !ops.onlyRecordLeft(target) && prev.content_hash === contentHash) return mapInst(prev);
     }
 
     const id = `i-${shortHash(`${capabilityId}|${opts.host}|${opts.scope}|${contentHash}|${Date.now()}|${process.pid}|${Math.random()}`, 10)}`;
@@ -866,6 +867,7 @@ export interface RemovalResult extends InstallationRow {
   restored: string | null;
   restoredFrom: 'backup' | 'snapshot' | null;
   preserved: string | null;
+  leftBehind: string[];
 }
 
 function removeInstall(sys: Sys, deps: Deps, installationId: string, mode: 'rolled_back' | 'uninstalled', opts: { force?: boolean } = {}): RemovalResult {
@@ -923,7 +925,9 @@ function removeInstall(sys: Sys, deps: Deps, installationId: string, mode: 'roll
       if (restored) sys.db.run("UPDATE installations SET status='installed', tree_hash=?, updated_at=? WHERE id=?", restoredTree, now, restored);
       emit(sys.db, mode === 'rolled_back' ? 'install.rolled-back' : 'install.uninstalled', inst.capabilityId, { installationId, host: inst.host, scope: inst.scope, target, restored, restoredFrom: source?.kind ?? null, preserved });
     });
-    return { ...getInstallation(sys, installationId)!, restored, restoredFrom: source?.kind ?? null, preserved };
+    const left = leftBehind(target);
+    if (left.length) notify(sys, { level: 'warning', kind: 'policy', subject: inst.capabilityId, title: `Files of ${inst.capabilityId} could not be deleted`, body: `It is no longer installed, but the host may still find its files in ${left.join(', ')}. Close the program that holds them and delete that folder` });
+    return { ...getInstallation(sys, installationId)!, restored, restoredFrom: source?.kind ?? null, preserved, leftBehind: left };
   });
 }
 
@@ -950,6 +954,7 @@ export function checkInstallations(sys: Sys, deps: Deps): InstallCheck[] {
       const actual = adapter.ops.fingerprint(i.targetPath);
       if (!actual) return { ...base, state: 'missing' as const, detail: 'the installed files are gone from the host' };
       if (!ownsTarget(adapter, i.targetPath, i.capabilityId)) return { ...base, state: 'not-ours' as const, detail: 'the target no longer carries Synaptome\'s record; left alone' };
+      if (adapter.ops.onlyRecordLeft(i.targetPath)) return { ...base, state: 'missing' as const, detail: 'the installed files are gone from the host' };
       if (wasEdited(adapter, i.targetPath, i)) return { ...base, state: 'modified' as const, detail: 'changed after install; left alone (your edits are never overwritten)' };
       return { ...base, state: 'ok' as const, detail: 'matches the installed fingerprint' };
     } catch (e: any) {
@@ -967,7 +972,8 @@ export function restoreMissingInstall(sys: Sys, deps: Deps, installationId: stri
   const adapter = deps.adapters.get(inst.host);
   return withHostLock(sys, inst.targetPath, () => {
     if (!isLive(getInstallation(sys, installationId))) throw new AcquisitionError('invalid', `${installationId} is not a live managed installation any more`);
-    if (adapter.ops.fingerprint(inst.targetPath)) throw new AcquisitionError('conflict', `${inst.targetPath} exists; only missing installations are restored`);
+    const recordOnly = ownsTarget(adapter, inst.targetPath, inst.capabilityId) && adapter.ops.onlyRecordLeft(inst.targetPath);
+    if (!recordOnly && adapter.ops.fingerprint(inst.targetPath)) throw new AcquisitionError('conflict', `${inst.targetPath} exists; only missing installations are restored`);
     let current: { files: FetchedFile[]; contentHash: string } | null = null;
     try {
       current = snapshotProvider(sys).read(inst.capabilityId);
@@ -980,6 +986,7 @@ export function restoreMissingInstall(sys: Sys, deps: Deps, installationId: stri
     if (!cap) throw new AcquisitionError('not-found', `No capability "${inst.capabilityId}"`);
     let ver: { ok: boolean; detail: string };
     try {
+      if (recordOnly) adapter.remove(inst.targetPath);
       adapter.materialize(cap.record, files, inst.targetPath);
       ver = adapter.verify(cap.record, inst.targetPath);
       if (!ver.ok) throw new Error(`verification failed: ${ver.detail}`);

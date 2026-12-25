@@ -114,21 +114,24 @@ export const isRepositoryLicence = (file: string) => file.startsWith('.upstream/
 
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 const TOKEN_WEIGHTS: [RegExp, number][] = [
-  [/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}]/gu, 1],
-  [/(?![\p{Script=Latin}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])\p{L}/gu, 0.5],
+  [/\p{Script=Ethiopic}+/gu, 2.2],
+  [/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}]+/gu, 0.9],
+  [/[\p{Script=Khmer}\p{Script=Myanmar}]+/gu, 0.6],
+  [/(?:(?![\x00-\x7f])\p{Script=Latin})+/gu, 1],
+  [/(?:(?!\p{Script=Latin})[\p{L}\p{M}])+/gu, 0.4],
 ];
 
 export function estimateTokens(text: string): number {
   if (/^[\x00-\x7f]*$/.test(text)) return Math.ceil(text.length / 4);
-  let rest = text.length;
+  let rest = text;
   let tokens = 0;
   for (const [pattern, weight] of TOKEN_WEIGHTS) {
-    for (const match of text.match(pattern) ?? []) {
-      rest -= match.length;
-      tokens += weight;
-    }
+    rest = rest.replace(pattern, (letters) => {
+      tokens += letters.length * weight;
+      return '';
+    });
   }
-  return Math.ceil(tokens + rest / 4);
+  return Math.ceil(tokens + rest.length / 4);
 }
 
 export function clipToTokens(text: string, max: number): string {

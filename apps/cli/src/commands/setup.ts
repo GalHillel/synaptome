@@ -429,7 +429,7 @@ export async function uninstallEverything(ctx: Ctx, opts: { yes?: boolean; delet
     if (!next) break;
     try {
       const r = rollback(sys, deps, next.id, { force: !!opts.force });
-      done.installs.push({ id: next.id, result: `rolled back${r.preserved ? `; edited files copied to ${r.preserved}` : ''}` });
+      done.installs.push({ id: next.id, result: `rolled back${r.preserved ? `; edited files copied to ${r.preserved}` : ''}${r.leftBehind.length ? `; could not delete ${r.leftBehind.join(', ')}` : ''}` });
     } catch (e: any) {
       done.installs.push({ id: next.id, result: `kept: ${e.message}` });
     }
