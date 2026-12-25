@@ -74,8 +74,9 @@ it('shows what the agent would get and starts nothing with --dry-run', async () 
 
 it('explains why an agent cannot be started', async () => {
   const why = async (args: string[]) => run(args).then(() => 'started', (e) => `${e.message} | ${e.hint}`);
-  expect(await why(['claude-code', 'x'])).toMatch(/asks Synaptome about every message by itself.*hosts connect claude-code/);
-  expect(await why(['cursor', 'x'])).toMatch(/documents no way to be started with a request.*goose/);
+  expect(await why(['claude-code', 'x'])).toMatch(/asks Synaptome about every message by itself.*hosts connect claude-code --project \. --yes$/);
+  expect(await why(['cursor', 'x'])).toMatch(/asks Synaptome about every message by itself.*hosts connect cursor --project \. --hook --yes$/);
+  expect(await why(['zed', 'x'])).toMatch(/documents no way to be started with a request.*goose/);
   expect(await why(['nobody', 'x'])).toMatch(/No agent "nobody".*goose/);
   expect(await why(['copilot', 'x'])).toMatch(/GitHub Copilot CLI was not found on PATH/);
   expect(await why(['goose', '--', '--yolo'])).toMatch(/does not start with "-"/);

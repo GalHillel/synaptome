@@ -27,7 +27,7 @@ it differs from them.
 | [OpenAI Codex CLI](https://learn.chatgpt.com/docs) | native verified | native verified | native verified (project scope) | experimental | 0.179.0 |
 | [GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli) | configuration verified (user scope) | native verified | native verified (project scope) | – | 1.0.129 |
 | [Crush](https://github.com/charmbracelet/crush) | protocol compatible | experimental | – | – | – |
-| [Cursor](https://cursor.com/docs) | protocol compatible | experimental | experimental | – | – |
+| [Cursor](https://cursor.com/docs) | protocol compatible | experimental | experimental | experimental | – |
 | [Devin (formerly Windsurf)](https://docs.devin.ai) | protocol compatible | experimental | experimental | experimental | – |
 | [Factory Droid](https://docs.factory.com) | native verified | experimental | experimental | experimental | 1.38.1 |
 | [Gemini CLI](https://geminicli.com/docs) | native verified | native verified | experimental | experimental | 0.74.1 |
@@ -86,12 +86,12 @@ and why.
 | OpenAI Codex CLI | every message, by a hook or plugin | yes | 208 of 208 (0.180.0) | It runs a hook only after you accept it once in /hooks. The line appears in the terminal interface. |
 | GitHub Copilot CLI | when the model decides to, by MCP and instructions | no | – | the output of its prompt hook is dropped, so nothing can be added to a prompt; the instruction block is used instead |
 | Crush | when the model decides to, by MCP and instructions | no | – | no prompt event confirmed |
-| Cursor | when the model decides to, by MCP and instructions | no | – | its submit hook validates prompts and adds no context; the session-start output format was not confirmed |
+| Cursor | when the model decides to, by MCP and instructions | no | not tried; written from the documentation | The hook is added only with `--hook`: it was written from the documentation and never tried inside Cursor. The text comes after the first tool, so a request that is answered without a tool gets nothing. |
 | Devin (formerly Windsurf) | every message, by a hook or plugin | no | not tried; written from the documentation | It shows no line. |
 | Factory Droid | every message, by a hook or plugin | yes | not tried; written from the documentation | It needs an account, so it was not tried. |
 | Gemini CLI | every message, by a hook or plugin | yes | 204 of 208 (0.74.1) |  |
 | Goose | when the model decides to, by MCP and instructions | no | – | its prompt hook is for observation; its output is logged, not added to the prompt |
-| Grok Build | when the model decides to, by MCP and instructions | no | – | its prompt hook can only block a prompt, not add context; the instruction block is used instead |
+| Grok Build | when the model decides to, by MCP and instructions | no | – | its prompt hook can only block a prompt, and no hook is documented to give text to the model; the instruction block is used instead |
 | Hermes Agent | when the model decides to, by MCP and instructions | no | – | its shell hooks use another contract and need an approval of their own |
 | JetBrains Junie | when the model decides to, by MCP and instructions | no | – | project hooks are ignored by default and the output format was not confirmed |
 | Kilo Code | every message, by a hook or plugin | yes | 208 of 208 (7.11.3) |  |

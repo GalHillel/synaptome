@@ -141,6 +141,8 @@ Every command takes `--json`, `--home <folder>` and `--help`.
 | `route` | | selects capabilities for a task |
 | `run` | | selects capabilities for a request, then starts an agent that has no hook with both |
 | `output` | | prints the whole output of a command that was shortened for an agent, or only some lines of it |
+| `capsules` | `list` `learn` `run` `undo` `forget` | programs learned from jobs that repeat in a project: shows them, checks a new one against the earlier results, runs one, takes its files back, deletes them |
+| `usage` | | shows the tokens that Claude Code and Codex used, read from their logs |
 | `activate` | | gives the text of one capability |
 | `outcome` | | records how a task went |
 | `decisions` | | the history of routing |

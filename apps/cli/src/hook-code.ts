@@ -1,17 +1,24 @@
 import { LONGEST_SMALL_STEP, appendSpool, estimateTokens, openForHook } from '@synaptome/core';
-import type { Named } from '@synaptome/code/request';
 import { withContext } from './hook-line';
 import { keepSent, sentTo } from './hook-state';
 import type { HookHost } from './ranker-client';
 
-const LONGEST_CONTEXT = 9800;
-const LONGEST_IN: Record<string, number> = { codex: 7500 };
-
 export interface InProject { session: string; project: string; host: HookHost }
 
-function give(home: string, { session, project, host }: InProject, sent: Record<string, string>, found: Named, reason: string): void {
-  keepSent(home, session, { ...sent, ...found.sent });
-  appendSpool(home, { ts: new Date().toISOString(), sid: session, host: host.id, ev: 'code', project, tokens: estimateTokens(found.text), reason });
+function gave(home: string, { session, project, host }: InProject, text: string, reason: string): void {
+  appendSpool(home, { ts: new Date().toISOString(), sid: session, host: host.id, ev: 'code', project, tokens: estimateTokens(text), reason });
+}
+
+type Sent = Record<string, string>;
+interface Found { text: string | null; sent: Sent; replaces?: boolean }
+
+async function added(home: string, at: InProject, reason: string, find: (sent: Sent) => Promise<Found | null>): Promise<Found | null> {
+  const sent = sentTo(home, at.session);
+  const found = await find(sent);
+  if (!found) return null;
+  keepSent(home, at.session, { ...sent, ...found.sent });
+  if (found.text && !found.replaces) gave(home, at, found.text, reason);
+  return found;
 }
 
 export async function withProject(home: string | undefined, output: string | null, asked: InProject & { text: string }): Promise<string | null> {
@@ -19,43 +26,22 @@ export async function withProject(home: string | undefined, output: string | nul
   const sys = openForHook(home);
   if (!sys) return output;
   try {
-    const { inRequest: named, map, whole } = sys.settings().code;
+    const { capsules: { enabled }, code: { inRequest: named, map, whole } } = sys.settings();
+    const said = enabled && (await import('@synaptome/capsules')).forRequest(sys.home, asked);
+    if (said) {
+      gave(sys.home, asked, said, 'for a job that repeats');
+      return withContext(asked.host, output, said);
+    }
     if (!named && !map && !whole) return output;
-    const { projectForRequest, scanned } = await import('@synaptome/code/request');
-    const sent = sentTo(sys.home, asked.session);
-    const most = (LONGEST_IN[asked.host.id] ?? LONGEST_CONTEXT) - (output?.length ?? 0);
-    const found = projectForRequest(asked.project, asked.text, { named, map, whole, sent, most, lookup: () => scanned(asked.project) });
-    if (!found) return output;
-    give(sys.home, asked, sent, found, 'with the request');
-    return withContext(asked.host, output, found.text);
+    const at = { root: asked.project, text: asked.text, host: asked.host.id, taken: output?.length ?? 0 };
+    const found = await added(sys.home, asked, 'with the request', async (sent) => (await import('@synaptome/code/request')).projectFor(at, { named, map, whole, sent }));
+    return found?.text ? withContext(asked.host, output, found.text) : output;
   } finally {
     sys.close();
   }
 }
 
-const inShapeOf = (response: any, text: string) => (typeof response === 'string' ? text : { ...response, [typeof response.stdout === 'string' ? 'stdout' : 'output']: text });
-
-function textOf(response: any): string {
-  if (typeof response === 'string') return response;
-  const text = response?.stdout ?? response?.output ?? response?.content;
-  return typeof text === 'string' && text ? text : Array.isArray(response?.filenames) ? response.filenames.join('\n') : '';
-}
-
-const SHELL = /^(?:bash|shell|powershell)$/i;
-
-async function besideSearching(home: string, at: InProject, payload: any, output: string): Promise<string | null> {
-  const { besideSearch, scanned } = await import('@synaptome/code/request');
-  const sent = sentTo(home, at.session);
-  const call = { tool: String(payload.tool_name ?? ''), input: payload.tool_input ?? {}, output };
-  const found = besideSearch(at.project, call, { sent, lookup: () => scanned(at.project) });
-  if (!found) return null;
-  give(home, at, sent, found, 'beside a search');
-  return found.text;
-}
-
-async function shorterOutput(home: string, at: InProject, payload: any, text: string): Promise<string | null> {
-  if (!SHELL.test(payload.tool_name)) return null;
-  const shorter = (await import('@synaptome/output')).shortResult(home, { command: payload.tool_input?.command, text, exit: payload.exit });
+function saved(home: string, at: InProject, text: string, shorter: { text: string; key?: string } | null): string | null {
   if (!shorter) return null;
   appendSpool(home, { ts: new Date().toISOString(), sid: at.session, host: at.host.id, ev: 'output', project: at.project, tokens: estimateTokens(text) - estimateTokens(shorter.text), subject: shorter.key });
   return shorter.text;
@@ -65,12 +51,17 @@ export async function besideTool(home: string | undefined, at: InProject, payloa
   const sys = openForHook(home);
   if (!sys) return null;
   try {
-    const { code: { inSearch }, output: { shorten } } = sys.settings();
-    if (!inSearch && !shorten) return payload.from_plugin === true ? '{"off":true}' : null;
-    const text = textOf(payload.tool_response);
-    const more = inSearch ? await besideSearching(sys.home, at, payload, text) : null;
-    const shorter = shorten ? await shorterOutput(sys.home, at, payload, text) : null;
-    return more || shorter ? JSON.stringify({ hookSpecificOutput: { hookEventName: at.host.event, ...(more ? { additionalContext: more } : {}), ...(shorter ? { updatedToolOutput: inShapeOf(payload.tool_response, shorter) } : {}) } }) : null;
+    const { capsules, checks: { afterEdit }, code, output: { shorten } } = sys.settings();
+    const { tool_name: tool, tool_input: input = {}, tool_response: response, edited, ended, exit, known, from_plugin: isPlugin } = payload;
+    const inCode = code.ahead || code.inSearch || code.outline;
+    if (!(ended ? capsules.enabled : afterEdit || (!edited && (inCode || shorten)))) return isPlugin === true ? '{"off":true}' : null;
+    if (ended) return (await import('@synaptome/capsules')).finish(sys.home, at);
+    const checked = afterEdit ? await added(sys.home, at, 'after an edit', async (sent) => (await import('@synaptome/checks')).besideWork(at.project, { tool, input, exit }, sent, isPlugin === true)) : null;
+    const { answerWith, shortResult, textOf } = await import('@synaptome/output');
+    const text = textOf(response);
+    const found = !checked && inCode ? await added(sys.home, at, 'beside a search', async (sent) => (await import('@synaptome/code/request')).besideCall(at.project, { tool, input, output: text, known }, sent, code)) : checked;
+    const shorter = saved(sys.home, at, text, found?.replaces ? (found as { text: string }) : shorten ? shortResult(sys.home, payload, text) : null);
+    return answerWith(at.host.event, response, { more: found?.replaces ? null : found?.text ?? null, shorter });
   } finally {
     sys.close();
   }

@@ -5,7 +5,7 @@ const SCRIPT = String.raw`(?:npm|pnpm|yarn|bun|deno task)(?: run)? (?:-\S+ )*`;
 const KINDS: [CheckKind, RegExp][] = [
   ['types', new RegExp(String.raw`^(?:tsc|vue-tsc|mypy|pyright|cargo check|${SCRIPT}(?:check[:-])?(?:type-?check|types)\b)`)],
   ['lint', new RegExp(String.raw`^(?:eslint|oxlint|biome (?:check|lint|ci)|ruff check|flake8|pylint|golangci-lint run|go vet|cargo clippy|rubocop|shellcheck|prettier (?:.* )?--check|${SCRIPT}lint\b)`)],
-  ['tests', new RegExp(String.raw`^(?:vitest|jest|mocha|ava|pytest|tox|nox|rspec|phpunit|ctest|playwright test|cypress run|node (?:.* )?--test\b|(?:deno|go|cargo|dotnet|mix|swift|flutter|rails) test|cargo nextest|rake (?:test|spec)|make (?:test|check)\b|(?:\./)?(?:mvnw?|gradlew?) (?:.*[ :])?(?:test|verify|check)\b|${SCRIPT}t(?:est)?\b)`)],
+  ['tests', new RegExp(String.raw`^(?:vitest|jest|mocha|ava|pytest|unittest|tox|nox|rspec|phpunit|ctest|playwright test|cypress run|node (?:.* )?--test\b|(?:deno|go|cargo|dotnet|mix|swift|flutter|rails) test|cargo nextest|rake (?:test|spec)|make (?:test|check)\b|(?:\./)?(?:mvnw?|gradlew?) (?:.*[ :])?(?:test|verify|check)\b|${SCRIPT}t(?:est)?\b)`)],
   ['build', new RegExp(String.raw`^(?:(?:cargo|go|dotnet|swift|flutter|vite|next) build|cmake --build|make(?: all| build)?$|(?:\./)?(?:mvnw?|gradlew?) (?:.*[ :])?(?:package|install|assemble|build)\b|${SCRIPT}build\b)`)],
 ];
 const SETS_UP = /^(?:cd|pushd|export|source|\.)\s/;

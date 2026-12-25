@@ -195,7 +195,7 @@ const envOf = (server: any) => server?.env ?? server?.environment ?? server?.env
 const sameServer = (a: any, b: any) => a?.enabled !== false && startOf(a).length > 0 && stableJson(startOf(a)) === stableJson(startOf(b)) && stableJson(envOf(a)) === stableJson(envOf(b));
 
 type Wanted = Pick<Artifact, 'part' | 'file' | 'address' | 'value'>;
-const HOOK_FLAG = { 'additional-context': '', 'plain-stdout': ' --plain', 'inject-steps': ' --steps', 'plugin-folder': '' };
+const HOOK_FLAG = { 'additional-context': '', 'plain-stdout': ' --plain', 'inject-steps': ' --steps', 'after-tool': ' --later', 'plugin-folder': '' };
 function statusLinePart(status: NonNullable<HookTarget['status']>, format: ConfigFormat, file: string, command: string): Wanted | null {
   const part: Wanted = { part: 'line', file, address: { kind: 'entry', format, key: status.key, name: status.name }, value: fill(status.value, { line: command }) };
   try {
@@ -211,7 +211,7 @@ function wantedParts(m: HostManifest, o: ConnectOptions, env: HostEnv): { parts:
   const wanted = (p: PartKind, byDefault: boolean) => o.parts?.[p] ?? byDefault;
   const parts: Wanted[] = [];
   const hook = m.hooks?.[scope];
-  const hooked = !!hook && (hook.contract !== 'plugin-folder' || !!o.plugins) && wanted('hook', true);
+  const hooked = !!hook && (hook.contract !== 'plugin-folder' || !!o.plugins) && wanted('hook', hook.contract !== 'after-tool');
   const plugin = m.plugin?.[scope];
   const pluginDir = plugin ? resolveLocation(m, plugin.dir, env) : null;
   const mcp = m.mcp?.[scope];
@@ -227,7 +227,7 @@ function wantedParts(m: HostManifest, o: ConnectOptions, env: HostEnv): { parts:
     const file = configFile(m, hook, env);
     const command = `${o.hookCli ?? o.cli} hook user-prompt --host ${m.id}${HOOK_FLAG[hook.contract]}`;
     if (file) parts.push({ part: 'hook', file, address: { kind: 'hook', format: hook.format, key: hook.key, ...(hook.create ? { create: hook.create } : {}) }, value: fill(hook.item, { hook: command, plugin: o.plugins && pathToFileURL(path.join(o.plugins, m.id)).href, pluginFile: o.plugins && path.join(o.plugins, m.id, 'index.js') }) });
-    if (file && hook.helpers) parts.push({ part: 'hook', file, address: { kind: 'hook', format: hook.format, key: hook.helpers.key }, value: fill(hook.helpers.item, { hook: command }) });
+    if (file && hook.helpers) parts.push({ part: 'hook', file, address: { kind: 'hook', format: hook.format, key: hook.helpers.key, ...(hook.create ? { create: hook.create } : {}) }, value: fill(hook.helpers.item, { hook: command }) });
     if (file && o.observe !== false) for (const ob of hook.observe ?? []) parts.push({ part: 'hook', file, address: { kind: 'hook', format: hook.format, key: ob.key }, value: fill(ob.item, { observe: `${o.hookCli ?? o.cli} hook observe` }) });
     const lineFile = hook.status?.file ? resolveLocation(m, hook.status.file, env) : file;
     const status = lineFile && hook.status && o.lineCli ? statusLinePart(hook.status, hook.format, lineFile, o.lineCli) : undefined;

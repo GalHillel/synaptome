@@ -6,8 +6,9 @@ import type { Lookup } from './named';
 import { headerOf } from './outline';
 import { type Named, filesPart, part, readable, shown } from './parts';
 import { isProjectFolder, placeIn } from './project-files';
+import { linesWith } from './text-lines';
 
-export interface ToolCall { tool: string; input: Record<string, unknown>; output: string }
+export interface ToolCall { tool: string; input: Record<string, unknown>; output: string; known?: string[] }
 interface Search { name: string; folder: string; forFiles: boolean }
 
 const MOST = 5;
@@ -18,6 +19,7 @@ const LONGEST_FIELD = 180;
 const SHORT_OUTPUT = 20;
 const NAME = /[\p{L}_$][\p{L}\p{N}_$]{3,95}/gu;
 const OF_THE_LANGUAGE = new Set('abstract async await break case catch class const constructor continue default delete elif else enum export extends false final finally from func function implements import include interface lambda namespace null package private protected public raise require return static struct super switch this throw true type typedef typeof undefined union void while yield'.split(' '));
+const NAME_PATTERN = /[*?[\]{}]|\.\w{1,5}$/;
 const NOTHING = /^(?:no (?:files?|match(?:es)?|results?)\b|found 0\b|\(?no output\)?)/i;
 const PROGRAM = /^(?:.*[\\/])?(grep|egrep|fgrep|rg|ag|ack|findstr|select-string|sls|find)(?:\.exe)?$/i;
 const TAKES_VALUE = /^(?:-[ABCmgtTfjM]|--(?:after-context|before-context|context|max-count|glob|type|type-not|file|threads|include|exclude|exclude-dir|max-depth))$/;
@@ -70,13 +72,22 @@ function isCurrent(root: string, { path: file, name, start }: Defined): boolean 
   return !!text && definitionsIn(text, languageOf(file)!).some((d) => d.name === name && d.start === start);
 }
 
+function textAskedAsFile({ tool, input }: ToolCall): string | null {
+  const text = given(input.pattern).trim();
+  return tool.toLowerCase() === 'glob' && text.length > 1 && !NAME_PATTERN.test(text) ? text : null;
+}
+
 export function besideSearch(root: string, call: ToolCall, { sent = {}, lookup }: { sent?: Record<string, string>; lookup: () => Lookup | null }): Named | null {
   const search = searchOf(call);
   if (!search || !isProjectFolder(root)) return null;
-  const folder = path.relative(root, path.resolve(root, search.folder)).replaceAll(path.sep, '/');
+  const isWholeDisk = path.parse(search.folder).root === search.folder;
+  const folder = path.relative(root, path.resolve(root, isWholeDisk ? '' : search.folder)).replaceAll(path.sep, '/');
   if (folder.startsWith('..') || path.isAbsolute(folder)) return null;
   const output = call.output.trim();
   const isEmpty = !output || NOTHING.test(output);
+  const asFile = isEmpty ? textAskedAsFile(call) : null;
+  const lines = asFile && linesWith(root, folder, asFile);
+  if (lines) return sent[lines.key] === lines.state ? null : { text: `${HEAD}\n${lines.text}`, sent: { [lines.key]: lines.state } };
   const said = output.split('\n').length <= SHORT_OUTPUT ? output : '';
   const { found, total } = (search.name && lookup()?.near(search.name, MOST_CHECKED, folder)) || { found: [], total: 0 };
   const fresh = found.filter((d) => !(said.includes(path.posix.basename(d.path)) && said.includes(d.signature.slice(0, 60)))).filter((d) => isCurrent(root, d)).slice(0, MOST);

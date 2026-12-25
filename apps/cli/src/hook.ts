@@ -1,10 +1,7 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { KEEPS_LINE, worthRouting } from './hook-text';
 import type { NotRun } from './hook-state';
 import type { HookAnswer, HookHost, HookRequest } from './ranker-client';
 import { checksIn } from '@synaptome/core/checks';
-import { windowsPowerShell } from '@synaptome/core/powershell';
 
 export async function noteHook(home: string | undefined, level: 'problem' | 'note', message: string) {
   try {
@@ -48,7 +45,7 @@ async function readPayload(home: string | undefined, event: string): Promise<any
   return null;
 }
 
-export interface HookOptions { launcher?: string; wrap?: string; host?: string; plain?: boolean; steps?: boolean }
+export interface HookOptions { launcher?: string; wrap?: string; host?: string; plain?: boolean; steps?: boolean; later?: boolean }
 
 export async function runHook(event: string, home: string | undefined, opts: HookOptions = {}) {
   try {
@@ -64,8 +61,23 @@ export async function runHook(event: string, home: string | undefined, opts: Hoo
 }
 
 async function promptHook(home: string | undefined, opts: HookOptions) {
-  const output = process.env.SYNAPTOME_INTERNAL_CALL === '1' ? null : await promptOutput(home, opts);
-  if (output || opts.steps) process.stdout.write((output || '{}') + '\n');
+  const output = process.env.SYNAPTOME_INTERNAL_CALL === '1' ? null : await (opts.later ? laterOutput : promptOutput)(home, opts, await readPayload(home, 'user-prompt'));
+  if (output || opts.steps || opts.later) process.stdout.write((output || '{}') + '\n');
+}
+
+async function laterOutput(home: string | undefined, opts: HookOptions, payload: any): Promise<string | null> {
+  const { keepLine, takeLine } = await import('./hook-state');
+  const key = `later\n${payload?.conversation_id}`;
+  const kept = takeLine(home, key);
+  if (payload?.hook_event_name === 'postToolUse') return kept && JSON.stringify({ additional_context: kept });
+  try {
+    const answer = await promptOutput(home, opts, payload);
+    const context = answer && JSON.parse(answer).hookSpecificOutput?.additionalContext;
+    if (context) keepLine(home, key, context);
+  } catch (e: any) {
+    await noteHook(home, 'problem', `user-prompt: ${e?.message ?? e}`);
+  }
+  return '{"continue":true}';
 }
 
 const LIST_WAIT_MS = 1000;
@@ -91,8 +103,7 @@ async function toolHook(home: string | undefined, opts: HookOptions) {
   if (output) process.stdout.write(`${output}\n`);
 }
 
-async function promptOutput(home: string | undefined, opts: HookOptions): Promise<string | null> {
-  const payload = await readPayload(home, 'user-prompt');
+async function promptOutput(home: string | undefined, opts: HookOptions, payload: any): Promise<string | null> {
   const id = opts.host ?? 'claude-code';
   const message = messageOf(payload, opts.steps, id);
   const host: HookHost = { id, event: message.event, plain: !!opts.plain, steps: opts.steps };
@@ -125,7 +136,7 @@ function messageOf(payload: any, steps: boolean | undefined, host: string): Mess
   }
   return steps
     ? { text: String(payload?.lastUserInput ?? ''), id: given(payload?.conversationId), project: given(payload?.cwd) ?? given(payload?.workspacePaths?.[0]), event: given(payload?.hookEventName) ?? 'PreInvocation' }
-    : { text: wordsOf(payload?.prompt), id: given(payload?.session_id), project: given(payload?.cwd), event: event ?? 'UserPromptSubmit' };
+    : { text: wordsOf(payload?.prompt), id: given(payload?.session_id) ?? given(payload?.conversation_id), project: given(payload?.cwd) ?? given(payload?.workspace_roots?.[0]), event: event ?? 'UserPromptSubmit' };
 }
 
 const SHORTEST_WITH_CODE = 40;
@@ -227,6 +238,7 @@ async function observeHook(home: string | undefined, launcher?: string) {
   appendSpool(resolveHome(home), rec);
   if (rec.ev === 'session-start' && rec.reason === 'compact') (await import('./hook-state')).forgetSent(home, rec.sid);
   if (rec.ev === 'session-start') (await import('./meaning')).wakeRankerOf(home, launcher);
+  if (rec.ev === 'stop' && rec.project) await (await import('./hook-code')).besideTool(home, { session: rec.sid, project: rec.project, host: { id: rec.host, event: 'Stop', plain: false } }, { ended: true });
 }
 
 async function statusLineHook(home: string | undefined, wrap?: string) {
@@ -238,21 +250,11 @@ async function statusLineHook(home: string | undefined, wrap?: string) {
   }
   let theirs: string[] = [];
   if (wrap) {
-    const { spawnSync } = await import('node:child_process');
-    const [file, ...args] = await personShell();
-    const r = spawnSync(file, [...args, Buffer.from(wrap, 'base64url').toString('utf8')], { input: raw, encoding: 'utf8', timeout: 3000, windowsHide: true });
-    theirs = (r.stdout ?? '').replace(/\s+$/, '').split(/\r?\n/);
-    if (r.error || r.status !== 0) await noteHook(home, 'note', `your status line command ended with ${r.error ? r.error.message : `code ${r.status}`}: ${(r.stderr ?? '').slice(0, 200)}`);
+    const { lines, problem } = (await import('./person-status')).personStatus(wrap, raw);
+    theirs = lines;
+    if (problem) await noteHook(home, 'note', problem);
   }
   const { statusLine, terminalText } = await import('./hook-status');
   const ours = terminalText(statusLine(home, typeof payload?.session_id === 'string' ? payload.session_id : null));
   process.stdout.write([theirs[0] ? `${theirs[0]} │ ${ours}` : ours, ...theirs.slice(1)].join('\n') + '\n');
-}
-
-async function personShell(): Promise<string[]> {
-  if (process.platform !== 'win32') return ['/bin/sh', '-c'];
-  const beside = (process.env.PATH ?? '').split(path.delimiter).filter((d) => path.isAbsolute(d) && fs.existsSync(path.join(d, 'git.exe'))).flatMap((d) => [path.join(d, '..', 'bin', 'bash.exe'), path.join(d, '..', '..', 'bin', 'bash.exe')]);
-  const usual = [process.env.ProgramFiles, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')].filter((d): d is string => !!d).map((d) => path.join(d, 'Git', 'bin', 'bash.exe'));
-  const bash = [process.env.CLAUDE_CODE_GIT_BASH_PATH, ...beside, ...usual].find((f) => f && path.isAbsolute(f) && fs.existsSync(f));
-  return bash ? [bash, '-c'] : [windowsPowerShell(), '-NoProfile', '-Command'];
 }

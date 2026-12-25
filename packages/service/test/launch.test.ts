@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { tempSystem } from '@synaptome/core';
+import { realPathOf, tempSystem } from '@synaptome/core';
 import { loadHosts } from '@synaptome/hosts';
 import { connectHost, disconnectHost, listHostConnections, renewHosts } from '../src/hosts';
 import { launchFile } from '../src/launch';
@@ -66,7 +66,7 @@ it.each(loadHosts().hosts.filter((h) => h.hooks).map((h) => [h.id, (h.hooks!.use
   install(only);
   connectHost(sys, { host: 'codex', project });
   fs.rmSync(only);
-  const flag = { 'plain-stdout': ['--plain'], 'inject-steps': ['--steps'] }[target.contract as string] ?? [];
+  const flag = { 'plain-stdout': ['--plain'], 'inject-steps': ['--steps'], 'after-tool': ['--later'] }[target.contract as string] ?? [];
   const said = launch('hook', 'user-prompt', '--host', id, ...flag);
   expect([said.status, said.stderr]).toEqual([0, '']);
   if (target.contract === 'plugin-folder' || target.line === 'systemMessage') expect(JSON.parse(said.stdout).systemMessage).toMatch(/did not run/);
@@ -170,5 +170,5 @@ it('gives the program the folder it stands in, so that a command without --home 
   install(file);
   connectHost(sys, { host: 'codex', project });
   vi.stubEnv('SYNAPTOME_HOME', path.join(project, 'another'));
-  expect(launch('output', 'key').stdout.trim()).toBe(sys.home);
+  expect(realPathOf(launch('output', 'key').stdout.trim())).toBe(realPathOf(sys.home));
 });

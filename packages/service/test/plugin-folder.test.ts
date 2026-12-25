@@ -20,11 +20,18 @@ afterEach(() => {
 
 const ANSWERS = `let input = '';
 for await (const part of process.stdin) input += part;
-const { prompt, session_id, cwd, skills, compacted, tool_name, tool_input, tool_response, exit } = JSON.parse(input);
+const { prompt, session_id, cwd, skills, compacted, tool_name, tool_input, tool_response, exit, ended, known } = JSON.parse(input);
 if (process.argv.includes('after-tool')) {
+  if (ended) {
+    const { appendFileSync, existsSync } = await import('node:fs');
+    appendFileSync(cwd + '/ended.txt', session_id + '\\n');
+    if (existsSync(cwd + '/off')) console.log('{"off":true}');
+    process.exit(0);
+  }
   const asked = tool_input.pattern ?? tool_input.command;
   if (asked === 'crash') process.exit(3);
   if (asked === 'off') console.log('{"off":true}');
+  else if (asked === 'known') console.log(JSON.stringify({ hookSpecificOutput: { additionalContext: known.join() } }));
   else if (asked === 'long') console.log(JSON.stringify({ hookSpecificOutput: { updatedToolOutput: 'short, exit ' + exit } }));
   else if (asked === 'long rg') console.log(JSON.stringify({ hookSpecificOutput: { updatedToolOutput: 'short', additionalContext: 'more' } }));
   else if (asked !== 'silent') console.log(JSON.stringify({ hookSpecificOutput: { additionalContext: [tool_name, asked, tool_response, session_id, cwd, compacted ?? ''].join('|') } }));
@@ -98,7 +105,7 @@ describe('the plugin of an agent that takes only plugins', () => {
     const { plan, folder } = connected(host);
     expect(JSON.parse(fs.readFileSync(file, 'utf8')).plugin).toEqual(['other', pathToFileURL(folder).href]);
     expect(fs.readdirSync(project)).toEqual([settings]);
-    expect(fs.readdirSync(folder).sort()).toEqual(['ask.js', 'instructions.js', 'package.json', 'results.js', 'server.js', 'skills.js', 'tools.js', 'tui.js']);
+    expect(fs.readdirSync(folder).sort()).toEqual(['ask.js', 'history.js', 'instructions.js', 'package.json', 'results.js', 'searches.js', 'server.js', 'skills.js', 'tools.js', 'tui.js']);
     disconnectHost(sys, plan.id);
     expect(fs.readFileSync(file, 'utf8')).toBe('{\n  "plugin": ["other"]\n}\n');
   });
@@ -118,11 +125,27 @@ describe('the plugin of an agent that takes only plugins', () => {
     expect(await after('grep', { pattern: 'plan' })).toBe(`found\n\ngrep|plan|found|ses_1|${project}|`);
     expect(await after('glob', { pattern: 'silent' })).toBe('found');
     expect(await after('bash', { command: 'cd src && rg plan' })).toContain('\n\nbash|cd src && rg plan|');
-    expect(await after('bash', { command: 'npm test' })).toBe('found');
+    expect(await after('bash', { command: 'npm install' })).toBe('found');
     expect(await after('read', { filePath: 'grep' })).toBe('found');
     await compact();
     expect(await after('grep', { pattern: 'plan' })).toMatch(/\|true$/);
     expect(await after('grep', { pattern: 'plan' })).toMatch(/\|$/);
+  });
+
+  it('tells which files the agent has read or changed since its context was shortened', async () => {
+    const { after, compact } = await firstVersion(connected('opencode').folder);
+    await after('read', { filePath: 'a.js' });
+    await after('edit', { filePath: 'b.js', pattern: 'silent' });
+    await after('read', { filePath: 'a.js' });
+    expect(await after('grep', { pattern: 'known' })).toBe('found\n\na.js,b.js');
+    await compact();
+    expect(await after('grep', { pattern: 'known' })).toBe('found');
+  });
+
+  it('asks about a long file that was read, and not about a short one', async () => {
+    const { after } = await firstVersion(connected('opencode').folder);
+    expect(await after('read', { filePath: 'a.js', pattern: 'long' }, 'x'.repeat(8001))).toBe('short, exit undefined');
+    expect(await after('read', { filePath: 'a.js', pattern: 'long' }, 'x'.repeat(8000))).toBe('x'.repeat(8000));
   });
 
   it('puts a shorter result in the place of a long one', async () => {
@@ -135,10 +158,65 @@ describe('the plugin of an agent that takes only plugins', () => {
     expect(await after('read', { filePath: 'long' }, long)).toBe(long);
   });
 
+  it('cuts old results in the copy for the model only when that is on', async () => {
+    const hooks = await (await load(connected('opencode').folder, 'server.js')).server({ client: {}, directory: project });
+    const cutTo = async () => {
+      const output = 'x'.repeat(9000);
+      const messages = [{ role: 'assistant', parts: [{ type: 'tool', tool: 'bash', callID: 'c1', state: { status: 'completed', input: {}, output } }] }, ...Array.from({ length: 2 }, () => ({ role: 'assistant', parts: [] }))].map(({ role, parts }) => ({ info: { role, sessionID: 'ses_1' }, parts }));
+      await hooks['experimental.chat.messages.transform']({}, { messages });
+      return (messages[0]!.parts[0] as any).state.output.length;
+    };
+    expect(await cutTo()).toBe(9000);
+    vi.stubEnv('SYNAPTOME_HISTORY', 'short');
+    expect(await cutTo()).toBeLessThan(800);
+  });
+
+  it('asks after an edit and after a short check, and an edit that is off leaves searches as they are', async () => {
+    const { after } = await firstVersion(connected('opencode').folder);
+    expect(await after('bash', { command: 'npm test' }, 'ok')).toContain('\n\nbash|npm test|ok|');
+    expect(await after('edit', { filePath: 'a.js', pattern: 'x' })).toContain('\n\nedit|x|found|');
+    expect(await after('edit', { filePath: 'a.js', pattern: 'off' })).toBe('found');
+    expect(await after('write', { filePath: 'a.js', pattern: 'x' })).toBe('found');
+    expect(await after('grep', { pattern: 'plan' })).toContain('\n\ngrep|plan|');
+  });
+
   it.each(['off', 'crash'])('asks no more about searches after the answer: %s', async (pattern) => {
     const { after } = await firstVersion(connected('opencode').folder);
     expect(await after('grep', { pattern })).toBe('found');
     expect(await after('grep', { pattern: 'plan' })).toBe('found');
+  });
+
+  const endings = () => fs.readFileSync(path.join(project, 'ended.txt'), 'utf8');
+
+  it('says once that work was done after a change, not after reading, and no more when it is off', async () => {
+    const { modelAsked, toolChanged } = await import(/* @vite-ignore */ pathToFileURL(path.join(connected('opencode').folder, 'results.js')).href);
+    const turn = async (...tools: string[]) => {
+      tools.forEach((tool) => toolChanged('ses_1', tool));
+      await modelAsked('ses_1', project);
+      await modelAsked('ses_1', project);
+    };
+    await turn('read', 'grep');
+    expect(fs.existsSync(path.join(project, 'ended.txt'))).toBe(false);
+    await turn('edit', 'bash');
+    expect(endings()).toBe('ses_1\n');
+    fs.writeFileSync(path.join(project, 'off'), '');
+    await turn('write');
+    await turn('write');
+    expect(endings()).toBe('ses_1\nses_1\n');
+  });
+
+  it('says that work was done at the next turn, in both versions', async () => {
+    const { folder } = connected('opencode');
+    const { after, systemFor } = await firstVersion(folder);
+    await after('edit', { filePath: 'a' });
+    await systemFor('ses_1', 'x');
+    await vi.waitFor(() => expect(endings()).toBe('ses_1\n'), 5000);
+    const hooks: Record<string, (event: any) => unknown> = {};
+    const keep = async (name: string, fn: any) => { hooks[name] = fn; };
+    await (await load(folder, 'server.js')).setup({ location: { directory: project }, session: { hook: keep }, tool: { hook: keep } });
+    await hooks['execute.after']({ tool: 'edit', sessionID: 's', input: {}, status: 'completed', result: { content: 'done' } });
+    await hooks.context({ sessionID: 's', system: [], messages: [] });
+    await vi.waitFor(() => expect(endings()).toBe('ses_1\ns\n'), 5000);
   });
 
   it('adds to a result of the second version, in the form it has', async () => {

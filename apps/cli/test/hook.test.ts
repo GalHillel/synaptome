@@ -48,7 +48,7 @@ describe('a prompt hook that cannot run', () => {
   it.each(loadHosts().hosts.filter((h) => h.hooks).map((h) => [h.id, (h.hooks!.user ?? h.hooks!.project)!.contract] as const))('never stops %s, whatever is broken', (id, contract) => {
     fs.mkdirSync(home);
     fs.writeFileSync(path.join(home, 'synaptome.db'), 'not a database');
-    const flag = { 'plain-stdout': ['--plain'], 'inject-steps': ['--steps'] }[contract as string] ?? [];
+    const flag = { 'plain-stdout': ['--plain'], 'inject-steps': ['--steps'], 'after-tool': ['--later'] }[contract as string] ?? [];
     const { code, out } = hook(['user-prompt', '--host', id, ...flag], prompt('a'));
     expect(code).toBe(0);
     if (contract !== 'plain-stdout' && out.trim()) expect(JSON.parse(out).decision).toBeUndefined();

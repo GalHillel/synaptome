@@ -5,6 +5,7 @@
   "claude-code": "Never started in a check.",
   "cline": "It has no place for a line from a plugin; the agent itself is told when Synaptome did not run. It leaves out a plugin that does not start in 8 seconds.",
   "codex": "It runs a hook only after you accept it once in /hooks. The line appears in the terminal interface.",
+  "cursor": "The hook is added only with `--hook`: it was written from the documentation and never tried inside Cursor. The text comes after the first tool, so a request that is answered without a tool gets nothing.",
   "devin": "It shows no line.",
   "droid": "It needs an account, so it was not tried.",
   "kimi-code": "The line is in the footer. Kimi Code drops it when its command takes more than 0.3 seconds, and the line before stays.",

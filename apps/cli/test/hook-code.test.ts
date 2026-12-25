@@ -132,6 +132,41 @@ describe('what is added beside a search of the agent', () => {
   });
 });
 
+describe('what an agent would read next', () => {
+  const after = (tool: string, input: object, response: string, more = {}) => runHookWith(sys.home, ['after-tool'], { hook_event_name: 'PostToolUse', from_plugin: true, session_id: 's1', cwd: project, tool_name: tool, tool_input: input, tool_response: response, ...more }).out;
+  const file = () => path.join(project, 'src', 'retry.js');
+
+  it('comes with the list of files, once, and not when it was read before', () => {
+    setSetting(sys.db, 'code.ahead', true);
+    expect(after('glob', { pattern: 'src/*' }, file(), { known: [file()] })).toBe('');
+    const said = JSON.parse(after('glob', { pattern: 'src/*' }, file())).hookSpecificOutput;
+    expect(said.additionalContext).toContain('<project-part file="src/retry.js" lines="1-');
+    expect(said.updatedToolOutput).toBeUndefined();
+    expect(after('glob', { pattern: 'src/*' }, file())).toBe('');
+    expect(after('glob', { pattern: 'src/*' }, file(), { compacted: true })).toContain('src/retry.js');
+  });
+
+  it('is the outline of a large file at the first read, counted as saved, and all of it at the second', () => {
+    setSetting(sys.db, 'code.outline', true);
+    const text = Array.from({ length: 90 }, (_, i) => `export function step${i}(n) {\n  n += ${i};\n  n *= 2;\n  return n;\n}\n`).join('\n');
+    fs.writeFileSync(path.join(project, 'steps.js'), text);
+    const output = text.split('\n').map((line, i) => `${i + 1}: ${line}`).join('\n');
+    const read = () => after('read', { filePath: path.join(project, 'steps.js') }, output);
+    const said = JSON.parse(read()).hookSpecificOutput;
+    expect(said.additionalContext).toBeUndefined();
+    expect(said.updatedToolOutput).toContain('export function step89(n)');
+    expect(said.updatedToolOutput.length).toBeLessThan(output.length * 0.6);
+    expect(read()).toBe('');
+    collectHostEvents(sys);
+    expect(sys.db.all('SELECT event FROM host_events')).toEqual([{ event: 'output' }]);
+    expect(sys.db.all('SELECT tokens_offered FROM host_sessions')).toEqual([{ tokens_offered: 0 }]);
+  });
+
+  it('is nothing while both are off', () => {
+    expect(after('glob', { pattern: 'src/*' }, file())).toBe('{"off":true}\n');
+  });
+});
+
 describe('a long result of a command', () => {
   const TEXT = Array.from({ length: 200 }, (_, i) => `row ${i} was written`).join('\n');
   const after = (more = {}) => runHookWith(sys.home, ['after-tool'], { hook_event_name: 'PostToolUse', session_id: 's1', cwd: project, tool_name: 'bash', tool_input: { command: 'npm run load' }, tool_response: TEXT, exit: 0, ...more });
@@ -189,5 +224,34 @@ describe('a long result of a command', () => {
     collectHostEvents(sys);
     expect(sys.db.all('SELECT session_id, event, subject FROM host_events ORDER BY id')).toEqual([{ session_id: 's1', event: 'output', subject: key }, { session_id: 's1', event: 'output-read', subject: key }]);
     expect(sys.db.all('SELECT id, host, tokens_offered FROM host_sessions')).toEqual([{ id: 's1', host: 'claude-code', tokens_offered: 0 }]);
+  });
+});
+
+describe('a check after an edit', () => {
+  const after = (tool: string, input: object, more = {}) => runHookWith(sys.home, ['after-tool'], { hook_event_name: 'PostToolUse', from_plugin: true, session_id: 's1', cwd: project, tool_name: tool, tool_input: input, tool_response: 'done', ...more }).out;
+  const edit = (more = {}) => after('edit', { filePath: 'src/retry.js' }, { edited: true, ...more });
+  const said = (out: string) => JSON.parse(out).hookSpecificOutput.additionalContext;
+  beforeEach(() => {
+    setSetting(sys.db, 'checks.afterEdit', true);
+    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }));
+  });
+
+  it('is run again when the agent ran it before, and its result stands beside the edit', () => {
+    expect(said(edit())).toBe('Check your changes with: npm test');
+    expect(after('bash', { command: 'npm test' }, { exit: 0 })).toBe('');
+    expect(said(edit())).toBe('[Synaptome ran the check] `npm test` passes after this change, so it need not run again.');
+  });
+
+  it('is only named to an agent that may keep its commands in a sandbox', () => {
+    expect(said(edit({ from_plugin: undefined }))).toBe('Check your changes with: npm test');
+    after('bash', { command: 'npm test' }, { exit: 0 });
+    expect(edit({ from_plugin: undefined })).toBe('');
+  });
+
+  it('is nothing when it is off, and a plugin is told to ask no more after an edit', () => {
+    setSetting(sys.db, 'checks.afterEdit', false);
+    setSetting(sys.db, 'code.inSearch', true);
+    expect(edit()).toBe('{"off":true}\n');
+    expect(after('grep', { pattern: 'tries' })).toContain('src/retry.js:1-1');
   });
 });

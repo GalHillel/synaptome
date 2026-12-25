@@ -347,7 +347,7 @@ async function repair(ctx: Ctx, fix: boolean) {
 
 const DATA_NAMES = new Set([
   ...Object.values(pathsFor('.')).map((p) => path.basename(p)),
-  ...['addons', 'connections', 'connectors', 'hosts', 'logs', 'models', 'plugins', 'spool', 'versions', 'workflows'],
+  ...['addons', 'capsules', 'connections', 'connectors', 'hosts', 'logs', 'models', 'plugins', 'spool', 'versions', 'workflows'],
   ...['.location', '.migration.json', 'autonomy.key', 'autonomy-head.json', 'autonomy-head.copy.json', INSTALL_RECORD, 'launch.mjs', 'project.key', 'ranker.json', 'upgrades.json'],
   ...['.ds_store', 'desktop.ini', 'thumbs.db'],
 ]);

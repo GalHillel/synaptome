@@ -32,7 +32,7 @@ const hookTarget = z.object({
   format: z.enum(['json', 'jsonc', 'toml']).default('json'),
   key: z.array(z.string().min(1).max(60)).min(1).max(4),
   item: z.union([template, z.enum(['$plugin', '$pluginFile'])]),
-  contract: z.enum(['additional-context', 'plain-stdout', 'inject-steps', 'plugin-folder']),
+  contract: z.enum(['additional-context', 'plain-stdout', 'inject-steps', 'after-tool', 'plugin-folder']),
   line: z.enum(['systemMessage', 'status-line']).optional(),
   status: z.object({ file: perOs.optional(), key: z.array(z.string().min(1).max(60)).min(1).max(4), name: z.string().min(1).max(60), value: z.union([template, z.literal('$line')]), taken: z.string().max(400) }).strict().optional(),
   event: z.string().max(60),

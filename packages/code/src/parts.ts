@@ -14,6 +14,7 @@ const stateOf = (text: string) => createHash('sha256').update(text).digest('hex'
 const quoted = (text: string) => text.replace(/<(?=\s*\/?\s*project-part)/gi, '&lt;');
 export const part = (key: string, about: string, text: string): Part => ({ key, state: stateOf(text), text: `<project-part ${key}${about}>\n${quoted(text)}\n</project-part>` });
 export const shown = (place: string) => place.replace(/[\p{C}"<>]/gu, '?');
+export const fileKey = (place: string) => `file="${shown(place)}"`;
 
 export function readable(root: string, { place, size }: Place): string | null {
   if (size > LARGEST_READ) return null;

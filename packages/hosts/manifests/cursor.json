@@ -7,7 +7,7 @@
   "lifecycle": "active",
   "note": "Renamed Grok Build Agents Window in November 2026; its files still live under .cursor.",
   "docs": "https://cursor.com/docs",
-  "checked": "2026-12-17",
+  "checked": "2026-12-25",
   "detect": {
     "programs": [
       "cursor",
@@ -88,8 +88,61 @@
       "dir": "{root}/agents"
     }
   },
+  "hooks": {
+    "project": {
+      "file": "{project}/.cursor/hooks.json",
+      "key": [
+        "hooks",
+        "beforeSubmitPrompt"
+      ],
+      "event": "beforeSubmitPrompt",
+      "item": {
+        "command": "$hook",
+        "timeout": 20
+      },
+      "contract": "after-tool",
+      "create": {
+        "version": 1
+      },
+      "helpers": {
+        "key": [
+          "hooks",
+          "postToolUse"
+        ],
+        "item": {
+          "command": "$hook",
+          "timeout": 20
+        }
+      }
+    },
+    "user": {
+      "file": "{root}/hooks.json",
+      "key": [
+        "hooks",
+        "beforeSubmitPrompt"
+      ],
+      "event": "beforeSubmitPrompt",
+      "item": {
+        "command": "$hook",
+        "timeout": 20
+      },
+      "contract": "after-tool",
+      "create": {
+        "version": 1
+      },
+      "helpers": {
+        "key": [
+          "hooks",
+          "postToolUse"
+        ],
+        "item": {
+          "command": "$hook",
+          "timeout": 20
+        }
+      }
+    }
+  },
   "unsupported": {
-    "hooks": "its submit hook validates prompts and adds no context; the session-start output format was not confirmed",
     "commands": "not confirmed in the current documentation"
   },
   "clientNames": [

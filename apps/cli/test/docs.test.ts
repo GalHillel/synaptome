@@ -167,6 +167,16 @@ it('every workflow has read access only and runs actions at an exact revision', 
   }
 });
 
+it('a measurement leaves room for the checks of the same push, so that ten jobs run at once at most', () => {
+  const read = (file: string) => fs.readFileSync(path.join(ROOT, '.github', 'workflows', file), 'utf8');
+  const checks = /os: \[(.+)\]/.exec(read('ci.yml'))![1]!.split(',').length;
+  for (const file of ['phrases.yml', 'proof-trial.yml', 'tool-choice.yml']) {
+    const most = [...read(file).matchAll(/max-parallel: (\d+)/g)].map(([, jobs]) => Number(jobs));
+    expect(most, file).toHaveLength(1);
+    expect(most[0]! + checks, file).toBeLessThanOrEqual(10);
+  }
+});
+
 it('a run fetches the skills of the crowded computer once and shares them between its jobs', () => {
   const text = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'proof-trial.yml'), 'utf8');
   expect(text.match(/node scripts\/proof\/crowd\.ts/g)).toHaveLength(1);

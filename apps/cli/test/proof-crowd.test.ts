@@ -2,12 +2,15 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { placeCrowd } from '../../../scripts/proof/crowd';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { download, placeCrowd } from '../../../scripts/proof/crowd';
 
 let folder = '';
 beforeEach(() => { folder = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-crowd-')); });
-afterEach(() => fs.rmSync(folder, { recursive: true, force: true }));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  fs.rmSync(folder, { recursive: true, force: true });
+});
 const sha256 = (text: string) => crypto.createHash('sha256').update(text).digest('hex');
 const skill = (files: Record<string, string>, more = {}) =>
   ({ source: 'someone/some-skills', commit: 'c1', folder: 'skills/one', name: 'tidy', files: Object.fromEntries(Object.entries(files).map(([file, text]) => [file, sha256(text)])), ...more });
@@ -37,5 +40,28 @@ describe('proof crowd', () => {
     await expect(placeCrowd([skill(files, more)], async (address) => { read.push(address); return Buffer.from('k'); }, path.join(folder, 'skills'))).rejects.toThrow(/is not a place inside a skill/);
     expect(read).toEqual([]);
     expect(fs.readdirSync(folder)).toEqual([]);
+  });
+});
+
+describe('one file of a skill', () => {
+  const answers = (...statuses: number[]) => {
+    const ask = vi.fn(async () => new Response('text', { status: statuses.shift() }));
+    vi.stubGlobal('fetch', ask);
+    return ask;
+  };
+
+  it('is asked for again after a fault of the server, four times at most', async () => {
+    const twice = answers(503, 200);
+    expect(String(await download('a/b/SKILL.md', 1))).toBe('text');
+    expect(twice).toHaveBeenCalledTimes(2);
+    const never = answers(500, 502, 503, 504, 200);
+    await expect(download('a/b/SKILL.md', 1)).rejects.toThrow('a/b/SKILL.md could not be read: 504');
+    expect(never).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([404, 403, 429])('is asked for only once when the answer is %i', async (status) => {
+    const ask = answers(status, 200);
+    await expect(download('a/b/SKILL.md', 1)).rejects.toThrow(`could not be read: ${status}`);
+    expect(ask).toHaveBeenCalledTimes(1);
   });
 });

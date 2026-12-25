@@ -105,7 +105,7 @@
     }
   },
   "unsupported": {
-    "hooks": "its prompt hook can only block a prompt, not add context; the instruction block is used instead"
+    "hooks": "its prompt hook can only block a prompt, and no hook is documented to give text to the model; the instruction block is used instead"
   },
   "clientNames": [
     "grok",

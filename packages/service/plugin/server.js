@@ -1,6 +1,8 @@
 import { ask } from './ask.js';
+import { shortenHistory } from './history.js';
 import { agentsIn, shortInstructions } from './instructions.js';
-import { resultFor } from './results.js';
+import { forgetFiles, modelAsked, resultFor, toolChanged } from './results.js';
+import { mendSearch } from './searches.js';
 import { requested, shortened } from './skills.js';
 import { toolText, toolUsed } from './tools.js';
 
@@ -20,15 +22,24 @@ async function server({ client, directory }) {
       if (process.argv.includes('run')) process.stderr.write(line + '\n');
       else client.tui.showToast({ body: { message: line, variant: 'info', duration: 5000 } }).catch(() => {});
     },
-    'experimental.session.compacting': async ({ sessionID }) => { compacted.add(sessionID); },
+    'experimental.session.compacting': async ({ sessionID }) => {
+      compacted.add(sessionID);
+      forgetFiles(sessionID);
+    },
     'tool.definition': async ({ toolID }, output) => {
       output.description = toolText(toolID, output.description);
     },
+    'tool.execute.before': async ({ tool }, { args }) => mendSearch(tool, args, directory),
     'tool.execute.after': async ({ tool, sessionID, args }, result) => {
       toolUsed(sessionID, tool);
+      toolChanged(sessionID, tool);
       result.output = await resultFor(tool, args, result.output, result.metadata?.exit, sessionID, directory, () => compacted.delete(sessionID));
     },
+    'experimental.chat.messages.transform': async (_, { messages }) => {
+      if (process.env.SYNAPTOME_HISTORY === 'short') shortenHistory(messages);
+    },
     'experimental.chat.system.transform': async ({ sessionID }, output) => {
+      void modelAsked(sessionID, directory);
       for (const [i, part] of output.system.entries()) output.system[i] = await shortened(shortInstructions(part), sessionID);
     },
   };
@@ -38,6 +49,7 @@ async function setup({ session, location, tool }) {
   const newest = new Map();
   await tool?.hook('execute.after', async (event) => {
     toolUsed(event.sessionID, event.tool);
+    toolChanged(event.sessionID, event.tool);
     const said = event.result?.content;
     const part = typeof said === 'string' ? { type: 'text', text: said } : said?.length === 1 ? said[0] : {};
     if (event.status !== 'completed' || part.type !== 'text') return;
@@ -53,6 +65,7 @@ async function setup({ session, location, tool }) {
     newest.set(event.sessionID, { end: text.slice(-END_LENGTH), context: answer.context });
   });
   await session.hook('context', async (event) => {
+    void modelAsked(event.sessionID, location.directory);
     for (const part of event.system ?? []) if (typeof part.text === 'string') part.text = await shortened(part.text, event.sessionID);
     for (const [name, info] of Object.entries(event.tools ?? {})) info.description = toolText(name, info.description);
     const add = (message, context) => { message.content = [...message.content, { type: 'text', text: '\n\n' + context }]; };

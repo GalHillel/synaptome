@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { definitionsIn } from '../src/definitions';
 import { languageOf } from '../src/languages';
-import { projectForRequest, scanned } from '../src/request';
+import { projectForRequest } from '../src/named';
+import { scanned } from '../src/scan';
 
 let root: string;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'named-')); });

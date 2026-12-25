@@ -3,7 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CodeIndex } from '../src/index';
-import { type Lookup, besideSearch, scanned } from '../src/request';
+import type { Lookup } from '../src/named';
+import { scanned } from '../src/scan';
+import { besideSearch } from '../src/searched';
 
 let root: string;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'searched-')); });
@@ -24,6 +26,40 @@ const PROJECT = {
 const LONG = Array.from({ length: 30 }, (_, i) => `src/x${i}.ts:1: uses parseConfig`).join('\n');
 const beside = (tool: string, input: object, output = LONG, lookup: () => Lookup | null = () => scanned(root), sent = {}) => besideSearch(root, { tool, input: input as Record<string, unknown>, output }, { sent, lookup });
 const rows = (found: ReturnType<typeof beside>) => found?.text.split('\n').slice(2, -1) ?? [];
+
+describe('a text that was looked for among the names of files', () => {
+  const NONE = 'No files found';
+  const FILES = { 'src/money.js': 'export const fmt = (n) => n;\n', 'src/user.js': "import { fmt } from './money.js';\nshow(fmt(3));\n", 'docs/money.md': 'Use fmt(value).\n' };
+
+  it('comes back with the lines that hold it', () => {
+    write(FILES);
+    const found = beside('glob', { pattern: 'fmt(' }, NONE)!;
+    expect(rows(found)).toEqual(['docs/money.md:1: Use fmt(value).', 'src/user.js:2: show(fmt(3));']);
+    expect(found.text).toContain('lines-with="fmt(" shown="2 of 2"');
+    expect(rows(beside('glob', { pattern: 'fmt', path: 'src' }, NONE))).toHaveLength(3);
+    expect(beside('glob', { pattern: 'fmt(', path: '/' }, NONE)).toEqual(found);
+    expect(beside('glob', { pattern: 'fmt(' }, NONE, undefined, found.sent)).toBeNull();
+  });
+
+  it.for([['*.fmt'], ['settings.py'], ['x'], ['nowhere at all']])('is not taken for a text when it is %s', ([pattern]) => {
+    write({ ...FILES, 'docs/names.md': 'settings.py and *.fmt and x\n' });
+    expect(beside('glob', { pattern }, NONE)?.text ?? '').not.toContain('lines-with');
+  });
+
+  it('shows eight short lines at most, and nothing hidden, ignored, secret or outside', () => {
+    write({
+      'many.txt': 'needle '.repeat(100) + '\n' + 'a needle\n'.repeat(20), '.hidden/a.txt': 'needle hidden\n', '.gitignore': 'left.txt\n', 'left.txt': 'needle left\n',
+      'keys.txt': 'needle sk-abcdefghijklmnop1234\n',
+    });
+    const found = beside('glob', { pattern: 'needle' }, NONE)!;
+    expect(rows(found)).toHaveLength(8);
+    expect(Math.max(...rows(found).map((row) => row.length))).toBe(180);
+    expect(found.text).toContain('shown="8 of 21"');
+    expect(found.text).not.toMatch(/hidden|left\.txt|sk-/);
+    expect(beside('glob', { pattern: 'needle', path: '..' }, NONE)).toBeNull();
+    expect(beside('glob', { pattern: 'needle' }, '/work/needle')?.text ?? '').not.toContain('lines-with');
+  });
+});
 
 describe('definitions beside a search', () => {
   it('stand in the order: same name, other case, starts with it, holds it; code before tests', () => {

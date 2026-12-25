@@ -227,4 +227,20 @@ describe('a host whose hook sees every message', () => {
     expect(new Set(partsOf('codex', lean({ parts: { hook: false } })))).toEqual(new Set(['instructions', 'mcp', 'skill']));
     expect(new Set(partsOf('cursor', lean()))).toEqual(new Set(['instructions', 'mcp', 'skill']));
   });
+
+  it('is asked for by name where nobody has seen the hook at work, and leaves without a trace', () => {
+    const { root, project, ctx } = machine();
+    const file = path.join(project, '.cursor', 'hooks.json');
+    const before = snapshot(root);
+    const { record } = connect(ctx, host('cursor'), lean({ parts: { hook: true } }));
+    const command = expect.stringMatching(/ hook user-prompt --host cursor --later$/);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ version: 1, hooks: { beforeSubmitPrompt: [{ command, timeout: 20 }], postToolUse: [{ command, timeout: 20 }] } });
+    disconnect(ctx, record.id);
+    expect(snapshot(root)).toEqual(before);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const theirs = '{\n  "version": 1,\n  "hooks": {\n    "postToolUse": [{ "command": "./mine.sh" }]\n  }\n}\n';
+    fs.writeFileSync(file, theirs);
+    disconnect(ctx, connect(ctx, host('cursor'), lean({ parts: { hook: true } })).record.id);
+    expect(fs.readFileSync(file, 'utf8')).toBe(theirs);
+  });
 });

@@ -59,7 +59,10 @@ function agentCalled(name: string, home: string): HostManifest {
   const startable = hosts.filter((h) => h.start).map((h) => h.id).join(', ');
   if (!host) throw new CliError(`No agent "${name}"`, EXIT.notFound, `use one of: ${startable}`);
   if (host.start) return host;
-  if (host.hooks) throw new CliError(`${host.title} asks ${PRODUCT.name} about every message by itself, once it is connected`, EXIT.usage, `${PRODUCT.bin} hosts connect ${host.id} --project . --yes`);
+  if (host.hooks) {
+    const onRequest = Object.values(host.hooks).some((hook) => hook?.contract === 'after-tool') ? ' --hook' : '';
+    throw new CliError(`${host.title} asks ${PRODUCT.name} about every message by itself, once it is connected`, EXIT.usage, `${PRODUCT.bin} hosts connect ${host.id} --project .${onRequest} --yes`);
+  }
   throw new CliError(`${host.title} documents no way to be started with a request`, EXIT.usage, `use one of: ${startable}`);
 }
 

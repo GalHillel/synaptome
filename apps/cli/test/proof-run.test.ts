@@ -86,7 +86,7 @@ describe('proof run', () => {
     const program = path.resolve('apps/cli/bin/synaptome.mjs');
     await runTasks(options(agent(''), { arm: 'map', synaptome: { program, settings: ['code.map=true'] } }));
     const read = spawnSync(process.execPath, [program, '--home', path.join(folder, 'write-map', 'synaptome'), 'config', 'get', 'code'], { encoding: 'utf8' });
-    expect(JSON.parse(read.stdout)).toEqual({ inRequest: false, map: true, whole: false, inSearch: false });
+    expect(JSON.parse(read.stdout)).toEqual({ inRequest: false, map: true, whole: false, inSearch: false, ahead: false, outline: false });
     const look = "require('fs').writeFileSync('out.txt',process.env.SYNAPTOME_INSTRUCTIONS==='short'?'8':'no')";
     const [short] = await runTasks(options(agent(look), { arm: 'instructions', synaptome: { program, settings: ['SYNAPTOME_INSTRUCTIONS=short'] } }));
     expect(short.solved).toBe(true);

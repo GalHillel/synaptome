@@ -26,7 +26,7 @@ const CATEGORIES: Category[] = [
   {
     kind: 'sessions',
     title: 'Agent sessions',
-    holds: 'session ids and project folders; event names, tool names and the skill or capability loaded (never prompts, tool inputs, file contents or commands); with output.shorten on, also the whole output of the commands that were shortened, in cache/output',
+    holds: 'session ids and project folders; event names, tool names and the skill or capability loaded (never prompts, tool inputs, file contents or commands); with output.shorten on, also the whole output of the commands that were shortened, in cache/output; with capsules.enabled on, also requests and the text files of the projects where they were made, as they were before and after, in capsules',
     tables: [{ table: 'host_sessions', ts: 'last_seen_at' }, { table: 'host_events', ts: 'ts' }, { table: 'signals', ts: 'ts', where: "evidence = 'host-event'" }, { table: 'events', ts: 'ts', where: SESSION_EVENTS }],
     retention: (sys) => `events older than ${sys.settings().service.retentionDays} days removed by the service's daily retention job; sessions kept until purged`,
   },
@@ -127,9 +127,9 @@ function withoutPurgedTasks(sys: Sys): number {
   return changed;
 }
 
-function forgetOutputs(sys: Sys, before: string | null): number {
-  const dir = path.join(sys.paths.cache, 'output');
-  const files = fs.existsSync(dir) ? fs.readdirSync(dir).map((name) => path.join(dir, name)) : [];
+function forgetFiles(dir: string, before: string | null): number {
+  const entries = fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }) : [];
+  const files = entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
   const old = files.filter((file) => !before || (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) < Date.parse(before));
   for (const file of old) fs.rmSync(file, { force: true });
   return old.length;
@@ -147,7 +147,10 @@ export function purgeHistory(sys: Sys, o: { kinds: HistoryKind[]; before?: strin
   let unfinishedRuns = 0;
   let overwritten = false;
   if (before && o.kinds.includes('sessions')) collectHostEvents(sys);
-  if (o.kinds.includes('sessions')) removed.kept_outputs = forgetOutputs(sys, before);
+  if (o.kinds.includes('sessions')) {
+    removed.kept_outputs = forgetFiles(path.join(sys.paths.cache, 'output'), before);
+    removed.capsule_files = forgetFiles(path.join(sys.home, 'capsules'), before);
+  }
   sys.db.raw.exec('PRAGMA secure_delete = ON');
   try {
     sys.db.tx(() => {

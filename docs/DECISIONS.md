@@ -2576,3 +2576,184 @@ never sees a request of a test set. Every token it reads and writes is counted.
 **Bar, set before writing any of them.** On the development half of D-137, with 200 skills: at least 6 of 75 more in Hebrew among the
 first three, at most 1 fewer in English, and 95% of the requests that need no skill get none. The installation stays within 200 MB
 and the hook within 200 ms. If this fails, nothing of it reaches the product.
+
+## D-140: A job that repeats becomes a program, and the program works alone only after two equal results without it (2026-12-25)
+
+**Problem.** A weekly report costs an agent the same tokens each week, although only the week changes.
+
+**Decided.** `packages/capsules`, setting `capsules.enabled`, off. With it on:
+
+- Before a request that is not a small step, the text files of the project are kept on this computer: at most 200 files and 2 MB,
+  never a file that holds a key, 40 examples for a project, 30 days. After the work the files are compared.
+- The second time a request of the same kind comes, the agent is asked to do it with a small program: a function of a few values and
+  the files, which returns the files to write. `synaptome capsules learn` runs it, writes its files and runs it on the earlier
+  request too. If the results differ, the agent sees the first line that differs and decides by the rules of the project.
+- The program works alone only after two runs that were done without it gave exactly its result, with other values. After a result
+  that differs, two new ones are needed. A result of the program that was corrected counts as one that differs; after the second
+  correction the program is not used any more.
+- Before it writes, each file that it read must look like the earlier ones: the same columns, kinds of values, order of day, month
+  and year, names in JSON and forms of lines, and no new word in a place where the program compares words or where there was always
+  the same one. A value that was in the files each time before must be in them now. A file that it did not read must be the same,
+  and none may be new or gone, except the inputs and results of other requests. Each number, path and quoted text of the request
+  must be one of its values. Otherwise nothing is written, and the agent gets the program and the reason.
+- When two readings of a request give the same result, nothing is learned from it.
+- All files are written or none. `synaptome capsules undo` takes them back, unless somebody changed them after.
+
+**The program has no rights.** It runs in a process of its own with the permission model of Node.js, without files, processes,
+modules, clock, chance or code made from text, for at most one second for each input, five in all, and 256 MB. It cannot write to a hidden folder, outside the
+project or through a link.
+
+**Checked, not measured with a model.** With a simulated agent that makes no mistakes, on the 32 development tasks: 32 right results,
+12 of them by a program alone. All 8 versions with a changed file or rule were stopped and explained. The entry conditions were
+tuned on the same tasks.
+
+**Reviewed.** A reviewer who had not seen the package tried to make it write a wrong result, and did so in ten ways: among them a
+changed rule in a file with a number in its name, `NaNkg` in a result, a unit that differs only in its letters, a name that is in no
+file, dates in another order, and two values taken for each other. Each has a test now. A changed meaning that leaves no trace in
+the files or in the request cannot be seen; the undo command is for that.
+
+**Time of the hook, on a computer that was not idle.** A request that repeats nothing takes about 25 ms more. A job that is done by a
+program takes about 180 ms more, so its message waits longer than 200 ms, once, in place of a whole session.
+
+**Limits.** Requests of up to 24 tokens are not looked at. Agents without a hook for each message do not have this. The bars for
+turning it on by default were set before the build: no wrong result, a program for 3 of 4 kinds of jobs by the third time, 90% fewer
+tokens where it ran, no fewer solved tasks, and at most 1.5 times the usual cost for the run that writes it.
+
+## D-141: After an edit, Synaptome runs the check that the agent ran before (2026-12-25)
+
+**Problem.** An agent changes code, runs the tests, reads their output, changes again, and at times says that it is done without a
+last run. Each run of the tests costs a whole turn.
+
+**Decided.** `packages/checks`, setting `checks.afterEdit`, off. With it on, in the plugin of OpenCode and Kilo Code:
+
+- When the agent ran a check itself (tests, types or lint), the same command runs again after each later edit of a code file, and the
+  result of the edit says that it passes, or which lines say why it fails, in at most 600 characters. The same failure twice is one line.
+- Before the agent ran one, the first edit names the check of the project once: its test script, or what its files show.
+- Only a command that is nothing but checks is repeated: no other step, no redirect, no option that changes files, and no script that
+  publishes, installs, deletes or uploads. It never runs a command that the agent did not run itself.
+- It ends for the session after a check that takes more than 10 seconds, after one that changed a file of the project, and after six runs.
+- An agent that may keep its commands in a sandbox gets only the name of the check, because this one would run outside of it.
+
+**Bars, set before the measurement:** 3 points more solved tasks, at most 5% more tokens for a session, and more than 80% of the
+messages about a failure right; out when more than 20% of the reminders were not needed. The 24 tasks are in
+`scripts/proof/mixed/develop-checked.ts`, written by an agent that had not seen this code.
+
+**Room in the hook.** The part that runs a person's own status line moved to a file that is loaded only when there is one.
+
+## D-142: A long tool result is sent whole only while the model still works with it (2026-12-25)
+
+**Problem.** The result of a tool is sent again in each later turn. In 60 recorded sessions, long results that the model had already
+seen twice were 11% of all tokens, and 28% in tasks with logs and data.
+
+**Decided.** `packages/service/plugin/history.js`, with `SYNAPTOME_HISTORY=short`, off. In the first generation of the OpenCode
+plugin and in Kilo Code, in the copy that goes to the model:
+
+- A result of more than 3,000 characters keeps 300 at each end after two more turns, with a line that says how much is missing and how
+  to get it. Code is read to be edited, so it stays whole up to 12,000 characters and for four turns.
+- When the same part of a file is read again, the older copy is cut at once.
+- Only when it pays: what is saved in the next six turns at the price of cached input must be more than the cost of writing
+  the messages after it to the cache again. The newest turn is not in the cache yet, so it does not count.
+- What was cut stays cut in the same way, so the start of the request does not change again.
+- Never cut: a call that failed, the text of a skill, the answer of another agent, a result with a message of Synaptome.
+
+The session that the agent keeps is not changed.
+
+**Computed on the recorded sessions, not measured with a model:** 10.4% fewer tokens, 25% in tasks with logs and data; 18 results cut, 3 of
+them asked for again; the price of the messages 7.7% lower. The limits were chosen on the same sessions.
+
+**Limits.** Claude Code and Codex have no hook that changes earlier messages. The second generation of the OpenCode plugin is not
+connected.
+
+## D-143: Cursor gets the text of a request after the first tool, and only when somebody asks for it (2026-12-25)
+
+**Problem.** The hook that Cursor runs for a request can stop it or let it go on, and cannot add text for the model. The hook after a tool
+can: its `additional_context` is put into the conversation after the result.
+
+**Decided.** `synaptome hosts connect cursor --hook` writes one command for both events. For the request, it chooses what fits, keeps the
+text in `cache/lines` and says `continue`. After the first tool of that conversation, it gives the text once and deletes it, also when
+two tools end together. A new request deletes what an earlier one did not get.
+
+It is not the default. It was written from the documentation and tried only with input of that form, never inside Cursor. Without
+`--hook`, Cursor is connected by MCP and instructions as before.
+
+**Limits.** A request that is answered without a tool gets nothing. There is no place for a line for the person. A short process
+runs after every tool.
+
+**Grok Build in the terminal.** Its documentation has no hook that gives text to the model: the one for a request can only block, and the
+output of the others is not read. It stays with MCP and instructions.
+
+## D-144: Each call to a model is counted once, from the logs of the agent (2026-12-25)
+
+**Problem.** The logs of an agent repeat a call: one line for each block of an answer, a session that was resumed or forked, a helper, a copy
+after a compaction. Codex writes running totals instead of calls. A saving can only be trusted when these are counted once.
+
+**Decided.** `packages/usage`, for `synaptome usage`, with one row for each call: input that was not cached, cache read, cache write, output.
+
+- Claude Code: the message id together with the request id is one call. When copies differ, the main session wins, then the larger count. Without
+  a request id, the links between the lines decide. What an advisor used is a call of its own, as the API documents it.
+- Codex: the difference between two totals. A smaller total is a new start. What a forked session copied from its parent is left out.
+- What cannot be read is reported. When no log can be read, the command says that it does not know and ends with an error, not with zero.
+
+It reads numbers, the model, the time and the folder. It keeps nothing and sends nothing.
+
+**Measured, on invented logs:** 200 sessions with resumes, helpers and compactions: no call lost, none counted twice. On another set of 8,000 calls,
+adding up all lines gives 15% too much, and one call for each message id gives 6% too little. 25.6 MB are read in 0.3 seconds.
+
+**Not measured:** real sessions, and the total of a bill. A library was not used: the known counters are programs for one platform each, with
+telemetry that is on by default.
+
+## D-145: A search that cannot find anything is mended before it runs (2026-12-25)
+
+**Problem.** In 45 recorded sessions of OpenCode with gpt-oss-20b, 61 of 373 tool calls were searches that found nothing because of how they were
+asked: the name of a folder or a word of the code as a pattern for file names, or a pattern that is not valid. Each one costs a turn.
+
+**Decided.** `packages/service/plugin/searches.js`, with `SYNAPTOME_SEARCH=mended`, off. Before the search runs, and without a process or a token:
+
+- a pattern for file names that is only a folder becomes all files in it; a path that the search would miss becomes its folder and its name;
+- a pattern for text that is not valid becomes the same text, escaped.
+
+A pattern that the search program accepts stays as it is, also when it is odd. Places outside the project are left alone.
+
+A word of the code that was looked for among file names gets the lines that hold it, eight at most, beside the empty result. This belongs to
+`code.inSearch` (D-132) and follows its rules: no ignored or hidden files, no keys, marked as data.
+
+**Measured without a model,** on the searches recorded in the development tasks: 42 of the 48 lost ones get an answer (88%, the bar was 80%). For the
+other six the text is not in the project. None of 235 searches that had found something changes. Against ripgrep on 1,319 patterns: none that
+it accepts is called broken. The rules were corrected twice on these same recordings, so 88% is what they
+reach on known searches, not a forecast for new ones.
+
+**Not measured yet:** turns and tokens with a model. A stronger model words its searches better, so it will gain less.
+
+## D-146: Files come with the list that names them, and a large file first comes as an outline (2026-12-25)
+
+**Problem.** In 45 recorded sessions of OpenCode with gpt-oss-20b, 272 of 373 tool calls only looked at something, one at a time and in a
+row. If each such row were one turn, 195 calls (52%) would not happen. The model never asked for two things in one turn.
+
+**Decided.** Both are off, and work where a plugin may add to or replace the result of a tool: OpenCode and Kilo Code.
+
+- `code.ahead`: after `glob` or `grep`, files of at most 4,000 characters that the result names are added to it, 6,000 characters
+  together. If the small ones do not all fit, none is added. The plugin says which files the agent has read or changed; those are left
+  out, as are files that it received before and that did not change.
+- `code.outline`: a source file of more than 400 lines that is read without a range comes as its first 60 lines and its definitions with
+  their lines, when that is less than 60% of the output. A second read gives all of it.
+
+Both follow the rules for attached code: nothing hidden, ignored, binary or outside the project, and no file with a key.
+
+**Computed, not measured:** the recorded sessions were replayed with `code.ahead`. 92 of the 373 calls (25%) asked for a file that would have
+been there already, 88 of the 108 added files (81%) were read later, and all of it adds less than 2% to the tokens of these sessions. Whether the
+model then leaves out the read is what the measurement has to show. The projects of these tasks are small.
+
+**Bars, set before a session ran:** `code.ahead`: 15% fewer turns and 10% fewer tokens. `code.outline`: 5% fewer tokens, and at most 40% of the
+outlines followed by a read of the whole file. In both, the lower end of the 80% interval for tokens is above zero and at most one task fewer is solved.
+
+## D-147: The package holds everything that was built, and a test compares the two (2026-12-25)
+
+**Problem.** `files` in the package named `hook/` and `code/`, but not `output/`, `capsules/`, `checks/` and `status/`, which the hook loads
+since D-133, D-140 and D-141. From the source and from `dist` all of it worked; in an installed package these parts were missing. The test of the
+package held a list written by hand, with the same gap.
+
+**Decided.** The four folders are packed. The test now compares the files in the package with the files that were built, and after a real
+installation it follows every `import()` of the hook to a file that must exist.
+
+**Effect on measurements.** None so far. The package of the first measurement of the layers was opened: it had `code/`, the only extra part that
+its hook loads. No measurement of shorter output, capsules or checks had run yet. No published version is affected: 1.0.0 has none of these parts.

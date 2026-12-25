@@ -5,7 +5,7 @@ import { languageOf } from './languages';
 import { projectMap } from './map';
 import type { Near } from './near';
 import { headerOf, outlined } from './outline';
-import { LARGEST_READ, type Named, type Part, filesPart, part, readable, shown } from './parts';
+import { LARGEST_READ, type Named, type Part, fileKey, filesPart, part, readable, shown } from './parts';
 import { type Place, isProjectFolder, placeIn } from './project-files';
 import { namesIn } from './words';
 
@@ -33,8 +33,6 @@ function placesIn(text: string): string[] {
 }
 
 const cut = (line: string) => (line.length > LONGEST_LINE ? `${line.slice(0, LONGEST_LINE)} … (${line.length} characters)` : line);
-
-const fileKey = (place: string) => `file="${shown(place)}"`;
 
 function filePart(root: string, found: Place): Part[] {
   const text = readable(root, found);

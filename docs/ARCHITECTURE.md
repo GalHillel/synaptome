@@ -65,11 +65,25 @@ files whose size, time or hash changed. No other package uses the index yet.
 loads it from `code/index.mjs`, a bundle of its own, only when `code.inRequest` is on and the request is longer than a small
 step. `hook-code.ts` puts the text after the chosen skills and keeps in `cache/code` what a session was already given. `map.ts`
 lists the project for the first request (`code.map`), `code.whole` brings a small project in full instead (D-134), and `searched.ts` finds definitions for a search of the agent
-(`code.inSearch`, hook `after-tool`, D-132).
+(`code.inSearch`, hook `after-tool`, D-132). The same hook can give the small files of a
+short search result with the result (`code.ahead`), and the outline of a large file at its first read (`code.outline`, D-146).
 
 `packages/output` shortens what a command printed (D-133). `shorten.ts` is a pure function of the command, its text and its exit
 code; `rare.ts` drops lines whose form repeats, `search.ts`, `git.ts` and `json.ts` know their kinds of output; `kept.ts` keeps the
 whole text in `cache/output`, and `synaptome output KEY` prints it. The hook `after-tool` calls it when `output.shorten` is on.
+
+`packages/capsules` does jobs that repeat (D-140), only when `capsules.enabled` is on. `samples.ts` keeps the text files of a
+project before and after a request, `request.ts` compares requests and finds what changes between them, `begin.ts` decides at the
+start of a request, `learn.ts` takes a program that the agent wrote, `finish.ts` compares it with what was done without it.
+`sandbox.ts` runs a program in a process without rights, `entry.ts` and `shape.ts` stop it when a file is not like the earlier ones,
+`write.ts` writes all of its files or none and can take them back. The hook loads it from `capsules/index.mjs`.
+
+`packages/checks` runs the check of a project after an edit (D-141), only when `checks.afterEdit` is on. `command.ts` decides whether
+a command is nothing but a check and finds the one of a project, `run.ts` runs it with a time limit and ends all of its processes,
+`failure.ts` keeps the lines that say why it failed, and `index.ts` holds what a session did. The hook loads it from `checks/index.mjs`.
+
+`packages/usage` counts the tokens of Claude Code and Codex from their own logs (D-144), for `synaptome usage`. `claude.ts` and
+`codex.ts` turn a log into one row for each call to a model, and `index.ts` adds the rows up.
 
 ## Languages
 

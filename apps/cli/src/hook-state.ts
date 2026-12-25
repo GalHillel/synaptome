@@ -100,6 +100,19 @@ export function keepLine(homeArg: string | undefined, session: string, line: str
   fs.writeFileSync(file, line);
 }
 
+export function takeLine(homeArg: string | undefined, session: string): string | null {
+  const file = path.join(resolveHome(homeArg), 'cache', 'lines', `${shortHash(session)}.txt`);
+  const mine = `${file}.${process.pid}`;
+  try {
+    fs.renameSync(file, mine);
+    const line = fs.readFileSync(mine, 'utf8');
+    fs.rmSync(mine);
+    return line;
+  } catch {
+    return null;
+  }
+}
+
 const sentFile = (home: string, session: string) => path.join(home, 'cache', 'code', `${shortHash(session)}.sent`);
 
 export function sentTo(home: string, session: string): Record<string, string> {

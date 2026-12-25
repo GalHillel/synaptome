@@ -17,7 +17,7 @@ function asked() {
     const hook = h.hooks?.user ?? h.hooks?.project;
     const newest = [...new Set(rounds.filter((r) => r.host === h.id).map((r) => r.agent))].map((agent) => rounds.findLast((r) => r.agent === agent)!);
     const tried = newest.length ? newest.map((r) => `${passed(r)} (${r.version})`).join(', ') : hook ? 'not tried; written from the documentation' : '–';
-    const when = hook ? 'every message, by a hook or plugin' : h.mcp ? 'when the model decides to, by MCP and instructions' : 'instructions only';
+    const when = hook && hook.contract !== 'after-tool' ? 'every message, by a hook or plugin' : h.mcp ? 'when the model decides to, by MCP and instructions' : 'instructions only';
     return `| ${h.title} | ${when} | ${hook?.line ? 'yes' : 'no'} | ${tried} | ${limits[h.id] ?? (hook ? '' : (h.unsupported?.hooks ?? 'no hook was confirmed'))} |`;
   });
   return ['| Host | When Synaptome is asked | Shows a line | Messages that passed | Limits |', '|---|---|---|---|---|', ...rows].join('\n');

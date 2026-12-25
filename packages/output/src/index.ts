@@ -1,3 +1,3 @@
 export { keepOutput, keptOutput } from './kept';
-export { shortResult } from './result';
+export { answerWith, shortResult, textOf } from './result';
 export { type Output, type Shorter, shorten } from './shorten';
