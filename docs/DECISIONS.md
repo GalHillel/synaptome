@@ -2231,6 +2231,89 @@ The bar is not met. Where words alone decide, the table offers a skill to 17 of 
 stay as they are and the encoder reads them. The test of eight other languages keeps its demand, at least 60 of 100 found and nothing
 offered without need, and now runs with the encoder: 28 of 39 found, none of 16 offered.
 
-**Known limits.** With 1,005 skills ten requests of 200 that got the right skill with the table do not get it now, eight of them in
+**Known limits.** On a public set of requests in 52 languages the mean of the first three stays where it was (69.0 with the table, 68.9
+without), but Khmer falls from 58.7 to 28.3: the encoder knows no word of it and splits it into letters. With 1,005 skills ten requests of 200 that got the right skill with the table do not get it now, eight of them in
 languages other than Hebrew and English. Before the ranking process is ready, or when it is turned off, a request in such a language
 finds a skill only through words it shares with it.
+
+## D-127: OpenCode gets the names of the closest skills instead of a description of every skill (2026-12-25)
+
+**Problem.** OpenCode writes the name, description and location of every installed skill at the end of its instructions, and sends them
+again with every call to the model. With 200 public skills that list is about 22,500 tokens (estimated from its length).
+
+**The bar, set before the measurement:** at least 1,000 tokens less in every call, and at most one of 20 needed skills missing
+from what the agent sees. Three of 20 missing, and the change goes out.
+
+**Decided.** The plugin of OpenCode and Kilo Code replaces the list, through the hook these agents offer for it, by the names of the skills
+closest to the first request of the session: fifty, or a tenth of a longer list, at most a hundred. No file changes.
+
+- The names are chosen once and stay for the session, so the start of every request stays the same and the cache of the
+  provider keeps working. A first message that asks for no work, such as thanks, chooses none; the next one does.
+- A skill that is unknown to Synaptome, blocked, or not yet read by the ranking process keeps its full entry.
+- Without an answer within a second, with a list in another form, or when less than 300 tokens would be saved, the list stays whole.
+- The skill tool of the agent still loads every installed skill by its name.
+
+**Measured** on 200 development requests that need a skill. The tokens are estimated from the length of the text:
+
+| Installed skills | Tokens of the list, before / after | Needed skill not named | Time of the ranking process, median / 95 of 100 |
+| --- | --- | --- | --- |
+| 200 | 22,548 / 232 | 4 of 200 | 25 / 47 ms |
+| 1,005 | 94,343 / 455 | 8 of 200 | 26 / 47 ms |
+
+With fifty names for 1,005 skills, 14 of 200 were not named, more than the bar allows. That is why a longer list gets more names.
+
+**Known limits.** A later request on another subject finds its skill only among the names that Synaptome adds to that message, not in
+the list. A session that is opened again after the agent was restarted chooses its names anew. This was tested against the
+published interface of versions 1 and 2, not yet inside the running agent.
+
+## D-128: The texts of tools are sent without what is no rule (2026-12-25)
+
+**Problem.** OpenCode sends the description of each of its tools with every call to the model: 15,132 characters for ten tools in a
+recorded request. In 60 recorded sessions four of the ten were never called.
+
+**The bar, set before the measurement:** at least 20% less in the descriptions, and the right tool with valid arguments chosen at
+most one point less often, on at least 100 requests, three times each. Otherwise the change goes out.
+
+**Decided.** The plugin of OpenCode and Kilo Code shortens each description by fixed rules, without a model.
+
+- What stays: the first sentence, and each sentence with a condition, a prohibition, a format, a number, a limit, a default or a
+  warning about deleting, paying, sending or publishing. An item that starts with a label, such as the name of an agent,
+  keeps its first sentence.
+- What goes: examples, sentences that say again what was said, and sentences without any of the above.
+- Names, parameters, types, allowed values and required fields are not touched.
+- A text that is not in English stays whole, because its rules cannot be recognised safely.
+- A tool that is hardly used keeps only its first sentence, its labels, its warnings and what must or must not be done. After
+  twenty sessions these are the tools that none of the last twenty used. Before that they are `task`, `todowrite`, `webfetch`,
+  `websearch` and `skill`. The names of used tools are kept in `cache/tools-<agent>.json`, and nothing else about the session.
+- The texts are fixed when the agent starts, so the start of every request stays the same and the cache of the provider keeps
+  working. A tool that was used gets its longer text at the next start.
+
+The plugins are now ordinary files in `packages/service/plugin` instead of text inside another file, so that they are checked and
+tested like the rest of the code.
+
+**Computed** on the ten descriptions of that request: 11,894 characters (21% less) if every tool were in use, 9,369 (38% less) for
+a new installation.
+
+**Not yet measured:** whether the model chooses the right tool as often as before. **Known limit:** the parameters of the tools are sent whole.
+
+## D-129: The computer of the proof runs has a search program, and the first baseline does not count (2026-12-25)
+
+**Problem.** OpenCode searches files with `rg`. When it is missing, OpenCode downloads it, and the container of the proof runs has no
+network. In the 60 recorded sessions of the first baseline all 206 searches (169 by file name, 37 by content) ended with
+"ripgrep execution failed". The agent had to find its way without them, which no user of OpenCode has to do. An arm with Synaptome
+would have looked better than it is, because anything that helps to find files would have made up for the fault.
+
+**Decided.**
+
+- `scripts/proof/agent.Dockerfile` installs `ripgrep`, for every arm alike.
+- The numbers of the first baseline are kept as they are, marked as measured without a search program. They are used neither for
+  the proof nor for the pilot. The baseline is measured again before the pilot. No bar changes.
+- `scripts/proof/tool-choice.ts capture` lets the real agent search once by name and once by content and fails when either does not
+  find the file.
+
+**How the choice of tools is measured (for D-128).** `scripts/proof/tool-choice.ts` records what OpenCode sends with Synaptome
+connected, once with the whole tool texts and once with the short ones; names, parameters and instructions must be equal. The
+model of the proof then gets each of the 118 requests of `scripts/proof/tool-cases.ts` three times with each text. A choice counts only
+if the first call names the right tool, its arguments fit the parameters of the tool, and they say what was asked. The bar is
+the one of D-128. The workflow `tool-choice.yml` runs it on the branch of the proof. The same recording shows whether the short
+list of skills (D-127) arrives in the running agent; there the answer of Synaptome is replaced by a fixed one.

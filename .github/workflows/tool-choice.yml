@@ -1,0 +1,131 @@
+name: tool-choice
+
+on:
+  push:
+    branches: [v2-proof]
+    paths: [scripts/proof/tool-choice-request.json]
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      parts: ${{ steps.read.outputs.parts }}
+      trial: ${{ steps.read.outputs.trial }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - id: read
+        run: |
+          echo "parts=$(jq -c '[range(.parts)]' scripts/proof/tool-choice-request.json)" >> "$GITHUB_OUTPUT"
+          echo "trial=$(jq -c 'del(.jobs)' scripts/proof/trial-request.json)" >> "$GITHUB_OUTPUT"
+          echo "AGENT=$(jq -r .agent scripts/proof/trial-request.json)" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npm run build
+      - name: Build the image of the agent
+        run: |
+          docker build --build-arg AGENT="$AGENT" -t proof-agent - < scripts/proof/agent.Dockerfile
+          docker network create --internal proof
+          echo "ADDRESS=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' proof)" >> "$GITHUB_ENV"
+      - name: Check that the agent reaches nothing but this computer
+        run: |
+          if docker run --rm --network proof proof-agent curl -sS --max-time 10 -o /dev/null https://github.com; then exit 1; fi
+          node -e "require('http').createServer((_, r) => r.end('ok')).listen(8099, process.env.ADDRESS)" &
+          sleep 2
+          docker run --rm --network proof proof-agent curl -fsS --max-time 10 "http://$ADDRESS:8099"
+          kill %1
+      - name: Record what the agent sends with whole and with short tool texts
+        run: node scripts/proof/tool-choice.ts capture --folder "$RUNNER_TEMP/tools" --program dist/synaptome.mjs --image proof-agent --network proof --address "$ADDRESS"
+      - name: Pack the recorded sessions
+        if: always()
+        run: tar --exclude='*/account' --exclude='*/synaptome' -czf "$RUNNER_TEMP/sessions.tar.gz" -C "$RUNNER_TEMP" tools
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sessions
+          path: ${{ runner.temp }}/sessions.tar.gz
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: captured
+          path: ${{ runner.temp }}/tools/captured
+          if-no-files-found: error
+          retention-days: 7
+
+  choose:
+    needs: capture
+    name: choose-${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        part: ${{ fromJSON(needs.capture.outputs.parts) }}
+    env:
+      RUNTIME_URL: ${{ fromJSON(needs.capture.outputs.trial).runtime.url }}
+      RUNTIME_SHA256: ${{ fromJSON(needs.capture.outputs.trial).runtime.sha256 }}
+      MODEL_URL: ${{ fromJSON(needs.capture.outputs.trial).model.url }}
+      MODEL_SHA256: ${{ fromJSON(needs.capture.outputs.trial).model.sha256 }}
+      MODEL_NAME: ${{ fromJSON(needs.capture.outputs.trial).model.name }}
+      PART: ${{ matrix.part }}
+      PARTS: ${{ strategy.job-total }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: captured
+          path: tools/captured
+      - name: Get the pinned runtime and model
+        run: |
+          mkdir -p "$RUNNER_TEMP/model/bin" "$RUNNER_TEMP/results"
+          cd "$RUNNER_TEMP/model"
+          curl -fsSL --retry 3 -o runtime.tar.gz "$RUNTIME_URL"
+          echo "$RUNTIME_SHA256  runtime.tar.gz" | sha256sum -c
+          curl -fsSL --retry 3 -o model.gguf "$MODEL_URL"
+          echo "$MODEL_SHA256  model.gguf" | sha256sum -c
+          tar -xzf runtime.tar.gz -C bin --strip-components=1
+      - name: Let the model choose
+        run: |
+          "$RUNNER_TEMP/model/bin/llama-server" -m "$RUNNER_TEMP/model/model.gguf" --alias "$MODEL_NAME" -c 16384 -np 1 -t 4 --swa-full --jinja --host 127.0.0.1 --port 8080 > tools/server.log 2>&1 &
+          for i in $(seq 120); do curl -fs http://127.0.0.1:8080/health > /dev/null && break; sleep 2; done
+          node scripts/proof/tool-choice.ts choose --folder tools --part "$PART" --parts "$PARTS"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: choices-${{ matrix.part }}
+          path: |
+            tools/choices.jsonl
+            tools/server.log
+          retention-days: 7
+
+  compare:
+    needs: choose
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: choices-*
+          path: choices
+      - run: node scripts/proof/tool-choice.ts compare --folder choices

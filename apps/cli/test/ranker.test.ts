@@ -6,7 +6,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PRODUCT, setSetting, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
-import { askRanker, isProof, proofOf, rankerNeeded, readNote, startRanker, writeNote } from '../src/ranker-client';
+import { askRanker, askShortList, isProof, proofOf, rankerNeeded, readNote, startRanker, writeNote } from '../src/ranker-client';
 import { type Encodes, runRanker } from '../src/ranker';
 
 const SUBJECTS = [/release|גרסה/i, /invoice|חשבונית/i, /photo|תמונה/i];
@@ -151,6 +151,48 @@ describe('the process that ranks skills by meaning', () => {
     setSetting(sys.db, 'routing.meaning.waitMs', 0);
     start();
     await until(() => readNote(sys.home)?.waitMs === 0);
+  });
+
+  it('names the skills of a list that are closest to a request, and says which ones it cannot judge', async () => {
+    add('notes', 'Write release notes');
+    add('bill', 'Prepare an invoice for a customer');
+    add('own', 'Prepare an invoice of the library that this agent does not have');
+    upsertCapability(sys, { id: 't.bad', name: 'bad', description: 'invoice', kind: 'skill', domain: 'docs', entryFile: 'SKILL.md' } as any, { status: 'blocked' });
+    start();
+    await learned(3);
+    const list = (text: string) => askShortList(sys.home, text, ['notes', 'bill', 'bad', 'elsewhere'], 5000);
+    expect(await list('חשבונית')).toEqual({ near: ['bill', 'notes'], whole: ['bad', 'elsewhere'] });
+    setSetting(sys.db, 'routing.hook.shortSkillList', false);
+    await until(async () => (await list('חשבונית')) === null);
+  });
+
+  it('answers the hook of a plugin with that list, and says nothing without a request, without skills or without the process', async () => {
+    add('notes', 'Write release notes');
+    const hook = async (payload: object) => {
+      const child = spawn(process.execPath, [path.resolve(import.meta.dirname, '..', 'bin', 'synaptome.mjs'), '--home', sys.home, 'hook', 'skill-list', '--host', 'opencode']);
+      let said = '';
+      child.stdout.on('data', (d) => (said += d));
+      child.stdin.end(JSON.stringify(payload));
+      expect(await once(child, 'close')).toEqual([0, null]);
+      return said && JSON.parse(said);
+    };
+    const asked = { prompt: 'release', skills: ['notes', 'elsewhere'] };
+    expect(await hook(asked)).toBe('');
+    start();
+    await learned(1);
+    expect(await hook(asked)).toEqual({ near: ['notes'], whole: ['elsewhere'] });
+    expect(await hook({ ...asked, prompt: ' ' })).toBe('');
+    expect(await hook({ prompt: 'release' })).toBe('');
+  });
+
+  it('names fifty of a list of sixty, and a hundred of a very long one', async () => {
+    const names = Array.from({ length: 120 }, (_, k) => `s${k}`);
+    sys.db.tx(() => { for (const name of names) upsertCapability(sys, { id: `t.${name}`, name, description: 'Prepare an invoice', kind: 'skill', domain: 'docs', entryFile: 'SKILL.md' } as any, { status: 'approved' }); });
+    start();
+    await learned(120);
+    const named = async (list: string[]) => new Set((await askShortList(sys.home, 'invoice', list, 5000))!.near).size;
+    expect(await named(names.slice(0, 60))).toBe(50);
+    expect(await named([...names, ...Array.from({ length: 1000 }, (_, k) => `elsewhere${k}`)])).toBe(100);
   });
 
   it('goes on with the other skills when one cannot be learned', async () => {

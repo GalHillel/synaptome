@@ -51,6 +51,9 @@ compatibility levels are computed from records in `evidence/`, never typed in. `
 into a host through the same manifests. Records Synaptome leaves in a project are sealed with a key of its data folder, so a
 record that arrives with a repository is not believed (D-079, D-081). See `docs/HOSTS.md`.
 
+The plugins for agents that take no hook commands are the files in `packages/service/plugin`. They are shipped as they are, and
+`packages/service/src/plugin-folder.ts` writes them into the data folder when a host is connected or Synaptome is upgraded.
+
 ## Languages
 
 `packages/language` turns a Hebrew request into English words before the router sees it (D-084), from `data/lexicon.json`.

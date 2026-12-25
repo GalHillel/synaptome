@@ -53,6 +53,7 @@ export interface HookOptions { launcher?: string; wrap?: string; host?: string; 
 export async function runHook(event: string, home: string | undefined, opts: HookOptions = {}) {
   try {
     if (event === 'user-prompt') await promptHook(home, opts);
+    else if (event === 'skill-list') await listHook(home);
     else if (event === 'observe') await observeHook(home, opts.launcher);
     else if (event === 'status-line') await statusLineHook(home, opts.wrap);
   } catch (e: any) {
@@ -64,6 +65,17 @@ export async function runHook(event: string, home: string | undefined, opts: Hoo
 async function promptHook(home: string | undefined, opts: HookOptions) {
   const output = process.env.SYNAPTOME_INTERNAL_CALL === '1' ? null : await promptOutput(home, opts);
   if (output || opts.steps) process.stdout.write((output || '{}') + '\n');
+}
+
+const LIST_WAIT_MS = 1000;
+
+async function listHook(home: string | undefined) {
+  const payload = await readPayload(home, 'skill-list');
+  const text = wordsOf(payload?.prompt).trim();
+  if (process.env.SYNAPTOME_INTERNAL_CALL === '1' || !text || !Array.isArray(payload.skills)) return;
+  const { askShortList, resolveHome } = await import('./ranker-client');
+  const list = await askShortList(resolveHome(home), text, payload.skills, LIST_WAIT_MS);
+  if (list) process.stdout.write(`${JSON.stringify(list)}\n`);
 }
 
 async function promptOutput(home: string | undefined, opts: HookOptions): Promise<string | null> {

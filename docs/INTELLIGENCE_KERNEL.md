@@ -32,7 +32,8 @@ it 120 ms, and one more for every 50 skills. Without an answer in time the words
   200 real requests the right skill was given with its text 55 times and delivered, given or named, 160 times (measured, on
   the set used for tuning).
 - No encoder that fits the package finds the right skill among the first three for 90 of 100 requests in every language. The
-  one that ships reaches 70 on average over 52 languages, 86 in English and 65 in Hebrew (measured on a development set).
+  one that ships reaches 69 on average over 52 languages, 87 in English, 67 in Hebrew and 28 in Khmer, the lowest
+  (measured on a development set).
 - More skills make it harder. For the 200 requests above, the right skill is among the first three 148 times and among the
   first ten 179 times with 200 skills, and 121 and 161 times with 1,005 real public skills (measured, same set). Other
   figures: [BENCHMARKS.md](BENCHMARKS.md).
@@ -44,6 +45,8 @@ it 120 ms, and one more for every 50 skills. Without an answer in time the words
 | Way | What it does | Who decides |
 |---|---|---|
 | Prompt hook, `synaptome hook user-prompt` | routes a prompt and adds a short summary of what fits, at most 800 tokens; adds nothing when nothing fits | the host, on every prompt |
+| Short list, `synaptome hook skill-list` | OpenCode and Kilo Code put the description of every installed skill into every request. The plugin replaces them by the names of the closest skills (D-127); `routing.hook.shortSkillList` turns it off | the plugin, once for a session |
+| Short tool texts | OpenCode and Kilo Code send the description of every tool with every request. The plugin keeps the first sentence, the rules, limits, defaults, labels and warnings (D-128); `SYNAPTOME_TOOL_TEXT=whole` turns it off | the plugin, on every request |
 | Shell command, `synaptome activate` | prints an approved skill; the hook names the command where it offers one | the model |
 | MCP server, `synaptome mcp` | `route_task`, `get_capability`, `search_capabilities`, `record_outcome` | the model |
 | Skill or instructions file | tells the model when to ask | the model |

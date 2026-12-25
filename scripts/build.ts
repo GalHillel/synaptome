@@ -90,6 +90,7 @@ await main(process.argv);
 `,
 );
 
+fs.cpSync(path.join(root, 'packages/service/plugin'), path.join(out, 'plugin'), { recursive: true });
 for (const folder of ['encoder', 'language']) fs.mkdirSync(path.join(out, folder));
 const encoder = path.join(root, 'packages/language/encoder');
 const withEncoder = ENCODER_FILES.every((file) => fs.existsSync(path.join(encoder, file)));
@@ -104,7 +105,7 @@ fs.writeFileSync(
     name: PRODUCT.bin, version: PRODUCT.version, description: repoPkg.description, type: 'module', license: 'Apache-2.0',
     repository: repoPkg.repository, homepage: repoPkg.homepage, bugs: repoPkg.bugs,
     engines: { node: '>=24' }, bin: { [PRODUCT.bin]: `${PRODUCT.bin}.mjs` },
-    files: [`${PRODUCT.bin}.mjs`, 'cli.mjs', 'hook/', 'web/', 'encoder/', 'language/', 'build-info.json', 'README.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md'],
+    files: [`${PRODUCT.bin}.mjs`, 'cli.mjs', 'hook/', 'web/', 'encoder/', 'language/', 'plugin/', 'build-info.json', 'README.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md'],
   }, null, 2) + '\n',
 );
 fs.copyFileSync(path.join(root, 'packaging', 'README.md'), path.join(out, 'README.md'));

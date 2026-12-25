@@ -20,7 +20,12 @@ afterEach(() => {
 
 const ANSWERS = `let input = '';
 for await (const part of process.stdin) input += part;
-const { prompt, session_id, cwd } = JSON.parse(input);
+const { prompt, session_id, cwd, skills } = JSON.parse(input);
+if (process.argv.includes('skill-list')) {
+  if (prompt === 'crash') process.exit(3);
+  if (prompt !== 'silent') console.log(JSON.stringify({ near: prompt === 'thanks' ? [] : ['s7', 's3'], whole: skills.filter((name) => name === 'theirs') }));
+  process.exit(0);
+}
 if (prompt === 'crash') { console.error('first\\nthe disk is full'); process.exit(3); }
 if (prompt === 'garbage') { console.log('{"systemMessage":'); process.exit(0); }
 if (prompt === 'silent') process.exit(0);
@@ -57,7 +62,11 @@ async function firstVersion(folder: string, asCommand = false) {
     }
     return parts;
   };
-  return { send, toasts, errors };
+  const systemFor = async (sessionID: string | undefined, ...system: string[]) => {
+    await hooks['experimental.chat.system.transform']({ sessionID, model: {} }, { system });
+    return system;
+  };
+  return { send, toasts, errors, systemFor };
 }
 const said = (text: string) => ({ id: 'prt_1', type: 'text', text });
 
@@ -74,7 +83,7 @@ describe('the plugin of an agent that takes only plugins', () => {
     const { plan, folder } = connected(host);
     expect(JSON.parse(fs.readFileSync(file, 'utf8')).plugin).toEqual(['other', pathToFileURL(folder).href]);
     expect(fs.readdirSync(project)).toEqual([settings]);
-    expect(fs.readdirSync(folder).sort()).toEqual(['package.json', 'server.js', 'tui.js']);
+    expect(fs.readdirSync(folder).sort()).toEqual(['ask.js', 'package.json', 'server.js', 'skills.js', 'tools.js', 'tui.js']);
     disconnectHost(sys, plan.id);
     expect(fs.readFileSync(file, 'utf8')).toBe('{\n  "plugin": ["other"]\n}\n');
   });
@@ -110,6 +119,51 @@ describe('the plugin of an agent that takes only plugins', () => {
     expect([toasts, errors]).toEqual([[], ['line for thanks\n']]);
     expect(await send([{ id: 'prt_1', type: 'file' }])).toHaveLength(1);
     expect(errors).toHaveLength(1);
+  });
+
+  const entry = (name: string) => `  <skill>\n    <name>${name}</name>\n    <description>${'What it does and when to use it. '.repeat(8)}</description>\n    <location>file:///skills/${name}/SKILL.md</location>\n  </skill>\n`;
+  const system = (...names: string[]) => `You help.\nUse the skill tool.\n<available_skills>\n${names.map(entry).join('')}</available_skills>\nRules of the project.`;
+  const TWENTY = Array.from({ length: 20 }, (_, k) => `s${k}`);
+  const SHORT = '  By name only, the closest to the first request: s7, s3\n  18 more are installed. The skill tool loads each by its name, and Synaptome names those that fit with each message.\n';
+
+  it('shortens the list of skills to the closest names, once for a session, and leaves a skill it cannot judge as it is', async () => {
+    const { folder, program } = connected('opencode');
+    const { send, systemFor } = await firstVersion(folder);
+    const whole = system(...TWENTY, 'theirs');
+    expect(await systemFor('ses_1', whole)).toEqual([whole]);
+    await send([said('fix the parser')]);
+    const short = system('theirs').replace('</available_skills>', () => `${SHORT}</available_skills>`);
+    expect(await systemFor('ses_1', 'first', whole)).toEqual(['first', short]);
+    fs.rmSync(program);
+    expect(await systemFor('ses_1', whole)).toEqual([short]);
+    expect(await systemFor('ses_1', system(...TWENTY, 'theirs', 'added'))).toEqual([short.replace('  By name only', () => `${entry('added')}  By name only`)]);
+    for (const [session, text] of [['ses_2', whole], [undefined, whole], ['ses_1', system('s7', 's3')], ['ses_1', whole.replace('<name>s4</name>', '')], ['ses_1', 'no list']]) expect(await systemFor(session, text!)).toEqual([text]);
+  });
+
+  it('chooses the names with the first message that asks for work, and keeps the whole list when it gets no answer', async () => {
+    const { folder } = connected('opencode');
+    const { send, systemFor } = await firstVersion(folder);
+    const whole = system(...TWENTY);
+    for (const text of ['silent', 'crash']) {
+      await send([said(text)]);
+      for (let i = 0; i < 4; i++) expect(await systemFor('ses_1', whole)).toEqual([whole]);
+    }
+    await send([said('thanks')]);
+    expect((await systemFor('ses_1', whole))[0]).toContain('<available_skills>\n  20 more are installed.');
+    await send([said('fix the parser')]);
+    const [short] = await systemFor('ses_1', whole);
+    expect(short).toContain(SHORT);
+    await send([said('crash')]);
+    expect(await systemFor('ses_1', whole)).toEqual([short]);
+  });
+
+  it('shortens the list in version 2 too', async () => {
+    const { folder } = connected('opencode');
+    const hooks = await secondVersion(folder);
+    await hooks.prompt({ sessionID: 'ses_2', prompt: { text: 'fix the parser' } });
+    const event = { sessionID: 'ses_2', messages: [], system: [{ type: 'text', text: 'first' }, { type: 'text', text: system(...TWENTY) }] };
+    await hooks.context(event);
+    expect(event.system.map((part) => part.text)).toEqual(['first', system().replace('</available_skills>', () => `${SHORT}</available_skills>`)]);
   });
 
   it('keeps the context with the message in version 2, and adds it to each request', async () => {
@@ -249,7 +303,7 @@ describe('the plugin of an agent that takes only plugins', () => {
 
   it('answers Cline before Cline gives up on the plugin', async () => {
     const { folder } = connected('cline');
-    expect(Number(/SYNAPTOME_PLUGIN_MS\) \|\| (\d+)/.exec(fs.readFileSync(path.join(folder, 'index.js'), 'utf8'))![1])).toBeLessThan(3000);
+    expect(Number(/const LONGEST = (\d+)/.exec(fs.readFileSync(path.join(folder, 'index.js'), 'utf8'))![1])).toBeLessThan(3000);
   });
 
   it('does not wait for ever', async () => {

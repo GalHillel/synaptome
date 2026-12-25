@@ -11,7 +11,7 @@ import { startRecorder } from './recorder.ts';
 import type { ProofTask } from './trial-tasks.ts';
 
 export interface TaskResult { task: string; arm: string; solved: boolean; ended: string; seconds: number; turns: number; total: number; sources: Record<string, number> | null; unmetered?: string; problem?: string }
-export interface RunOptions { tasks: ProofTask[]; folder: string; server: string; model: string; context: number; minutes: number; arm: string; crowd: number; skills?: string; round?: number; command?: string[]; container?: Container; synaptome?: Installed }
+export interface RunOptions { tasks: ProofTask[]; folder: string; server: string; model: string; context: number; minutes: number; arm: string; crowd: number; skills?: string; round?: number; command?: string[]; env?: Record<string, string>; container?: Container; synaptome?: Installed }
 export interface Installed { program: string; seed?: string }
 export interface Container { image: string; network: string; address: string }
 
@@ -46,7 +46,7 @@ export function unpacked(archive: string): string {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-package-'));
   const r = spawnSync('tar', ['-xzf', path.basename(archive), '-C', path.relative(path.dirname(archive), folder).replaceAll(path.sep, '/')], { cwd: path.dirname(archive), encoding: 'utf8' });
   const program = path.join(folder, 'package', 'synaptome.mjs');
-  const missing = [program, ...['encoder/model.onnx', 'encoder/table.bin', 'language/vectors.bin'].map((f) => path.join(folder, 'package', f))].filter((f) => !fs.existsSync(f));
+  const missing = [program, ...['encoder/model.onnx', 'encoder/table.bin', 'plugin/server.js'].map((f) => path.join(folder, 'package', f))].filter((f) => !fs.existsSync(f));
   if (r.status === 0 && !missing.length) return program;
   fs.rmSync(folder, { recursive: true, force: true });
   throw new Error(`${archive} is not a complete package: ${missing.map((f) => path.relative(folder, f)).join(', ') || r.stderr}`);
@@ -92,7 +92,7 @@ export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
       provider: { local: { npm: '@ai-sdk/openai-compatible', name: 'local', options: { baseURL: `http://${o.container?.address ?? '127.0.0.1'}:${recorder.port}/s/${task.id}/v1`, apiKey: 'none', timeout: false, headerTimeout: false, chunkTimeout: false }, models: { [o.model]: { name: o.model, tool_call: true, limit: { context: o.context, output: 4096 } } } } },
     };
     const [seen, sep] = o.container ? ['/account', '/'] : [home, path.sep];
-    const agentEnv = { HOME: seen, XDG_CONFIG_HOME: [seen, '.config'].join(sep), XDG_DATA_HOME: [seen, '.local', 'share'].join(sep), XDG_CACHE_HOME: [seen, '.cache'].join(sep), OPENCODE_CONFIG_CONTENT: JSON.stringify(settings), PROOF_TASK: task.id };
+    const agentEnv = { HOME: seen, XDG_CONFIG_HOME: [seen, '.config'].join(sep), XDG_DATA_HOME: [seen, '.local', 'share'].join(sep), XDG_CACHE_HOME: [seen, '.cache'].join(sep), OPENCODE_CONFIG_CONTENT: JSON.stringify(settings), PROOF_TASK: task.id, ...o.env };
     const name = `proof-${task.id}-${o.arm}-${process.pid}`;
     const mounts: Record<string, string> = { '/work': project, '/account': home };
     const start = (label: string, command: string[], env: Record<string, string>) => (o.container ? inContainer(o.container, label, mounts, env, command) : command);

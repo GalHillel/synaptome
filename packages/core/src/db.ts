@@ -341,7 +341,7 @@ export const DEFAULT_SETTINGS = {
     minConfidence: 0.55,
     maxCapabilities: 4,
     contextBudgetTokens: 12000,
-    hook: { maxTokens: 800, maxTokensPerCapability: 300, inlineMinConfidence: 0.85, inlineMaxTokens: 1500 },
+    hook: { maxTokens: 800, maxTokensPerCapability: 300, inlineMinConfidence: 0.85, inlineMaxTokens: 1500, shortSkillList: true },
     meaning: { enabled: true, waitMs: 120, idleMinutes: 20 },
   },
   ui: { theme: 'auto' as 'auto' | 'light' | 'dark', mouse: false, onboarded: false },

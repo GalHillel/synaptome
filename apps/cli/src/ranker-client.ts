@@ -125,6 +125,11 @@ function talk<T>(home: string, { request, waitMs, take, meanwhile }: Talk<T>): P
 export const askRanker = (home: string, text: string, limit: number, waitMs: number, meanwhile?: () => unknown): Promise<MeaningMatch[] | null> =>
   talk<MeaningMatch[]>(home, { request: { text, limit }, waitMs, meanwhile, take: (message) => (Array.isArray(message.matches) ? message.matches : undefined) });
 
+export interface ShortList { near: string[]; whole: string[] }
+
+export const askShortList = (home: string, text: string, names: string[], waitMs: number): Promise<ShortList | null> =>
+  talk<ShortList>(home, { request: { list: { text, names } }, waitMs, take: (message) => (Array.isArray(message.near) && Array.isArray(message.whole) ? { near: message.near, whole: message.whole } : undefined) });
+
 const WAIT_MS = 120;
 const DELIVERED_WITHIN = 1000;
 

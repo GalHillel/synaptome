@@ -4,15 +4,16 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { readCapabilityEntry } from '@synaptome/acquisition';
 import { PRODUCT, type Sys, openForHook, parseFrontmatter } from '@synaptome/core';
 import { isSmallStep, readRequest, writtenInHebrew } from '@synaptome/language';
-import { MEANINGS_ASKED, type MeaningMatch, analyzeTask, decideRoute, excerpt, joinMeaning, learnMeaning, namesASkill, rankByMeaning, readHeads, skillsVersion, smallStep, withoutMeaning } from '@synaptome/router';
+import { MEANINGS_ASKED, type MeaningMatch, analyzeTask, decideRoute, excerpt, joinMeaning, learnMeaning, learnedByName, namesASkill, rankByMeaning, readHeads, skillsVersion, smallStep, withoutMeaning } from '@synaptome/router';
 import { aboutHook, deliver } from './hook-route';
 import { writeHookLog } from './hook-state';
 import { neededPart } from './needed-part';
-import { type HookAnswer, type HookRequest, isProof, onLines, proofOf, readNote, removeNote, sendLine, writeNote } from './ranker-client';
+import { type HookAnswer, type HookRequest, type ShortList, isProof, onLines, proofOf, readNote, removeNote, sendLine, writeNote } from './ranker-client';
 
 const LOOKS_AGAIN_AFTER = 2000;
 const LONGEST_REQUEST = 1 << 20;
 const MOST_MATCHES = 100;
+const namedInList = (skills: number) => Math.min(MOST_MATCHES, Math.max(50, Math.ceil(skills / 10)));
 const SKILLS_PER_WAITED_MS = 50;
 const LONGEST_EXTRA_WAIT = 500;
 const KEPT_PAGES = 'PRAGMA cache_size=-65536';
@@ -56,7 +57,8 @@ function oneAtATime<T, R>(work: (input: T) => Promise<R>): (input: T) => Promise
 interface Meanings {
   encode(text: string): Promise<Float32Array>;
   isSmall(text: string, vector: Float32Array): boolean;
-  closest(text: string, vector: Float32Array, limit: number): Promise<MeaningMatch[]>;
+  closest(text: string, vector: Float32Array, limit: number, among?: Map<string, string>): Promise<MeaningMatch[]>;
+  learned(names: string[]): Map<string, string>;
 }
 
 function between(a: Float32Array, b: Float32Array): Float32Array {
@@ -77,6 +79,17 @@ async function decided(hook: Sys, meanings: Meanings, request: HookRequest, elap
   const meaningMs = Number((performance.now() - asked).toFixed(1));
   const decision = small ? smallStep(text) : joinMeaning(hook, decideRoute(hook, text, aboutHook(request)), matches);
   return () => deliver(hook, request, { ...decision, task: request.text }, { started, meaningMs, notes: [], neededPart });
+}
+
+async function shortList(hook: Sys, meanings: Meanings, request: string, names: string[]): Promise<ShortList> {
+  const learned = meanings.learned(names);
+  const known = new Set(learned.values());
+  const whole = names.filter((name) => !known.has(name));
+  const text = asRead(request);
+  const vector = await meanings.encode(text);
+  if (meanings.isSmall(text, vector) && !namesASkill(hook, request)) return { near: [], whole };
+  const matches = await meanings.closest(text, vector, namedInList(names.length), learned);
+  return { near: [...new Set(matches.map((m) => learned.get(m.capabilityId)!))], whole };
 }
 
 function answering(hook: Sys | null, meanings: Meanings, secret: string, asked: () => void): net.Server {
@@ -100,6 +113,11 @@ function answering(hook: Sys | null, meanings: Meanings, secret: string, asked: 
       if (typeof message.text === 'string') {
         const text = asRead(message.text);
         return void meanings.encode(text).then(async (vector) => sendLine(socket, { matches: await meanings.closest(text, vector, Math.min(MOST_MATCHES, Number(message.limit) || 1)) })).catch(refuse);
+      }
+      if (message.list) {
+        const { text, names } = message.list;
+        if (typeof text !== 'string' || !Array.isArray(names) || !hook?.settings().routing.hook.shortSkillList) return refuse();
+        return void shortList(hook, meanings, text, names.filter((name) => typeof name === 'string')).then((list) => sendLine(socket, list)).catch(refuse);
       }
       if (typeof message.hook?.text !== 'string' || !hook?.settings().routing.meaning.enabled) return refuse();
       decided(hook, meanings, message.hook, Number(message.elapsed) || 0).then((go) => {
@@ -144,10 +162,11 @@ export async function runRanker(sys: Sys, options: RankerOptions): Promise<void>
   const meanings: Meanings = {
     encode,
     isSmall: (text, vector) => isSmallStep(options.model, text, vector),
-    closest: async (text, vector, limit) => {
+    learned: (names) => learnedByName(hook ?? sys, options.model, names),
+    closest: async (text, vector, limit, among) => {
       const read = readRequest(excerpt(text));
       const about = read.translated.length ? between(vector, await encode(read.text)) : vector;
-      return rankByMeaning(hook ?? sys, options.model, about, analyzeTask(read.text).terms, limit);
+      return rankByMeaning(hook ?? sys, options.model, about, analyzeTask(read.text).terms, limit, among);
     },
   };
   const server = answering(hook, meanings, secret, () => (lastUse = Date.now()));

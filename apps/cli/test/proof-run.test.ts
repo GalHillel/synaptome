@@ -137,7 +137,7 @@ describe('the reason a check gives', () => {
 });
 
 describe('the package that a session runs with', () => {
-  const FILES = ['synaptome.mjs', 'encoder/model.onnx', 'encoder/table.bin', 'language/vectors.bin'];
+  const FILES = ['synaptome.mjs', 'encoder/model.onnx', 'encoder/table.bin', 'plugin/server.js'];
   const packed = (files: string[]) => {
     for (const f of files) {
       fs.mkdirSync(path.dirname(path.join(folder, 'package', f)), { recursive: true });

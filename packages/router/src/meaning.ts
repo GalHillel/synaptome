@@ -185,12 +185,20 @@ export const readHeads = (sys: Sys, model: string): number => headsOf(sys, model
 
 const mean = (values: number[]) => values.reduce((sum, x) => sum + x, 0) / values.length;
 
-export function rankByMeaning(sys: Sys, model: string, request: Float32Array, terms: string[], limit: number): MeaningMatch[] {
+export function learnedByName(sys: Sys, model: string, names: string[]): Map<string, string> {
+  const { sql, params } = eligibleWhere(sys);
+  const { known } = headsOf(sys, model);
+  const rows = sys.db.all<{ id: string; name: string }>(`SELECT c.id, c.name FROM capabilities c WHERE c.name IN (SELECT value FROM json_each(?)) AND ${sql}`, JSON.stringify(names), ...params);
+  return new Map(rows.filter((c) => known.has(c.id)).map((c) => [c.id, c.name]));
+}
+
+export function rankByMeaning(sys: Sys, model: string, request: Float32Array, terms: string[], limit: number, among?: { has(id: string): boolean }): MeaningMatch[] {
   const words = new Map(candidates(sys).search(terms, CLOSER_LOOK).map((id, place) => [id, (WEIGHTS.words * WORD_DECAY) / (WORD_DECAY + place)]));
   const { known, packed } = headsOf(sys, model);
   const heads = closeness(packed, request);
   const near = [...known.keys()]
     .map((id, k) => ({ id, similar: heads[k], score: WEIGHTS.head * heads[k] + (words.get(id) ?? 0) }))
+    .filter(({ id }) => !among || among.has(id))
     .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1))
     .slice(0, CLOSER_LOOK);
   readDetails(sys, model, known, near.map((n) => n.id));
