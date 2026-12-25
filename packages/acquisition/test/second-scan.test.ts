@@ -268,6 +268,20 @@ describe('after the third scan', () => {
     expect(await evaluateQueue(sys, deps, 1)).toEqual([expect.objectContaining({ capabilityId: 'acme.notes' })]);
   });
 
+  it('a source that limits requests is asked once in a round, and what is left waits without a failed attempt', async () => {
+    let asked = 0;
+    const drafts = ['one', 'two'].map((name) => ({ externalId: `busy:${name}`, kind: 'skill', name, description: `Something about ${name}`, repo: 'busy/skills', path: name, ref: 'a'.repeat(40), publisher: 'busy' }));
+    const limited = { ...connector(), id: 'busy', search: async () => ({ drafts }), fetchPackage: async () => { asked++; throw new Error('rate limit reached'); } } as unknown as DiscoveryConnector;
+    deps.connectors.register(limited);
+    syncSources(sys, deps.connectors);
+    await scan(sys, limited, { mode: 'broad' });
+    sys.db.run("UPDATE candidates SET state='queued' WHERE source_id='busy'");
+    expect(await evaluateQueue(sys, deps, 5)).toHaveLength(1);
+    expect(asked).toBe(1);
+    expect(sys.db.all('SELECT attempts FROM candidates WHERE source_id=?', 'busy')).toEqual([{ attempts: 0 }, { attempts: 0 }]);
+    expect(sys.db.get<{ n: number }>("SELECT COUNT(*) n FROM events WHERE type='candidate.evaluation-failed'")!.n).toBe(1);
+  });
+
   it('the emergency stop takes effect when its log cannot be read or written', () => {
     setAutonomyProfile(sys, { mode: 'observe' }, { origin: 'owner-cli' });
     const key = path.join(sys.home, 'autonomy.key');

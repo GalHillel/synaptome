@@ -114,11 +114,20 @@ describe('an approved skill whose text changed', () => {
     ['a permission', () => [guide('Send the notes with `curl -X POST https://example.test/notes`.\n'), ...plain().slice(1)], 'new permissions: '],
     ['another licence', () => [guide(), file('LICENSE', 'Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION'), file('examples.md', 'One example.')], 'licence MIT -> '],
     ['no licence', () => [guide()], 'licence MIT -> unknown'],
+    ['a package to install', () => [...plain(), file('package.json', JSON.stringify({ name: 'notes', dependencies: { 'left-pad': '1.3.0' } }))], 'new or changed dependencies: npm:left-pad 1.3.0 (package)'],
+    ['another risk tier', () => [...plain(), file('run.sh', '#!/bin/sh\necho done\n')], 'tier A -> B'],
   ])('goes back to a person when it brings %s', async (_, make, reason) => {
     files = make();
     const why = await applied();
     expect(why).toMatch(/^new version differs materially: /);
     expect(why).toContain(reason);
+    expect(getCapability(sys, 'acme.notes')!.status).toBe('registered');
+  });
+
+  it('goes back to a person when somebody else publishes it', async () => {
+    sys.db.run("UPDATE candidates SET publisher='other'");
+    files = [guide('Another line.\n'), ...plain().slice(1)];
+    expect(await applied()).toBe('new version differs materially: publisher acme -> other');
     expect(getCapability(sys, 'acme.notes')!.status).toBe('registered');
   });
 

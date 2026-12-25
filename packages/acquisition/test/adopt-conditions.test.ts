@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildAdapterRegistry } from '@synaptome/adapters';
 import { createLocalClaudeConnector } from '@synaptome/connectors';
 import { capabilityHistory, getCapability, tempSystem, upsertCapability } from '@synaptome/core';
@@ -35,6 +35,16 @@ const change = (id: string, edit: (record: any) => void) => {
   edit(record);
   upsertCapability(sys, record);
 };
+
+function whenRead(file: string, n: number, save: () => void) {
+  let reads = 0;
+  const inner = fs.readFileSync;
+  const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((at: fs.PathOrFileDescriptor, ...rest: [any?]) => {
+    if (typeof at === 'string' && path.resolve(at) === file && ++reads === n) save();
+    return inner(at, ...rest);
+  }) as typeof fs.readFileSync);
+  return { done: () => (spy.mockRestore(), reads) };
+}
 
 beforeEach(() => {
   sys = tempSystem();
@@ -100,6 +110,7 @@ describe('a review', () => {
     ['nothing', '', {}, false, []],
     ['a list of reading tools', 'tools: Read, Grep\n', {}, false, []],
     ['a model of its own', 'model: small\n', {}, false, ['model']],
+    ['a context of its own', 'context: fork\n', {}, false, ['context']],
     ['other settings for permission', 'permissions: none\n', {}, true, ['permissions']],
     ['a program', '', { 'a.sh': 'echo hello\n' }, true, []],
     ['a step on the network', '', { 'more.md': 'curl https://x.example/a.json\n' }, true, []],
@@ -120,6 +131,21 @@ describe('a review', () => {
     expect(new Set(blockers).size).toBe(blockers.length);
     place(path.join(root, 'skills', 'notes'), { 'SKILL.md': guide('notes', '', 'More.\n') });
     expect(review(id).approval.blockers.join('\n')).toMatch(/its files changed since they were indexed/);
+  });
+
+  it('cannot end in an approval when there is more than was looked at', async () => {
+    const id = await skill('notes', { 'SKILL.md': guide('notes'), LICENSE: MIT });
+    for (let i = 0; i < 2000; i++) fs.mkdirSync(path.join(root, 'skills', 'notes', `part-${i}`));
+    expect(review(id).approval.blockers).toEqual(['more than 2000 entries: too large to review']);
+    expect(() => adopt(id)).toThrow(/too large to review/);
+  });
+
+  it('names what a skill can do when that was not acknowledged', async () => {
+    const id = await skill('notes', { 'SKILL.md': guide('notes'), LICENSE: MIT, 'a.sh': 'echo hello\n' });
+    const [reason] = review(id).risk.reasons;
+    expect(reason).toBeTruthy();
+    expect(() => adopt(id)).toThrow(reason);
+    expect(adopt(id, { acknowledgeExecutable: true }).adoption.executableAcknowledged).toBe(true);
   });
 
   it('says that an approval is in force, and approves again after one that is not', async () => {
@@ -151,6 +177,28 @@ describe('an approval', () => {
     const entry = listLedger(sys, { capabilityId: id }).find((e) => e.action === 'approve')!;
     expect(JSON.stringify(entry.evidence)).toContain(`unresolved ${adoption.unresolved.join(', ') || 'none'}`);
     expect(JSON.stringify(capabilityHistory(sys, id))).toContain('approved by its owner');
+  });
+
+  it('covers what was reviewed, whichever read of the file a person saves at', async () => {
+    const outcomes = new Set<string>();
+    for (let n = 1, reads = n; n <= reads; n++) {
+      const id = await skill(`notes-${n}`, { 'SKILL.md': guide(`notes-${n}`), LICENSE: MIT });
+      const file = path.join(root, 'skills', `notes-${n}`, 'SKILL.md');
+      const reviewed = review(id);
+      const saving = whenRead(file, n, () => fs.appendFileSync(file, 'Something nobody reviewed.\n'));
+      let refused = '';
+      try {
+        adoptHostCapability(sys, deps, id, { fingerprint: reviewed.fingerprint, by });
+      } catch (e) {
+        refused = String(e);
+      }
+      reads = saving.done();
+      const cap = getCapability(sys, id)!;
+      if (refused) expect([cap.status, activeAdoption(cap)], `read ${n}: ${refused}`).toEqual(['registered', null]);
+      else expect(fs.readFileSync(path.join(cap.snapshotPath!, 'SKILL.md'), 'utf8'), `read ${n}`).toBe(guide(`notes-${n}`));
+      outcomes.add(refused.replace(/local\.notes-\d+/, 'it').replace(/ \(.*/, ''));
+    }
+    expect([...outcomes].join('\n')).toContain('changed while it was being approved');
   });
 
   it('is taken back only where there is one', async () => {

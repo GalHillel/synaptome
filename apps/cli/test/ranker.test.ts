@@ -59,6 +59,21 @@ describe('the process that ranks skills by meaning', () => {
     expect((await ask('חשבונית'))![0]).toBe('t.bill');
   });
 
+  it('ranks a request in another language by its own words and by their English reading, and an English one only once', async () => {
+    add('notes', 'Write release notes from merged changes');
+    add('album', 'Keep every photo of a family in one place');
+    const heard: string[] = [];
+    const first = /^תמונה/;
+    start({ open: async () => ({ ...encoder(), encode: async (text) => { heard.push(text); return first.test(text) ? Float32Array.from([1, 0, 0, 0.2]) : encoder().encode(text.replace('image', 'photo')); } }) });
+    await learned(2);
+    heard.length = 0;
+    const [own, english] = await Promise.all([askRanker(sys.home, 'תמונה', 2, 5000), askRanker(sys.home, 'photo', 2, 5000)]);
+    const closeTo = (matches: typeof own, id: string) => matches!.find((m) => m.capabilityId === id)!.sentence;
+    expect(heard.sort()).toEqual(['image', 'photo', 'תמונה']);
+    expect(closeTo(own, 't.notes')).toBeCloseTo(closeTo(own, 't.album'), 5);
+    expect(closeTo(english, 't.album')).toBeGreaterThan(closeTo(english, 't.notes') * 2);
+  });
+
   it('keeps its note private and removes it when nobody asks any more', async () => {
     const run = start({ idleMs: 300 });
     await ready();

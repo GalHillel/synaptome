@@ -48,6 +48,7 @@ try {
   const synaptome = [path.join(work, 'package', 'synaptome.mjs'), '--home', home, '--json'];
   must([...synaptome, 'hosts', 'connect', 'codex', '--project', work, '--yes']);
   const skills = JSON.parse(must([...synaptome, 'skills', 'list', '--status', 'approved'])).total;
+  fs.rmSync(path.join(home, 'ranker.json'), { force: true });
   ask(HOSTS[0], 'Start the ranking process before anything is measured');
   await rankerIsReady();
   const lines: object[] = [{ package: crypto.createHash('sha256').update(fs.readFileSync(tarball)).digest('hex'), environment, skills, platform: process.platform, processor: os.cpus()[0].model, node: process.version, at: new Date().toISOString() }];

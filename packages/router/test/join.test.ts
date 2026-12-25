@@ -33,8 +33,17 @@ it('offers what is close in meaning also when no word matched, and nothing when 
   add('far-one', 'Prepare invoices for customers');
   const before = decideRoute(sys, 'Summarise the quarterly numbers for our accountant please');
   expect(chosen(before)).toEqual([]);
-  expect(offered(joinMeaning(sys, before, matches(['far-one'], 0.38)))).toEqual(['t.far-one']);
-  expect(offered(joinMeaning(sys, before, matches(['far-one'], 0.36)))).toEqual([]);
+  expect(offered(joinMeaning(sys, before, matches(['far-one'], 0.33)))).toEqual(['t.far-one']);
+  expect(offered(joinMeaning(sys, before, matches(['far-one'], 0.32)))).toEqual([]);
+});
+
+it('asks for more closeness in a larger library', () => {
+  const near = (closeness: number) => offered(joinMeaning(sys, decideRoute(sys, 'Summarise the quarterly numbers for our accountant please'), matches(['bills'], closeness)));
+  add('bills', 'Prepare invoices for customers');
+  expect(near(0.39)).toEqual(['t.bills']);
+  sys.db.tx(() => { for (let i = 0; i < 1004; i++) add(`more-${i}`, 'Prepare invoices for customers'); });
+  expect(near(0.39)).toEqual([]);
+  expect(near(0.4)).toEqual(['t.bills']);
 });
 
 it('drops a skill that shares words with the task but is not among the ten closest', () => {
@@ -81,10 +90,10 @@ it('chooses the skill that is much closer than every other, with its closest par
   for (const id of ['bills', 'a-one', 'b-two', 'c-three', 'd-four']) add(id, 'Prepare invoices for customers');
   const ids = ['bills', 'a-one', 'b-two', 'c-three', 'd-four'];
   const before = decideRoute(sys, 'Summarise the quarterly numbers for our accountant please');
-  const d = joinMeaning(sys, before, clearly(ids, 2.75));
+  const d = joinMeaning(sys, before, clearly(ids, 3.05));
   expect(d.selected).toMatchObject([{ capabilityId: 't.bills', confidence: 0.9, parts: [2, 0] }]);
   expect(offered(d)).toEqual(['t.a-one', 't.b-two', 't.c-three']);
-  const unsure = joinMeaning(sys, before, clearly(ids, 2.65));
+  const unsure = joinMeaning(sys, before, clearly(ids, 2.95));
   expect(unsure.selected).toEqual([]);
   expect(offered(unsure)).toHaveLength(5);
   expect(joinMeaning(sys, before, clearly(ids, 9, 0.3)).selected).toEqual([]);

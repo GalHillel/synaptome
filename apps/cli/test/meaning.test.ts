@@ -10,6 +10,7 @@ import { runRanker } from '../src/ranker';
 import { readNote, stopRanker, writeNote } from '../src/ranker-client';
 
 const BILLS = /invoice|חשבונית/i;
+const PICTURES = /picture|album/i;
 let sys: ReturnType<typeof tempSystem>;
 let running: Promise<void> | undefined;
 beforeEach(() => {
@@ -26,7 +27,7 @@ afterEach(async () => {
   sys.dispose();
 });
 const start = async () => {
-  running = runRanker(sys, { model: 'm', idleMs: 60_000, open: async () => ({ encode: async (t) => Float32Array.from(BILLS.test(t) ? [1, 0] : [0, 1]), close: async () => undefined }) });
+  running = runRanker(sys, { model: 'm', idleMs: 60_000, open: async () => ({ encode: async (t) => Float32Array.from(BILLS.test(t) ? [1, 0, 0] : PICTURES.test(t) ? [0, 1, 0] : [0, 0, 1]), close: async () => undefined }) });
   while (sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM skill_meanings')!.n < 2 || !readNote(sys.home)?.port) await sleep(20);
 };
 const HEBREW = 'תכין בבקשה חשבונית מסודרת בשביל הלקוח החדש שלנו';

@@ -35,13 +35,14 @@ describe('the gate for known vulnerabilities', () => {
 });
 
 describe('the gate for the licences of bundled packages', () => {
-  function write(license: string) {
+  function write(license: string, withoutFile = false) {
     const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'synaptome-licences-'));
     try {
       fs.writeFileSync(path.join(dist, 'build-info.json'), JSON.stringify({ version: '1.0.0', bundledPackages: { zod: 1 } }));
       const read = fs.readFileSync.bind(fs);
       vi.spyOn(fs, 'readFileSync').mockImplementation(((file: string, options: any) =>
-        String(file).endsWith(path.join('zod', 'package.json')) ? JSON.stringify({ version: '1.0.0', license }) : read(file, options)) as typeof fs.readFileSync);
+        String(file).endsWith(path.join('zod', 'package.json')) ? JSON.stringify({ version: '1.0.0', license, author: 'A. Writer' }) : read(file, options)) as typeof fs.readFileSync);
+      if (withoutFile) vi.spyOn(fs, 'readdirSync').mockReturnValue([]);
       const out = path.join(dist, 'licences.md');
       let error = '';
       try {
@@ -49,17 +50,37 @@ describe('the gate for the licences of bundled packages', () => {
       } catch (e: any) {
         error = e.message;
       }
-      return { error, written: fs.existsSync(out) };
+      return { error, written: fs.existsSync(out), text: fs.existsSync(out) ? read(out, 'utf8') : '' };
     } finally {
       fs.rmSync(dist, { recursive: true, force: true });
     }
   }
 
   it.each(['MIT', '(MIT OR GPL-3.0-only)', 'MIT AND ISC'])('accepts %s', (license) => {
-    expect(write(license)).toEqual({ error: '', written: true });
+    expect(write(license)).toMatchObject({ error: '', written: true });
   });
   it.each(['(MIT) AND (GPL-3.0-only)', '(MIT OR ISC) AND GPL-3.0-only', 'GPL-3.0-only', 'UNKNOWN'])('refuses %s before the document is written', (license) => {
-    expect(write(license)).toEqual({ error: expect.stringContaining('not allowed'), written: false });
+    expect(write(license)).toMatchObject({ error: expect.stringContaining('not allowed'), written: false });
+  });
+
+  it('gives the text and the author of an MIT package that has no licence file', () => {
+    const { text } = write('MIT', true);
+    expect(text).toMatch(/## zod 1\.0\.0 \(MIT\)\s+Published under the MIT licence without a licence file\. Author: A\. Writer\.[^]*?Permission is hereby granted/);
+  });
+
+  it('refuses a package under another licence when its text is missing', () => {
+    expect(write('ISC', true)).toMatchObject({ error: expect.stringContaining('without its licence text: zod'), written: false });
+  });
+
+  it('credits every model that the package holds, with its author, source and licence text', () => {
+    const { text } = write('MIT');
+    const { models } = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
+    for (const [name, model] of Object.entries<any>(models)) {
+      const part = text.slice(text.indexOf(`## ${name} ${model.version} (MIT)`));
+      expect(part.slice(0, 400)).toContain(`Author: ${model.author}. Source: ${model.repository}.`);
+      expect(part.slice(0, 1600)).toContain('The above copyright notice and this permission notice shall be included');
+    }
+    expect(Object.keys(models)).toHaveLength(2);
   });
 });
 

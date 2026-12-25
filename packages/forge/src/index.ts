@@ -86,17 +86,19 @@ export function forgeNew(sys: Sys, input: { gap: string; name?: string; author?:
   const id = `f-${slug(name)}`;
   const dir = path.join(sys.paths.forge, id);
   const now = nowIso();
-  sys.db.run('INSERT INTO forge_candidates (id, gap, name, state, path, record, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)', id, gapTerm, name, 'draft', dir, j({ domain, author: input.author ?? 'unassigned', alternatives }), now, now);
-  fs.mkdirSync(path.join(dir, 'evals'), { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, 'BRIEF.md'),
-    [`# Forge brief: ${name}`, '', `Gap: **${gapTerm}** (domain ${domain}${gapRow ? `, seen ${gapRow.hits} time(s)` : ''})`, '', '## Tasks that hit this gap', ...(tasks.length ? tasks.map((t) => `- ${t}`) : ['- (none recorded; the gap was entered manually)']), '', '## Existing alternatives found (check these before writing anything new)', ...(alternatives.length ? alternatives.map((a) => `- ${a.where}: ${a.name} [${a.id}] — ${a.note}`) : ['- none']), '', '## What to produce', '- `SKILL.md`: front-matter (name, description with "Use when…", license), concrete workflow, decision rules, pitfalls, and when NOT to use it.', '- `evals/activation.json`: at least 3 positive and 3 negative task prompts.', '- `evals/cases.json`: at least 3 cases, each with a prompt and `must` / `mustNot` regex graders that a correct answer satisfies and a generic answer would likely miss.', '', 'Do not copy text from the alternatives above; they are listed for comparison only.'].join('\n'),
-  );
-  fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: TODO one or two sentences. Say what it does and "Use when …".\nlicense: MIT\n---\n# ${name}\n\nTODO write the skill. See BRIEF.md.\n`);
-  fs.writeFileSync(path.join(dir, 'evals', 'activation.json'), JSON.stringify({ positive: [], negative: [] }, null, 2));
-  fs.writeFileSync(path.join(dir, 'evals', 'cases.json'), JSON.stringify([], null, 2));
-  if (gapRow) sys.db.run("UPDATE gaps SET status='in-forge' WHERE id=?", gapRow.id);
-  emit(sys.db, 'forge.created', id, { gap: gapTerm, alternatives: alternatives.length });
+  sys.db.tx(() => {
+    sys.db.run('INSERT INTO forge_candidates (id, gap, name, state, path, record, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)', id, gapTerm, name, 'draft', dir, j({ domain, author: input.author ?? 'unassigned', alternatives }), now, now);
+    fs.mkdirSync(path.join(dir, 'evals'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'BRIEF.md'),
+      [`# Forge brief: ${name}`, '', `Gap: **${gapTerm}** (domain ${domain}${gapRow ? `, seen ${gapRow.hits} time(s)` : ''})`, '', '## Tasks that hit this gap', ...(tasks.length ? tasks.map((t) => `- ${t}`) : ['- (none recorded; the gap was entered manually)']), '', '## Existing alternatives found (check these before writing anything new)', ...(alternatives.length ? alternatives.map((a) => `- ${a.where}: ${a.name} [${a.id}] — ${a.note}`) : ['- none']), '', '## What to produce', '- `SKILL.md`: front-matter (name, description with "Use when…", license), concrete workflow, decision rules, pitfalls, and when NOT to use it.', '- `evals/activation.json`: at least 3 positive and 3 negative task prompts.', '- `evals/cases.json`: at least 3 cases, each with a prompt and `must` / `mustNot` regex graders that a correct answer satisfies and a generic answer would likely miss.', '', 'Do not copy text from the alternatives above; they are listed for comparison only.'].join('\n'),
+    );
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: TODO one or two sentences. Say what it does and "Use when …".\nlicense: MIT\n---\n# ${name}\n\nTODO write the skill. See BRIEF.md.\n`);
+    fs.writeFileSync(path.join(dir, 'evals', 'activation.json'), JSON.stringify({ positive: [], negative: [] }, null, 2));
+    fs.writeFileSync(path.join(dir, 'evals', 'cases.json'), JSON.stringify([], null, 2));
+    if (gapRow) sys.db.run("UPDATE gaps SET status='in-forge' WHERE id=?", gapRow.id);
+    emit(sys.db, 'forge.created', id, { gap: gapTerm, alternatives: alternatives.length });
+  });
   return getForge(sys, id);
 }
 

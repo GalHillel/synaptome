@@ -156,6 +156,14 @@ describe('the anchored decision log (D-079)', () => {
     expect(decide('garden-plan').acted).toBe(true);
     expect(verifyAutonomyLog(sys)).toMatchObject({ ok: true, entries: 4 });
   });
+  it('does not take rows that were removed after an interrupted write for the interruption', () => {
+    expect(() => sys.db.tx(() => {
+      logAutonomy(sys, { action: 'proposal', decision: 'RECORDED', actor: 'router', origin: 'cli', reasons: ['x'] });
+      throw new Error('the process stopped here');
+    })).toThrow(/stopped here/);
+    attack('DELETE FROM autonomy_log WHERE id=(SELECT MAX(id) FROM autonomy_log)');
+    expectFailClosed('garden-plan', /newest entries are missing/);
+  });
   it('two handles on the same home append to one chain', () => {
     const other = openSystem(sys.home)!;
     try {

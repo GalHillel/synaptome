@@ -10,3 +10,10 @@ The list of Hebrew words (language/hebrew-words.txt) was counted in the Hebrew p
 of the NLLB sentence pairs published by the Allen Institute for AI, which are made
 available under the Open Data Commons Attribution License (ODC-By) 1.0:
 https://opendatacommons.org/licenses/by/1-0/
+
+The sentence encoder (encoder/) is made from hotchpotch/bekko-embedding-v1-a8m by
+Yuichi Tateno, and the word table (language/) from minishlab/blink-multilingual-64M-int8
+by Stephan Tulkens and Thomas van Dongen, both published under the MIT licence. Both were
+changed: the encoder is stored with smaller numbers and its word table in a separate file,
+and the word table is stored as lists of English words and of tokens. The exact versions
+are in THIRD_PARTY_LICENSES.md.

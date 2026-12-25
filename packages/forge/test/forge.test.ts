@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Deps } from '@synaptome/acquisition';
 import { buildAdapterRegistry } from '@synaptome/adapters';
 import { type EvaluationRunner, type ModelProvider, getCapability, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
@@ -95,6 +95,24 @@ describe('skill forge', () => {
     expect(brief).toMatch(/Existing alternatives/);
     expect(listGaps(sys, 'in-forge')).toHaveLength(1);
     expect(() => forgeNew(sys, { gap: gap.term, name: 'webgl-product-configurator' })).toThrow(/already exists/);
+  });
+
+  it('can be started again after the disk refused any of its files', () => {
+    const { term } = listGaps(sys, 'open')[0];
+    const write = fs.writeFileSync;
+    for (let n = 1; n <= 4; n++) {
+      let calls = 0;
+      const spy = vi.spyOn(fs, 'writeFileSync').mockImplementation(((...a: Parameters<typeof write>) => {
+        if (++calls === n) throw Object.assign(new Error('ENOSPC: the disk refused'), { code: 'ENOSPC' });
+        return write(...a);
+      }) as never);
+      expect(() => forgeNew(sys, { gap: term, name: 'webgl' }), `file ${n}`).toThrow(/refused/);
+      spy.mockRestore();
+      expect(listForge(sys), `file ${n}`).toEqual([]);
+      expect(listGaps(sys, 'open').map((g) => g.term), `file ${n}`).toContain(term);
+    }
+    const c = forgeNew(sys, { gap: term, name: 'webgl' });
+    expect(fs.readdirSync(path.join(c.path, 'evals')).sort()).toEqual(['activation.json', 'cases.json']);
   });
 
   it('does not accept a syntactically valid but empty skill', () => {

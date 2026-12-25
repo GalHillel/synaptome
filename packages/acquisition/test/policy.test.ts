@@ -6,6 +6,7 @@ import { buildAdapterRegistry } from '@synaptome/adapters';
 import { type DiscoveryConnector, type FetchedFile, getCapability, setSetting, tempSystem } from '@synaptome/core';
 import { ConnectorRegistry, scan, syncSources } from '@synaptome/discovery';
 import { type Deps, dynamicTestCheck, evaluateCandidate, probeIsolation, promotionPolicy, validateRules } from '../src/index';
+import { type PolicyFacts, type PolicyRule, ruleMatches, validatePolicySetting } from '../src/policy';
 
 const MIT = 'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software';
 const f = (p: string, content: string): FetchedFile => ({ path: p, content, size: content.length });
@@ -93,6 +94,80 @@ describe('policy rules', () => {
     const errors = validateRules([{ id: 'a', when: { kind: 'skill' }, effect: 'deny' }, { id: 'a', when: { colour: 'red' }, effect: 'allow' }, { when: {}, effect: 'deny' }, { id: 'p', when: { namePattern: '([' }, effect: 'deny' }]).join('\n');
     for (const expected of [/duplicate id/, /unknown field "colour"/, /effect must be/, /id is required/, /at least one field/, /not a valid regular expression/]) expect(errors).toMatch(expected);
     expect(validateRules({})).toEqual(['rules must be a list']);
+  });
+});
+
+describe('what a rule applies to', () => {
+  const facts: PolicyFacts = { kind: 'skill', tier: 'B', trust: 'low', licence: 'MIT', permission: ['network'], publisher: 'Acme', holder: 'acme-labs', stated: null, source: 'github', origin: 'discovered', name: 'release-notes' };
+  const applies = (when: Record<string, unknown>, effect: PolicyRule['effect'] = 'deny', about = facts) => ruleMatches({ id: 'r', when, effect } as PolicyRule, about);
+
+  it.each([
+    ['kind', 'SKILL', 'agent'],
+    ['tier', 'b', 'A'],
+    ['trust', 'low', 'high'],
+    ['licence', 'mit', 'GPL-3.0'],
+    ['permission', 'network', 'delete'],
+    ['publisher', 'acme', 'other'],
+    ['source', 'github', 'npm'],
+    ['origin', 'discovered', 'forged'],
+    ['namePattern', '^release-', '^deploy-'],
+  ])('%s: %s applies, %s does not', (field, same, other) => {
+    expect(applies({ [field]: same })).toBe(true);
+    expect(applies({ [field]: other })).toBe(false);
+    expect(applies({ [field]: [other, same] })).toBe(true);
+  });
+
+  it('needs every field it names, in either order', () => {
+    expect(applies({ kind: 'skill', namePattern: '^release-' })).toBe(true);
+    expect(applies({ kind: 'agent', namePattern: '^release-' })).toBe(false);
+    expect(applies({ namePattern: '^deploy-', kind: 'skill' })).toBe(false);
+    expect(applies({ kind: 'skill', colour: 'red' })).toBe(false);
+  });
+
+  it('a pattern that is not valid applies to nothing', () => {
+    expect(applies({ namePattern: '(' })).toBe(false);
+    expect(applies({ namePattern: ['(', 'notes$'] })).toBe(true);
+  });
+
+  it('permits only by who holds the code, and refuses also by the name the package gives itself', () => {
+    expect(applies({ publisher: 'acme' }, 'allow-auto')).toBe(false);
+    expect(applies({ publisher: 'acme-labs' }, 'allow-auto')).toBe(true);
+    expect(applies({ publisher: 'acme' }, 'require-approval')).toBe(true);
+    expect(applies({ publisher: 'acme' }, 'allow-auto', { ...facts, source: '' })).toBe(true);
+  });
+});
+
+describe('policy settings', () => {
+  it.each([
+    ['not a list', 'acme'],
+    ['a number in the list', ['acme', 7]],
+    ['an empty text in the list', ['acme', ' ']],
+  ])('refuses %s', (_, value) => {
+    for (const name of ['denyPublishers', 'denyNamePatterns']) {
+      expect(validatePolicySetting(`policy.${name}`, value)).toEqual([`policy.${name} must be a list of texts`]);
+      expect(validatePolicySetting('policy', { [name]: value })).toEqual([`policy.${name} must be a list of texts`]);
+    }
+  });
+
+  it('accepts what is right, and says nothing about other settings', () => {
+    expect(validatePolicySetting('policy', { denyPublishers: ['acme'], denyNamePatterns: ['^x-'], rules: [] })).toEqual([]);
+    expect(validatePolicySetting('policy.denyPublishers', [])).toEqual([]);
+    expect(validatePolicySetting('ui.theme', 7)).toEqual([]);
+    expect(validatePolicySetting('policy', null)).toEqual([]);
+  });
+
+  it('names every fault of a rule', () => {
+    const faults = (rule: unknown) => validateRules([rule]);
+    const good = { id: 'r', when: { kind: 'skill' }, effect: 'deny' };
+    expect(faults(good)).toEqual([]);
+    expect(faults(null)).toEqual(['rule 1: not an object']);
+    expect(faults('deny all')).toEqual(['rule 1: not an object']);
+    expect(faults({ ...good, id: 7 })).toEqual(['rule 1 (7): id is required']);
+    expect(faults({ ...good, id: '' })).toEqual(['rule 1: id is required']);
+    expect(faults({ id: 'r', effect: 'deny' })).toEqual(['rule 1 (r): "when" must name at least one field']);
+    expect(faults({ ...good, when: 'all' })).toContain('rule 1 (r): "when" must name at least one field');
+    expect(faults({ ...good, when: { kind: [7] } })).toEqual(['rule 1 (r): "kind" must name at least one value']);
+    expect(faults({ ...good, when: { kind: ' ' } })).toEqual(['rule 1 (r): "kind" must name at least one value']);
   });
 });
 

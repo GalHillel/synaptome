@@ -2137,3 +2137,73 @@ number of tokens, which the earlier estimate does not pass.
 
 **Known limit.** Other models have other tokenizers. The number stays an estimate and is shown as one. The proof counts tokens with
 the model's own reports, not with this.
+
+## D-123: A request in another language is ranked by its own words and by their English reading (2026-12-25)
+
+**Problem.** The encoder places requests in some languages far from the English text of the skill they need. The word table reads the
+same request into English word by word. That reading loses the grammar but keeps the subject.
+
+**Decided.** The ranking process encodes the request and its English reading and ranks by the point halfway between the two. An
+English request is encoded once, as before. The small-step check still looks at the request itself.
+
+**Measured** on the development sets with the encoder of today:
+
+| Set | Before | Halfway |
+| --- | --- | --- |
+| 200 real skills: right one in the first three, of 200 requests | 146 | 147 |
+| 200 real skills: right one reached the agent | 129 | 145 |
+| 200 real skills: requests without a need that got a skill, of 40 | 1 | 1 |
+| 1,005 real skills: right one in the first three | 127 | 130 |
+| 1,005 real skills: right one reached the agent | 122 | 133 |
+| 1,005 real skills: requests without a need that got a skill, of 40 | 3 | 5 |
+| 52 languages, first three, mean of the languages, in percent | 69.9 | 71.2 |
+| The weakest language, Khmer | 33 | 51 |
+
+**Cost.** One more encoding for a request that is not in English. The two more wrong matches with 1,005 skills are the price at
+today's thresholds, which are set again when the encoder is final.
+
+## D-124: The closeness a skill needs grows with the library (2026-12-25)
+
+**Problem.** D-098 fixed the closeness at 0.74 for every library. With 200 skills that turned away right skills, and with 1,005
+skills 8 of 102 requests that need no skill got one, because the closest of many skills is closer by chance.
+
+**Decided.** 0.65 up to 200 skills, and 0.087 more for each time the library grows by a factor of e: 0.79 with 1,005 skills. A skill
+is handed over alone when its score is 3 above the next one (2.7 before).
+
+**Measured** after D-123 on the development set of 200 requests and on 102 requests that need no skill, 62 of them written for this
+before any score on them was seen:
+
+| Library | Right skill reached the agent, before | After | Requests without a need that got a skill, after |
+| --- | --- | --- | --- |
+| 200 real skills | 145 | 164 | 4 of 102 |
+| 1,005 real skills | 133 | 123 | 4 of 102 |
+
+**A test changed.** The test of what is close enough used 0.72 and 0.76. It uses 0.64 and 0.66 now, the two sides of the new number.
+
+**Known limits.** Above 1,005 skills the number is computed, not measured: there is no larger library of real skills here. With 1,005
+skills one of the twelve simple tasks is offered a skill; with 200 none is. The set is small, so the rate of wrong matches is known
+to within a few points only.
+
+## D-125: Gate G5 on a quiet computer, and what happens before the ranking process runs
+
+**Measured** on one Windows laptop with little else running, in the packed build, the start of the hook's process included.
+An empty Node.js program needs 50 ms there. Over 50 development requests:
+
+| Skills | Middle | 95 of 100 within |
+|---|---|---|
+| 200 | 108 ms | 119 ms |
+| 1,005 | 112 ms | 129 ms |
+| 10,000 | 144 ms | 163 ms |
+
+The twelve simple tasks, 240 calls in an empty home and 240 in one with 200 skills: all shown, nothing added, 95 of 100 within
+103 and 105 ms. This passes gate G5 for that package. The final package is measured again.
+
+**Corrected in the measurement.** Two earlier runs with 200 skills failed: five calls added text. A note of a process that had
+ended was still in the home, so the script took the process it had just started for ready. It now removes the note first. The
+failed runs are kept.
+
+**Limit.** What those runs showed is real for the two seconds before the ranking process is ready. The hook then decides by
+words alone, and three of the twelve simple tasks get a list of close skills, named as not verified. The list stays: when a
+skill is needed and none was chosen, it holds the right one for 73 of 200 development requests with 200 skills, against 24
+lists for 235 requests that need none. A connected agent that reports the start of a session starts the process at that
+moment, before the first message.

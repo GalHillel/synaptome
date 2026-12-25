@@ -56,7 +56,13 @@ function oneAtATime<T, R>(work: (input: T) => Promise<R>): (input: T) => Promise
 interface Meanings {
   encode(text: string): Promise<Float32Array>;
   isSmall(text: string, vector: Float32Array): boolean;
-  closest(text: string, vector: Float32Array, limit: number): MeaningMatch[];
+  closest(text: string, vector: Float32Array, limit: number): Promise<MeaningMatch[]>;
+}
+
+function between(a: Float32Array, b: Float32Array): Float32Array {
+  const sum = a.map((x, i) => x + b[i]);
+  const length = Math.hypot(...sum) || 1;
+  return sum.map((x) => x / length);
 }
 
 const asRead = (text: string) => writtenInHebrew(text) ?? text;
@@ -67,7 +73,7 @@ async function decided(hook: Sys, meanings: Meanings, request: HookRequest, elap
   const text = asRead(request.text);
   const vector = await meanings.encode(text);
   const small = meanings.isSmall(text, vector) && !namesASkill(hook, request.text);
-  const matches = small ? [] : meanings.closest(text, vector, MEANINGS_ASKED);
+  const matches = small ? [] : await meanings.closest(text, vector, MEANINGS_ASKED);
   const meaningMs = Number((performance.now() - asked).toFixed(1));
   const decision = small ? smallStep(text) : joinMeaning(hook, decideRoute(hook, text, aboutHook(request)), matches);
   return () => deliver(hook, request, { ...decision, task: request.text }, { started, meaningMs, notes: [], neededPart });
@@ -93,7 +99,7 @@ function answering(hook: Sys | null, meanings: Meanings, secret: string, asked: 
       asked();
       if (typeof message.text === 'string') {
         const text = asRead(message.text);
-        return void meanings.encode(text).then((vector) => sendLine(socket, { matches: meanings.closest(text, vector, Math.min(MOST_MATCHES, Number(message.limit) || 1)) })).catch(refuse);
+        return void meanings.encode(text).then(async (vector) => sendLine(socket, { matches: await meanings.closest(text, vector, Math.min(MOST_MATCHES, Number(message.limit) || 1)) })).catch(refuse);
       }
       if (typeof message.hook?.text !== 'string' || !hook?.settings().routing.meaning.enabled) return refuse();
       decided(hook, meanings, message.hook, Number(message.elapsed) || 0).then((go) => {
@@ -138,7 +144,11 @@ export async function runRanker(sys: Sys, options: RankerOptions): Promise<void>
   const meanings: Meanings = {
     encode,
     isSmall: (text, vector) => isSmallStep(options.model, text, vector),
-    closest: (text, vector, limit) => rankByMeaning(hook ?? sys, options.model, vector, analyzeTask(readRequest(excerpt(text)).text).terms, limit),
+    closest: async (text, vector, limit) => {
+      const read = readRequest(excerpt(text));
+      const about = read.translated.length ? between(vector, await encode(read.text)) : vector;
+      return rankByMeaning(hook ?? sys, options.model, about, analyzeTask(read.text).terms, limit);
+    },
   };
   const server = answering(hook, meanings, secret, () => (lastUse = Date.now()));
   const unreadable = new Set<string>();

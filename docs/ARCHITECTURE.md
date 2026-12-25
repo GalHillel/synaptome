@@ -62,7 +62,8 @@ The encoder that ranks by meaning is in `encoder/` (`SYNAPTOME_ENCODER`), writte
 process `synaptome ranker` loads it. The hook, the MCP server, the dashboard and `route` start that process when they need it
 and ask it over a connection on 127.0.0.1. `ranker.json` in the data folder, readable by its owner, holds the port and a
 secret; both sides prove that they know it before any text is sent. For the hook it makes the whole decision and stores it
-once the hook confirms that it still waits (D-100); without it the hook decides alone. The process ends when nobody asked for
+once the hook confirms that it still waits (D-100); without it the hook decides alone. A request that is not in English
+is ranked by the point halfway between itself and its English reading (D-123). The process ends when nobody asked for
 `routing.meaning.idleMinutes`, and before an upgrade, an uninstall or a purge. `SYNAPTOME_RANKER=off` never starts it.
 
 ## Distribution and lifecycle
