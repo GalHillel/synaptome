@@ -80,7 +80,7 @@ describe('the gate for the licences of bundled packages', () => {
       expect(part.slice(0, 400)).toContain(`Author: ${model.author}. Source: ${model.repository}.`);
       expect(part.slice(0, 1600)).toContain('The above copyright notice and this permission notice shall be included');
     }
-    expect(Object.keys(models)).toHaveLength(2);
+    expect(Object.keys(models)).toHaveLength(1);
   });
 });
 

@@ -164,6 +164,28 @@ describe('the anchored decision log (D-079)', () => {
     attack('DELETE FROM autonomy_log WHERE id=(SELECT MAX(id) FROM autonomy_log)');
     expectFailClosed('garden-plan', /newest entries are missing/);
   });
+  it('is accepted as it is only with a reason', () => {
+    const before = listAutonomyLog(sys);
+    for (const reason of ['', '  ']) expect(() => reanchorAutonomyLog(sys, { origin: 'owner-cli', reason })).toThrow(/a reason is required/);
+    expect(listAutonomyLog(sys)).toEqual(before);
+  });
+  it('after a re-anchor without its files counts what was authorized today, and nothing else', () => {
+    attack("UPDATE autonomy_log SET at='2020-01-01T00:00:00.000Z' WHERE id=2");
+    for (const f of [KEY, HEAD, COPY]) fs.rmSync(file(f));
+    reanchorAutonomyLog(sys, { origin: 'owner-cli', reason: 'the files were lost' });
+    expect(verifyAutonomyLog(sys)).toMatchObject({ ok: true, entries: 4 });
+    expect(autonomyState(sys).allowedToday).toBe(1);
+  });
+  it('detects an entry changed after it was sealed by a re-anchor', () => {
+    reanchorAutonomyLog(sys, { origin: 'owner-cli', reason: 'checked' });
+    attack("UPDATE autonomy_log SET reasons='[]' WHERE id=1");
+    expect(verifyAutonomyLog(sys)).toMatchObject({ ok: false, brokenAt: 3, reason: expect.stringMatching(/sealed at the last re-anchor/) });
+    expect(verifyAutonomyLog(sys, { quick: true }).ok).toBe(true);
+  });
+  it('detects a changed link to the entry before', () => {
+    attack("UPDATE autonomy_log SET prev_hash='x' WHERE id=2");
+    expect(verifyAutonomyLog(sys)).toMatchObject({ ok: false, brokenAt: 2, reason: expect.stringMatching(/entry 2 was changed/) });
+  });
   it('two handles on the same home append to one chain', () => {
     const other = openSystem(sys.home)!;
     try {

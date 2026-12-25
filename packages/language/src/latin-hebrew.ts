@@ -1,5 +1,4 @@
-import fs from 'node:fs';
-import { hebrewWordsFile } from './places';
+import { HEBREW_WORDS, wordsIn } from './places';
 
 interface Sound {
   kind: string;
@@ -56,8 +55,7 @@ const bonesOf = (word: string) => [...word].map((letter) => (UNHEARD.includes(le
 let read: { words: string[]; places: Map<string, number>; byBones: Map<string, number[]> } | undefined;
 function wordList() {
   if (read) return read;
-  const file = hebrewWordsFile();
-  const words = file ? fs.readFileSync(file, 'utf8').trim().split('\n') : [];
+  const words = wordsIn(HEBREW_WORDS);
   const byBones = new Map<string, number[]>();
   words.forEach((word, place) => {
     const bones = bonesOf(word);

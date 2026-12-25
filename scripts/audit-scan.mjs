@@ -14,7 +14,6 @@ export const EXCLUDED = {
   node_modules: 'dependencies, pinned by package-lock.json',
   dist: 'build output of scripts/build.ts and scripts/site.ts',
   '.tmp': 'scratch files of local runs',
-  'packages/language/pack': 'built by scripts/language-pack.ts from a model with a pinned checksum',
   'packages/language/encoder': 'built by scripts/encoder-pack.py from a model with a pinned checksum',
   '.swarm': 'local state of a development tool, never tracked',
   'docs/evidence/audit': 'the audit register itself',

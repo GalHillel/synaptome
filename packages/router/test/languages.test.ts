@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { estimateTokens, tempSystem, upsertCapability } from '@synaptome/core';
-import { packFolder, readRequest } from '@synaptome/language';
-import { BENCH_CAPABILITIES, BENCH_TASKS, LANGUAGE_TASKS, evidenceStrategy, explain, nearMatches, routeTask, runBenchmark, seedBenchmark } from '../src/index';
+import { ENCODER, encoderFolder, isSmallStep, readRequest } from '@synaptome/language';
+import { Encoder } from '@synaptome/language/encoder';
+import { BENCH_CAPABILITIES, BENCH_TASKS, LANGUAGE_TASKS, analyzeTask, decideRoute, evidenceStrategy, explain, joinMeaning, learnMeaning, nearMatches, rankByMeaning, routeTask, runBenchmark, seedBenchmark, withoutMeaning } from '../src/index';
 
 let sys: ReturnType<typeof tempSystem>;
 beforeAll(() => {
@@ -18,10 +19,8 @@ function offered(task: string): string[] {
   return selected.length ? selected : nearMatches(sys, task, { max: 3, minShared: 3 }).map((n) => n.capabilityId);
 }
 
-describe('requests in Hebrew, without the word table', () => {
+describe('requests in Hebrew, by words alone', () => {
   const tasks = LANGUAGE_TASKS.filter((t) => t.language === 'he');
-  beforeAll(() => void (process.env.SYNAPTOME_LANGUAGE_PACK = 'none'));
-  afterAll(() => void delete process.env.SYNAPTOME_LANGUAGE_PACK);
 
   it('finds the right skill for the development set and stays silent when none is needed', () => {
     const need = tasks.filter((t) => t.expect.length);
@@ -47,14 +46,27 @@ describe('requests in Hebrew, without the word table', () => {
   });
 });
 
-describe.skipIf(!packFolder())('requests in eight other languages, with the word table', () => {
-  it('selects or lists the right skill for most of the development set and nothing for the rest', () => {
+describe.skipIf(!encoderFolder())('requests in eight other languages, with the encoder', () => {
+  it('selects or lists the right skill for most of the development set and nothing for the rest', async () => {
+    const encoder = await Encoder.open(encoderFolder()!);
+    const known = new Map<string, string[]>();
     const tasks = LANGUAGE_TASKS.filter((t) => t.language !== 'he');
+    try {
+      for (const skill of withoutMeaning(sys, ENCODER, 1000)) await learnMeaning(sys, ENCODER, skill, '', (text) => encoder.encode(text));
+      for (const { task } of tasks) {
+        const vector = await encoder.encode(task);
+        const d = joinMeaning(sys, decideRoute(sys, task), rankByMeaning(sys, ENCODER, vector, analyzeTask(task).terms, 30));
+        known.set(task, isSmallStep(ENCODER, task, vector) ? [] : [...d.selected, ...(d.near ?? [])].map((s) => s.capabilityId));
+      }
+    } finally {
+      await encoder.close();
+    }
+    const offered = (task: string) => known.get(task)!;
     const need = tasks.filter((t) => t.expect.length);
     const found = need.filter((t) => t.expect.flat().some((id) => offered(t.task).includes(id)));
     expect(found.length / need.length).toBeGreaterThanOrEqual(0.6);
     expect(tasks.filter((t) => !t.expect.length && offered(t.task).length).map((t) => t.id)).toEqual([]);
-  });
+  }, 60_000);
 });
 
 describe('the labelled English tasks', () => {

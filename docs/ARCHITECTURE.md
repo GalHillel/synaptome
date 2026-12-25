@@ -53,10 +53,9 @@ record that arrives with a repository is not believed (D-079, D-081). See `docs/
 
 ## Languages
 
-`packages/language` turns a request into English words before the router sees it (D-084). Hebrew comes from
-`data/lexicon.json`. Other languages come from three files that `scripts/language-pack.ts` writes from a pinned model:
-the hashed word pieces, their vectors and the vectors of the English words in `data/english.txt`.
-`SYNAPTOME_LANGUAGE_PACK` names the folder; by default it is `language/` beside the program.
+`packages/language` turns a Hebrew request into English words before the router sees it (D-084), from `data/lexicon.json`.
+Hebrew in Latin letters is written back in Hebrew letters with `data/hebrew-words.txt`; the words in `data/english.txt` are
+left alone. Requests in other languages stay as they are and are understood by the encoder only (D-126).
 
 The encoder that ranks by meaning is in `encoder/` (`SYNAPTOME_ENCODER`), written by `scripts/encoder-pack.py`. Only the
 process `synaptome ranker` loads it. The hook, the MCP server, the dashboard and `route` start that process when they need it

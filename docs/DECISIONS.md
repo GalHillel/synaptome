@@ -2207,3 +2207,30 @@ words alone, and three of the twelve simple tasks get a list of close skills, na
 skill is needed and none was chosen, it holds the right one for 73 of 200 development requests with 200 skills, against 24
 lists for 235 requests that need none. A connected agent that reports the start of a session starts the process at that
 moment, before the first message.
+
+## D-126: The multilingual word table is not shipped (2026-12-25)
+
+**Problem.** The package held a table of 69 MB that reads a request in another language into English word by word. The encoder came
+later and reads the same languages itself. Whether the table still helps beside it was never measured.
+
+**The bar, set two days before the measurement:** the table stays only if it brings the right skill five points more often, or
+fifteen points in Hebrew, without more offers to requests that need no skill.
+
+**Measured** on the development set of 200 requests with real skills, and on 235 requests that need none:
+
+| Library and way | Right skill in the first three, with / without | Reached the agent, with / without | No need but offered, with / without |
+| --- | --- | --- | --- |
+| 200 skills, ranking process | 147 / 148 | 164 / 160 | 8 / 8 |
+| 1,005 skills, ranking process | 130 / 121 | 123 / 113 | 8 / 7 |
+| 200 skills, words alone | not measured | 79 / 66 | 40 / 7 |
+| 1,005 skills, words alone | not measured | 60 / 48 | 52 / 14 |
+
+The bar is not met. Where words alone decide, the table offers a skill to 17 of 100 requests that need none.
+
+**Decided.** The table, its reader and the script that built it are gone. Hebrew keeps its own word list. The words of other languages
+stay as they are and the encoder reads them. The test of eight other languages keeps its demand, at least 60 of 100 found and nothing
+offered without need, and now runs with the encoder: 28 of 39 found, none of 16 offered.
+
+**Known limits.** With 1,005 skills ten requests of 200 that got the right skill with the table do not get it now, eight of them in
+languages other than Hebrew and English. Before the ranking process is ready, or when it is turned off, a request in such a language
+finds a skill only through words it shares with it.

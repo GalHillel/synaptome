@@ -6,7 +6,7 @@ import { PRODUCT } from '@synaptome/core';
 import { tokensCss } from '@synaptome/ui-tokens';
 import { writeThirdPartyLicenses } from './licenses';
 import { fontCss } from '../apps/command-center/src/build';
-import { ENCODER_FILES, HEBREW_WORDS, PACK_FILES } from '@synaptome/language';
+import { ENCODER_FILES, ENGLISH_WORDS, HEBREW_WORDS } from '@synaptome/language';
 import { mayBeNamed } from './release-name.ts';
 import { sourceRevision } from './revision.ts';
 
@@ -90,15 +90,11 @@ await main(process.argv);
 `,
 );
 
-const models = { encoder: ENCODER_FILES, language: PACK_FILES };
-const sources = { encoder: 'packages/language/encoder', language: 'packages/language/pack' };
-const without: string[] = [];
-for (const [name, files] of Object.entries(models) as [keyof typeof models, readonly string[]][]) {
-  fs.mkdirSync(path.join(out, name));
-  if (files.every((file) => fs.existsSync(path.join(root, sources[name], file)))) for (const file of files) fs.copyFileSync(path.join(root, sources[name], file), path.join(out, name, file));
-  else without.push(name);
-}
-fs.copyFileSync(path.join(root, 'packages/language/data', HEBREW_WORDS), path.join(out, 'language', HEBREW_WORDS));
+for (const folder of ['encoder', 'language']) fs.mkdirSync(path.join(out, folder));
+const encoder = path.join(root, 'packages/language/encoder');
+const withEncoder = ENCODER_FILES.every((file) => fs.existsSync(path.join(encoder, file)));
+if (withEncoder) for (const file of ENCODER_FILES) fs.copyFileSync(path.join(encoder, file), path.join(out, 'encoder', file));
+for (const file of [HEBREW_WORDS, ENGLISH_WORDS]) fs.copyFileSync(path.join(root, 'packages/language/data', file), path.join(out, 'language', file));
 fs.copyFileSync(path.join(root, 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm'), path.join(out, 'encoder', 'ort-wasm-simd-threaded.wasm'));
 
 const repoPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -130,7 +126,7 @@ const size = (f: string) => fs.statSync(path.join(out, f)).size;
 const info = {
   name: PRODUCT.name, version: PRODUCT.version, commit, sourceDirty, builtAt: new Date().toISOString(), node: '>=24',
   files: Object.fromEntries(['cli.mjs', `${PRODUCT.bin}.mjs`, 'web/app.js', 'web/app.css'].map((f) => [f, size(f)])),
-  missingModels: without,
+  missingModels: withEncoder ? [] : ['encoder'],
   bundledPackages: Object.fromEntries([...packages].sort((a, b) => a[0].localeCompare(b[0]))),
   webBundledPackages: Object.fromEntries([...webPackages].sort((a, b) => a[0].localeCompare(b[0]))),
 };

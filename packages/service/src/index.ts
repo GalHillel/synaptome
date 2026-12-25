@@ -16,7 +16,7 @@ import { OwnershipError } from '@synaptome/ownership';
 import { checkHost, connectHost, disconnectHost, listHostConnections, listHosts, planHost } from './hosts';
 import { buildConnectorRegistry } from '@synaptome/connectors';
 import { inspectHost } from '@synaptome/host-doctor';
-import { ENCODER, encoderFolder, packFolder } from '@synaptome/language';
+import { ENCODER, encoderFolder } from '@synaptome/language';
 import { type ModelProvider, PRODUCT, DATABASE_VERSION, type RouteDecision, type Sys, collectHostEvents, env, envPath, getHostSession, listHostSessions, eventsSince, listNotifications, markNotificationsRead, facets, getCandidate, getSettings, listCandidates, listCapabilities, overview, pj, recentEvents, settingProblems, watchEvents, withOrigin } from '@synaptome/core';
 import { type ScanReport, checkAllSources, checkUpdates, closeInterruptedScans, loosensBudget, sourceBudget, withRequests, evaluationQueue, listSources, scan, scanHistory, setSourceBudget, setSourceEnabled, sourceChecks, sourceGate, sourceSyncState, syncSources, watchStatus } from '@synaptome/discovery';
 import { evalSetSummary, listEvalCases, listEvals } from '@synaptome/evaluation';
@@ -114,8 +114,6 @@ export function runDiagnostics(sys: Sys, opts: { full?: boolean } = {}): Diagnos
     const p = findProgram(bin);
     d.push({ id: `host-${id}`, label: `Host: ${id}`, status: p ? 'ok' : 'warn', detail: p ? `found at ${p}` : 'not installed on this machine' });
   }
-  const pack = packFolder();
-  d.push({ id: 'language', label: 'Requests in any language', status: pack ? 'ok' : 'warn', detail: pack ? `word table at ${pack}` : 'the multilingual word table is not installed: requests are read in English and Hebrew only' });
   const meaning = sys.settings().routing.meaning.enabled;
   const encoder = encoderFolder();
   d.push({ id: 'meaning', label: 'Ranking by meaning', status: encoder || !meaning ? 'ok' : 'warn', detail: !meaning ? 'turned off (routing.meaning.enabled): skills are ranked by words only' : encoder ? `encoder at ${encoder}; ${meaningsKept(sys, ENCODER)} skill(s) read` : 'the encoder is not installed: skills are ranked by words only. Install Synaptome again' });

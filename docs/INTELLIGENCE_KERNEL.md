@@ -29,15 +29,15 @@ it 120 ms, and one more for every 50 skills. Without an answer in time the words
 ## Known weaknesses
 
 - A selection still needs words. A task that describes its subject without naming it gets close skills as names only: on
-  200 real requests the right skill was given with its text 55 times and delivered, given or named, 129 times (measured, on
+  200 real requests the right skill was given with its text 55 times and delivered, given or named, 160 times (measured, on
   the set used for tuning).
 - No encoder that fits the package finds the right skill among the first three for 90 of 100 requests in every language. The
   one that ships reaches 70 on average over 52 languages, 86 in English and 65 in Hebrew (measured on a development set).
-- More skills make it harder. For the 200 requests above, the right skill is among the first three 146 times and among the
-  first ten 178 times with 200 skills, and 127 and 161 times with 1,005 real public skills (measured, same set). Other
+- More skills make it harder. For the 200 requests above, the right skill is among the first three 148 times and among the
+  first ten 179 times with 200 skills, and 121 and 161 times with 1,005 real public skills (measured, same set). Other
   figures: [BENCHMARKS.md](BENCHMARKS.md).
-- Hebrew comes from a word list that ships with the program. Other languages need a table that this version does not
-  install yet.
+- Words are matched in English and Hebrew only. A request in another language is understood by the encoder alone (D-126):
+  while the background process is not ready or is turned off, it finds a skill only through words it shares with it.
 
 ## What a host receives
 

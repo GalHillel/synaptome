@@ -3,9 +3,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Tokenizer } from '@huggingface/tokenizers';
 import * as ort from 'onnxruntime-web/wasm';
-import { unit } from './vectors';
 
 export const ENCODER_DIMENSIONS = 384;
+
+function unit(vector: Float32Array): Float32Array {
+  const length = Math.hypot(...vector);
+  return length ? vector.map((x) => x / length) : vector;
+}
 export const ENCODER_TOKENS = 256;
 const ENGINE = 'ort-wasm-simd-threaded.wasm';
 const BLOCK = 32;
