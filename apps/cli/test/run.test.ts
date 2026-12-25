@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { realPathOf, tempSystem, upsertCapability } from '@synaptome/core';
+import { keepOutput } from '@synaptome/output';
 import { buildProgram } from '../src/main';
 import { launchWith } from '../src/commands/run';
 
@@ -98,4 +99,21 @@ it.runIf(process.platform === 'win32')('never lets a request change the command 
   expect(launch.args.join(' ')).not.toContain('calc');
   expect(fs.readFileSync(path.join(launch.folder!, 'request.md'), 'utf8')).toBe('hello" & calc.exe & "%PATH%');
   fs.rmSync(launch.folder!, { recursive: true });
+});
+
+it('prints the whole output of a command that was shortened, or the part that is asked for', async () => {
+  const text = 'one\ntwo\nthree\ntwo again\n';
+  const key = keepOutput(sys.home, 'npm test', text)!;
+  const output = async (...args: string[]) => {
+    shown = '';
+    await buildProgram().parseAsync(['node', 'synaptome', '--home', sys.home, 'output', ...args]);
+    return shown;
+  };
+  expect(await output(key)).toBe(text);
+  expect(await output(key, '--lines', '2-3')).toBe('two\nthree\n');
+  expect(await output(key, '--lines', '3')).toBe('three\n');
+  expect(await output(key, '--find', 'two')).toBe('2: two\n4: two again\n');
+  expect(await output(key, '--lines', '3-4', '--find', 'two')).toBe('4: two again\n');
+  await expect(output(key, '--lines', 'x')).rejects.toThrow('--lines must look like 40-80');
+  await expect(output('0123456789abcdef')).rejects.toThrow('No output "0123456789abcdef" is kept');
 });

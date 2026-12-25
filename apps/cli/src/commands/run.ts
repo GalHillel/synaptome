@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Command } from 'commander';
-import { PRODUCT, launchCommand, resolveHome, terminalText } from '@synaptome/core';
+import { PRODUCT, appendSpool, launchCommand, resolveHome, terminalText } from '@synaptome/core';
 import { type HostManifest, detectHost, hostEnv, loadHosts } from '@synaptome/hosts';
+import { keptOutput } from '@synaptome/output';
 import { CliError, EXIT, print, printJson } from '../ctx';
 import { answerFor } from '../hook';
 import { lineFor } from '../hook-line';
@@ -62,7 +63,28 @@ function agentCalled(name: string, home: string): HostManifest {
   throw new CliError(`${host.title} documents no way to be started with a request`, EXIT.usage, `use one of: ${startable}`);
 }
 
+function partOf(text: string, { lines, find }: { lines?: string; find?: string }): string {
+  if (!lines && !find) return text;
+  const [, from, to] = /^(\d+)(?:-(\d+))?$/.exec(lines ?? '1-9999999') ?? [];
+  if (!from) throw new CliError('--lines must look like 40-80', EXIT.usage);
+  const numbered = text.replace(/\n$/, '').split('\n').map((line, i) => ({ line, at: i + 1 }));
+  const wanted = numbered.filter(({ line, at }) => at >= Number(from) && at <= Number(to ?? from) && line.includes(find ?? ''));
+  return wanted.map(({ line, at }) => (find ? `${at}: ${line}\n` : `${line}\n`)).join('');
+}
+
 export function registerRun(program: Command) {
+  program
+    .command('output <key>')
+    .description('print the whole output of a command that was shortened for an agent')
+    .option('--lines <from-to>', 'only these lines, such as 40-80')
+    .option('--find <text>', 'only the lines that hold this text, with their numbers')
+    .action((key: string, opts: { lines?: string; find?: string }, cmd: Command) => {
+      const home = resolveHome(cmd.optsWithGlobals().home);
+      const text = keptOutput(home, key);
+      if (text === null) throw new CliError(`No output "${key}" is kept`, EXIT.notFound, 'the last 200 are kept for 30 days; run the command again');
+      appendSpool(home, { ts: new Date().toISOString(), sid: '', host: PRODUCT.bin, ev: 'output-read', subject: key });
+      process.stdout.write(partOf(text, opts));
+    });
   program
     .command('run <agent> <request>')
     .description('choose a skill for a request, then start an agent that has no hook with both')

@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+process.env.SYNAPTOME_HOME = path.dirname(fileURLToPath(import.meta.url));
 const program = ${JSON.stringify(program)};
 const words = process.argv.slice(2);
 const host = words[words.indexOf('--host') + 1];

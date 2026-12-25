@@ -21,6 +21,19 @@ describe('savings model', () => {
     expect(saving(m)).toBeCloseTo(m.measured, 10);
   });
 
+  it('counts a repeat that code solved with one closing turn as work done without the model', () => {
+    const rows = [
+      run('a', 'plain', 10, 1000, { family: 'x' }), run('a', 'with', 8, 900, { family: 'x' }),
+      run('b', 'plain', 10, 1000, { family: 'x' }), run('b', 'with', 1, 40, { family: 'x', capsule: true }),
+    ];
+    const m = measure(rows);
+    expect(m).toMatchObject({ z: 0.48, t: 0.8, h: 1, s: 1 });
+    expect(saving(m)).toBeCloseTo(m.measured, 10);
+    const failed = measure(rows.map((r) => (r.total === 40 ? { ...r, solved: false } : r)));
+    expect(failed).toMatchObject({ z: 0, s: 0 });
+    expect(saving(failed)).toBeCloseTo(failed.measured, 10);
+  });
+
   it('counts a recognised repeat that failed or needed the model as not succeeded', () => {
     const rows = ['a', 'b', 'c'].flatMap((task, i) => [run(task, 'plain', 5, 1000, { family: 'x' }), run(task, 'with', i === 2 ? 3 : 0, i === 2 ? 700 : 0, { family: 'x', capsule: i > 0, solved: i !== 1 })]);
     expect(measure(rows)).toMatchObject({ h: 1, s: 0 });

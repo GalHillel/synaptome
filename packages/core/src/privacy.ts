@@ -26,7 +26,7 @@ const CATEGORIES: Category[] = [
   {
     kind: 'sessions',
     title: 'Agent sessions',
-    holds: 'session ids and project folders; event names, tool names and the skill or capability loaded (never prompts, tool inputs, file contents or commands)',
+    holds: 'session ids and project folders; event names, tool names and the skill or capability loaded (never prompts, tool inputs, file contents or commands); with output.shorten on, also the whole output of the commands that were shortened, in cache/output',
     tables: [{ table: 'host_sessions', ts: 'last_seen_at' }, { table: 'host_events', ts: 'ts' }, { table: 'signals', ts: 'ts', where: "evidence = 'host-event'" }, { table: 'events', ts: 'ts', where: SESSION_EVENTS }],
     retention: (sys) => `events older than ${sys.settings().service.retentionDays} days removed by the service's daily retention job; sessions kept until purged`,
   },
@@ -127,6 +127,14 @@ function withoutPurgedTasks(sys: Sys): number {
   return changed;
 }
 
+function forgetOutputs(sys: Sys, before: string | null): number {
+  const dir = path.join(sys.paths.cache, 'output');
+  const files = fs.existsSync(dir) ? fs.readdirSync(dir).map((name) => path.join(dir, name)) : [];
+  const old = files.filter((file) => !before || (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) < Date.parse(before));
+  for (const file of old) fs.rmSync(file, { force: true });
+  return old.length;
+}
+
 export function purgeHistory(sys: Sys, o: { kinds: HistoryKind[]; before?: string; backups?: boolean }): PurgeResult {
   if (!o.kinds.length) throw new Error('nothing to purge: name routing, sessions and/or workflows');
   if (o.before && Number.isNaN(Date.parse(o.before))) throw new Error(`not a date: ${o.before}`);
@@ -139,6 +147,7 @@ export function purgeHistory(sys: Sys, o: { kinds: HistoryKind[]; before?: strin
   let unfinishedRuns = 0;
   let overwritten = false;
   if (before && o.kinds.includes('sessions')) collectHostEvents(sys);
+  if (o.kinds.includes('sessions')) removed.kept_outputs = forgetOutputs(sys, before);
   sys.db.raw.exec('PRAGMA secure_delete = ON');
   try {
     sys.db.tx(() => {

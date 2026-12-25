@@ -1,0 +1,62 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { checkTools, toolProblems } from '../../../scripts/proof/tools-check';
+
+const AGENT = `
+const fs = require('fs');
+const [broken, prompt] = process.argv.slice(-2);
+const { provider } = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);
+const messages = [{ role: 'user', content: prompt }];
+const ask = (list) => fetch(provider.local.options.baseURL + '/chat/completions', { method: 'POST', body: JSON.stringify({ messages: list }) }).then((r) => r.json()).then((r) => r.choices[0].message);
+const own = (file) => file.replace('/work/', '');
+const tools = {
+  read: (a) => fs.readFileSync(own(a.filePath), 'utf8'),
+  glob: () => 'notes/first.txt',
+  grep: () => 'notes/first.txt:1',
+  bash: () => 'seven copper lamps\\n42\\n54\\n',
+  skill: (a) => 'the text of ' + a.name,
+  edit: (a) => { fs.writeFileSync(own(a.filePath), fs.readFileSync(own(a.filePath), 'utf8').replace(a.oldString, a.newString)); return 'done'; },
+  write: (a) => { fs.writeFileSync(own(a.filePath), a.content); return 'done'; },
+};
+(async () => {
+  await ask([{ role: 'system', content: 'Write a title.' }, ...messages]);
+  for (let said = await ask(messages); said.tool_calls; said = await ask(messages)) {
+    messages.push(said);
+    for (const call of said.tool_calls) {
+      const { name } = call.function;
+      const state = name === broken ? { status: 'error', error: 'ripgrep execution failed' } : { status: 'completed', output: tools[name](JSON.parse(call.function.arguments)) };
+      console.log(JSON.stringify({ type: 'tool_use', part: { type: 'tool', tool: name, state } }));
+      messages.push({ role: 'tool', tool_call_id: call.id, content: state.output ?? state.error });
+    }
+  }
+})();`;
+
+let folder = '';
+beforeEach(() => { folder = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-check-')); });
+afterEach(() => fs.rmSync(folder, { recursive: true, force: true }));
+const check = (broken: string) => checkTools({ folder, model: 'm', context: 65536, minutes: 1, arm: 'plain', command: [process.execPath, '-e', AGENT, broken] });
+
+describe('the check of the agent tools before a measurement', () => {
+  it('passes when every tool gives its answer, and keeps its session out of the results', async () => {
+    await check('none');
+    expect(fs.readdirSync(folder)).toEqual(['tools-check']);
+  });
+
+  it('stops the measurement and names each tool that fails', async () => {
+    await expect(check('grep')).rejects.toThrow(/nothing was measured:\ngrep: ripgrep execution failed$/);
+  });
+
+  it('stops when a tool says it worked and the files are not as it should leave them', async () => {
+    await expect(check('edit')).rejects.toThrow(/edit: ripgrep execution failed\nfinished: Error: the files are not as the tools should leave them/);
+  });
+
+  it('names a tool that was not used and one that answered something else', () => {
+    const line = (tool: string, output: string) => JSON.stringify({ part: { type: 'tool', tool, state: { status: 'completed', output } } });
+    const problems = toolProblems(['a warning', line('read', 'empty'), line('glob', 'first.txt'), line('edit', '')].join('\n'));
+    expect(problems.map((p) => p.split(':')[0])).toEqual(['read', 'grep', 'bash', 'skill', 'write']);
+    expect(problems[0]).toBe('read: unexpected answer: empty');
+    expect(problems[1]).toBe('grep: was not used');
+  });
+});

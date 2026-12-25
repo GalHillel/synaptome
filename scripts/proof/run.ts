@@ -92,7 +92,9 @@ export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
       provider: { local: { npm: '@ai-sdk/openai-compatible', name: 'local', options: { baseURL: `http://${o.container?.address ?? '127.0.0.1'}:${recorder.port}/s/${task.id}/v1`, apiKey: 'none', timeout: false, headerTimeout: false, chunkTimeout: false }, models: { [o.model]: { name: o.model, tool_call: true, limit: { context: o.context, output: 4096 } } } } },
     };
     const [seen, sep] = o.container ? ['/account', '/'] : [home, path.sep];
-    const agentEnv = { HOME: seen, XDG_CONFIG_HOME: [seen, '.config'].join(sep), XDG_DATA_HOME: [seen, '.local', 'share'].join(sep), XDG_CACHE_HOME: [seen, '.cache'].join(sep), OPENCODE_CONFIG_CONTENT: JSON.stringify(settings), PROOF_TASK: task.id, ...o.env };
+    const chosen = (o.synaptome?.settings ?? []).map((setting) => setting.split('='));
+    const inEnvironment = ([name]: string[]) => name.startsWith('SYNAPTOME_');
+    const agentEnv = { HOME: seen, XDG_CONFIG_HOME: [seen, '.config'].join(sep), XDG_DATA_HOME: [seen, '.local', 'share'].join(sep), XDG_CACHE_HOME: [seen, '.cache'].join(sep), OPENCODE_CONFIG_CONTENT: JSON.stringify(settings), PROOF_TASK: task.id, ...Object.fromEntries(chosen.filter(inEnvironment)), ...o.env };
     const name = `proof-${task.id}-${o.arm}-${process.pid}`;
     const mounts: Record<string, string> = { '/work': project, '/account': home };
     const start = (label: string, command: string[], env: Record<string, string>) => (o.container ? inContainer(o.container, label, mounts, env, command) : command);
@@ -108,7 +110,7 @@ export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
         if (r.status !== 0) throw new Error(`the plugin library of the agent was not placed for ${task.id}: ${(r.stderr || r.error?.message || '').slice(-400)}`);
       }
       const [program, data, place] = o.container ? [`/opt/synaptome/${path.basename(o.synaptome.program)}`, '/synaptome', '/work'] : [o.synaptome.program, learned, project];
-      const steps = [['hosts', 'connect', 'opencode', '--project', place, '--yes'], ...(o.synaptome.settings ?? []).map((setting) => ['config', 'set', ...setting.split('=')])];
+      const steps = [['hosts', 'connect', 'opencode', '--project', place, '--yes'], ...chosen.filter((setting) => !inEnvironment(setting)).map((setting) => ['config', 'set', ...setting])];
       for (const [i, step] of steps.entries()) {
         const [file, ...args] = start(`${name}-step-${i}`, ['node', program, '--home', data, ...step], agentEnv);
         const r = spawnSync(file, args, { cwd: project, encoding: 'utf8', timeout: 120_000, env: { ...process.env, ...agentEnv, SYNAPTOME_HOST_HOME: home } });
@@ -184,6 +186,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [arm, context, minutes] = [option('arm', 'plain')!, Number(option('context', '65536')), Number(option('minutes', '40'))];
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folder, 'about.json'), `${JSON.stringify(aboutRun({ arm, context, minutes, changed: [...settings, ...(withRanking ? [] : ['without ranking'])] }, { package: archive, skills: option('skills-list') }))}\n`);
-  const results = await runTasks({ tasks: tasks.filter((t) => !only || only.includes(t.id)), folder: path.resolve(folder), server: option('server', 'http://127.0.0.1:8080')!, model, context, minutes, arm, crowd: Number(option('crowd', '0')), skills: skills && path.resolve(skills), round: Number(option('round', '1')), container, synaptome: program ? { program, seed: seed && path.resolve(seed), settings } : undefined });
+  const common = { folder: path.resolve(folder), model, context, minutes, arm, container, synaptome: program ? { program, seed: seed && path.resolve(seed), settings } : undefined };
+  const { checkTools } = await import('./tools-check.ts');
+  await checkTools(common);
+  const results = await runTasks({ ...common, tasks: tasks.filter((t) => !only || only.includes(t.id)), server: option('server', 'http://127.0.0.1:8080')!, crowd: Number(option('crowd', '0')), skills: skills && path.resolve(skills), round: Number(option('round', '1')) });
   console.table(results.map(({ sources: _, problem: __, ...r }) => r));
 }

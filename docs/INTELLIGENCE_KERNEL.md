@@ -47,6 +47,7 @@ it 120 ms, and one more for every 50 skills. Without an answer in time the words
 | Prompt hook, `synaptome hook user-prompt` | routes a prompt and adds a short summary of what fits, at most 800 tokens; adds nothing when nothing fits | the host, on every prompt |
 | Short list, `synaptome hook skill-list` | OpenCode and Kilo Code put the description of every installed skill into every request. The plugin replaces them by the names of the closest skills (D-127); `routing.hook.shortSkillList` turns it off | the plugin, once for a session |
 | Short tool texts | OpenCode and Kilo Code send the description of every tool with every request. The plugin keeps the first sentence, the rules, limits, defaults, labels and warnings (D-128); `SYNAPTOME_TOOL_TEXT=whole` turns it off | the plugin, on every request |
+| The agent's own instructions | off until it is measured (D-135). With `SYNAPTOME_INSTRUCTIONS=short` the OpenCode plugin leaves out sentences about character and style, and touches nothing that the user or the project wrote | the plugin, on every request |
 | Shell command, `synaptome activate` | prints an approved skill; the hook names the command where it offers one | the model |
 | MCP server, `synaptome mcp` | `route_task`, `get_capability`, `search_capabilities`, `record_outcome` | the model |
 | Skill or instructions file | tells the model when to ask | the model |

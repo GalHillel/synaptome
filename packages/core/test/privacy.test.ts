@@ -50,6 +50,18 @@ describe('privacy (M12)', () => {
     expect(ev).not.toMatch(/ACME/);
   });
 
+  it('removes the kept output of commands with the sessions, up to the date that was given', () => {
+    const dir = path.join(sys.paths.cache, 'output');
+    fs.mkdirSync(dir, { recursive: true });
+    for (const name of ['old.txt', 'new.txt']) fs.writeFileSync(path.join(dir, name), 'ACME');
+    fs.utimesSync(path.join(dir, 'old.txt'), 1e9, 1e9);
+    expect(purgeHistory(sys, { kinds: ['routing'] }).removed).not.toHaveProperty('kept_outputs');
+    expect(purgeHistory(sys, { kinds: ['sessions'], before: '2020-01-01' }).removed.kept_outputs).toBe(1);
+    expect(fs.readdirSync(dir)).toEqual(['new.txt']);
+    expect(purgeHistory(sys, { kinds: ['sessions'] }).removed.kept_outputs).toBe(1);
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
   it('purges all session records and their derived signals, and the spool; refuses nonsense', () => {
     appendSpool(sys.home, { ts: '2026-11-18T00:00:00.000Z', sid: 's2', host: 'claude-code', ev: 'prompt' });
     const r = purgeHistory(sys, { kinds: ['sessions'] });

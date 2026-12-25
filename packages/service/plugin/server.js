@@ -1,5 +1,6 @@
 import { ask } from './ask.js';
-import { besideSearch } from './search.js';
+import { agentsIn, shortInstructions } from './instructions.js';
+import { resultFor } from './results.js';
 import { requested, shortened } from './skills.js';
 import { toolText, toolUsed } from './tools.js';
 
@@ -8,6 +9,7 @@ const END_LENGTH = 200;
 async function server({ client, directory }) {
   const compacted = new Set();
   return {
+    config: async (config) => agentsIn(config),
     'chat.message': async ({ sessionID }, { message, parts }) => {
       const text = parts.filter((part) => part.type === 'text' && !part.synthetic).map((part) => part.text).join('\n');
       if (!text.trim()) return;
@@ -24,10 +26,10 @@ async function server({ client, directory }) {
     },
     'tool.execute.after': async ({ tool, sessionID, args }, result) => {
       toolUsed(sessionID, tool);
-      result.output += await besideSearch(tool, args, result.output, sessionID, directory, () => compacted.delete(sessionID));
+      result.output = await resultFor(tool, args, result.output, result.metadata?.exit, sessionID, directory, () => compacted.delete(sessionID));
     },
     'experimental.chat.system.transform': async ({ sessionID }, output) => {
-      for (const [i, part] of output.system.entries()) output.system[i] = await shortened(part, sessionID);
+      for (const [i, part] of output.system.entries()) output.system[i] = await shortened(shortInstructions(part), sessionID);
     },
   };
 }
@@ -37,10 +39,10 @@ async function setup({ session, location, tool }) {
   await tool?.hook('execute.after', async (event) => {
     toolUsed(event.sessionID, event.tool);
     const said = event.result?.content;
-    const parts = typeof said === 'string' ? [{ type: 'text', text: said }] : (said ?? []);
-    const text = parts.map((part) => part.text ?? '').join('\n');
-    const more = event.status === 'completed' && (await besideSearch(event.tool, event.input, text, event.sessionID, location.directory));
-    if (more) event.result = { ...event.result, content: typeof said === 'string' ? said + more : [...parts, { type: 'text', text: more.trim() }] };
+    const part = typeof said === 'string' ? { type: 'text', text: said } : said?.length === 1 ? said[0] : {};
+    if (event.status !== 'completed' || part.type !== 'text') return;
+    const text = await resultFor(event.tool, event.input, part.text, event.result.metadata?.exit, event.sessionID, location.directory);
+    if (text !== part.text) event.result = { ...event.result, content: typeof said === 'string' ? text : [{ ...part, text }] };
   });
   await session.hook('prompt', async (event) => {
     const text = event.prompt.text.trim();

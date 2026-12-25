@@ -163,3 +163,12 @@ describe('the line of an agent that shows it only in its status line', () => {
     expect(started({ session_id: 'another' }, 'line')).toBe('Synaptome');
   });
 });
+
+it('gives the program the folder it stands in, so that a command without --home finds its data', () => {
+  const file = path.join(project, 'where.mjs');
+  fs.writeFileSync(file, 'console.log(process.env.SYNAPTOME_HOME);\n');
+  install(file);
+  connectHost(sys, { host: 'codex', project });
+  vi.stubEnv('SYNAPTOME_HOME', path.join(project, 'another'));
+  expect(launch('output', 'key').stdout.trim()).toBe(sys.home);
+});

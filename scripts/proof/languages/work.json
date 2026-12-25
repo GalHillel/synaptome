@@ -1,0 +1,26 @@
+{
+  "source": "426deebf9e6087be5caeb0dd06bc0ad33a0f39c7dd227d3de18d6323f69e0c7d",
+  "groups": {
+    "none en": {
+      "requests": 35,
+      "ids": "46cb534b1c87792ede7107ba72d6af12c8fe08ecf6d02c9250c623a0f691c30d"
+    },
+    "none he": {
+      "requests": 35,
+      "ids": "a8ad0e85f52dbea34eb7c47d06df7ee4896a207320a4bf964a6e21b140ebab14"
+    },
+    "work en": {
+      "requests": 75,
+      "ids": "47ccc09df4e9a535ea6f533346e1b71da0ea3d7604e10a8dc8e4ae35aed4ab6b"
+    },
+    "work he": {
+      "requests": 75,
+      "ids": "e1f1a313d607343c74a5dabe36215ea6db0881a8504184fbc1daaad7544f7305"
+    }
+  },
+  "libraries": {
+    "200": "25aeca14d12be2cf0b7e509cf46e694e353cb913bfc95f8607690dde5ab3ffa4",
+    "600": "b8c7f8f6c43d3132bb7458b5b534ed5ebd288be1b6bbb64bfe2fe842be22d7cf",
+    "1000": "9dc50bedf2a8d8c0df403d93aadff09587e4e6a4afade612bc591aab1505a3b2"
+  }
+}

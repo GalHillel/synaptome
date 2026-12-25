@@ -1,0 +1,76 @@
+name: phrases
+
+on:
+  push:
+    branches: [v2-proof]
+    paths: [scripts/proof/phrases-request.json]
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      parts: ${{ steps.read.outputs.parts }}
+      trial: ${{ steps.read.outputs.trial }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: read
+        run: |
+          echo "parts=$(jq -c '[range(.parts)]' scripts/proof/phrases-request.json)" >> "$GITHUB_OUTPUT"
+          echo "trial=$(jq -c 'del(.jobs)' scripts/proof/trial-request.json)" >> "$GITHUB_OUTPUT"
+
+  write:
+    needs: plan
+    name: write-${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    env:
+      RUNTIME_URL: ${{ fromJSON(needs.plan.outputs.trial).runtime.url }}
+      RUNTIME_SHA256: ${{ fromJSON(needs.plan.outputs.trial).runtime.sha256 }}
+      MODEL_URL: ${{ fromJSON(needs.plan.outputs.trial).model.url }}
+      MODEL_SHA256: ${{ fromJSON(needs.plan.outputs.trial).model.sha256 }}
+      MODEL_NAME: ${{ fromJSON(needs.plan.outputs.trial).model.name }}
+      PART: ${{ matrix.part }}
+      PARTS: ${{ strategy.job-total }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Get the skills
+        run: node scripts/proof/crowd.ts scripts/proof/crowd.json "$RUNNER_TEMP/skills"
+      - name: Get the pinned runtime and model
+        run: |
+          mkdir -p "$RUNNER_TEMP/model/bin"
+          cd "$RUNNER_TEMP/model"
+          curl -fsSL --retry 3 -o runtime.tar.gz "$RUNTIME_URL"
+          echo "$RUNTIME_SHA256  runtime.tar.gz" | sha256sum -c
+          curl -fsSL --retry 3 -o model.gguf "$MODEL_URL"
+          echo "$MODEL_SHA256  model.gguf" | sha256sum -c
+          tar -xzf runtime.tar.gz -C bin --strip-components=1
+      - name: Write the requests of each skill
+        run: |
+          "$RUNNER_TEMP/model/bin/llama-server" -m "$RUNNER_TEMP/model/model.gguf" --alias "$MODEL_NAME" -c 8192 -np 1 -t 4 --jinja --host 127.0.0.1 --port 8080 > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 120); do curl -fs http://127.0.0.1:8080/health > /dev/null && break; sleep 2; done
+          npx tsx scripts/proof/phrases.ts "$RUNNER_TEMP/skills" "$RUNNER_TEMP/phrases.jsonl" "$PART" "$PARTS"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phrases-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/phrases.jsonl
+            ${{ runner.temp }}/server.log
+          retention-days: 7

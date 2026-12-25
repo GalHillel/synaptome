@@ -122,6 +122,56 @@ describe('the outline of a source file', () => {
   });
 });
 
+describe('a small project, given as a whole', () => {
+  const whole = (options = {}) => projectForRequest(root, 'Find out why it is slow', { whole: true, ...options });
+
+  it('brings every file in full before the first turn, and says so', () => {
+    write({ 'package.json': '{}', '.env': 'A=1', 'src/a.js': 'let a;\nlet b;\n', 'docs/long.md': 'x'.repeat(7000), 'node_modules/p/i.js': 'let no;' });
+    const { text, sent } = whole()!;
+    expect(text).toContain('All files of this project follow in full, except those listed as not shown.');
+    expect(text).toContain('<project-part file="src/a.js" lines="1-2">\nlet a;\nlet b;\n</project-part>');
+    expect(text).toContain('x'.repeat(7000));
+    expect(text).not.toMatch(/A=1|let no|not-shown/);
+    expect(Object.keys(sent)).toEqual(['whole', 'file="package.json"', 'file="docs/long.md"', 'file="src/a.js"']);
+  });
+
+  it('names what it does not show: pictures and files that hold a key', () => {
+    write({ 'a.js': 'let a;', 'key.js': `export const key = 'sk-${'a1'.repeat(12)}';` });
+    fs.writeFileSync(path.join(root, 'logo.svgz'), Buffer.from([1, 0, 2]));
+    const { text } = whole()!;
+    expect(text).toContain('<project-part not-shown="files">\nkey.js (49 bytes)\nlogo.svgz (3 bytes)\n</project-part>');
+    expect(text).not.toContain('a1a1');
+  });
+
+  it('is all or nothing: a longer project, many files or too little room bring nothing', () => {
+    write({ 'a.js': 'let a;', 'b.txt': 'x'.repeat(7995) });
+    expect(whole()).toBeNull();
+    write({ 'b.txt': 'x'.repeat(5000) });
+    expect(whole()).not.toBeNull();
+    expect(whole({ most: 5000 })).toBeNull();
+    write(Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`c${i}.js`, ''])));
+    expect(whole()).toBeNull();
+    fs.rmSync(root, { recursive: true });
+    fs.mkdirSync(root);
+    expect(whole()).toBeNull();
+  });
+
+  it('is given once, and later requests bring only what changed', () => {
+    write({ 'a.js': 'let a;', 'b.js': 'let b;' });
+    const { sent } = whole()!;
+    write({ 'c.js': 'let c;' });
+    expect(whole({ sent })).toBeNull();
+    expect(projectForRequest(root, 'Fix a.js', { named: true, whole: true, sent })).toBeNull();
+    write({ 'a.js': 'let changed;' });
+    expect(projectForRequest(root, 'Fix a.js', { named: true, whole: true, sent })!.text).toContain('let changed;');
+  });
+
+  it('leaves the map and the named parts to a project that is too long', () => {
+    write({ 'a.js': 'let a;', 'b.txt': 'x'.repeat(9000) });
+    expect(projectForRequest(root, 'Fix a.js', { named: true, map: true, whole: true })!.text).toMatch(/let a;[^]*map="this project"/);
+  });
+});
+
 describe('the map of a project', () => {
   const map = (options = {}) => projectForRequest(root, 'Find out why it is slow', { map: true, ...options });
 

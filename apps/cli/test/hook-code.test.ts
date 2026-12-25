@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { collectHostEvents, setSetting, tempSystem } from '@synaptome/core';
+import { appendSpool, collectHostEvents, setSetting, tempSystem } from '@synaptome/core';
+import { keptOutput } from '@synaptome/output';
 import { withProject } from '../src/hook-code';
 import { withContext } from '../src/hook-line';
 import { forgetSent } from '../src/hook-state';
@@ -45,6 +46,17 @@ describe('code that a request names, given with the request', () => {
     setSetting(sys.db, 'code.inRequest', false);
     expect(await ask(LONG, { output: 'as it was' })).toBe('as it was');
     expect(await withProject(path.join(sys.home, 'none'), 'as it was', { text: LONG, session: 's', project, host })).toBe('as it was');
+  });
+
+  it('brings a small project as a whole when that is switched on alone', async () => {
+    fs.writeFileSync(path.join(project, 'README.md'), 'Failed uploads are tried three times.\n');
+    setSetting(sys.db, 'code.inRequest', false);
+    setSetting(sys.db, 'code.whole', true);
+    const said = await ask('The users are not happy with the uploads and nobody knows why that is. Find out what is wrong and describe it to me, please.');
+    expect(said).toContain('All files of this project follow in full');
+    expect(said).toContain('tried three times');
+    expect(said).toContain(CODE);
+    expect(await ask()).toBeNull();
   });
 
   it('is counted with the tokens that the session was given', async () => {
@@ -117,5 +129,65 @@ describe('what is added beside a search of the agent', () => {
   it('is nothing for a message that cannot be read', () => {
     expect(after({ pattern: 'tries' }, { session_id: undefined }).out).toBe('');
     expect(after({ pattern: 'tries' }, { tool_name: undefined, tool_response: null }).out).toBe('');
+  });
+});
+
+describe('a long result of a command', () => {
+  const TEXT = Array.from({ length: 200 }, (_, i) => `row ${i} was written`).join('\n');
+  const after = (more = {}) => runHookWith(sys.home, ['after-tool'], { hook_event_name: 'PostToolUse', session_id: 's1', cwd: project, tool_name: 'bash', tool_input: { command: 'npm run load' }, tool_response: TEXT, exit: 0, ...more });
+  const shown = (more = {}) => JSON.parse(after(more).out).hookSpecificOutput.updatedToolOutput;
+  beforeEach(() => setSetting(sys.db, 'output.shorten', true));
+
+  it('is shorter, and says how to read all of it', () => {
+    const text = shown();
+    expect(text.length).toBeLessThan(TEXT.length / 3);
+    const [, file, key] = /\[Shortened by Synaptome\. All of it: node "(.+)" output ([0-9a-f]{16})\]$/.exec(text)!;
+    expect(file).toBe(path.join(sys.home, 'launch.mjs'));
+    expect(keptOutput(sys.home, key)).toBe(TEXT);
+  });
+
+  it('keeps the shape in which the agent gave it', () => {
+    const whole = { stdout: TEXT, stderr: 'a warning', interrupted: false, isImage: false };
+    expect(shown({ tool_name: 'Bash', tool_response: whole })).toEqual({ ...whole, stdout: expect.stringContaining('[Shortened by Synaptome.') });
+    expect(shown({ tool_response: { output: TEXT } })).toEqual({ output: expect.stringContaining('[Shortened by Synaptome.') });
+  });
+
+  it('stays whole when nothing would be left out for sure, for other tools, and when it is off', () => {
+    expect(after({ exit: undefined }).out).toBe('');
+    expect(after({ tool_name: 'read' }).out).toBe('');
+    expect(after({ tool_input: { command: 'cat rows.txt' } }).out).toBe('');
+    setSetting(sys.db, 'output.shorten', false);
+    expect(after().out).toBe('');
+    expect(after({ from_plugin: true }).out).toBe('{"off":true}\n');
+  });
+
+  it('stays whole when it cannot be kept, and the log says why', () => {
+    fs.mkdirSync(path.join(sys.home, 'cache'), { recursive: true });
+    fs.writeFileSync(path.join(sys.home, 'cache', 'output'), 'in the way');
+    expect(after()).toMatchObject({ code: 0, out: '' });
+    expect(fs.readFileSync(path.join(sys.home, 'logs', 'hook.log'), 'utf8')).toContain('problem after-tool:');
+  });
+
+  it('needs no key when only equal lines were joined', () => {
+    const text = shown({ tool_response: 'waiting for the server\n'.repeat(80), exit: null });
+    expect(text).not.toContain('output ');
+    expect(fs.existsSync(path.join(sys.home, 'cache', 'output'))).toBe(false);
+  });
+
+  it('stands beside what a search is given', () => {
+    setSetting(sys.db, 'code.inSearch', true);
+    const hits = Array.from({ length: 80 }, (_, i) => `src/a.js:${i + 1}:let tries = ${i}`).join('\n');
+    const said = JSON.parse(after({ tool_input: { command: 'rg -n tries src' }, tool_response: hits }).out).hookSpecificOutput;
+    expect(said.additionalContext).toContain('src/retry.js:1-1');
+    expect(said.updatedToolOutput).toContain('[Shortened by Synaptome.');
+  });
+
+  it('is counted for the session that received it, also when all of it was read later', () => {
+    const key = / output ([0-9a-f]{16})\]$/.exec(shown())![1];
+    appendSpool(sys.home, { ts: new Date().toISOString(), sid: '', host: 'synaptome', ev: 'output-read', subject: key });
+    appendSpool(sys.home, { ts: new Date().toISOString(), sid: '', host: 'synaptome', ev: 'output-read', subject: 'unknown' });
+    collectHostEvents(sys);
+    expect(sys.db.all('SELECT session_id, event, subject FROM host_events ORDER BY id')).toEqual([{ session_id: 's1', event: 'output', subject: key }, { session_id: 's1', event: 'output-read', subject: key }]);
+    expect(sys.db.all('SELECT id, host, tokens_offered FROM host_sessions')).toEqual([{ id: 's1', host: 'claude-code', tokens_offered: 0 }]);
   });
 });

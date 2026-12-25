@@ -40,7 +40,7 @@ const GATES = [
   ['G1', 'tokens saved', () => proof.G1],
   ['G2', 'quality, time and turns', () => proof.G2],
   ['G3', 'every message', () => everyMessage(path.join(evidence, 'messages'), packageSha, rounds)],
-  ['G4', 'languages', () => everyLanguage(path.join(evidence, 'languages'), packageSha, JSON.parse(languages('frozen.json')), languages('skills.json'))],
+  ['G4', 'languages', () => everyLanguage(path.join(evidence, 'languages'), packageSha, JSON.parse(languages('frozen.json')), languages('skills.json'), JSON.parse(languages('work.json')))],
   ['G5', 'no harm to simple tasks', () => simpleTasksUnharmed(path.join(evidence, 'simple'), packageSha, simpleTasks.map((t) => t.id))],
   ['G6', 'security', unwritten],
   ['G7', 'dashboard', unwritten],

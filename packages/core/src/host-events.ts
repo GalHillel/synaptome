@@ -5,7 +5,7 @@ import type { Sys } from './db';
 import { emit, nowIso } from './db';
 import { deriveSignals } from './signals';
 
-export type HostEventKind = 'session-start' | 'prompt' | 'tool' | 'tool-failed' | 'permission' | 'notification' | 'stop' | 'session-end' | 'subagent-start' | 'subagent-stop' | 'check' | 'code';
+export type HostEventKind = 'session-start' | 'prompt' | 'tool' | 'tool-failed' | 'permission' | 'notification' | 'stop' | 'session-end' | 'subagent-start' | 'subagent-stop' | 'check' | 'code' | 'output' | 'output-read';
 
 export interface SpoolRecord {
   ts: string;
@@ -115,7 +115,10 @@ const LOAD_TOOL = /^(Skill|mcp__synaptome__get_capability)$/;
 const isLoad = (r: SpoolRecord) => r.ev === 'tool' && !!r.subject && LOAD_TOOL.test(r.tool ?? '');
 const isFailedLoad = (r: SpoolRecord) => r.ev === 'tool-failed' && !!r.subject && LOAD_TOOL.test(r.tool ?? '');
 
-function storeRecord(sys: Sys, r: SpoolRecord) {
+const whoReceived = (sys: Sys, key: string | undefined) => sys.db.get<{ session_id: string }>("SELECT session_id FROM host_events WHERE event = 'output' AND subject = ? ORDER BY id DESC LIMIT 1", key ?? '')?.session_id;
+
+function storeRecord(sys: Sys, record: SpoolRecord) {
+  const r = record?.ev === 'output-read' ? { ...record, sid: whoReceived(sys, record.subject) ?? '' } : record;
   if (!r?.sid || !r.ev || !r.ts) return;
   sys.db.run(
     `INSERT INTO host_sessions (id, host, project, started_at, last_seen_at) VALUES (?,?,?,?,?)

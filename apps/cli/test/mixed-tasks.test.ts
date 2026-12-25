@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tasks as developTasks } from '../../../scripts/proof/mixed/develop';
+import { tasks as outputTasks } from '../../../scripts/proof/mixed/develop-output';
 import { mixedTasks, tasks } from '../../../scripts/proof/mixed/index';
 import type { MixedTask } from '../../../scripts/proof/mixed/kit';
 
@@ -38,11 +39,12 @@ describe('the mixed workload', () => {
     for (const type of TYPES.slice(0, 5)) expect(developTasks.filter((t) => t.type === type), type).toHaveLength(3);
     expect(developTasks.every((t) => t.id.startsWith('develop-'))).toBe(true);
     const proof = new Set(tasks.flatMap((t) => [t.id, t.prompt, t.check]));
-    expect(developTasks.filter((t) => [t.id, t.prompt, t.check].some((x) => proof.has(x)))).toEqual([]);
+    expect(outputTasks).toHaveLength(8);
+    expect([...developTasks, ...outputTasks].filter((t) => [t.id, t.prompt, t.check].some((x) => proof.has(x)))).toEqual([]);
   });
 
   it('never shows the agent how a task is checked or solved', () => {
-    for (const t of [...tasks, ...developTasks]) {
+    for (const t of [...tasks, ...developTasks, ...outputTasks]) {
       const seen = [t.prompt, ...Object.values(t.files)].join('\n');
       expect(seen, t.id).not.toContain(t.check);
       for (const [file, text] of Object.entries(t.solution)) if (text.length > 40 && text !== t.files[file]) expect(seen, `${t.id} ${file}`).not.toContain(text);
@@ -53,7 +55,7 @@ describe('the mixed workload', () => {
     const turned = (v: unknown): unknown =>
       Array.isArray(v) ? v.map(turned) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, turned(x)])) : v;
     const refused: string[] = [];
-    for (const t of [...mixedTasks, ...developTasks]) {
+    for (const t of [...mixedTasks, ...developTasks, ...outputTasks]) {
       const answers = Object.entries(t.solution).filter(([file, text]) => file.endsWith('.json') && JSON.stringify(turned(JSON.parse(text))) !== JSON.stringify(JSON.parse(text)));
       if (!answers.length || (!python && t.language === 'python')) continue;
       if (!(await passes(t, 'turned', { ...t.files, ...t.solution, ...Object.fromEntries(answers.map(([file, text]) => [file, JSON.stringify(turned(JSON.parse(text)))])) }))) refused.push(t.id);
@@ -63,7 +65,7 @@ describe('the mixed workload', () => {
 
   it.each(TYPES)('%s: the check refuses the untouched project and accepts a right one', async (type) => {
     const wrong: string[] = [];
-    const left = [...tasks, ...developTasks].filter((t) => t.type === type && (python || t.language !== 'python'));
+    const left = [...tasks, ...developTasks, ...outputTasks].filter((t) => t.type === type && (python || t.language !== 'python'));
     const worker = async () => {
       for (let t = left.shift(); t; t = left.shift()) {
         if (await passes(t, 'untouched', t.files)) wrong.push(`${t.id} passes untouched`);

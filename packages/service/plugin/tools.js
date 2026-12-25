@@ -3,6 +3,8 @@ import path from 'node:path';
 import { home, host } from './ask.js';
 
 const TELLS_HOW = /\b(?:must|never|not|don't|cannot|can't|only|avoid|instead|always|if|when|unless|until|before|after|errors?|fail(?:s|ed)?|default\w*|max\w*|min\w*|limit\w*|exceeds?|truncated|required?s?|optional\w*|absolute|relative|formats?|returns?|returned|supports?|parameters?|important|warning|use)\b|\d|`[^`]+`/i;
+const ORDERS = /\b(?:should|whenever|otherwise|ensure|keep|prefer)\b/i;
+const POINTS_BACK = /^(?:if (?:they|it|this|that|these|those)|they|it|this|that|these|those|otherwise|in (?:this|that|these|those))\b/i;
 const DANGER = /\b(?:delet\w*|remov\w*|overwrit\w*|eras\w*|pay\w*|paid|charg\w*|purchas\w*|send\w*|sent|publish\w*|irreversib\w*|permanent\w*|destructive|danger\w*|cannot be undone)\b/i;
 const MUST = /\b(?:must|never|not|don't|cannot|can't|only|required)\b/i;
 const FORBIDS = /\b(?:never|not|don't|cannot|can't|avoid)\b/i;
@@ -28,7 +30,7 @@ function repeats(sentence, said) {
   return known;
 }
 
-export function shortText(text, rarelyUsed = false) {
+export function shortText(text, rarelyUsed = false, isInstruction = false) {
   if (!isEnglish(text)) return text;
   const needed = rarelyUsed ? MUST : TELLS_HOW;
   const lines = text.replaceAll('\r\n', '\n').replace(EXAMPLE_BLOCK, '').replace(EXAMPLE_IN_BRACKETS, '').split('\n');
@@ -61,10 +63,13 @@ export function shortText(text, rarelyUsed = false) {
       headings = [...headings.filter((heading) => heading.depth < depth), { depth, line: space + (mark ?? '') + body }];
       continue;
     }
-    const sentences = body.split(SENTENCES).filter((sentence, i) => {
+    const parts = body.split(SENTENCES);
+    const stays = parts.map((sentence, i) => {
       const opens = i === 0 && (!kept.length || LABEL.test(body));
-      return opens || (!EXAMPLE.test(sentence) && (needed.test(sentence) || DANGER.test(sentence)) && !repeats(sentence, said));
+      return opens || (!EXAMPLE.test(sentence) && (needed.test(sentence) || DANGER.test(sentence) || (isInstruction && ORDERS.test(sentence))) && !repeats(sentence, said));
     });
+    if (isInstruction) for (let i = parts.length - 1; i > 0; i--) stays[i - 1] ||= stays[i] && POINTS_BACK.test(parts[i]);
+    const sentences = parts.filter((_, i) => stays[i]);
     if (sentences.length) keep(space + (mark ?? '') + sentences.join(' '));
   }
   const short = kept.join('\n');

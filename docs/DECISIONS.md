@@ -2428,3 +2428,151 @@ proof.
 **Corrected on the way.** Codex keeps about 2,500 tokens of what a hook adds and shows the middle of a longer text no more, so
 the additions to a request stay under 7,500 characters there. A compaction before a small step was forgotten; now any request or
 search that follows it clears the memory of what was given.
+
+## D-133: Long results of commands are shortened, and kept whole beside; off until it is measured (2026-12-25)
+
+**Problem.** What a tool prints stays in the conversation and is sent again with every later request. Tests, builds and logs print
+hundreds of lines that say that all is well.
+
+**Decided.** `packages/output`, called by the hook `after-tool` with the command, its text and its exit code. Setting
+`output.shorten`, off by default.
+
+- Never touched: commands that show files (`cat`, `sed`, `awk`, `git show HEAD:file`, also as one part of a chain or inside
+  another program), formats for programs, JSON other than a list, results up to 240 characters, and results that would lose less
+  than 400 characters. No line of a diff goes out by its form, only what is past 100 lines of a part or 500 in all.
+- A search that prints lines around its hits keeps all of them.
+- Without loss: colours, progress lines that were drawn again, equal lines in a row, a folder that repeats in a list of files.
+- With loss, only when the exit code is known: lines whose form came six times or more, with numbers, paths and addresses masked.
+  Kept are the first and last of each form, lines that look like an error or a warning, the first eight failure reports whole and
+  the headings of the others, and the last ten lines. `git log`, `git diff`, search results and lists in JSON have their own rules.
+  The form of a line decides, not English words, so a log in any language keeps its unusual line.
+- The whole text is kept first: `cache/output`, one key for a command and its text, 10 MB each, 200 results, 30 days, readable only
+  by its owner, removed with the session history. The last line of the short text gives the command that prints it. What cannot be
+  kept is not shortened.
+
+**When it fails.** The result of the tool stays as it was. The plugin waits two seconds at most.
+
+**Where.** Both generations of the OpenCode plugin. Claude Code can replace a result too, and the answer has the shape its
+documentation asks for, but nothing connects it yet. Codex only adds to a result.
+
+**Corrected on the way.** A review of the finished code found losses that the samples did not show: repeated lines of code left
+out of `git show` and `git log -p`, JSON objects treated as logs, cut lines and library frames that were not counted and so not
+kept beside, and an error lost under a progress line. Each has a test now.
+
+**Bars, set before measuring.** 5% lower median cost of a session, at most 2 points fewer solved tasks, at most 10% of the short
+results read again in full. Every fact in 60 samples kept and none longer. The cause kept in 28 of 30 failure logs in six
+languages. At most 150 ms for 95% of the calls.
+
+**Measured (2026-12-25).** 62 samples in 14 languages, whose facts were written down before the code: every fact kept, none
+longer, 66% fewer characters. The code was developed on them. 30 failure logs in 13 languages, written after it and run once: the
+cause kept in 30, 78% fewer characters. The same author wrote both. Afterwards paths and addresses were masked too, because five
+of those logs were not shortened; the cause is still kept in 30, with 85% fewer characters, and this second number is no longer
+that of an unseen set. Whole process on the 40 longest samples, on this computer: 101 ms median, 120 ms at the 95th percentile.
+**Not yet measured:** sessions with a model.
+
+## D-134: A small project can come with the first request as a whole; off until it is measured (2026-12-25)
+
+**Problem.** In 60 recorded sessions without Synaptome 59% of the turns only looked around: one file, one folder or one search in
+each. No turn read two files. A turn sends the whole conversation again, about 10,000 tokens, while most of those projects held
+fewer than 1,000. That recording exaggerates, because every search in it failed (see D-129); the share is counted again in the next one.
+
+**Decided.** `code.whole`, off by default. The first request of a session that is longer than a small step brings every file of
+the project in full, if the project has at most 40 files and 8,000 characters. It is all or nothing: a longer project brings
+nothing here, and `code.inRequest` and `code.map` do their part. Files that are no text or hold a key are named and not shown. The
+rules for ignored and hidden files, links and data are those of D-131. A later request brings only what changed.
+
+**The limit comes from a calculation, not from the tasks.** A file that is read alone costs a turn of 10,000 tokens; what is
+attached is sent again in about 13 turns. With five files of which three quarters are read anyway, both cost the same at about
+2,900 tokens. The limit is about 2,000.
+
+**Bar, set before measuring.** 15% fewer tokens in a session, the lower end of the 80% interval above zero, solved tasks not
+fewer by more than 1 of 45, no task lost. Fifteen development tasks, three rounds, one extension.
+
+**What it does not show.** It helps in small projects only, and the development tasks are small. A number measured on them says so.
+
+## D-135: The agent's own instructions can be shortened by the rules for tools; off until it is measured (2026-12-25)
+
+**Problem.** OpenCode sends about 9,300 characters of its own instructions with every request.
+
+**Decided.** The plugin applies the rules of D-128 to that part, with `SYNAPTOME_INSTRUCTIONS=short`. A sentence that says what to
+do stays too, and so does the sentence before one that points back to it. In the recorded text 15% go out: sentences about
+character, style and small talk. The first version left out 23%, among them orders such as "go ahead and make the change".
+
+**Never touched.** Everything after the agent's own part: the environment, skills, `AGENTS.md`, and other files of the user or the
+project. If the end of the own part is not found, if the text does not begin as the agent's own, or if the user gave an agent this
+text, all of it stays.
+
+**Bar, set before measuring.** At least 3% of the tokens of an average turn, compared on the same request; solved tasks not fewer
+by more than 1 of 45, no task lost, and at most 5% more turns.
+
+**Not connected.** The second generation of the OpenCode plugin has another form of system text and keeps it whole.
+
+## D-136: Proof runs fetch the language model from its source and never store it (2026-12-25)
+
+**Problem.** The files of the language model are not in the repository, so a package that is built on GitHub ranks by words only. A
+proof must run the package that people get.
+
+**Decided.** `scripts/proof/encoder.sh` runs on the runner, only in the workflow of the branch `v2-proof`. It downloads the three
+original files at a fixed commit, and `encoder-pack.py` compares them and the packed files with their SHA-256. The Python tools have
+fixed versions and checksums too.
+
+**Nothing is stored.** The kept build of a run holds every file except those of the model. Each job packs the model again, completes
+the package, and stops if its SHA-256 differs from the one that was built first. So every session still names one package.
+
+**Checked here.** A package that was completed this way has the same SHA-256 as the whole one. The download itself has not run yet.
+
+## D-137: Gate G4 has a new bar and a new set, by the owner's decision after the earlier bar failed (2026-12-25)
+
+**What failed.** The earlier bar was the right skill among the first three for 90% of the requests in each of 52 languages. After
+three different attempts the development set stood at 68.9% on average, 87.4% in English and 67.4% in Hebrew. That result stays
+recorded, and it stays a failure.
+
+**Decided by the owner, not by a measurement.**
+
+| Requests | Right skill among the first three | Reached the agent |
+|---|---|---|
+| English and Hebrew, 200 skills | 90% each, at most 5 points apart | 85% each, at most 5 points apart |
+| English and Hebrew together, 1,000 skills | 90% | reported |
+| English and Hebrew, 600 skills | reported | reported |
+| Spanish, Portuguese, French, German, Russian, Chinese, Japanese, public set | 80% each | reported |
+| All other languages, public set | reported | reported |
+| Requests that need no skill | 95% get none | |
+
+**The new set.** Work requests in English and Hebrew, 150 each, and 140 that need no skill. An agent that had seen neither the
+router nor its results wrote them against the names and descriptions of 200 public skills. A second one marked every other skill
+that is truly right, among 1,000, before anything was measured. Half is for development. The other half is sealed until the final
+package: `scripts/proof/languages/work.json` holds its checksum, its groups and the checksums of the three libraries, and the gate
+refuses answers from any other set.
+
+**First measurement, development half, 75 requests in each language.** With 200 skills the right one is among the first three for 49
+in English and 45 in Hebrew, and reaches the agent for 47 and 54. With 1,000 skills: 38 and 32, and 30 and 29. Of 70 requests that
+need no skill, 50 get none with 200 skills and 59 with 1,000.
+
+**What it says about the earlier numbers.** The older development set gave 160 of 200 skills that reached the agent, and the limits
+of D-124 were chosen on it. The new set was written by somebody else and is far lower. It is the number to believe.
+
+## D-138: A series of proof sessions starts only after the agent's tools have worked (2026-12-25)
+
+**Problem.** The first baseline of 60 sessions ran in a container without a search program, so all 206 searches of the agent
+failed (D-129). Nothing stopped the series.
+
+**Decided.** Before the first session, `scripts/proof/tools-check.ts` runs the agent in the same container against the model of the
+tests. It reads, lists, searches, runs Node.js and Python, loads a skill, edits and writes. If one of them fails, the series ends
+with the name of the tool and its error, and nothing is measured.
+
+**Also corrected.** `scripts/savings-model.mjs` counted a run in which a capsule solved the task in one turn as a run without a
+capsule. It counts it as solved by code now. The total of a measured run did not change.
+
+**Not run yet with a real agent.** The first series on GitHub is the first real check.
+
+## D-139: Short requests that a model writes once for each skill are tried for the ranking (2026-12-25)
+
+**Problem.** Descriptions of skills say what a skill is, in English. People write what they need, often in another language.
+
+**Tried, not decided.** `scripts/proof/phrases.ts` asks the open model of the proof runs for five requests in Hebrew and five in
+English for each skill, from its name and description only. They join the sentences of the skill, with the same weight. The model
+never sees a request of a test set. Every token it reads and writes is counted.
+
+**Bar, set before writing any of them.** On the development half of D-137, with 200 skills: at least 6 of 75 more in Hebrew among the
+first three, at most 1 fewer in English, and 95% of the requests that need no skill get none. The installation stays within 200 MB
+and the hook within 200 ms. If this fails, nothing of it reaches the product.

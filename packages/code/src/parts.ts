@@ -6,7 +6,7 @@ import { type Place, placeIn, projectFiles } from './project-files';
 export interface Named { text: string; sent: Record<string, string> }
 export interface Part { key: string; state: string; text: string }
 
-const LARGEST_READ = 512 * 1024;
+export const LARGEST_READ = 512 * 1024;
 export const MOST_IN_FOLDER = 60;
 const SECRET = /(?<![A-Za-z0-9])(?:(?:sk|pk|rk|xox[a-z]|glpat|npm|hf|gh[a-z]|github_pat)[-_]|AKIA|ASIA|AIza|eyJ)[-_A-Za-z0-9.]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY/;
 

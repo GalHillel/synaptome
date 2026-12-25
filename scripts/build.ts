@@ -46,12 +46,13 @@ const codeBeside: Plugin = {
   name: 'code-beside-the-hook',
   setup(b) {
     b.onResolve({ filter: /^@synaptome\/code\/request$/ }, () => ({ path: '../code/index.mjs', external: true }));
+    b.onResolve({ filter: /^@synaptome\/output$/ }, () => ({ path: '../output/index.mjs', external: true }));
   },
 };
 
 const codeBundle = await build({
-  entryPoints: { index: path.join(root, 'packages/code/src/request.ts') },
-  outdir: path.join(out, 'code'), outExtension: { '.js': '.mjs' },
+  entryPoints: { 'code/index': path.join(root, 'packages/code/src/request.ts'), 'output/index': path.join(root, 'packages/output/src/index.ts') },
+  outdir: out, outExtension: { '.js': '.mjs' },
   bundle: true, platform: 'node', format: 'esm', target: 'node24', minify: true,
   tsconfig: path.join(root, 'tsconfig.json'),
   legalComments: 'eof',

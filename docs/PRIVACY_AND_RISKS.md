@@ -18,7 +18,7 @@ Nothing else: no telemetry, no analytics, no remote storage. The local API and d
 | Kind | What | Kept |
 |---|---|---|
 | Routed tasks | the text of each task routed by the hook, CLI or MCP server, the capabilities served, gap samples | until you purge |
-| Agent sessions | session ids, project folders, event and tool names, the skill or capability loaded; never prompts, tool inputs, file contents or commands | events 30 days (`service.retentionDays`); sessions until you purge |
+| Agent sessions | session ids, project folders, event and tool names, the skill or capability loaded; never prompts, tool inputs, file contents or commands. With `output.shorten` on (off by default), also the whole output of the commands that were shortened, in `cache/output`, readable only by you | events 30 days (`service.retentionDays`); kept output 30 days and at most 200 results; sessions until you purge |
 | Workflow runs | inputs, step inputs and outputs (can contain task text and model answers), agent notes, call sizes and costs | until you purge |
 | Backups | daily and pre-upgrade database copies; they hold the above as it was | the newest `service.backupsKept` daily copies; pre-upgrade copies until removed |
 

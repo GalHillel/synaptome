@@ -20,11 +20,13 @@ afterEach(() => {
 
 const ANSWERS = `let input = '';
 for await (const part of process.stdin) input += part;
-const { prompt, session_id, cwd, skills, compacted, tool_name, tool_input, tool_response } = JSON.parse(input);
+const { prompt, session_id, cwd, skills, compacted, tool_name, tool_input, tool_response, exit } = JSON.parse(input);
 if (process.argv.includes('after-tool')) {
   const asked = tool_input.pattern ?? tool_input.command;
   if (asked === 'crash') process.exit(3);
   if (asked === 'off') console.log('{"off":true}');
+  else if (asked === 'long') console.log(JSON.stringify({ hookSpecificOutput: { updatedToolOutput: 'short, exit ' + exit } }));
+  else if (asked === 'long rg') console.log(JSON.stringify({ hookSpecificOutput: { updatedToolOutput: 'short', additionalContext: 'more' } }));
   else if (asked !== 'silent') console.log(JSON.stringify({ hookSpecificOutput: { additionalContext: [tool_name, asked, tool_response, session_id, cwd, compacted ?? ''].join('|') } }));
   process.exit(0);
 }
@@ -74,8 +76,8 @@ async function firstVersion(folder: string, asCommand = false) {
     return system;
   };
   const compact = () => hooks['experimental.session.compacting']({ sessionID: 'ses_1' }, { context: [] });
-  const after = async (tool: string, args: object, output: unknown = 'found') => {
-    const result = { title: '', output, metadata: {} };
+  const after = async (tool: string, args: object, output: unknown = 'found', metadata = {}) => {
+    const result = { title: '', output, metadata };
     await hooks['tool.execute.after']({ tool, sessionID: 'ses_1', callID: 'c', args }, result);
     return result.output;
   };
@@ -96,7 +98,7 @@ describe('the plugin of an agent that takes only plugins', () => {
     const { plan, folder } = connected(host);
     expect(JSON.parse(fs.readFileSync(file, 'utf8')).plugin).toEqual(['other', pathToFileURL(folder).href]);
     expect(fs.readdirSync(project)).toEqual([settings]);
-    expect(fs.readdirSync(folder).sort()).toEqual(['ask.js', 'package.json', 'search.js', 'server.js', 'skills.js', 'tools.js', 'tui.js']);
+    expect(fs.readdirSync(folder).sort()).toEqual(['ask.js', 'instructions.js', 'package.json', 'results.js', 'server.js', 'skills.js', 'tools.js', 'tui.js']);
     disconnectHost(sys, plan.id);
     expect(fs.readFileSync(file, 'utf8')).toBe('{\n  "plugin": ["other"]\n}\n');
   });
@@ -123,6 +125,16 @@ describe('the plugin of an agent that takes only plugins', () => {
     expect(await after('grep', { pattern: 'plan' })).toMatch(/\|$/);
   });
 
+  it('puts a shorter result in the place of a long one', async () => {
+    const { after } = await firstVersion(connected('opencode').folder);
+    const long = 'x'.repeat(700);
+    expect(await after('bash', { command: 'long' }, long, { exit: 1 })).toBe('short, exit 1');
+    expect(await after('bash', { command: 'long rg' }, long)).toBe('short\n\nmore');
+    expect(await after('bash', { command: 'silent' }, long)).toBe(long);
+    expect(await after('bash', { command: 'long' })).toBe('found');
+    expect(await after('read', { filePath: 'long' }, long)).toBe(long);
+  });
+
   it.each(['off', 'crash'])('asks no more about searches after the answer: %s', async (pattern) => {
     const { after } = await firstVersion(connected('opencode').folder);
     expect(await after('grep', { pattern })).toBe('found');
@@ -139,7 +151,10 @@ describe('the plugin of an agent that takes only plugins', () => {
       return whole.result;
     };
     expect(await after({ result: { content: 'found', metadata: { n: 1 } } })).toEqual({ content: `found\n\ngrep|plan|found|s|${project}|`, metadata: { n: 1 } });
-    expect((await after({ result: { content: [{ type: 'text', text: 'a' }] } })).content).toEqual([{ type: 'text', text: 'a' }, { type: 'text', text: `grep|plan|a|s|${project}|` }]);
+    expect((await after({ result: { content: [{ type: 'text', text: 'a' }] } })).content).toEqual([{ type: 'text', text: `a\n\ngrep|plan|a|s|${project}|` }]);
+    expect(await after({ tool: 'bash', input: { command: 'long' }, result: { content: 'x'.repeat(700), metadata: { exit: 2 } } })).toEqual({ content: 'short, exit 2', metadata: { exit: 2 } });
+    const two = { content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] };
+    expect(await after({ result: two })).toEqual(two);
     expect(await after({ status: 'error', error: 'x' })).toBeUndefined();
     expect(await after({ tool: 'read', result: { content: 'found' } })).toEqual({ content: 'found' });
   });

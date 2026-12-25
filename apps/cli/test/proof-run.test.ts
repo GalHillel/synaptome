@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ENCODER_FILES } from '@synaptome/language';
 import { startMockModel } from '../../../scripts/proof/mock-model';
 import { crowdedSkills, failure, inContainer, runTasks, sessionOf, unpacked } from '../../../scripts/proof/run';
 import { tasks as trial } from '../../../scripts/proof/trial-tasks';
@@ -85,7 +86,10 @@ describe('proof run', () => {
     const program = path.resolve('apps/cli/bin/synaptome.mjs');
     await runTasks(options(agent(''), { arm: 'map', synaptome: { program, settings: ['code.map=true'] } }));
     const read = spawnSync(process.execPath, [program, '--home', path.join(folder, 'write-map', 'synaptome'), 'config', 'get', 'code'], { encoding: 'utf8' });
-    expect(JSON.parse(read.stdout)).toEqual({ inRequest: false, map: true, inSearch: false });
+    expect(JSON.parse(read.stdout)).toEqual({ inRequest: false, map: true, whole: false, inSearch: false });
+    const look = "require('fs').writeFileSync('out.txt',process.env.SYNAPTOME_INSTRUCTIONS==='short'?'8':'no')";
+    const [short] = await runTasks(options(agent(look), { arm: 'instructions', synaptome: { program, settings: ['SYNAPTOME_INSTRUCTIONS=short'] } }));
+    expect(short.solved).toBe(true);
     await expect(runTasks(options(agent(''), { arm: 'typo', synaptome: { program, settings: ['code.mpa=true'] } }))).rejects.toThrow(/config set code\.mpa/);
   }, 60_000);
 
@@ -171,5 +175,17 @@ describe('the package that a session runs with', () => {
   it.each(FILES)('is refused without %s', (absent) => {
     const archive = packed(FILES.filter((f) => f !== absent));
     expect(() => unpacked(archive)).toThrow(/is not a complete package: package/);
+  });
+});
+
+describe('the build that a proof on GitHub keeps', () => {
+  const workflow = fs.readFileSync(path.join(import.meta.dirname, '../../../.github/workflows/proof-trial.yml'), 'utf8');
+
+  it('leaves out every file of the language model, and runs for the proof branch only', () => {
+    const kept = workflow.split('\n').find((line) => line.includes('candidate/dist.tar.gz -C dist'))!;
+    for (const file of ENCODER_FILES) expect(kept).toContain(`--exclude=./encoder/${file} `);
+    expect(workflow).toMatch(/^on:\n {2}push:\n {4}branches: \[v2-proof\]\n/m);
+    expect(workflow).toMatch(/^permissions:\n {2}contents: read\n/m);
+    expect(workflow).not.toContain('secrets.');
   });
 });

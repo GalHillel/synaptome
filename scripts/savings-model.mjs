@@ -14,6 +14,7 @@ const NAMES = {
   z: 'work done without the model', t: 'turns that are left', c: 'context of a turn that is left',
   p: 'share of work that repeats', n: 'times a task repeats', h: 'repeats that are recognised', s: 'recognised repeats that succeed',
 };
+const byCode = (run) => run.turns === 0 || Boolean(run.capsule && run.solved && run.turns === 1);
 const LOWER_IS_BETTER = new Set(['t', 'c']);
 
 export const saving = ({ z, t, c }) => 1 - (1 - z) * t * c;
@@ -34,22 +35,23 @@ export function measure(rows) {
   const alone = [...plain.keys()].filter((task) => !pairs.some((x) => x.after.task === task));
   if (alone.length) throw new Error(`no run with Synaptome for: ${alone.slice(0, 5).join(', ')}`);
   const before = sum(pairs, (x) => x.before.total);
-  const left = pairs.filter((x) => x.after.turns > 0);
-  const leftBefore = sum(left, (x) => x.before.total);
+  const removed = Math.max(0, sum(pairs.filter((x) => byCode(x.after)), (x) => x.before.total - x.after.total));
+  const left = pairs.filter((x) => !byCode(x.after));
   const turnsBefore = sum(left, (x) => x.before.turns);
   const turnsAfter = sum(left, (x) => x.after.turns);
+  const turnsLeft = ratio(turnsAfter, turnsBefore, 1);
   const families = Map.groupBy(pairs.filter((x) => x.after.family), (x) => x.after.family);
   const repeating = [...families.values()].filter((list) => list.length > 1);
   const repeats = repeating.reduce((total, list) => total + list.length - 1, 0);
   const recognised = repeating.flat().filter((x) => x.after.capsule);
   return {
-    z: ratio(before - leftBefore, before, 0),
-    t: ratio(turnsAfter, turnsBefore, 1),
-    c: ratio(ratio(sum(left, (x) => x.after.total), turnsAfter, 0), ratio(leftBefore, turnsBefore, 0), 1),
+    z: ratio(removed, before, 0),
+    t: turnsLeft,
+    c: ratio(sum(pairs, (x) => x.after.total), (before - removed) * turnsLeft, 1),
     p: ratio(sum(repeating.flat(), (x) => x.before.total), before, 0),
     n: ratio(repeating.flat().length, repeating.length, 0),
     h: ratio(recognised.length, repeats, 0),
-    s: ratio(recognised.filter((x) => x.after.solved && x.after.turns === 0).length, recognised.length, 0),
+    s: ratio(recognised.filter((x) => x.after.solved && byCode(x.after)).length, recognised.length, 0),
     tokens: before,
     measured: ratio(before - sum(pairs, (x) => x.after.total), before, 0),
   };

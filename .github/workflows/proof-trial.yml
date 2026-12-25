@@ -54,15 +54,20 @@ jobs:
         with:
           node-version: 24
       - if: ${{ fromJSON(needs.plan.outputs.request).ranking != false }}
-        run: test -s packages/language/encoder/model.onnx
+        env:
+          ENCODER_URL: ${{ fromJSON(needs.plan.outputs.request).encoder.url }}
+        run: sh scripts/proof/encoder.sh packages/language/encoder
       - run: npm ci
       - run: npm run build
-      - run: mkdir candidate && cd dist && npm pack --pack-destination ../candidate
-      - run: sha256sum candidate/*.tgz
+      - run: mkdir whole candidate && cd dist && npm pack --pack-destination ../whole
+      - name: Keep the package without the files of the language model
+        run: |
+          sha256sum whole/*.tgz | cut -d ' ' -f 1 | tee candidate/sha256.txt
+          tar --exclude=./encoder/model.onnx --exclude=./encoder/table.bin --exclude=./encoder/tokenizer.json --exclude=./encoder/tokenizer_config.json -czf candidate/dist.tar.gz -C dist .
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: candidate
-          path: candidate/*.tgz
+          path: candidate
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -114,7 +119,17 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: candidate
-          path: candidate
+          path: parts
+      - name: Complete the package and compare it with the one that was built
+        if: matrix.job.synaptome
+        env:
+          ENCODER_URL: ${{ fromJSON(needs.plan.outputs.request).encoder.url }}
+        run: |
+          mkdir dist candidate
+          tar -xzf parts/dist.tar.gz -C dist
+          if [ -z "$WITHOUT_RANKING" ]; then sh scripts/proof/encoder.sh dist/encoder; fi
+          (cd dist && npm pack --pack-destination ../candidate)
+          echo "$(cat parts/sha256.txt)  $(ls candidate/*.tgz)" | sha256sum -c
       - name: Build the image of the agent
         run: |
           docker build --build-arg AGENT="$AGENT" -t proof-agent - < scripts/proof/agent.Dockerfile
