@@ -1,0 +1,46 @@
+package shop.orders
+
+import kotlinx.coroutines.flow.Flow
+
+const val LIMIT = 50
+
+typealias Handler = (Order) -> Unit
+
+data class Order(
+    val id: Long,
+    val lines: List<String> = emptyList(),
+)
+
+sealed interface Result {
+    data class Found(val order: Order) : Result
+    object Missing : Result
+}
+
+enum class State { OPEN, CLOSED }
+
+abstract class Orders(private val source: Source) {
+    abstract fun all(): Flow<Order>
+
+    open suspend fun find(id: Long): Result {
+        val text = """
+            fun fake() {
+        """
+        return source.get(id)?.let { Result.Found(it) } ?: Result.Missing
+    }
+
+    private fun check(id: Long) = id > 0
+
+    companion object {
+        fun create(source: Source): Orders = Memory(source)
+    }
+}
+
+fun Order.total(price: Int): Int = lines.size * price
+
+inline fun <reified T> Iterable<*>.firstOf(): T? {
+    return firstOrNull { it is T } as T?
+}
+
+object Registry {
+    val handlers = mutableListOf<Handler>()
+}

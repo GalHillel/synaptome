@@ -1,0 +1,58 @@
+import { z } from 'zod';
+
+export const LIMIT = 50;
+
+export type Handler<T = unknown> = (event: T) => Promise<void>;
+
+export interface Options {
+  retries?: number;
+  onError?(error: Error): void;
+}
+
+/** One client. */
+@injectable()
+export class ApiClient<T extends { id: string }> extends Base {
+  static #count = 0;
+  private cache = new Map<string, T>();
+
+  constructor(private readonly url: string, { retries = 3 }: Options = {}) {
+    super();
+  }
+
+  get size(): number {
+    return this.cache.size;
+  }
+
+  async find(id: string): Promise<T | undefined> {
+    const pattern = /[{}/]\//;
+    if (pattern.test(id)) return undefined;
+    return this.cache.get(`${id}-${`nested ${id}`}`);
+  }
+
+  static create = (url: string) => new ApiClient(url);
+}
+
+export function parse(text: string): Options;
+export function parse(text: unknown): Options {
+  return JSON.parse(String(text));
+}
+
+export default async function* pages(url: string) {
+  yield url;
+}
+
+const settings = {
+  handle(event) {
+    return event;
+  },
+};
+
+enum Level { Low, High }
+
+export const load = async <T,>(name: string): Promise<{ name: string; value: T }> => {
+  return { name, value: undefined as T };
+};
+
+declare module 'thing' {
+  export function outside(): void;
+}

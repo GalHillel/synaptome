@@ -1,0 +1,72 @@
+use std::collections::HashMap;
+
+pub const LIMIT: usize = 50;
+static mut COUNT: u32 = 0;
+
+pub type Key = String;
+
+#[derive(Debug, Clone)]
+pub struct Item<'a> {
+    pub name: &'a str,
+    pub size: u64,
+}
+
+struct Marker;
+
+pub enum State {
+    Ready,
+    Failed { reason: String },
+}
+
+pub trait Reader {
+    fn get(&self, key: &str) -> Option<u64>;
+    fn has(&self, key: &str) -> bool {
+        self.get(key).is_some()
+    }
+}
+
+pub struct Store {
+    items: HashMap<Key, u64>,
+}
+
+impl Store {
+    pub fn new() -> Self {
+        Store { items: HashMap::new() }
+    }
+
+    pub(crate) async fn put<T: Into<u64>>(&mut self, key: Key, value: T) -> Result<(), String>
+    where
+        T: Send,
+    {
+        let brace = '{';
+        let raw = "fn fake() {";
+        self.items.insert(key, value.into());
+        println!("{}{}", brace, raw);
+        Ok(())
+    }
+}
+
+impl Reader for Store {
+    fn get(&self, key: &str) -> Option<u64> {
+        self.items.get(key).copied()
+    }
+}
+
+/* fn commented() { /* } */
+
+macro_rules! square {
+    ($x:expr) => {
+        $x * $x
+    };
+}
+
+mod inner {
+    pub unsafe fn raw(p: *const u8) -> u8 {
+        *p
+    }
+}
+
+fn main() {
+    let store = Store::new();
+    let _ = store.has("a");
+}

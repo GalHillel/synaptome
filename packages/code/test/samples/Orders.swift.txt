@@ -1,0 +1,61 @@
+import Foundation
+
+public protocol OrderSource {
+    func order(id: Int) async throws -> Order?
+}
+
+public struct Order: Codable {
+    let id: Int
+    var lines: [String] = []
+
+    var total: Int { lines.count }
+
+    mutating func add(_ line: String) {
+        lines.append(line)
+    }
+}
+
+enum OrderError: Error {
+    case missing(id: Int)
+}
+
+final class OrderStore: OrderSource {
+    private var orders: [Int: Order] = [:]
+
+    init(orders: [Order]) {
+        for order in orders { self.orders[order.id] = order }
+    }
+
+    func order(id: Int) async throws -> Order? {
+        guard id > 0 else { throw OrderError.missing(id: id) }
+        return orders[id]
+    }
+
+    @discardableResult
+    private func remove<T: Hashable>(
+        where key: T
+    ) -> Bool {
+        let text = "}"
+        return text.isEmpty
+    }
+
+    static func empty() -> OrderStore { OrderStore(orders: []) }
+}
+
+extension Order: CustomStringConvertible {
+    public var description: String { "Order \(id)" }
+
+    func isEmpty() -> Bool {
+        lines.isEmpty
+    }
+}
+
+actor Counter {
+    func next() -> Int { 1 }
+}
+
+typealias Lines = [String]
+
+func makeStore() -> OrderStore {
+    OrderStore.empty()
+}

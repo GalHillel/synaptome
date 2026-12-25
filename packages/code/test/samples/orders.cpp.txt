@@ -1,0 +1,59 @@
+#include "orders.h"
+#include <map>
+
+#define LIMIT 50
+#define SQUARE(x) ((x) * (x))
+
+namespace shop {
+
+struct Order {
+  int id;
+  std::string name;
+};
+
+enum class State { Open, Closed };
+
+template <typename T>
+class Cache : public Base<T> {
+ public:
+  explicit Cache(int limit) : limit_(limit) {}
+  virtual ~Cache() {}
+
+  T* find(int id) const {
+    auto it = items_.find(id);
+    return it == items_.end() ? nullptr : it->second;
+  }
+
+ private:
+  std::map<int, T*> items_;
+  int limit_;
+};
+
+int Orders::count() const {
+  return static_cast<int>(orders_.size());
+}
+
+std::vector<Order> Orders::find(const std::string& name,
+                                State state) {
+  const char* text = "int fake() {";
+  if (name.empty()) {
+    return {};
+  }
+  return orders_;
+}
+
+Orders::Orders(int limit) : limit_(limit) {
+  reserve(limit);
+}
+
+static inline bool is_open(const Order& order)
+{
+  return order.id > 0;
+}
+
+}
+
+int main(int argc, char** argv) {
+  char open = '{';
+  return shop::is_open({1, "a"}) ? 0 : 1;
+}

@@ -1,0 +1,43 @@
+#include <stdlib.h>
+
+#define MAX_ORDERS 100
+
+typedef struct order {
+    int id;
+    struct order *next;
+} order_t;
+
+union value {
+    int number;
+    char *text;
+};
+
+enum state { OPEN, CLOSED };
+
+static int count = 0;
+
+struct order *order_new(int id);
+
+struct order *order_new(int id)
+{
+    struct order *o = malloc(sizeof(struct order));
+    o->id = id;
+    return o;
+}
+
+static void
+order_free(struct order *o)
+{
+    free(o);
+}
+
+unsigned int order_count(void) {
+    /* int fake() { */
+    return count;
+}
+
+int main(void) {
+    struct order *o = order_new(1);
+    order_free(o);
+    return 0;
+}

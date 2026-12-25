@@ -1,0 +1,23 @@
+-- create table fake (id int);
+create table orders (
+  id bigint primary key,
+  name text not null default 'a; b'
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS orders_name ON orders (name);
+
+create or replace view open_orders as
+  select * from orders where closed_at is null;
+
+create function order_count() returns int as $$
+begin
+  return (select count(*) from orders);
+end;
+$$ language plpgsql;
+
+create trigger orders_changed after update on orders
+  for each row execute function note_change();
+
+create type order_state as enum ('open', 'closed');
+
+insert into orders values (1, 'x');

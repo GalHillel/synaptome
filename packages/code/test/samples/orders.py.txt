@@ -1,0 +1,44 @@
+"""def fake(): in a text"""
+from dataclasses import dataclass
+
+LIMIT = 50
+_cache: dict[str, int] = {}
+
+
+@dataclass(frozen=True)
+class Order:
+    """An order."""
+
+    id: int
+
+    @property
+    def name(self) -> str:
+        return f"order {self.id}"
+
+    async def save(
+        self,
+        path: str = "a:b",
+    ) -> None:
+        text = """
+class Fake:
+"""
+        await write(path, text)
+
+    class Meta:
+        table = "orders"
+
+
+def total(orders: list[Order], *, price: int = 1) -> int:
+    def one(order):
+        return price
+
+    return sum(one(o) for o in orders)
+
+
+if LIMIT:
+    def extra(): return 1
+
+def _hidden(x):
+    # def commented():
+
+    return x

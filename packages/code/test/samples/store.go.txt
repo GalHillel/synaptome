@@ -1,0 +1,64 @@
+package store
+
+import (
+	"context"
+	"errors"
+)
+
+var ErrMissing = errors.New("missing { item")
+
+const defaultLimit = 50
+
+type ID string
+
+type Item struct {
+	ID   ID
+	Tags map[string]struct{}
+}
+
+type Reader interface {
+	Get(ctx context.Context, id ID) (*Item, error)
+}
+
+type Store struct {
+	items map[ID]*Item
+}
+
+func New(limit int) *Store {
+	return &Store{items: make(map[ID]*Item, limit)}
+}
+
+// Get returns one item.
+func (s *Store) Get(ctx context.Context, id ID) (*Item, error) {
+	if item, ok := s.items[id]; ok {
+		return item, nil
+	}
+	return nil, ErrMissing
+}
+
+func (s *Store) Put(
+	ctx context.Context,
+	item *Item,
+) error {
+	query := `insert into items { values }
+func notReal() {`
+	_ = query
+	s.items[item.ID] = item
+	return nil
+}
+
+func Map[T any, R any](in []T, f func(T) R) []R {
+	out := make([]R, 0, len(in))
+	for _, v := range in {
+		out = append(out, f(v))
+	}
+	return out
+}
+
+func (i Item) has(tag string) bool { _, ok := i.Tags[tag]; return ok }
+
+func init() {
+	go func() {
+		println('{')
+	}()
+}

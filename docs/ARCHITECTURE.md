@@ -54,6 +54,13 @@ record that arrives with a repository is not believed (D-079, D-081). See `docs/
 The plugins for agents that take no hook commands are the files in `packages/service/plugin`. They are shipped as they are, and
 `packages/service/src/plugin-folder.ts` writes them into the data folder when a host is connected or Synaptome is upgraded.
 
+## Code index
+
+`packages/code` indexes the code of a project in one SQLite file (D-130). `project-files.ts` lists the files that ignore files do
+not leave out, `definitions.ts` finds definitions in thirteen languages after `mask.ts` has hidden comments and strings, and
+`code-index.ts` stores them with the words of each piece and answers `define`, `outline` and `search`. An update reads only
+files whose size, time or hash changed. No other package uses it yet.
+
 ## Languages
 
 `packages/language` turns a Hebrew request into English words before the router sees it (D-084), from `data/lexicon.json`.

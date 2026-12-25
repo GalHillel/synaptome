@@ -1,0 +1,61 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Shop\Orders;
+
+use PDO;
+
+interface Orders
+{
+    public function find(int $id): ?Order;
+}
+
+trait Logs
+{
+    protected function log(string $message): void
+    {
+        echo "{$message}\n";
+    }
+}
+
+final class OrderRepository implements Orders
+{
+    use Logs;
+
+    private const LIMIT = 50;
+
+    public function __construct(private readonly PDO $db)
+    {
+    }
+
+    #[Cached]
+    public function find(int $id): ?Order
+    {
+        $row = $this->db->query('select { from orders')->fetch();
+        // } a comment with a brace
+        return $row ? Order::from($row) : null;
+    }
+
+    public static function create(PDO $db): self
+    {
+        return new self($db);
+    }
+
+    abstract protected function &rows(array $filter = []): array;
+}
+
+enum State: string
+{
+    case Open = 'open';
+
+    public function label(): string
+    {
+        return ucfirst($this->value);
+    }
+}
+
+function total(Order $order, int $price): int
+{
+    return count($order->lines) * $price;
+}

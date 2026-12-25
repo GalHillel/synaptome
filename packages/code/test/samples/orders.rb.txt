@@ -1,0 +1,59 @@
+require 'json'
+
+module Shop
+  LIMIT = 50
+
+  class Order
+    attr_reader :id
+
+    def initialize(id, lines: [])
+      @id = id
+      @lines = lines
+    end
+
+    def empty?
+      @lines.empty?
+    end
+
+    def total(price) = @lines.size * price
+
+    def self.from(row)
+      if row
+        new(row['id'])
+      end
+    end
+
+    def <<(line)
+      @lines << line
+      self
+    end
+  end
+
+  class Missing < StandardError; end
+
+  class Orders
+    def each
+      @orders.each do |order|
+        yield order
+      end
+    end
+
+    # Finds one order.
+    def find(id)
+      case id
+      when Integer then @orders[id]
+      else raise Missing, "def fake"
+      end
+    end
+
+    private
+
+    def reload!
+      @orders = JSON.parse(File.read('orders.json'))
+    end
+  end
+end
+
+def main
+  Shop::Orders.new.find(1)
+end

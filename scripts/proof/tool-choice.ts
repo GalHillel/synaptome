@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
@@ -108,6 +109,18 @@ export function checkCaptured(folder: string) {
   return { characters: { whole: descriptions(whole), short: descriptions(short) }, list: { installed: LISTED, characters: system(names).length - system(short).length }, problems };
 }
 
+const UNREADABLE = /model produced output that does not match/i;
+
+function answerTo(server: string, request: Request): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const sent = http.request(`${server}/v1/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json' } }, (reply) => {
+      let text = '';
+      reply.setEncoding('utf8').on('data', (part) => { text += part; }).on('error', reject).on('end', () => resolve({ status: reply.statusCode!, text }));
+    });
+    sent.on('error', reject).end(JSON.stringify(request));
+  });
+}
+
 export async function choose(o: { server: string; folder: string; part: number; parts: number }): Promise<Choice[]> {
   const log = path.join(o.folder, 'choices.jsonl');
   const done: Choice[] = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
@@ -116,11 +129,12 @@ export async function choose(o: { server: string; folder: string; part: number; 
     const captured = JSON.parse(fs.readFileSync(path.join(o.folder, 'captured', `${arm}.json`), 'utf8')) as Request;
     for (let repeat = 1; repeat <= REPEATS; repeat++) for (const c of mine) {
       if (done.some((x) => x.id === c.id && x.arm === arm && x.repeat === repeat)) continue;
-      const reply = await fetch(`${o.server}/v1/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(requestFor(captured, c, repeat)) });
-      if (!reply.ok) throw new Error(`the model server answered ${reply.status}: ${(await reply.text()).slice(0, 300)}`);
-      const { choices, usage } = await reply.json() as { choices: { message: { tool_calls?: Call[] } }[]; usage?: { prompt_tokens: number; completion_tokens: number } };
+      const { status, text } = await answerTo(o.server, requestFor(captured, c, repeat));
+      const unreadable = status === 500 && UNREADABLE.test(text);
+      if (status !== 200 && !unreadable) throw new Error(`the model server answered ${status}: ${text.slice(0, 300)}`);
+      const { choices, usage } = (unreadable ? { choices: [{ message: {} }] } : JSON.parse(text)) as { choices: { message: { tool_calls?: Call[] } }[]; usage?: { prompt_tokens: number; completion_tokens: number } };
       const calls = choices[0].message.tool_calls ?? [];
-      const why = wrongWith(c, captured.tools, calls);
+      const why = unreadable ? 'the answer of the model could not be read' : wrongWith(c, captured.tools, calls);
       const choice: Choice = { id: c.id, arm, repeat, right: !why, why, called: calls[0]?.function.name ?? null, arguments: calls[0]?.function.arguments, input: usage?.prompt_tokens ?? null, output: usage?.completion_tokens ?? null };
       done.push(choice);
       fs.appendFileSync(log, `${JSON.stringify(choice)}\n`);

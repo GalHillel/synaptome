@@ -2317,3 +2317,42 @@ model of the proof then gets each of the 118 requests of `scripts/proof/tool-cas
 if the first call names the right tool, its arguments fit the parameters of the tool, and they say what was asked. The bar is
 the one of D-128. The workflow `tool-choice.yml` runs it on the branch of the proof. The same recording shows whether the short
 list of skills (D-127) arrives in the running agent; there the answer of Synaptome is replaced by a fixed one.
+
+## D-130: A local index of the code of a project, with our own finder of definitions (2026-12-25)
+
+**Problem.** An agent looks for code by trying file names and words, reads whole files, and sends all of it to the model again on
+every turn. An index on the computer of the user can name the place at once.
+
+**Decided.** `packages/code` keeps one SQLite file for a project: the definitions of each file (name, kind, lines, header, depth),
+pieces of at most 750 letters, and the words of both, with names split into their parts. It is a cache: a damaged file or one of
+another version is made again. Nothing uses it yet; how it reaches the agent is decided and measured part by part.
+
+**Why our own finder.** Libraries with a syntax tree need a program for each system or a grammar file for each language, 8.5 MB and
+more, and the index needs only where a definition starts and ends. `definitions.ts` and `languages.ts` do this for thirteen
+languages in 270 lines. If a later part has to change code by its tree, a library is considered again.
+
+**Why `ignore`.** The rules of ignore files have many cases (exceptions, folders, order). The library is MIT, has no dependencies,
+no install script, and takes 134 KB.
+
+**Measured (2026-12-25).**
+
+| What | Bar | Result |
+|---|---|---|
+| Definitions found, this project against the TypeScript compiler | 95% | 4,843 of 4,843; end line exact 99.9% |
+| Definitions found, 332 files of another TypeScript project | 95% | 99.6% of 3,227; end line exact 99.4% |
+| Definitions found, 300 files of the Python library against its own parser | 95% | 9,050 of 9,050; end line exact 99.99% |
+| Definitions found, samples of thirteen languages checked by hand | 95% | 170 of 173 at first, all after three corrections |
+| Right file in the first five, half of the questions that was not used for tuning (422), once | 10 points more than plain full text search | 78.7 against 68.2 |
+| First build, 10,000 files, 108 MB | 30 s | 23 to 25 s |
+| One changed file | 100 ms | 3 ms |
+| A search in 10,000 files | 50 ms | 12 to 26 ms |
+
+The questions are the first sentences of descriptions in the Python library, with the descriptions removed from the files, and the
+messages of the history of this project. The gain differs: 72.7 against 45.5 here, 79.6 against 71.7 in the Python library, which
+alone is below ten points. After that measurement small words of a question were left out of the search; this was tried on the
+tuning half only (Python 83.6 to 83.8, this project 77.6 before and after). The samples were written for this test, so they say less about code of others
+than the first three rows.
+
+**The measurement of D-128 is started again.** Its first run ended without a result because of two faults of the script, not of
+the product: it gave up a request after five minutes, and it stopped when the server could not read an answer of the model. Now it
+waits, and such an answer counts as a wrong choice, in both arms alike.

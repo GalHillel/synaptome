@@ -1,0 +1,64 @@
+using System;
+using System.Collections.Generic;
+
+namespace Shop.Orders
+{
+    public interface IOrders
+    {
+        Task<Order> FindAsync(int id);
+    }
+
+    [ApiController]
+    [Route("orders")]
+    public class OrderController : ControllerBase, IOrders
+    {
+        private readonly IOrders _orders;
+
+        public OrderController(IOrders orders)
+        {
+            _orders = orders;
+        }
+
+        public int Count { get; private set; }
+
+        public string Name => "orders {";
+
+        [HttpGet("{id}")]
+        public async Task<Order> FindAsync(int id)
+        {
+            if (id < 0)
+            {
+                throw new ArgumentException("id }");
+            }
+            return await _orders.FindAsync(id);
+        }
+
+        protected virtual void Log<T>(T value) where T : class
+        {
+            Console.WriteLine(value);
+        }
+
+        private static bool IsOpen(Order order) => order.State == State.Open;
+    }
+
+    public record Order(int Id, State State);
+
+    public enum State
+    {
+        Open,
+        Closed,
+    }
+
+    internal static class Extensions
+    {
+        public static int Total(this Order order, int price)
+        {
+            return order.Id * price;
+        }
+    }
+
+    public struct Point
+    {
+        public int X;
+    }
+}

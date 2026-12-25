@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+target="${1:-staging}"
+
+log() {
+  echo "[deploy] $*"
+}
+
+function build {
+  npm run build || { log "failed }"; exit 1; }
+}
+
+function upload() {
+  for f in dist/*; do
+    log "$f"
+  done
+}
+
+check-health() { curl -fs "https://$target/health"; }
+
+# Runs everything.
+main() {
+  build
+  upload
+  check-health
+}
+
+main "$@"

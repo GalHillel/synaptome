@@ -127,6 +127,20 @@ describe('the choices of the model', () => {
     expect(new Set(asked.map((r) => r.seed))).toEqual(new Set([1, 2, 3]));
   });
 
+  it('count an answer the model server cannot read as a wrong choice, and go on', async () => {
+    const strict = http.createServer((request, reply) => {
+      request.resume().on('end', () => reply.writeHead(500, { 'content-type': 'application/json' }).end('{"error":{"code":500,"message":"The model produced output that does not match the expected peg-native format"}}'));
+    });
+    await new Promise<void>((resolve) => { strict.listen(0, '127.0.0.1', resolve); });
+    try {
+      const done = await choose({ server: `http://127.0.0.1:${(strict.address() as AddressInfo).port}`, folder, part: 0, parts: PARTS });
+      expect(done).toHaveLength(cases.filter((_, i) => i % PARTS === 0).length * 6);
+      expect(new Set(done.map((x) => `${x.right} ${x.why} ${x.called}`))).toEqual(new Set(['false the answer of the model could not be read null']));
+    } finally {
+      await new Promise((resolve) => { strict.close(resolve); });
+    }
+  });
+
   it('pass when the short texts lose one point at most, and are refused when one is missing', () => {
     const all = (wrong: string[]): Choice[] => ARMS.flatMap((arm) => cases.flatMap((c) => [1, 2, 3].map((repeat) => ({ id: c.id, arm, repeat, right: !(arm === 'short' && wrong.includes(`${c.id} ${repeat}`)), called: c.tool, input: 1, output: 1 }))));
     expect(compare(all([]))).toMatchObject({ requests: cases.length, repeats: 3, whole: 100, short: 100, points: 0, pass: true, byTool: { edit: ['42/42', '42/42'] } });
