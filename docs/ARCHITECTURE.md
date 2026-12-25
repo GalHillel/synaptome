@@ -63,7 +63,9 @@ files whose size, time or hash changed. No other package uses the index yet.
 
 `named.ts` finds the files, folders and definitions that a request names and reads them from the disk (D-131). The prompt hook
 loads it from `code/index.mjs`, a bundle of its own, only when `code.inRequest` is on and the request is longer than a small
-step. `hook-code.ts` puts the text after the chosen skills and keeps in `cache/code` what a session was already given.
+step. `hook-code.ts` puts the text after the chosen skills and keeps in `cache/code` what a session was already given. `map.ts`
+lists the project for the first request (`code.map`), and `searched.ts` finds definitions for a search of the agent
+(`code.inSearch`, hook `after-tool`, D-132).
 
 ## Languages
 

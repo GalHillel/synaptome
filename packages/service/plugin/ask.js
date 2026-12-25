@@ -15,20 +15,20 @@ function nodeProgram() {
   return files.find((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile());
 }
 
-export function run(event, input) {
+export function run(event, input, longest = LONGEST_MS) {
   return new Promise((resolve, reject) => {
     const failed = (why) => reject(new Error(why));
     const program = nodeProgram();
     if (!program) return failed('Node.js was not found');
     let answer = '';
     let problem = '';
-    const child = spawn(program, [path.join(home, 'launch.mjs'), '--home', home, 'hook', event, '--host', host], { timeout: LONGEST_MS, windowsHide: true });
+    const child = spawn(program, [path.join(home, 'launch.mjs'), '--home', home, 'hook', event, '--host', host], { timeout: longest, windowsHide: true });
     child.stdout.setEncoding('utf8').on('data', (part) => { answer += part; });
     child.stderr.setEncoding('utf8').on('data', (part) => { problem += part; });
     child.stdin.on('error', () => {});
     child.on('error', (error) => failed(error.message));
     child.on('close', (code, signal) => {
-      if (signal) return failed('it gave no answer in ' + LONGEST_MS / 1000 + ' seconds');
+      if (signal) return failed('it gave no answer in ' + longest / 1000 + ' seconds');
       if (code) return failed(problem.trim().split('\n').at(-1) || 'it ended with code ' + code);
       try {
         resolve(answer.trim() ? JSON.parse(answer) : {});

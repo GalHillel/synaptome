@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Defined } from './code-index';
 import { definitionsIn } from './definitions';
-import { isSide, languageOf } from './languages';
+import { languageOf } from './languages';
 import type { Lookup } from './named';
+import { nearest } from './near';
 import { projectFiles } from './project-files';
 
 const MOST_FILES = 200;
@@ -21,10 +22,21 @@ export function scanned(root: string): Lookup | null {
     if ((bytes += size) > MOST_BYTES) return null;
     texts.set(file, fs.readFileSync(path.join(root, file), 'utf8'));
   }
+  const defined = new Map<string, Defined[]>();
+  const definedIn = (file: string, text: string) => {
+    const known = defined.get(file) ?? definitionsIn(text, languageOf(file)!).map((d) => ({ ...d, path: file }));
+    defined.set(file, known);
+    return known;
+  };
   return {
-    define(name, limit = 20): Defined[] {
-      const found = [...texts].filter(([, text]) => text.includes(name)).flatMap(([file, text]) => definitionsIn(text, languageOf(file)!).filter((d) => d.name === name).map((d) => ({ ...d, path: file })));
-      return found.sort((a, b) => Number(isSide(a.path)) - Number(isSide(b.path)) || Number(a.kind === 'constant') - Number(b.kind === 'constant') || a.depth - b.depth).slice(0, limit);
+    define(name, limit = 20) {
+      const found = [...texts].filter(([, text]) => text.includes(name)).flatMap(([file, text]) => definedIn(file, text).filter((d) => d.name === name));
+      return nearest(found, name, limit).found;
+    },
+    near(name, limit, folder) {
+      const wanted = name.toLowerCase();
+      const found = [...texts].filter(([, text]) => text.toLowerCase().includes(wanted)).flatMap(([file, text]) => definedIn(file, text).filter((d) => d.name.toLowerCase().includes(wanted)));
+      return nearest(found, name, limit, folder);
     },
   };
 }

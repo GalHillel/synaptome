@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setImmediate as letOthersRun } from 'node:timers/promises';
 import { type Definition, definitionsIn } from './definitions';
 import { asksForSide, isSide, languageOf } from './languages';
+import { type Near, nearest } from './near';
 import { type Piece, piecesOf } from './pieces';
 import { askedWords, isName, lastName, namesIn, wordsOf } from './words';
 
@@ -179,6 +180,11 @@ export class CodeIndex {
     const rows = this.sql(`SELECT f.path, d.name, d.kind, d.start, d.end, d.signature, d.depth, d.exported FROM definitions d JOIN files f ON f.id = d.file WHERE d.lower = ?
       ORDER BY d.name <> ?, f.side, d.kind = 'constant', d.depth, instr(lower(f.path), d.lower) = 0, f.path, d.start LIMIT ?`).all(name.toLowerCase(), name, limit);
     return rows.map((row: any) => ({ ...row, exported: !!row.exported }));
+  }
+
+  near(name: string, limit: number, folder?: string): Near {
+    const rows = this.sql(`SELECT f.path, d.name, d.kind, d.start, d.end, d.signature, d.depth, d.exported FROM definitions d JOIN files f ON f.id = d.file WHERE instr(d.lower, ?)`).all(name.toLowerCase());
+    return nearest(rows.map((row: any) => ({ ...row, exported: !!row.exported })), name, limit, folder);
   }
 
   outline(file: string): Definition[] {

@@ -12,7 +12,7 @@ import type { ProofTask } from './trial-tasks.ts';
 
 export interface TaskResult { task: string; arm: string; solved: boolean; ended: string; seconds: number; turns: number; total: number; sources: Record<string, number> | null; unmetered?: string; problem?: string }
 export interface RunOptions { tasks: ProofTask[]; folder: string; server: string; model: string; context: number; minutes: number; arm: string; crowd: number; skills?: string; round?: number; command?: string[]; env?: Record<string, string>; container?: Container; synaptome?: Installed }
-export interface Installed { program: string; seed?: string }
+export interface Installed { program: string; seed?: string; settings?: string[] }
 export interface Container { image: string; network: string; address: string }
 
 const SUBJECTS = ['invoices', 'warehouse maps', 'press releases', 'garden plans', 'music scores', 'tax letters', 'train schedules', 'museum labels', 'bread recipes', 'weather charts'];
@@ -33,8 +33,8 @@ export function sessionOf(task: RunTask, r: TaskResult, crowd: number, synaptome
 }
 
 const signature = (file?: string) => (file ? createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null);
-export function aboutRun(o: Pick<RunOptions, 'arm' | 'context' | 'minutes'>, files: { package?: string; skills?: string }, env: NodeJS.ProcessEnv = process.env) {
-  return { arm: o.arm, context: o.context, minutes: o.minutes, agent: env.AGENT ?? null, runtime: env.RUNTIME_SHA256 ?? null, model: env.MODEL_SHA256 ?? null, package: signature(files.package), crowd: signature(files.skills) };
+export function aboutRun(o: Pick<RunOptions, 'arm' | 'context' | 'minutes'> & { changed?: string[] }, files: { package?: string; skills?: string }, env: NodeJS.ProcessEnv = process.env) {
+  return { arm: o.arm, context: o.context, minutes: o.minutes, agent: env.AGENT ?? null, runtime: env.RUNTIME_SHA256 ?? null, model: env.MODEL_SHA256 ?? null, package: signature(files.package), crowd: signature(files.skills), ...(o.changed?.length ? { changed: o.changed } : {}) };
 }
 
 export function inContainer({ image, network }: Container, name: string, mounts: Record<string, string>, env: Record<string, string>, command: string[]): string[] {
@@ -42,11 +42,11 @@ export function inContainer({ image, network }: Container, name: string, mounts:
   return ['docker', 'run', '--rm', '--init', '--name', name, '--network', network, ...user, ...Object.entries(mounts).flatMap(([inside, folder]) => ['-v', `${folder}:${inside}`]), '-w', '/work', ...Object.keys(env).flatMap((key) => ['-e', key]), image, ...command];
 }
 
-export function unpacked(archive: string): string {
+export function unpacked(archive: string, withRanking = true): string {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-package-'));
   const r = spawnSync('tar', ['-xzf', path.basename(archive), '-C', path.relative(path.dirname(archive), folder).replaceAll(path.sep, '/')], { cwd: path.dirname(archive), encoding: 'utf8' });
   const program = path.join(folder, 'package', 'synaptome.mjs');
-  const missing = [program, ...['encoder/model.onnx', 'encoder/table.bin', 'plugin/server.js'].map((f) => path.join(folder, 'package', f))].filter((f) => !fs.existsSync(f));
+  const missing = [program, ...[...(withRanking ? ['encoder/model.onnx', 'encoder/table.bin'] : []), 'plugin/server.js'].map((f) => path.join(folder, 'package', f))].filter((f) => !fs.existsSync(f));
   if (r.status === 0 && !missing.length) return program;
   fs.rmSync(folder, { recursive: true, force: true });
   throw new Error(`${archive} is not a complete package: ${missing.map((f) => path.relative(folder, f)).join(', ') || r.stderr}`);
@@ -108,9 +108,12 @@ export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
         if (r.status !== 0) throw new Error(`the plugin library of the agent was not placed for ${task.id}: ${(r.stderr || r.error?.message || '').slice(-400)}`);
       }
       const [program, data, place] = o.container ? [`/opt/synaptome/${path.basename(o.synaptome.program)}`, '/synaptome', '/work'] : [o.synaptome.program, learned, project];
-      const [file, ...args] = start(`${name}-connect`, ['node', program, '--home', data, 'hosts', 'connect', 'opencode', '--project', place, '--yes'], agentEnv);
-      const r = spawnSync(file, args, { cwd: project, encoding: 'utf8', timeout: 120_000, env: { ...process.env, ...agentEnv, SYNAPTOME_HOST_HOME: home } });
-      if (r.status !== 0) throw new Error(`Synaptome was not connected for ${task.id}: ${(r.stderr || r.error?.message || r.stdout).slice(-400)}`);
+      const steps = [['hosts', 'connect', 'opencode', '--project', place, '--yes'], ...(o.synaptome.settings ?? []).map((setting) => ['config', 'set', ...setting.split('=')])];
+      for (const [i, step] of steps.entries()) {
+        const [file, ...args] = start(`${name}-step-${i}`, ['node', program, '--home', data, ...step], agentEnv);
+        const r = spawnSync(file, args, { cwd: project, encoding: 'utf8', timeout: 120_000, env: { ...process.env, ...agentEnv, SYNAPTOME_HOST_HOME: home } });
+        if (r.status !== 0) throw new Error(`Synaptome was not connected for ${task.id}: ${step.join(' ')}: ${(r.stderr || r.error?.message || r.stdout).slice(-400)}`);
+      }
     }
     const command = [...(o.command ?? ['opencode', 'run', '--format', 'json', '--auto', '-m', model]), task.prompt];
     const [program, ...args] = start(name, command, agentEnv);
@@ -167,18 +170,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const option = (name: string, other?: string) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? other : process.argv[i + 1]; };
   const folder = option('folder');
   const model = option('model');
-  if (!folder || !model) throw new Error('usage: node scripts/proof/run.ts --folder <folder> --model <name> [--tasks scripts/proof/trial-tasks.ts] [--only id,id] [--server http://127.0.0.1:8080] [--context 65536] [--minutes 40] [--arm plain] [--round 1] [--crowd 0] [--skills <folder of skills> --skills-list <the list they were chosen by>] [--package <a packed Synaptome to run with>] [--seed <a prepared home of Synaptome>] [--image <image> --network <network> --address <address of this computer in the network>]');
+  if (!folder || !model) throw new Error('usage: node scripts/proof/run.ts --folder <folder> --model <name> [--tasks scripts/proof/trial-tasks.ts] [--only id,id] [--server http://127.0.0.1:8080] [--context 65536] [--minutes 40] [--arm plain] [--round 1] [--crowd 0] [--skills <folder of skills> --skills-list <the list they were chosen by>] [--package <a packed Synaptome to run with> --settings code.map=true,... --without-ranking] [--seed <a prepared home of Synaptome>] [--image <image> --network <network> --address <address of this computer in the network>]');
   const { tasks } = (await import(pathToFileURL(path.resolve(option('tasks', 'scripts/proof/trial-tasks.ts')!)).href)) as { tasks: ProofTask[] };
   const [image, network, address] = ['image', 'network', 'address'].map((name) => option(name));
   const container = image && network && address ? { image, network, address } : undefined;
   const only = option('only')?.split(',');
   const archive = option('package');
-  const program = archive && unpacked(path.resolve(archive));
+  const withRanking = !process.argv.includes('--without-ranking');
+  const program = archive && unpacked(path.resolve(archive), withRanking);
+  const settings = option('settings')?.split(',').filter(Boolean) ?? [];
   const seed = option('seed');
   const skills = option('skills');
   const [arm, context, minutes] = [option('arm', 'plain')!, Number(option('context', '65536')), Number(option('minutes', '40'))];
   fs.mkdirSync(folder, { recursive: true });
-  fs.writeFileSync(path.join(folder, 'about.json'), `${JSON.stringify(aboutRun({ arm, context, minutes }, { package: archive, skills: option('skills-list') }))}\n`);
-  const results = await runTasks({ tasks: tasks.filter((t) => !only || only.includes(t.id)), folder: path.resolve(folder), server: option('server', 'http://127.0.0.1:8080')!, model, context, minutes, arm, crowd: Number(option('crowd', '0')), skills: skills && path.resolve(skills), round: Number(option('round', '1')), container, synaptome: program ? { program, seed: seed && path.resolve(seed) } : undefined });
+  fs.writeFileSync(path.join(folder, 'about.json'), `${JSON.stringify(aboutRun({ arm, context, minutes, changed: [...settings, ...(withRanking ? [] : ['without ranking'])] }, { package: archive, skills: option('skills-list') }))}\n`);
+  const results = await runTasks({ tasks: tasks.filter((t) => !only || only.includes(t.id)), folder: path.resolve(folder), server: option('server', 'http://127.0.0.1:8080')!, model, context, minutes, arm, crowd: Number(option('crowd', '0')), skills: skills && path.resolve(skills), round: Number(option('round', '1')), container, synaptome: program ? { program, seed: seed && path.resolve(seed), settings } : undefined });
   console.table(results.map(({ sources: _, problem: __, ...r }) => r));
 }

@@ -2294,7 +2294,10 @@ tested like the rest of the code.
 **Computed** on the ten descriptions of that request: 11,894 characters (21% less) if every tool were in use, 9,369 (38% less) for
 a new installation.
 
-**Not yet measured:** whether the model chooses the right tool as often as before. **Known limit:** the parameters of the tools are sent whole.
+**Measured (2026-12-25, gpt-oss-20b, OpenCode 1.19.6, 118 requests, three times each):** the right tool with valid arguments in 75.4%
+of the choices with the short texts and in 69.8% with the whole ones, 5.6 points more (95% interval 0.6 to 10.7). A call took 5,089
+tokens in place of 6,266. In the running agent the descriptions were 9,868 characters in place of 15,132. The bar is met. Other
+models were not measured. **Known limit:** the parameters of the tools are sent whole.
 
 ## D-129: The computer of the proof runs has a search program, and the first baseline does not count (2026-12-25)
 
@@ -2385,3 +2388,43 @@ met, the step goes out.
 
 **A stricter check of simple tasks.** `simple-check.ts` asked its twelve requests in an empty folder, where nothing can be added
 by mistake. Each request is now asked in a folder with the files of its task.
+
+## D-132: A map of the project with the first request, and definitions beside a search; off until they are measured (2026-12-25)
+
+**Problem.** In sixty recorded sessions without Synaptome the agent called its file tools 206 times to learn what is in the
+folder, and listed folders in the shell on top of that. All 206 failed because a program was missing in the container (D-129),
+but patterns such as `store`, `docs` or an empty one would find nothing with it either.
+
+**Decided.** Two more settings beside `code.inRequest`, both off by default.
+
+- `code.map`: the first request of a session that is longer than a small step brings a map of the project. Up to 60 files:
+  every file with its size, by folder. More: the number of files in each folder, from at most 1,000 files. At most 2,000
+  characters, once in a session, and not when the request already brings every file.
+- `code.inSearch`: after a search of the agent (`grep`, `glob`, or a search program in the shell that does not read the output of
+  another program) the hook `after-tool` adds at most five definitions of the longest name in the pattern, in 1,500
+  characters: the same name first, then other case, names that start with it, names that hold it; code before tests. Each one
+  is checked on the disk. What a short result already shows is left out, a constant stands without its value, and the same
+  addition is given once in a session. A search for files that found nothing brings the files of that folder instead.
+
+**When it fails.** The result of the tool stays as it was. The plugin waits two seconds at most and asks no more in that process
+after a failure or when the setting is off.
+
+**Only for small projects so far.** Up to 200 files and 2 MB are read at the moment of the search. Larger projects need the index
+of D-130, which has the same query, but nothing builds it yet.
+
+**Where.** Both generations of the OpenCode plugin call it. Other agents are connected if the measurement says that it helps.
+
+**Bars, set before measuring.** Map: 3% fewer tokens in a session with its own cost counted, no task lost. Search: 10% fewer
+follow-up searches, at most 150 ms for 95% of the calls. What misses its bar goes out.
+
+**Time, measured (2026-12-25, this computer, whole process, 25 calls each, 95th percentile).** Beside a search 113 to 135 ms; a
+first request with both parts 160 to 190 ms.
+
+**How they are measured.** The fifteen tasks of `scripts/proof/mixed/develop.ts`, three rounds, four arms with the same package:
+Synaptome alone, and with each of `code.inRequest`, `code.map` and `code.inSearch`. `run.ts --settings` switches them on, and
+`--without-ranking` allows a package without the language model. Such a run says so in its record, and the gate refuses it as a
+proof.
+
+**Corrected on the way.** Codex keeps about 2,500 tokens of what a hook adds and shows the middle of a longer text no more, so
+the additions to a request stay under 7,500 characters there. A compaction before a small step was forgotten; now any request or
+search that follows it clears the memory of what was given.

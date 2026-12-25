@@ -52,7 +52,8 @@ describe('the raw evidence of the sessions', () => {
     keep('old', [{ task: 'a', synaptome: true }], { package: 'p0' });
     keep('model', [{ task: 'a' }], { model: 'm2', minutes: 60 });
     keep('skills', [{ task: 'a', environment: 'crowded' }], { crowd: null });
-    expect(problems()).toEqual(['model: other settings than the frozen ones: model, minutes', 'old, a: another package', 'skills, a: other skills than the chosen ones']);
+    keep('layer', [{ task: 'a' }], { changed: ['code.map=true'] });
+    expect(problems()).toEqual(['layer: it tried single settings and is no proof: code.map=true', 'model: other settings than the frozen ones: model, minutes', 'old, a: another package', 'skills, a: other skills than the chosen ones']);
   });
 
   it('refuses missing evidence', () => {
@@ -70,6 +71,7 @@ describe('the raw evidence of the sessions', () => {
     const env = { AGENT: 'agent@1', RUNTIME_SHA256: 'r1', MODEL_SHA256: 'm1' };
     expect(aboutRun({ arm: 'clean', context: 1, minutes: 2 }, { package: file, skills: file }, env)).toEqual({ arm: 'clean', context: 1, minutes: 2, agent: 'agent@1', runtime: 'r1', model: 'm1', package: sha, crowd: sha });
     expect(aboutRun({ arm: 'clean', context: 1, minutes: 2 }, {}, {})).toMatchObject({ agent: null, package: null, crowd: null });
+    expect(aboutRun({ arm: 'clean', context: 1, minutes: 2, changed: ['without ranking'] }, {}, {})).toHaveProperty('changed', ['without ranking']);
   });
 });
 

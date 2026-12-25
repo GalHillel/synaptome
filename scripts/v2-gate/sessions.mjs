@@ -28,6 +28,7 @@ export function readSessions(folder, packageSha, { crowd, ...settings }) {
     const ran = JSON.parse(fs.readFileSync(about, 'utf8'));
     const other = Object.keys(settings).filter((key) => ran[key] !== settings[key]);
     if (other.length) problems.push(`${job}: other settings than the frozen ones: ${other.join(', ')}`);
+    if (ran.changed) problems.push(`${job}: it tried single settings and is no proof: ${ran.changed.join(', ')}`);
     for (const s of lines(list)) {
       const name = `${job}, ${s.task}`;
       if (s.synaptome && ran.package !== packageSha) problems.push(`${name}: another package`);

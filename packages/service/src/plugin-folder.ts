@@ -20,7 +20,7 @@ function oneFile(name: string, longestMs?: number): [string, string][] {
 
 const openCode = (): [string, string][] => [
   ['package.json', packageWith({ main: './server.js', exports: { '.': './server.js', './server': './server.js', './tui': './tui.js' } })],
-  ...['server.js', 'ask.js', 'skills.js', 'tools.js', 'tui.js'].map((name): [string, string] => [name, source(name)]),
+  ...['server.js', 'ask.js', 'search.js', 'skills.js', 'tools.js', 'tui.js'].map((name): [string, string] => [name, source(name)]),
 ];
 const CLINE_LONGEST_MS = 2500;
 const FILES: Record<string, () => [string, string][]> = { opencode: openCode, 'kilo-code': openCode, pi: () => oneFile('pi.js'), cline: () => oneFile('cline.js', CLINE_LONGEST_MS) };

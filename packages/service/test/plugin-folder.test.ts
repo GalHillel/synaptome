@@ -20,7 +20,14 @@ afterEach(() => {
 
 const ANSWERS = `let input = '';
 for await (const part of process.stdin) input += part;
-const { prompt, session_id, cwd, skills, compacted } = JSON.parse(input);
+const { prompt, session_id, cwd, skills, compacted, tool_name, tool_input, tool_response } = JSON.parse(input);
+if (process.argv.includes('after-tool')) {
+  const asked = tool_input.pattern ?? tool_input.command;
+  if (asked === 'crash') process.exit(3);
+  if (asked === 'off') console.log('{"off":true}');
+  else if (asked !== 'silent') console.log(JSON.stringify({ hookSpecificOutput: { additionalContext: [tool_name, asked, tool_response, session_id, cwd, compacted ?? ''].join('|') } }));
+  process.exit(0);
+}
 if (process.argv.includes('skill-list')) {
   if (prompt === 'crash') process.exit(3);
   if (prompt !== 'silent') console.log(JSON.stringify({ near: prompt === 'thanks' ? [] : ['s7', 's3'], whole: skills.filter((name) => name === 'theirs') }));
@@ -67,7 +74,12 @@ async function firstVersion(folder: string, asCommand = false) {
     return system;
   };
   const compact = () => hooks['experimental.session.compacting']({ sessionID: 'ses_1' }, { context: [] });
-  return { send, toasts, errors, systemFor, compact };
+  const after = async (tool: string, args: object, output: unknown = 'found') => {
+    const result = { title: '', output, metadata: {} };
+    await hooks['tool.execute.after']({ tool, sessionID: 'ses_1', callID: 'c', args }, result);
+    return result.output;
+  };
+  return { send, toasts, errors, systemFor, compact, after };
 }
 const said = (text: string) => ({ id: 'prt_1', type: 'text', text });
 
@@ -84,7 +96,7 @@ describe('the plugin of an agent that takes only plugins', () => {
     const { plan, folder } = connected(host);
     expect(JSON.parse(fs.readFileSync(file, 'utf8')).plugin).toEqual(['other', pathToFileURL(folder).href]);
     expect(fs.readdirSync(project)).toEqual([settings]);
-    expect(fs.readdirSync(folder).sort()).toEqual(['ask.js', 'package.json', 'server.js', 'skills.js', 'tools.js', 'tui.js']);
+    expect(fs.readdirSync(folder).sort()).toEqual(['ask.js', 'package.json', 'search.js', 'server.js', 'skills.js', 'tools.js', 'tui.js']);
     disconnectHost(sys, plan.id);
     expect(fs.readFileSync(file, 'utf8')).toBe('{\n  "plugin": ["other"]\n}\n');
   });
@@ -97,6 +109,39 @@ describe('the plugin of an agent that takes only plugins', () => {
     await compact();
     expect(await context()).toBe(`${before}|compacted`);
     expect(await context()).toBe(before);
+  });
+
+  it('adds what belongs to a search to its result, and leaves other results alone', async () => {
+    const { after, compact } = await firstVersion(connected('opencode').folder);
+    expect(await after('grep', { pattern: 'plan' })).toBe(`found\n\ngrep|plan|found|ses_1|${project}|`);
+    expect(await after('glob', { pattern: 'silent' })).toBe('found');
+    expect(await after('bash', { command: 'cd src && rg plan' })).toContain('\n\nbash|cd src && rg plan|');
+    expect(await after('bash', { command: 'npm test' })).toBe('found');
+    expect(await after('read', { filePath: 'grep' })).toBe('found');
+    await compact();
+    expect(await after('grep', { pattern: 'plan' })).toMatch(/\|true$/);
+    expect(await after('grep', { pattern: 'plan' })).toMatch(/\|$/);
+  });
+
+  it.each(['off', 'crash'])('asks no more about searches after the answer: %s', async (pattern) => {
+    const { after } = await firstVersion(connected('opencode').folder);
+    expect(await after('grep', { pattern })).toBe('found');
+    expect(await after('grep', { pattern: 'plan' })).toBe('found');
+  });
+
+  it('adds to a result of the second version, in the form it has', async () => {
+    const hooks: Record<string, (event: any) => unknown> = {};
+    const place = { location: { directory: project }, session: { hook: async () => {} }, tool: { hook: async (name: string, fn: any) => { hooks[name] = fn; } } };
+    await (await load(connected('opencode').folder, 'server.js')).setup(place);
+    const after = async (event: object) => {
+      const whole: any = { tool: 'grep', sessionID: 's', input: { pattern: 'plan' }, status: 'completed', ...event };
+      await hooks['execute.after'](whole);
+      return whole.result;
+    };
+    expect(await after({ result: { content: 'found', metadata: { n: 1 } } })).toEqual({ content: `found\n\ngrep|plan|found|s|${project}|`, metadata: { n: 1 } });
+    expect((await after({ result: { content: [{ type: 'text', text: 'a' }] } })).content).toEqual([{ type: 'text', text: 'a' }, { type: 'text', text: `grep|plan|a|s|${project}|` }]);
+    expect(await after({ status: 'error', error: 'x' })).toBeUndefined();
+    expect(await after({ tool: 'read', result: { content: 'found' } })).toEqual({ content: 'found' });
   });
 
   it('is not written for files that go to other machines; the instructions take its place', () => {

@@ -81,6 +81,14 @@ describe('proof run', () => {
     await expect(runTasks({ ...options(agent(look), { arm: 'broken', synaptome: { program: path.join(folder, 'missing.mjs') } }) })).rejects.toThrow(/was not connected/);
   }, 60_000);
 
+  it('switches single settings on for a measurement, and refuses one that does not exist', async () => {
+    const program = path.resolve('apps/cli/bin/synaptome.mjs');
+    await runTasks(options(agent(''), { arm: 'map', synaptome: { program, settings: ['code.map=true'] } }));
+    const read = spawnSync(process.execPath, [program, '--home', path.join(folder, 'write-map', 'synaptome'), 'config', 'get', 'code'], { encoding: 'utf8' });
+    expect(JSON.parse(read.stdout)).toEqual({ inRequest: false, map: true, inSearch: false });
+    await expect(runTasks(options(agent(''), { arm: 'typo', synaptome: { program, settings: ['code.mpa=true'] } }))).rejects.toThrow(/config set code\.mpa/);
+  }, 60_000);
+
   it('describes a session in the form that the analysis reads', async () => {
     const [r] = await runTasks(options(agent(ASK), { round: 2 }));
     expect(fs.existsSync(path.join(folder, 'write-plain-2', 'result.json'))).toBe(true);
@@ -152,6 +160,12 @@ describe('the package that a session runs with', () => {
     expect(fs.readFileSync(program, 'utf8')).toBe('synaptome.mjs');
     expect(path.dirname(program).startsWith(folder)).toBe(false);
     fs.rmSync(path.dirname(path.dirname(program)), { recursive: true });
+  });
+
+  it('may lack the ranking only when the measurement says so', () => {
+    const archive = packed(['synaptome.mjs', 'plugin/server.js']);
+    expect(() => unpacked(archive)).toThrow(/encoder/);
+    fs.rmSync(path.dirname(path.dirname(unpacked(archive, false))), { recursive: true });
   });
 
   it.each(FILES)('is refused without %s', (absent) => {

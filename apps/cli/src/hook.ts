@@ -54,6 +54,7 @@ export async function runHook(event: string, home: string | undefined, opts: Hoo
   try {
     if (event === 'user-prompt') await promptHook(home, opts);
     else if (event === 'skill-list') await listHook(home);
+    else if (event === 'after-tool') await toolHook(home, opts);
     else if (event === 'observe') await observeHook(home, opts.launcher);
     else if (event === 'status-line') await statusLineHook(home, opts.wrap);
   } catch (e: any) {
@@ -76,6 +77,18 @@ async function listHook(home: string | undefined) {
   const { askShortList, resolveHome } = await import('./ranker-client');
   const list = await askShortList(resolveHome(home), text, payload.skills, LIST_WAIT_MS);
   if (list) process.stdout.write(`${JSON.stringify(list)}\n`);
+}
+
+async function toolHook(home: string | undefined, opts: HookOptions) {
+  const payload = await readPayload(home, 'after-tool');
+  const [id, project] = [given(payload?.session_id), given(payload?.cwd)];
+  if (process.env.SYNAPTOME_INTERNAL_CALL === '1' || !id || !project) return;
+  const agent = given(payload.agent_id);
+  const session = agent ? `${id}/${agent}` : id;
+  if (payload.compacted === true) (await import('./hook-state')).forgetSent(home, session);
+  const host: HookHost = { id: opts.host ?? 'claude-code', event: given(payload.hook_event_name) ?? 'PostToolUse', plain: false };
+  const output = await (await import('./hook-code')).besideTool(home, { session, project, host }, payload);
+  if (output) process.stdout.write(`${output}\n`);
 }
 
 async function promptOutput(home: string | undefined, opts: HookOptions): Promise<string | null> {
@@ -139,11 +152,12 @@ async function promptAnswer(home: string | undefined, opts: HookOptions, payload
   }
   for (const n of r.notes) await noteHook(home, n.level, n.message);
   if (r.closed) return whyNot(home, session?.id ?? '', host, text);
+  if (session && payload.compacted === true) (await import('./hook-state')).forgetSent(home, session.id);
   if (!session?.project || message.input || text.length < SHORTEST_WITH_CODE) return r.output;
   try {
-    return await (await import('./hook-code')).withNamedCode(home, r.output, { text, session: session.id, project: session.project, host, compacted: payload.compacted === true });
+    return await (await import('./hook-code')).withProject(home, r.output, { text, session: session.id, project: session.project, host });
   } catch (e: any) {
-    await noteHook(home, 'problem', `the code that the request names was not given: ${e?.message ?? e}`);
+    await noteHook(home, 'problem', `nothing of the project was given with the request: ${e?.message ?? e}`);
     return r.output;
   }
 }

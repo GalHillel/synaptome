@@ -1,4 +1,5 @@
 import { ask } from './ask.js';
+import { besideSearch } from './search.js';
 import { requested, shortened } from './skills.js';
 import { toolText, toolUsed } from './tools.js';
 
@@ -21,7 +22,10 @@ async function server({ client, directory }) {
     'tool.definition': async ({ toolID }, output) => {
       output.description = toolText(toolID, output.description);
     },
-    'tool.execute.after': async ({ tool, sessionID }) => toolUsed(sessionID, tool),
+    'tool.execute.after': async ({ tool, sessionID, args }, result) => {
+      toolUsed(sessionID, tool);
+      result.output += await besideSearch(tool, args, result.output, sessionID, directory, () => compacted.delete(sessionID));
+    },
     'experimental.chat.system.transform': async ({ sessionID }, output) => {
       for (const [i, part] of output.system.entries()) output.system[i] = await shortened(part, sessionID);
     },
@@ -30,7 +34,14 @@ async function server({ client, directory }) {
 
 async function setup({ session, location, tool }) {
   const newest = new Map();
-  await tool?.hook('execute.after', (event) => toolUsed(event.sessionID, event.tool));
+  await tool?.hook('execute.after', async (event) => {
+    toolUsed(event.sessionID, event.tool);
+    const said = event.result?.content;
+    const parts = typeof said === 'string' ? [{ type: 'text', text: said }] : (said ?? []);
+    const text = parts.map((part) => part.text ?? '').join('\n');
+    const more = event.status === 'completed' && (await besideSearch(event.tool, event.input, text, event.sessionID, location.directory));
+    if (more) event.result = { ...event.result, content: typeof said === 'string' ? said + more : [...parts, { type: 'text', text: more.trim() }] };
+  });
   await session.hook('prompt', async (event) => {
     const text = event.prompt.text.trim();
     if (!text) return;

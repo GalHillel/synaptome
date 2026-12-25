@@ -198,7 +198,7 @@ export function registerForge(program: Command) {
 
   program
     .command('hook <event>')
-    .description('entry point for host hooks: user-prompt, skill-list, observe or status-line. Reads the hook JSON payload on stdin; always exits 0')
+    .description('entry point for host hooks: user-prompt, skill-list, after-tool, observe or status-line. Reads the hook JSON payload on stdin; always exits 0')
     .option('--host <id>', 'the host that calls')
     .option('--plain', 'answer in plain text instead of JSON')
     .option('--wrap <command>', 'with status-line: the status line to show first, encoded')
