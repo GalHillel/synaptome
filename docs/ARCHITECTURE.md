@@ -68,6 +68,13 @@ lists the project for the first request (`code.map`), `code.whole` brings a smal
 (`code.inSearch`, hook `after-tool`, D-132). The same hook can give the small files of a
 short search result with the result (`code.ahead`), and the outline of a large file at its first read (`code.outline`, D-146).
 
+`closed.ts` reads the rules with which a person closes files to an agent, and `project-files.ts` leaves such files out for every feature that reads a
+project (D-149). Both are in `files/index.mjs`, which the bundles for code, capsules, checks and renames load.
+
+`rename.ts` gives a definition of a JavaScript or TypeScript project another name (D-148), for `synaptome rename`. It is a bundle of its own,
+`rename/index.mjs`, because it holds the TypeScript compiler; only that command loads it. `renaming.ts` tells the agent about the command
+(`code.rename`), without the compiler.
+
 `packages/output` shortens what a command printed (D-133). `shorten.ts` is a pure function of the command, its text and its exit
 code; `rare.ts` drops lines whose form repeats, `search.ts`, `git.ts` and `json.ts` know their kinds of output; `kept.ts` keeps the
 whole text in `cache/output`, and `synaptome output KEY` prints it. The hook `after-tool` calls it when `output.shorten` is on.

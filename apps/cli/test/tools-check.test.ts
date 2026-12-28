@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { runTasks } from '../../../scripts/proof/run';
 import { checkTools, toolProblems } from '../../../scripts/proof/tools-check';
 
 const AGENT = `
@@ -36,7 +38,7 @@ const tools = {
 let folder = '';
 beforeEach(() => { folder = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-check-')); });
 afterEach(() => fs.rmSync(folder, { recursive: true, force: true }));
-const check = (broken: string) => checkTools({ folder, model: 'm', context: 65536, minutes: 1, arm: 'plain', command: [process.execPath, '-e', AGENT, broken] });
+const check = (broken: string) => checkTools({ folder, model: 'm', context: 65536, minutes: 1, arm: 'plain', command: [process.execPath, '-e', AGENT, broken] }, runTasks);
 
 describe('the check of the agent tools before a measurement', () => {
   it('passes when every tool gives its answer, and keeps its session out of the results', async () => {
@@ -50,6 +52,13 @@ describe('the check of the agent tools before a measurement', () => {
 
   it('stops when a tool says it worked and the files are not as it should leave them', async () => {
     await expect(check('edit')).rejects.toThrow(/edit: ripgrep execution failed\nfinished: Error: the files are not as the tools should leave them/);
+  });
+
+  it('is done by the command that starts a measurement, which ends with the reason', () => {
+    const kept = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PATH'));
+    const r = spawnSync(process.execPath, [path.resolve('scripts/proof/run.ts'), '--folder', path.join(folder, 'results'), '--model', 'm'], { encoding: 'utf8', env: { ...kept, PATH: folder, GITHUB_ACTIONS: 'true' } });
+    expect(r.stderr.replaceAll('\r\n', '\n')).toMatch(/nothing was measured:\nread: was not used\n[^]*spawn opencode ENOENT/);
+    expect(r.status).toBe(1);
   });
 
   it('names a tool that was not used and one that answered something else', () => {

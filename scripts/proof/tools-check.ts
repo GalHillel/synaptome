@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { startMockModel } from './mock-model.ts';
-import { type RunOptions, runTasks } from './run.ts';
+import type { RunOptions, runTasks } from './run.ts';
 
 const FOUND = 'seven copper lamps';
 const REQUEST = 'Use each of your tools once.';
@@ -34,11 +34,11 @@ export function toolProblems(log: string): string[] {
   });
 }
 
-export async function checkTools(o: Omit<RunOptions, 'tasks' | 'server' | 'crowd'>): Promise<void> {
+export async function checkTools(o: Omit<RunOptions, 'tasks' | 'server' | 'crowd'>, run: typeof runTasks): Promise<void> {
   const mock = await startMockModel({ answers: [{ when: REQUEST, times: 2, tools: LOOK }, { when: FOUND, tools: CHANGE }] });
   const folder = path.join(o.folder, 'tools-check');
   try {
-    const [result] = await runTasks({ ...o, folder, tasks: [task], server: `http://127.0.0.1:${mock.port}`, minutes: 5, crowd: 1, skills: undefined, round: 1 });
+    const [result] = await run({ ...o, folder, tasks: [task], server: `http://127.0.0.1:${mock.port}`, minutes: 5, crowd: 1, skills: undefined, round: 1 });
     const problems = toolProblems(fs.readFileSync(path.join(folder, `${task.id}-${o.arm}`, 'agent.log'), 'utf8'));
     if (!result.solved) problems.push(`${result.ended}: ${result.problem}`);
     if (problems.length) throw new Error(`the tools of the agent do not work here, so nothing was measured:\n${problems.join('\n')}`);

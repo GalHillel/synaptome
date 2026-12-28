@@ -20,7 +20,8 @@ export interface Sample {
   earlier?: string; widens?: string; written?: Files; differed?: boolean; doneBy?: string;
 }
 
-export const folderOf = (home: string, project: string) => path.join(home, 'capsules', createHash('sha256').update(path.resolve(project)).digest('hex').slice(0, 16));
+const realPlace = (project: string) => (fs.existsSync(project) ? fs.realpathSync.native(project) : path.resolve(project));
+export const folderOf = (home: string, project: string) => path.join(home, 'capsules', createHash('sha256').update(realPlace(project)).digest('hex').slice(0, 16));
 const samplesIn = (folder: string) => path.join(folder, 'samples');
 
 export function save(file: string, value: unknown): void {

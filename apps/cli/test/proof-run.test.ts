@@ -86,7 +86,7 @@ describe('proof run', () => {
     const program = path.resolve('apps/cli/bin/synaptome.mjs');
     await runTasks(options(agent(''), { arm: 'map', synaptome: { program, settings: ['code.map=true'] } }));
     const read = spawnSync(process.execPath, [program, '--home', path.join(folder, 'write-map', 'synaptome'), 'config', 'get', 'code'], { encoding: 'utf8' });
-    expect(JSON.parse(read.stdout)).toEqual({ inRequest: false, map: true, whole: false, inSearch: false, ahead: false, outline: false });
+    expect(JSON.parse(read.stdout)).toEqual({ inRequest: false, map: true, whole: false, inSearch: false, ahead: false, outline: false, rename: false });
     const look = "require('fs').writeFileSync('out.txt',process.env.SYNAPTOME_INSTRUCTIONS==='short'?'8':'no')";
     const [short] = await runTasks(options(agent(look), { arm: 'instructions', synaptome: { program, settings: ['SYNAPTOME_INSTRUCTIONS=short'] } }));
     expect(short.solved).toBe(true);
@@ -187,5 +187,13 @@ describe('the build that a proof on GitHub keeps', () => {
     expect(workflow).toMatch(/^on:\n {2}push:\n {4}branches: \[v2-proof\]\n/m);
     expect(workflow).toMatch(/^permissions:\n {2}contents: read\n/m);
     expect(workflow).not.toContain('secrets.');
+  });
+
+  it('starts no measurement before the tools of the agent were used, or when the request does not say whether it ranks', () => {
+    expect(workflow).toMatch(/^ {2}run:\n {4}needs: \[plan, skills, package, tools\]\n {4}if: .*needs\.tools\.result == 'success'/m);
+    expect(workflow).toContain('run.ts --tools-only ');
+    expect(workflow).toContain(`jq -e '.ranking | type == "boolean"' scripts/proof/trial-request.json`);
+    expect(workflow).not.toMatch(/ranking [!=]=/);
+    expect(typeof JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../../../scripts/proof/trial-request.json'), 'utf8')).ranking).toBe('boolean');
   });
 });

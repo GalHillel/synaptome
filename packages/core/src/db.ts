@@ -344,7 +344,7 @@ export const DEFAULT_SETTINGS = {
     hook: { maxTokens: 800, maxTokensPerCapability: 300, inlineMinConfidence: 0.85, inlineMaxTokens: 1500, shortSkillList: true },
     meaning: { enabled: true, waitMs: 120, idleMinutes: 20 },
   },
-  code: { inRequest: false, map: false, whole: false, inSearch: false, ahead: false, outline: false },
+  code: { inRequest: false, map: false, whole: false, inSearch: false, ahead: false, outline: false, rename: false },
   output: { shorten: false },
   capsules: { enabled: false },
   checks: { afterEdit: false },

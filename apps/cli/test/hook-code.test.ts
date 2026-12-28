@@ -162,6 +162,21 @@ describe('what an agent would read next', () => {
     expect(sys.db.all('SELECT tokens_offered FROM host_sessions')).toEqual([{ tokens_offered: 0 }]);
   });
 
+  it('is the command that finishes a rename, at a request and after an edit, also beside a check', () => {
+    setSetting(sys.db, 'code.rename', true);
+    setSetting(sys.db, 'checks.afterEdit', true);
+    const file = path.join(project, 'src', 'money.js');
+    fs.writeFileSync(file, 'export function fmt(value) {\n  return value;\n}\n');
+    fs.writeFileSync(path.join(project, 'src', 'user.js'), "import { fmt } from './money.js';\nexport const user = fmt(1);\n");
+    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }));
+    const command = `rename fmt formatMoney --write`;
+    expect(runHookWith(sys.home, ['user-prompt'], { hook_event_name: 'UserPromptSubmit', cwd: project, prompt: 'Rename the function fmt of src/money.js to formatMoney everywhere it is used in this project, with the documents. Names that only hold these letters stay as they are.', session_id: 's9' }).out).toContain(command);
+    fs.writeFileSync(file, 'export function formatMoney(value) {\n  return value;\n}\n');
+    const said = after('edit', { filePath: file, oldString: 'function fmt(', newString: 'function formatMoney(' }, 'done', { edited: true });
+    expect(said).toContain(command);
+    expect(said).toContain('Check your changes with: npm test');
+  });
+
   it('is nothing while both are off', () => {
     expect(after('glob', { pattern: 'src/*' }, file())).toBe('{"off":true}\n');
   });

@@ -26,6 +26,13 @@ const noDevtools: Plugin = {
   },
 };
 
+const renameBeside: Plugin = {
+  name: 'rename-beside-the-cli',
+  setup(b) {
+    b.onResolve({ filter: /^@synaptome\/code\/rename$/ }, () => ({ path: './rename/index.mjs', external: true }));
+  },
+};
+
 const cli = await build({
   entryPoints: [path.join(root, 'apps/cli/src/main.ts')],
   outfile: path.join(out, 'cli.mjs'),
@@ -35,7 +42,7 @@ const cli = await build({
   banner: { js: "import { createRequire as __synaptomeRequire } from 'node:module'; const require = __synaptomeRequire(import.meta.url);" },
   external: ['esbuild'],
   alias: { 'jsonc-parser': path.join(root, 'node_modules/jsonc-parser/lib/esm/main.js') },
-  plugins: [noDevtools],
+  plugins: [noDevtools, renameBeside],
   legalComments: 'eof',
   charset: 'utf8',
   metafile: true,
@@ -52,11 +59,32 @@ const codeBeside: Plugin = {
   },
 };
 
+const filesBeside: Plugin = {
+  name: 'files-beside-the-code',
+  setup(b) {
+    b.onResolve({ filter: /^\.\/project-files$/ }, () => ({ path: '../files/index.mjs', external: true }));
+  },
+};
+
 const codeBundle = await build({
-  entryPoints: { 'code/index': path.join(root, 'packages/code/src/request.ts'), 'output/index': path.join(root, 'packages/output/src/index.ts'), 'capsules/index': path.join(root, 'packages/capsules/src/index.ts'), 'checks/index': path.join(root, 'packages/checks/src/index.ts'), 'status/index': path.join(root, 'apps/cli/src/person-status.ts') },
+  entryPoints: { 'files/index': path.join(root, 'packages/code/src/project-files.ts'), 'code/index': path.join(root, 'packages/code/src/request.ts'), 'output/index': path.join(root, 'packages/output/src/index.ts'), 'capsules/index': path.join(root, 'packages/capsules/src/index.ts'), 'checks/index': path.join(root, 'packages/checks/src/index.ts'), 'status/index': path.join(root, 'apps/cli/src/person-status.ts') },
   outdir: out, outExtension: { '.js': '.mjs' },
   bundle: true, platform: 'node', format: 'esm', target: 'node24', minify: true,
   tsconfig: path.join(root, 'tsconfig.json'),
+  plugins: [filesBeside],
+  legalComments: 'eof',
+  charset: 'utf8',
+  metafile: true,
+  logLevel: 'warning',
+});
+
+const renameBundle = await build({
+  entryPoints: [path.join(root, 'packages/code/src/rename.ts')],
+  outfile: path.join(out, 'rename', 'index.mjs'),
+  bundle: true, platform: 'node', format: 'esm', target: 'node24', minify: true,
+  tsconfig: path.join(root, 'tsconfig.json'),
+  banner: { js: "import { createRequire as __createRequire } from 'node:module'; import { fileURLToPath as __toPath } from 'node:url'; const require = __createRequire(import.meta.url); const __filename = __toPath(import.meta.url);" },
+  plugins: [filesBeside],
   legalComments: 'eof',
   charset: 'utf8',
   metafile: true,
@@ -127,7 +155,7 @@ fs.writeFileSync(
     name: PRODUCT.bin, version: PRODUCT.version, description: repoPkg.description, type: 'module', license: 'Apache-2.0',
     repository: repoPkg.repository, homepage: repoPkg.homepage, bugs: repoPkg.bugs,
     engines: { node: '>=24' }, bin: { [PRODUCT.bin]: `${PRODUCT.bin}.mjs` },
-    files: [`${PRODUCT.bin}.mjs`, 'cli.mjs', 'hook/', 'capsules/', 'checks/', 'code/', 'output/', 'status/', 'web/', 'encoder/', 'language/', 'plugin/', 'build-info.json', 'README.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md'],
+    files: [`${PRODUCT.bin}.mjs`, 'cli.mjs', 'hook/', 'capsules/', 'checks/', 'code/', 'files/', 'output/', 'status/', 'web/', 'encoder/', 'language/', 'plugin/', 'rename/', 'build-info.json', 'README.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md'],
   }, null, 2) + '\n',
 );
 fs.copyFileSync(path.join(root, 'packaging', 'README.md'), path.join(out, 'README.md'));
@@ -141,7 +169,7 @@ const bundled = (meta: { inputs: Record<string, { bytes: number }> }) => {
   }
   return m;
 };
-const packages = new Map([...bundled(cli.metafile!), ...bundled(hookBundle.metafile!), ...bundled(codeBundle.metafile!)]);
+const packages = new Map([...bundled(cli.metafile!), ...bundled(hookBundle.metafile!), ...bundled(codeBundle.metafile!), ...bundled(renameBundle.metafile!)]);
 const webPackages = bundled(web.metafile!);
 webPackages.set('@fontsource-variable/instrument-sans', Buffer.byteLength(fontCss()));
 const { commit, dirty: sourceDirty } = sourceRevision(root);

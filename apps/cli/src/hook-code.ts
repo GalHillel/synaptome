@@ -26,15 +26,15 @@ export async function withProject(home: string | undefined, output: string | nul
   const sys = openForHook(home);
   if (!sys) return output;
   try {
-    const { capsules: { enabled }, code: { inRequest: named, map, whole } } = sys.settings();
+    const { capsules: { enabled }, code: { inRequest: named, map, rename, whole } } = sys.settings();
     const said = enabled && (await import('@synaptome/capsules')).forRequest(sys.home, asked);
     if (said) {
       gave(sys.home, asked, said, 'for a job that repeats');
       return withContext(asked.host, output, said);
     }
-    if (!named && !map && !whole) return output;
+    if (!named && !map && !rename && !whole) return output;
     const at = { root: asked.project, text: asked.text, host: asked.host.id, taken: output?.length ?? 0 };
-    const found = await added(sys.home, asked, 'with the request', async (sent) => (await import('@synaptome/code/request')).projectFor(at, { named, map, whole, sent }));
+    const found = await added(sys.home, asked, 'with the request', async (sent) => (await import('@synaptome/code/request')).projectFor(at, { named, map, rename, whole, sent, home: sys.home }));
     return found?.text ? withContext(asked.host, output, found.text) : output;
   } finally {
     sys.close();
@@ -53,15 +53,15 @@ export async function besideTool(home: string | undefined, at: InProject, payloa
   try {
     const { capsules, checks: { afterEdit }, code, output: { shorten } } = sys.settings();
     const { tool_name: tool, tool_input: input = {}, tool_response: response, edited, ended, exit, known, from_plugin: isPlugin } = payload;
-    const inCode = code.ahead || code.inSearch || code.outline;
-    if (!(ended ? capsules.enabled : afterEdit || (!edited && (inCode || shorten)))) return isPlugin === true ? '{"off":true}' : null;
+    const inCode = edited ? code.rename : code.ahead || code.inSearch || code.outline;
+    if (!(ended ? capsules.enabled : afterEdit || inCode || (!edited && shorten))) return isPlugin === true ? '{"off":true}' : null;
     if (ended) return (await import('@synaptome/capsules')).finish(sys.home, at);
     const checked = afterEdit ? await added(sys.home, at, 'after an edit', async (sent) => (await import('@synaptome/checks')).besideWork(at.project, { tool, input, exit }, sent, isPlugin === true)) : null;
     const { answerWith, shortResult, textOf } = await import('@synaptome/output');
     const text = textOf(response);
-    const found = !checked && inCode ? await added(sys.home, at, 'beside a search', async (sent) => (await import('@synaptome/code/request')).besideCall(at.project, { tool, input, output: text, known }, sent, code)) : checked;
+    const found = inCode ? await added(sys.home, at, 'beside a search', async (sent) => (await import('@synaptome/code/request')).besideCall(at.project, { tool, input, output: text, known }, sent, { ...code, home: sys.home })) : null;
     const shorter = saved(sys.home, at, text, found?.replaces ? (found as { text: string }) : shorten ? shortResult(sys.home, payload, text) : null);
-    return answerWith(at.host.event, response, { more: found?.replaces ? null : found?.text ?? null, shorter });
+    return answerWith(at.host.event, response, { more: [checked?.text, found?.replaces ? null : found?.text].filter(Boolean).join('\n\n') || null, shorter });
   } finally {
     sys.close();
   }

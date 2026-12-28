@@ -18,7 +18,7 @@ function lastUndo(folder: string, id: string): Undo | null {
 function placeFor(root: string, name: string): string {
   const file = path.resolve(root, name);
   const parts = path.relative(root, file).split(path.sep);
-  if (path.isAbsolute(name) || path.isAbsolute(parts[0]) || parts.some((part) => !part || part.startsWith('.'))) throw new Error(`${name} is not a place in the project`);
+  if (path.win32.isAbsolute(name) || name.includes('\\') || path.isAbsolute(parts[0]) || parts.some((part) => !part || part.startsWith('.'))) throw new Error(`${name} is not a place in the project`);
   for (const [i] of parts.entries()) {
     const stat = fs.lstatSync(path.join(root, ...parts.slice(0, i + 1)), { throwIfNoEntry: false });
     if (stat && !(i === parts.length - 1 ? stat.isFile() : stat.isDirectory())) throw new Error(`${name} cannot be written: there is something else in its place`);

@@ -11,6 +11,7 @@ import { registerMigrate } from './commands/migrate';
 import { registerRouting } from './commands/routing';
 import { registerCapsules } from './commands/capsules';
 import { registerUsage } from './commands/usage';
+import { registerRename } from './commands/rename';
 import { registerRun } from './commands/run';
 import { registerSetup } from './commands/setup';
 import { registerUpgrade } from './commands/upgrade';
@@ -67,6 +68,7 @@ export function buildProgram(): Command {
   registerAutonomy(program);
   registerPolicy(program);
   registerRouting(program);
+  registerRename(program);
   registerRun(program);
   registerCapsules(program);
   registerUsage(program);

@@ -32,7 +32,7 @@ const claudeRoot = path.join(scratch, 'claude-root');
 const home = path.join(scratch, 'home');
 const project = path.join(scratch, 'ts-rest-api');
 const env = cleanEnv();
-Object.assign(env, { npm_config_cache: path.join(scratch, 'npm-cache'), npm_config_update_notifier: 'false', SYNAPTOME_CLAUDE_ROOT: claudeRoot, npm_config_registry: 'http://127.0.0.1:9/' });
+Object.assign(env, { npm_config_cache: path.join(scratch, 'npm-cache'), npm_config_update_notifier: 'false', SYNAPTOME_CLAUDE_ROOT: claudeRoot, SYNAPTOME_HOST_HOME: path.join(scratch, 'no-person'), npm_config_registry: 'http://127.0.0.1:9/' });
 
 const results = [];
 const check = (name, ok, detail = '') => {

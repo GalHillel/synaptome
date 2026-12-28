@@ -5,12 +5,15 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tasks as developTasks } from '../../../scripts/proof/mixed/develop';
 import { tasks as checkedTasks } from '../../../scripts/proof/mixed/develop-checked';
+import { tasks as largeTasks } from '../../../scripts/proof/mixed/develop-large';
 import { tasks as outputTasks } from '../../../scripts/proof/mixed/develop-output';
+import { tasks as renameTasks } from '../../../scripts/proof/mixed/develop-renames';
 import { routineTask, tasks as repeated } from '../../../scripts/proof/mixed/develop-routine';
 import { mixedTasks, tasks } from '../../../scripts/proof/mixed/index';
 import type { MixedTask } from '../../../scripts/proof/mixed/kit';
 
 const TYPES = ['understand', 'fix', 'build', 'operate', 'repeat', 'simple'] as const;
+const developed: MixedTask[] = [...developTasks, ...outputTasks, ...checkedTasks, ...largeTasks, ...renameTasks];
 const python = ['python3', 'python'].some((name) => spawnSync(name, ['-c', 'pass']).status === 0);
 let root: string;
 
@@ -41,9 +44,9 @@ describe('the mixed workload', () => {
     for (const type of TYPES.slice(0, 5)) expect(developTasks.filter((t) => t.type === type), type).toHaveLength(3);
     expect(developTasks.every((t) => t.id.startsWith('develop-'))).toBe(true);
     const proof = new Set(tasks.flatMap((t) => [t.id, t.prompt, t.check]));
-    expect([outputTasks.length, checkedTasks.length]).toEqual([8, 24]);
+    expect([outputTasks.length, checkedTasks.length, largeTasks.length, renameTasks.length]).toEqual([8, 24, 10, 6]);
     expect(checkedTasks.filter((t) => t.language === 'python')).toHaveLength(12);
-    expect([...developTasks, ...outputTasks, ...checkedTasks].filter((t) => [t.id, t.prompt, t.check].some((x) => proof.has(x)))).toEqual([]);
+    expect(developed.filter((t) => [t.id, t.prompt, t.check].some((x) => proof.has(x)))).toEqual([]);
   });
 
   it('keeps jobs that repeat for development too: four kinds, eight versions, two of them with something new', () => {
@@ -67,7 +70,7 @@ describe('the mixed workload', () => {
   });
 
   it('never shows the agent how a task is checked or solved', () => {
-    for (const t of [...tasks, ...developTasks, ...outputTasks, ...checkedTasks]) {
+    for (const t of [...tasks, ...developed]) {
       const seen = [t.prompt, ...Object.values(t.files)].join('\n');
       expect(seen, t.id).not.toContain(t.check);
       for (const [file, text] of Object.entries(t.solution)) if (text.length > 40 && text !== t.files[file]) expect(seen, `${t.id} ${file}`).not.toContain(text);
@@ -78,7 +81,7 @@ describe('the mixed workload', () => {
     const turned = (v: unknown): unknown =>
       Array.isArray(v) ? v.map(turned) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, turned(x)])) : v;
     const refused: string[] = [];
-    for (const t of [...mixedTasks, ...developTasks, ...outputTasks, ...checkedTasks]) {
+    for (const t of [...mixedTasks, ...developed]) {
       const answers = Object.entries(t.solution).filter(([file, text]) => file.endsWith('.json') && JSON.stringify(turned(JSON.parse(text))) !== JSON.stringify(JSON.parse(text)));
       if (!answers.length || (!python && t.language === 'python')) continue;
       if (!(await passes(t, 'turned', { ...t.files, ...t.solution, ...Object.fromEntries(answers.map(([file, text]) => [file, JSON.stringify(turned(JSON.parse(text)))])) }))) refused.push(t.id);
@@ -86,9 +89,15 @@ describe('the mixed workload', () => {
     expect(refused).toEqual(['operate-translations']);
   });
 
-  it.each(TYPES)('%s: the check refuses the untouched project and accepts a right one', async (type) => {
+  it('refuses the likely mistake in a task that came with one', async () => {
+    const passed: string[] = [];
+    for (const t of [...largeTasks, ...renameTasks]) if ((python || t.language !== 'python') && (await passes(t, 'mistaken', { ...t.files, ...t.wrong }))) passed.push(t.id);
+    expect(passed).toEqual([]);
+  });
+
+  it.each([...TYPES.map((type) => [type, 'in the proof', tasks] as const), ...TYPES.slice(0, 5).map((type) => [type, 'for development', developed] as const)])('%s %s: the check refuses the untouched project and accepts a right one', async (type, _, set) => {
     const wrong: string[] = [];
-    const left = [...tasks, ...developTasks, ...outputTasks, ...checkedTasks].filter((t) => t.type === type && (python || t.language !== 'python'));
+    const left = set.filter((t) => t.type === type && (python || t.language !== 'python'));
     const worker = async () => {
       for (let t = left.shift(); t; t = left.shift()) {
         if (await passes(t, 'untouched', t.files)) wrong.push(`${t.id} passes untouched`);

@@ -2386,6 +2386,11 @@ before. The limit of the hook bundle stays 150,000 bytes; the new bundle has its
 **Bar, set before measuring.** 10% fewer tokens in a session, no task lost, at most 30% of the additions unused. If it is not
 met, the step goes out.
 
+**The rule was changed after a result was seen.** In the first series (45 sessions against 45, one open model) the saving was 24.3%, with an 80% interval from
+2.0% more to 43.5% less, 29 tasks solved against 23, and 71% of the attached files unused. The third condition failed. The owner of the project then decided,
+knowing this result, that it is reported as failed and no longer decides. Tokens and solved tasks decide, with the same limits, only on new sessions: 90 against 90,
+looked at once, after all of them have ended.
+
 **A stricter check of simple tasks.** `simple-check.ts` asked its twelve requests in an empty folder, where nothing can be added
 by mistake. Each request is now asked in a folder with the files of its task.
 
@@ -2757,3 +2762,60 @@ installation it follows every `import()` of the hook to a file that must exist.
 
 **Effect on measurements.** None so far. The package of the first measurement of the layers was opened: it had `code/`, the only extra part that
 its hook loads. No measurement of shorter output, capsules or checks had run yet. No published version is affected: 1.0.0 has none of these parts.
+
+## D-148: One command gives a definition another name in every file (2026-12-25)
+
+**Problem.** In the 45 recorded development sessions, one task out of 15 asked for a new name of a function. It took 92 of the 373 calls:
+the agent looked for each use, edited file after file and looked again for what was left.
+
+**Decided.** `synaptome rename OLD NEW` lists the changes, and `--write` makes them. It covers functions, classes, types and constants at the top
+level of a JavaScript or TypeScript file. It changes imports, re-exports, members and short keys by their meaning. A name that is written in a comment, a text, a document
+or as a key stays (a link or a type in a documentation comment is not text and changes), and the command lists every such place with file and line, because only the request says which of them are meant.
+It refuses, and changes nothing, when a component of JSX would get a small first letter, when the name is defined more than once (`--at FILE` chooses), when the new name is already in use in a file that would change, and
+when a file changed while it worked. A rename that the agent began by hand is finished in the same way. All files are computed first, then replaced one
+by one; if one cannot be written, the others get their old text back.
+
+`code.rename`, off, tells the agent. The line with the exact command comes with a request that names a definition and, close to it, a name that is
+nowhere in the project, and after an edit that gave a definition another name.
+
+**Why the TypeScript compiler.** Finding every use by meaning is what its language service does. It is Apache-2.0, has no dependencies and no install
+script, and was a development dependency here already. It adds 3.6 MB to the installed package and 1.0 MB to the download. It is loaded by this command only,
+never in a hook. The first plan was a matcher of our own; it would have been weaker for the same work.
+
+**Bars, set before measuring.** Without a model, for 200 names drawn by a fixed seed: no new compiler error, the way back gives every file
+byte for byte, everything left in the code is listed, and at least 80% of the names are handled. With a model, on tasks written by an
+agent that did not know the command, three rounds: 30% fewer tokens, the lower end of the 80% interval above zero, no fewer tasks solved. The line may come with at
+most 2% of the requests that ask for something else. If the bar with a model is not met, the command and the library go out.
+
+**Seen so far, without a model:** of 45 development requests, the line came with one, which asks for a rename. Of six new rename tasks it came with three. One of the others is in
+Python, in one the new name is already in use, and in one the two names stand far apart; a wider window would have added a wrong line elsewhere.
+
+**Drawn names, first round, without a model:** 100 names in five foreign projects, no error. 100 names in this project, 94 handled and one new compiler error: a name that is taken
+out of `await import()` through a file that exports it again was listed as left, but not changed. The bar allows no error, so the round failed. That case was corrected.
+
+**Second round:** the same seeds in this project, 81 of 100 handled and again one new compiler error: a member of a module that was loaded with `await import()`.
+Correcting single cases was the wrong way. The engine leaves out the libraries of the language to save time, so the compiler did not know what a promise gives.
+It now gets a description of promises in a few lines, and the special code from the first round is gone.
+
+**Third round:** the same seeds here, 90 of 100 handled, no error. 100 names in foreign projects showed one crash (a link in a documentation comment above a definition), and
+more names with another seed showed a component that got a small first letter and so became an ordinary tag. Both are corrected, with tests.
+
+## D-149: Code is attached only from files that the agent may read (2026-12-25)
+
+**Problem.** Synaptome attaches code to requests and search results, off by default. It followed the ignore files of the project, and left out keys and hidden files.
+It did not know the rules with which a person closes files to an agent. An attached file would have gone around such a rule.
+
+**Decided.** One module chooses the files for every feature that reads a project. A file is left out when one of these closes it:
+
+- `Read` rules under `deny` or `ask` in the settings of Claude Code: managed, of the person, and in each folder from the project up to its repository
+- `read` rules of OpenCode in both forms, where the last rule that fits wins, together with its own default for `*.env`
+- entries with `deny` in the permission profiles of Codex
+- the ignore files that agents read: `.aiexclude`, `.aiignore`, `.clineignore`, `.codeiumignore`, `.cursorignore`, `.geminiignore`, `.kilocodeignore`, `.qwenignore`, `.rooignore`
+
+The rules of all agents count together, whichever agent asks: a person who closed a file in one of them did not mean to open it in another. When a settings file cannot be read or understood, no file
+of the project is attached, because nobody knows what it would have closed. `synaptome rename` does not change closed files and says how many it did not look at.
+
+**Not covered:** rules set by the policy of a device outside of files, rules given on the command line of an agent, and rules of single agents inside OpenCode. The rules were read from the
+documentation of Claude Code, OpenCode and Codex on 2026-12-25; no agent was run.
+
+**Size.** The reader of project files is a bundle of its own, `files/index.mjs`, which the bundles for code, capsules, checks and renames share. Before, each held a copy.

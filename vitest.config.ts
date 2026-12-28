@@ -1,8 +1,11 @@
+import os from 'node:os';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 const noNetwork = 'tests/setup/no-network.mjs';
-const shared = { pool: 'forks', setupFiles: [noNetwork], testTimeout: 20000, env: { NODE_NO_WARNINGS: '1', SYNAPTOME_RANKER: 'off', NODE_OPTIONS: `--import=${pathToFileURL(noNetwork).href}` } } as const;
+const nobody = path.join(os.tmpdir(), 'synaptome-tests-nobody');
+const shared = { pool: 'forks', setupFiles: [noNetwork], testTimeout: 20000, env: { NODE_NO_WARNINGS: '1', SYNAPTOME_RANKER: 'off', SYNAPTOME_HOST_HOME: nobody, CLAUDE_CONFIG_DIR: path.join(nobody, '.claude'), CODEX_HOME: path.join(nobody, '.codex'), NODE_OPTIONS: `--import=${pathToFileURL(noNetwork).href}` } } as const;
 const timed = ['packages/core/test/scale.test.ts', 'packages/router/test/scale.test.ts', 'packages/security/test/speed.test.ts'];
 
 export default defineConfig({

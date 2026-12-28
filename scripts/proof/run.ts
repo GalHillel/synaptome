@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import type { Session } from './analyse.ts';
 import { type MeteredSession, meter, modelServerCount, modelServerLayout } from './meter.ts';
 import { startRecorder } from './recorder.ts';
+import { checkTools } from './tools-check.ts';
 import type { ProofTask } from './trial-tasks.ts';
 
 export interface TaskResult { task: string; arm: string; solved: boolean; ended: string; seconds: number; turns: number; total: number; sources: Record<string, number> | null; unmetered?: string; problem?: string }
@@ -187,8 +188,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folder, 'about.json'), `${JSON.stringify(aboutRun({ arm, context, minutes, changed: [...settings, ...(withRanking ? [] : ['without ranking'])] }, { package: archive, skills: option('skills-list') }))}\n`);
   const common = { folder: path.resolve(folder), model, context, minutes, arm, container, synaptome: program ? { program, seed: seed && path.resolve(seed), settings } : undefined };
-  const { checkTools } = await import('./tools-check.ts');
-  await checkTools(common);
-  const results = await runTasks({ ...common, tasks: tasks.filter((t) => !only || only.includes(t.id)), server: option('server', 'http://127.0.0.1:8080')!, crowd: Number(option('crowd', '0')), skills: skills && path.resolve(skills), round: Number(option('round', '1')) });
+  await checkTools(common, runTasks);
+  const results = await runTasks({ ...common, tasks: process.argv.includes('--tools-only') ? [] : tasks.filter((t) => !only || only.includes(t.id)), server: option('server', 'http://127.0.0.1:8080')!, crowd: Number(option('crowd', '0')), skills: skills && path.resolve(skills), round: Number(option('round', '1')) });
   console.table(results.map(({ sources: _, problem: __, ...r }) => r));
 }

@@ -34,7 +34,9 @@ it('one skill with an unreadable head does not take the others away', () => {
 });
 
 it('offers the skills of the project first, however many others are approved', () => {
-  for (let i = 0; i < 520; i++) upsertCapability(sys, { id: `a.many-${i}`, name: `many-${i}`, description: 'one of many', kind: 'skill', entryFile: 'SKILL.md' }, { status: 'approved' });
+  sys.db.tx(() => {
+    for (let i = 0; i < 520; i++) upsertCapability(sys, { id: `a.many-${i}`, name: `many-${i}`, description: 'one of many', kind: 'skill', entryFile: 'SKILL.md' }, { status: 'approved' });
+  });
   skill('wanted');
   sys.db.run("UPDATE capabilities SET quality=90 WHERE id LIKE 'a.%'");
   expect(offeredSkills(sys, { prefer: ['b.wanted'] }).map((s) => s.capabilityId)).toEqual(['b.wanted']);

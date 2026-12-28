@@ -189,8 +189,9 @@ it('a run fetches the skills of the crowded computer once and shares them betwee
 it('a run builds the package once, and only its jobs with Synaptome get it', () => {
   const text = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'proof-trial.yml'), 'utf8');
   expect(text.match(/npm run build/g)).toHaveLength(1);
-  expect(text.match(/npm pack/g)).toHaveLength(2);
-  expect(text).toContain('echo "$(cat parts/sha256.txt)  $(ls candidate/*.tgz)" | sha256sum -c');
+  expect(text.match(/npm pack --pack-destination \.\.\/whole/g)).toHaveLength(1);
+  expect(text.match(/npm pack --pack-destination \.\.\/candidate\)\n +echo "\$\(cat parts\/sha256\.txt\) {2}\$\(ls candidate\/\*\.tgz\)" \| sha256sum -c\n/g)).toHaveLength(2);
+  expect(text.match(/npm pack/g)).toHaveLength(3);
   expect(text).toContain("needs.package.result != 'failure'");
   expect(text).toMatch(/if: matrix\.job\.synaptome\n +uses: actions\/download-artifact@/);
   expect(text).toContain('--package candidate/*.tgz');

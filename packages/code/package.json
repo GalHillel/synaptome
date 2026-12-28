@@ -5,10 +5,12 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./rename": "./src/rename.ts",
     "./request": "./src/request.ts"
   },
   "dependencies": {
-    "ignore": "7.0.18"
+    "ignore": "7.0.18",
+    "typescript": "5.9.3"
   },
   "sideEffects": false
 }

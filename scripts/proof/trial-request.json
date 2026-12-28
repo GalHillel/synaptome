@@ -1,4 +1,5 @@
 {
+  "ranking": true,
   "runtime": {
     "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz",
     "sha256": "20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83"
@@ -1603,6 +1604,321 @@
       "round": 3,
       "synaptome": true,
       "settings": "output.shorten=true"
+    },
+    {
+      "name": "layer-1-4",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-understand-plan,develop-understand-rights,develop-understand-query",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 4,
+      "synaptome": true
+    },
+    {
+      "name": "layer-1-4",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-understand-plan,develop-understand-rights,develop-understand-query",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 4,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
+    },
+    {
+      "name": "layer-2-4",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-fix-retry,develop-fix-ledger,develop-fix-wrap",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 4,
+      "synaptome": true
+    },
+    {
+      "name": "layer-2-4",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-fix-retry,develop-fix-ledger,develop-fix-wrap",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 4,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
+    },
+    {
+      "name": "layer-3-4",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-build-ini,develop-build-undo,develop-build-tree",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 4,
+      "synaptome": true
+    },
+    {
+      "name": "layer-3-4",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-build-ini,develop-build-undo,develop-build-tree",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 4,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
+    },
+    {
+      "name": "layer-4-4",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-operate-readings,develop-operate-rename,develop-operate-history",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 4,
+      "synaptome": true
+    },
+    {
+      "name": "layer-4-4",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-operate-readings,develop-operate-rename,develop-operate-history",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 4,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
+    },
+    {
+      "name": "layer-5-4",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-repeat-badges-1,develop-repeat-badges-2,develop-repeat-badges-3",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 4,
+      "synaptome": true
+    },
+    {
+      "name": "layer-5-4",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-repeat-badges-1,develop-repeat-badges-2,develop-repeat-badges-3",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 4,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
+    },
+    {
+      "name": "layer-1-5",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-understand-plan,develop-understand-rights,develop-understand-query",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 5,
+      "synaptome": true
+    },
+    {
+      "name": "layer-1-5",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-understand-plan,develop-understand-rights,develop-understand-query",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 5,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
+    },
+    {
+      "name": "layer-2-5",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-fix-retry,develop-fix-ledger,develop-fix-wrap",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 5,
+      "synaptome": true
+    },
+    {
+      "name": "layer-2-5",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-fix-retry,develop-fix-ledger,develop-fix-wrap",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 5,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
+    },
+    {
+      "name": "layer-3-5",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-build-ini,develop-build-undo,develop-build-tree",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 5,
+      "synaptome": true
+    },
+    {
+      "name": "layer-3-5",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-build-ini,develop-build-undo,develop-build-tree",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 5,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
+    },
+    {
+      "name": "layer-4-5",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-operate-readings,develop-operate-rename,develop-operate-history",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 5,
+      "synaptome": true
+    },
+    {
+      "name": "layer-4-5",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-operate-readings,develop-operate-rename,develop-operate-history",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 5,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
+    },
+    {
+      "name": "layer-5-5",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-repeat-badges-1,develop-repeat-badges-2,develop-repeat-badges-3",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 5,
+      "synaptome": true
+    },
+    {
+      "name": "layer-5-5",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-repeat-badges-1,develop-repeat-badges-2,develop-repeat-badges-3",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 5,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
+    },
+    {
+      "name": "layer-1-6",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-understand-plan,develop-understand-rights,develop-understand-query",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 6,
+      "synaptome": true
+    },
+    {
+      "name": "layer-1-6",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-understand-plan,develop-understand-rights,develop-understand-query",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 6,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
+    },
+    {
+      "name": "layer-2-6",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-fix-retry,develop-fix-ledger,develop-fix-wrap",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 6,
+      "synaptome": true
+    },
+    {
+      "name": "layer-2-6",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-fix-retry,develop-fix-ledger,develop-fix-wrap",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 6,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
+    },
+    {
+      "name": "layer-3-6",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-build-ini,develop-build-undo,develop-build-tree",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 6,
+      "synaptome": true
+    },
+    {
+      "name": "layer-3-6",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-build-ini,develop-build-undo,develop-build-tree",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 6,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
+    },
+    {
+      "name": "layer-4-6",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-operate-readings,develop-operate-rename,develop-operate-history",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 6,
+      "synaptome": true
+    },
+    {
+      "name": "layer-4-6",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-operate-readings,develop-operate-rename,develop-operate-history",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 6,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
+    },
+    {
+      "name": "layer-5-6",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-repeat-badges-1,develop-repeat-badges-2,develop-repeat-badges-3",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 6,
+      "synaptome": true
+    },
+    {
+      "name": "layer-5-6",
+      "tasks": "scripts/proof/mixed/develop.ts",
+      "only": "develop-repeat-badges-1,develop-repeat-badges-2,develop-repeat-badges-3",
+      "arm": "named",
+      "crowd": 0,
+      "minutes": 90,
+      "round": 6,
+      "synaptome": true,
+      "settings": "code.inRequest=true"
     }
   ]
 }

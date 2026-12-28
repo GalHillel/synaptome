@@ -19,7 +19,9 @@ jobs:
         with:
           persist-credentials: false
       - id: read
-        run: echo "request=$(jq -c . scripts/proof/trial-request.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          jq -e '.ranking | type == "boolean"' scripts/proof/trial-request.json
+          echo "request=$(jq -c . scripts/proof/trial-request.json)" >> "$GITHUB_OUTPUT"
 
   skills:
     needs: plan
@@ -53,7 +55,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24
-      - if: ${{ fromJSON(needs.plan.outputs.request).ranking != false }}
+      - if: ${{ fromJSON(needs.plan.outputs.request).ranking }}
         env:
           ENCODER_URL: ${{ fromJSON(needs.plan.outputs.request).encoder.url }}
         run: sh scripts/proof/encoder.sh packages/language/encoder
@@ -72,9 +74,58 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  tools:
+    needs: [plan, package]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.package.result != 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AGENT: ${{ fromJSON(needs.plan.outputs.request).agent }}
+      WITHOUT_RANKING: ${{ !fromJSON(needs.plan.outputs.request).ranking && '--without-ranking' || '' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Get the package under test
+        if: needs.package.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate
+          path: parts
+      - name: Complete the package and compare it with the one that was built
+        if: needs.package.result == 'success'
+        env:
+          ENCODER_URL: ${{ fromJSON(needs.plan.outputs.request).encoder.url }}
+        run: |
+          mkdir dist candidate
+          tar -xzf parts/dist.tar.gz -C dist
+          if [ -z "$WITHOUT_RANKING" ]; then sh scripts/proof/encoder.sh dist/encoder; fi
+          (cd dist && npm pack --pack-destination ../candidate)
+          echo "$(cat parts/sha256.txt)  $(ls candidate/*.tgz)" | sha256sum -c
+      - name: Build the image of the agent
+        run: |
+          docker build --build-arg AGENT="$AGENT" -t proof-agent - < scripts/proof/agent.Dockerfile
+          docker network create --internal proof
+          echo "ADDRESS=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' proof)" >> "$GITHUB_ENV"
+      - name: Check that the agent reaches nothing but this computer
+        run: |
+          if docker run --rm --network proof proof-agent curl -sS --max-time 10 -o /dev/null https://github.com; then exit 1; fi
+          node -e "require('http').createServer((_, r) => r.end('ok')).listen(8099, process.env.ADDRESS)" &
+          sleep 2
+          docker run --rm --network proof proof-agent curl -fsS --max-time 10 "http://$ADDRESS:8099"
+          kill %1
+      - name: Use every tool of the agent once
+        run: node scripts/proof/run.ts --tools-only --folder "$RUNNER_TEMP/results" --model mock --arm tools $([ -d candidate ] && echo --package candidate/*.tgz) $WITHOUT_RANKING --image proof-agent --network proof --address "$ADDRESS"
+      - name: Show what the agent did
+        if: failure()
+        run: tail -c 6000 "$RUNNER_TEMP"/results/tools-check/*/agent.log
+
   run:
-    needs: [plan, skills, package]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.skills.result != 'failure' && needs.package.result != 'failure' }}
+    needs: [plan, skills, package, tools]
+    if: ${{ !cancelled() && needs.tools.result == 'success' && needs.skills.result != 'failure' }}
     name: ${{ matrix.job.name }}-${{ matrix.job.arm }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
@@ -98,7 +149,7 @@ jobs:
       MINUTES: ${{ matrix.job.minutes }}
       SKILLS: ${{ matrix.job.skills && 'skills' || '' }}
       SETTINGS: ${{ matrix.job.settings }}
-      WITHOUT_RANKING: ${{ fromJSON(needs.plan.outputs.request).ranking == false && '--without-ranking' || '' }}
+      WITHOUT_RANKING: ${{ !fromJSON(needs.plan.outputs.request).ranking && '--without-ranking' || '' }}
       ROUND: ${{ matrix.job.round || 1 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

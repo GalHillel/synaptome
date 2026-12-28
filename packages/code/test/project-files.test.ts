@@ -19,7 +19,7 @@ const names = (most = 100) => projectFiles(root, most).files;
 describe('the files of a project', () => {
   it('are code and text, without packages, hidden folders, keys and pictures', () => {
     write({ 'a.ts': '', 'docs/b.md': '', 'Dockerfile': '', '.env': 'KEY=1', 'server.pem': '', 'c.png': '', 'node_modules/x/i.js': '', '.git/config.txt': '', '.idea/w.xml': '' });
-    expect(projectFiles(root, 100)).toEqual({ files: ['Dockerfile', 'a.ts', 'docs/b.md'], all: true });
+    expect(projectFiles(root, 100)).toEqual({ files: ['Dockerfile', 'a.ts', 'docs/b.md'], all: true, closed: 0 });
   });
 
   it('leave out what each ignore file names, the closest one last', () => {
@@ -39,12 +39,12 @@ describe('the files of a project', () => {
 
   it('stop at the most and say so', () => {
     write({ 'a.ts': '', 'b.ts': '', 'c.ts': '' });
-    expect(projectFiles(root, 2)).toEqual({ files: ['a.ts', 'b.ts'], all: false });
-    expect(projectFiles(root, 3)).toEqual({ files: ['a.ts', 'b.ts', 'c.ts'], all: true });
+    expect(projectFiles(root, 2)).toEqual({ files: ['a.ts', 'b.ts'], all: false, closed: 0 });
+    expect(projectFiles(root, 3)).toEqual({ files: ['a.ts', 'b.ts', 'c.ts'], all: true, closed: 0 });
   });
 
   it('are none in a folder that is missing, and those that can be read when an ignore file cannot', () => {
-    expect(projectFiles(path.join(root, 'missing'), 10)).toEqual({ files: [], all: true });
+    expect(projectFiles(path.join(root, 'missing'), 10)).toEqual({ files: [], all: true, closed: 0 });
     fs.mkdirSync(path.join(root, '.gitignore'));
     write({ 'a.ts': '' });
     expect(names()).toEqual(['a.ts']);
