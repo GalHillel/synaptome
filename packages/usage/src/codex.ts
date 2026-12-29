@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { eachLine, filesIn } from './files';
+import { costOf } from './prices';
 import { type Call, type Reading, count } from './row';
 
 interface Total { input: number; cached: number; written: number; output: number; reasoning: number }
@@ -51,10 +52,8 @@ function callsOf(session: Session, copied: number): Call[] {
     const from = isRestart ? NOTHING : last;
     last = total;
     const used = Object.fromEntries(PARTS.map((part) => [part, total[part] - from[part]])) as unknown as Total;
-    return [{
-      host: 'codex', session: session.id, project: session.project, at, model, input: Math.max(0, used.input - used.cached - used.written), cacheRead: used.cached,
-      cacheWrite: used.written, longWrite: null, output: used.output, reasoning: used.reasoning, helper: session.helper,
-    }];
+    const tokens = { input: Math.max(0, used.input - used.cached - used.written), cacheRead: used.cached, cacheWrite: used.written, longWrite: null, output: used.output };
+    return [{ host: 'codex', session: session.id, project: session.project, at, model, ...tokens, reasoning: used.reasoning, helper: session.helper, cost: costOf(model, tokens) }];
   });
 }
 

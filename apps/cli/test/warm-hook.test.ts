@@ -140,6 +140,16 @@ it('says why when the database is locked and there is nothing to deliver', async
   }
 });
 
+it('keeps a skill that words chose and whose meaning was not learned yet', async () => {
+  upsertCapability(sys, { id: 't.fastapi-patterns', name: 'fastapi-patterns', description: 'Patterns for FastAPI services: routers, dependencies, response models.', kind: 'skill', domain: 'backend', entryFile: 'SKILL.md' } as any, { status: 'approved' });
+  await start();
+  while (!sys.db.get("SELECT 1 FROM skill_meanings WHERE capability_id = 't.fastapi-patterns'")) await sleep(20);
+  sys.db.run("DELETE FROM skill_meanings WHERE capability_id = 't.fastapi-patterns'");
+  const { output } = await answerFor(sys.home, request('Build a FastAPI service in Python with response models for the routers of the orders'), performance.now());
+  expect(output).toContain('t.fastapi-patterns');
+  expect(metrics().gateMs).toBeDefined();
+});
+
 it('writes down why the running process gave no decision, and the hook still answers', async () => {
   await start('m', (text) => {
     if (text === ENGLISH) throw new Error('the model stopped');

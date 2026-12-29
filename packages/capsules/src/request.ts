@@ -15,6 +15,9 @@ const LEAST_WITH_LINK = 3;
 const SHORTEST_LINK = 4;
 const MOST_WORDS = 4;
 const MOST_GUESSES = 24;
+const LEAST_NEW = 2;
+
+const plain = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 const bare = (word: string) => word.replace(/^["“`]|["”`]$/g, '');
 export const wordsOf = (text: string): string[] => (text.match(TOKEN) ?? []).map(bare).filter(Boolean);
@@ -26,8 +29,18 @@ export function typedIn(text: string): string[] {
 
 export const shapeOf = (value: string) => value.replace(/\p{N}+/gu, (digits) => (digits.length > 4 ? '0+' : '0'.repeat(digits.length))).replace(/\p{Lu}[\p{L}\p{M}]*/gu, 'A').replace(/\p{L}[\p{L}\p{M}]*/gu, (word) => (word === 'A' ? 'A' : 'a'));
 
+const saying = (text: string) => wordsOf(text).filter((word) => /\p{L}/u.test(word) && !isTyped(word)).map((word) => word.toLowerCase());
+
+export function newIn(request: string, earlier: string[]): string[] {
+  const known = new Set(earlier.flatMap(saying));
+  return request.split(/(?<=[.!?;:,])\s+|(?<=[،。！？，；])|\n+/u).map(plain).filter((part) => {
+    const words = saying(part);
+    return words.length >= LEAST_NEW && words.filter((word) => !known.has(word)).length * 2 > words.length;
+  });
+}
+
 export function likeness(a: string, b: string): { common: number; share: number } {
-  const [one, two] = [a, b].map((text) => new Set(wordsOf(text).filter((word) => /\p{L}/u.test(word) && !isTyped(word)).map((word) => word.toLowerCase())));
+  const [one, two] = [a, b].map((text) => new Set(saying(text)));
   const common = [...one].filter((word) => two.has(word)).length;
   return { common, share: common / Math.max(1, Math.min(one.size, two.size)) };
 }
@@ -46,7 +59,6 @@ export function isLike(a: Asked, b: Asked): boolean {
   return common >= LEAST_WITH_LINK && linksOf(b.request, b.files).some((link) => links.has(link));
 }
 
-const plain = (text: string) => text.replace(/\s+/g, ' ').trim();
 const escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 const edge = (value: string, before: boolean) => (/[\p{L}\p{N}]/u.test(before ? value[0] : value.at(-1)!) ? (before ? '(?<![\\p{L}\\p{N}])' : '(?![\\p{L}\\p{N}])') : '');
 

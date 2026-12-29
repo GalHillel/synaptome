@@ -1,7 +1,7 @@
 import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
-import { type CandidateDraft, type DiscoveryConnector, type FetchedFile, defaultClaudeRoot, parseFrontmatter, tokenize, LICENCE_FILE } from '@synaptome/core';
+import { type CandidateDraft, type DiscoveryConnector, type FetchedFile, LEGACY, PRODUCT, defaultClaudeRoot, hashFiles, parseFrontmatter, realPathOf, samePlace, tokenize, LICENCE_FILE } from '@synaptome/core';
 import { BINARY_EXT } from './github-api';
 import { inReadOrder } from './read-order';
 
@@ -11,23 +11,41 @@ const MAX_BYTES = 256 * 1024;
 export interface LocalSkill {
   dir: string;
   origin: string;
+  root: string;
+  hosts: string[];
 }
 
-export function findLocalClaudeSkills(claudeRoot = defaultClaudeRoot()): LocalSkill[] {
+export interface SkillFolder { dir: string; hosts: string[] }
+
+const placedByUs = (dir: string) => path.basename(dir) === PRODUCT.bin || [PRODUCT.markerFile, LEGACY.markerFile].some((name) => fs.existsSync(path.join(dir, name)));
+
+export function findLocalSkills(claudeRoot = defaultClaudeRoot(), folders: SkillFolder[] = []): LocalSkill[] {
   const out: LocalSkill[] = [];
-  const skillsDir = path.join(claudeRoot, 'skills');
-  const collect = (root: string, origin: string) => {
-    if (!fs.existsSync(root)) return;
-    for (const e of fs.readdirSync(root, { withFileTypes: true })) {
-      if (e.isDirectory() || e.isSymbolicLink()) {
-        const dir = path.join(root, e.name);
-        if (fs.existsSync(path.join(dir, 'SKILL.md'))) out.push({ dir, origin });
-      }
+  const collect = (from: string, skill: Omit<LocalSkill, 'dir'>) => {
+    if (!fs.existsSync(from)) return;
+    for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+      const dir = path.join(from, e.name);
+      if ((e.isDirectory() || e.isSymbolicLink()) && fs.existsSync(path.join(dir, 'SKILL.md')) && !placedByUs(dir)) out.push({ dir, ...skill });
     }
   };
-  collect(skillsDir, 'personal');
-  for (const p of installedPlugins(claudeRoot).plugins) collect(path.join(p.dir, 'skills'), `plugin:${p.name}`);
-  return out;
+  const own = path.join(claudeRoot, 'skills');
+  const readers = folders.find((f) => samePlace(f.dir, own))?.hosts ?? [];
+  collect(own, { origin: 'personal', root: claudeRoot, hosts: [...new Set(['claude-code', ...readers])] });
+  for (const p of installedPlugins(claudeRoot).plugins) collect(path.join(p.dir, 'skills'), { origin: `plugin:${p.name}`, root: claudeRoot, hosts: ['claude-code'] });
+  const ofClaude = out.length;
+  for (const f of folders) if (!samePlace(f.dir, own)) collect(f.dir, { origin: 'personal', root: f.dir, hosts: f.hosts });
+  return withoutCopies(out, ofClaude);
+}
+
+function withoutCopies(skills: LocalSkill[], keep: number): LocalSkill[] {
+  const kept: LocalSkill[] = [];
+  const contentOf = (dir: string) => hashFiles(readHostPackage(dir).files);
+  for (const [i, skill] of skills.entries()) {
+    const same = i < keep ? undefined : kept.find((k) => path.basename(k.dir) === path.basename(skill.dir) && (realPathOf(k.dir) === realPathOf(skill.dir) || contentOf(k.dir) === contentOf(skill.dir)));
+    if (same) same.hosts = [...new Set([...same.hosts, ...skill.hosts])];
+    else kept.push(skill);
+  }
+  return kept;
 }
 
 export function installedPlugins(claudeRoot = defaultClaudeRoot()): { plugins: { name: string; dir: string }[]; problems: string[]; unreadable?: string } {
@@ -120,23 +138,27 @@ export function readHostPackage(skillDir: string): { files: FetchedFile[]; skipp
   return { ...pkg, plugin };
 }
 
-export function createLocalClaudeConnector(opts: { claudeRoot?: string } = {}): DiscoveryConnector {
+export function createLocalClaudeConnector(opts: { claudeRoot?: string; folders?: () => SkillFolder[] } = {}): DiscoveryConnector {
   const root = opts.claudeRoot ?? defaultClaudeRoot();
+  const folders = () => opts.folders?.() ?? [];
+  const rootsOf = (others: SkillFolder[]) => [root, ...others.map((f) => f.dir).filter((dir) => !samePlace(dir, path.join(root, 'skills')))];
   return {
     id: 'local-claude',
     kind: 'host-inventory',
-    title: 'Local Claude Code inventory',
-    description: `Read-only index of skills already installed under ${root} (personal skills and enabled plugins).`,
+    title: 'Skills already on this computer',
+    description: `Read-only index of the skills under ${root} (personal skills and enabled plugins) and in the skill folders of the other agents.`,
     official: false,
-    root,
+    roots: () => rootsOf(folders()),
     async health() {
-      const ok = fs.existsSync(root);
-      return { ok, authenticated: true, detail: ok ? [`${findLocalClaudeSkills(root).length} skills found under ${root}`, ...installedPlugins(root).problems].join('; ') : `${root} does not exist` };
+      const others = folders();
+      const there = rootsOf(others).filter((dir) => fs.existsSync(dir));
+      const ok = there.length > 0;
+      return { ok, authenticated: true, detail: ok ? [`${findLocalSkills(root, others).length} skills found under ${there.join(', ')}`, ...installedPlugins(root).problems].join('; ') : `${root} does not exist` };
     },
     async search(req) {
       const q = req.query ? tokenize(req.query) : [];
       const drafts: CandidateDraft[] = [];
-      for (const s of findLocalClaudeSkills(root)) {
+      for (const s of findLocalSkills(root, folders())) {
         let fm: Record<string, any> = {};
         try {
           fm = parseFrontmatter(fs.readFileSync(path.join(s.dir, 'SKILL.md'), 'utf8')).data;
@@ -161,7 +183,7 @@ export function createLocalClaudeConnector(opts: { claudeRoot?: string } = {}): 
           pushedAt: st.mtime.toISOString(),
           upstreamVersion: `${st.size}-${Math.round(st.mtimeMs)}${lic ? `-L${lic.size}-${Math.round(lic.mtimeMs)}` : ''}`,
           topics: [s.origin.startsWith('plugin:') ? 'plugin-skill' : 'personal-skill'],
-          signals: { origin: s.origin, root },
+          signals: { origin: s.origin, root: s.root, hosts: s.hosts.join(',') },
           raw: { origin: s.origin },
         });
       }

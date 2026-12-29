@@ -40,7 +40,7 @@ what Synaptome will and will not do, runs the diagnostics and prints the next st
   `.claude/settings.local.json`). Nothing outside that folder is written; global Claude Code settings are never changed.
   `--mcp` also adds an MCP server entry in the project's `.mcp.json` and a small bridge skill. `--no-hook` leaves the prompt
   hook out and adds those two in its place.
-- `--inventory`: index and audit the skills already installed for Claude Code, read only.
+- `--inventory`: index and audit the skills already installed for the agents on this computer, read only.
 
 Running `init` again is safe: it reports and verifies, and resets nothing.
 

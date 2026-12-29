@@ -3,16 +3,16 @@ import path from 'node:path';
 import type { Command } from 'commander';
 import { localTime, LEGACY, PRODUCT, type Sys, assertMayChangeSetting, cliOrigin, collectHostEvents, deriveSignals, emit, env, getCapability, getHostSession, matchHostSessions, learnedPriors, listHostSessions, openSystem, recordVerdict, resolveHome, setSetting, tempSystem } from '@synaptome/core';
 import { scan } from '@synaptome/discovery';
-import { ENCODER, encoderFolder } from '@synaptome/language';
+import { ENCODER } from '@synaptome/language';
 import { serveStdio } from '@synaptome/mcp-server';
-import { ActivationError, BENCH_TASKS, activate, compareCapabilities, evidenceStrategy, overlappingPairs, supersede, explain, formatBenchmark, getDecision, nearMatches, listActivations, listDecisions, listGaps, planOnlyExecutor, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark } from '@synaptome/router';
+import { ActivationError, BENCH_TASKS, activate, compareCapabilities, evidenceStrategy, overlappingPairs, supersede, explain, formatBenchmark, getDecision, joinWords, listActivations, listDecisions, listGaps, planOnlyExecutor, recordOutcome, renderHostContext, routeTask, runBenchmark, seedBenchmark } from '@synaptome/router';
 import { CliError, EXIT, action, kv, print, printJson, table, tell, whole } from '../ctx';
 import { depsFor } from './acquisition';
 import { skillsForProject } from '../project-skills';
 import { meaningFor, wakeRanker } from '../meaning';
 
 import { OBSERVED_EVENTS, bridgeAdopt, bridgeInit, bridgeRefresh, bridgeRemove, bridgeStatus, bridgeUpdate } from './bridge';
-export { bridgeAdopt, bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate, bridgedProjects, launcherPath } from './bridge';
+export { bridgeAdopt, bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate, bridgedProjects, hooksOfHost, launcherPath } from './bridge';
 
 export const loadedInRun = <A extends { capability_id: string; decision_id: number | null }>(decisions: { id: number; offered: string[] }[], activations: A[]): A[] =>
   activations.filter((a) => decisions.some((d) => d.id === a.decision_id && d.offered.includes(a.capability_id)));
@@ -56,18 +56,18 @@ export function registerRouting(program: Command) {
     .action(
       action(async (ctx, task: string, opts: { explain?: boolean; discover?: boolean }) => {
         const gate = await meaningFor(ctx.sys, task);
-        const d = routeTask(ctx.sys, task, { origin: 'cli', filter: gate?.filter });
+        const d = routeTask(ctx.sys, task, { origin: 'cli', filter: gate?.filter ?? ((d) => joinWords(ctx.sys, d)) });
         const trace = await planOnlyExecutor.execute(d);
         let discovery: unknown[] = [];
         if (opts.discover && d.gaps.length) {
           const deps = depsFor(ctx.sys);
           for (const g of d.gaps.slice(0, 2)) for (const id of ['github', 'mcp-registry']) discovery.push(await scan(ctx.sys, deps.connectors.get(id), { mode: 'need', query: g.term, limit: 8, origin: 'router' }));
         }
-        const near = d.near ?? (d.selected.length ? [] : nearMatches(ctx.sys, task));
+        const near = d.near ?? [];
         ctx.out({ ...d, nearMatches: near, execution: trace, discovery }, () =>
           [
             opts.explain ? explain(d) : [`decision #${d.id}  ${d.analysis.complexity}  domains: ${d.analysis.domains.map((x) => x.id).join(', ') || 'none'}`, d.selected.length ? table(d.selected.map((s) => ({ role: s.role, capability: s.capabilityId, score: s.score, installed: s.installed ? 'yes' : '' })), [{ key: 'role' }, { key: 'capability', max: 50 }, { key: 'score' }, { key: 'installed' }]) : 'nothing selected', d.gaps.length ? `gaps: ${d.gaps.map((g) => `${g.domain}(${g.term})`).join(', ')}` : ''].filter(Boolean).join('\n'),
-            ...(near.length ? ['', d.selected.length ? 'also close:' : 'nothing qualified; closest approved capabilities:', ...near.map((n) => `  ${n.capabilityId}${n.covers.length ? `: shares ${n.covers.join(', ')}` : ''}`)] : []),
+            ...(near.length ? ['', d.selected.length ? 'also close:' : 'nothing qualified; closest approved capabilities:', ...near.map((n) => `  ${n.capabilityId}`)] : []),
             ...(discovery.length ? ['', 'need-driven discovery:', ...(discovery as any[]).map((r) => `  ${r.sourceId} "${r.query}": ${r.status}, ${r.added} new candidate(s)`)] : []),
           ].join('\n'),
         );
@@ -294,15 +294,11 @@ export function registerRouting(program: Command) {
     .description('rank skills by meaning for the other commands until nobody asks (started when needed)')
     .action(
       action(async (ctx) => {
-        const { runRanker } = await import('../ranker');
-        const folder = encoderFolder();
+        const { openEncoder, runRanker } = await import('../ranker');
         await runRanker(ctx.sys, {
           model: ENCODER,
           idleMs: ctx.sys.settings().routing.meaning.idleMinutes * 60_000,
-          open: async () => {
-            if (!folder) throw new Error('the encoder is not installed; install Synaptome again');
-            return (await import('@synaptome/language/encoder')).Encoder.open(folder);
-          },
+          open: openEncoder,
         });
       }),
     );

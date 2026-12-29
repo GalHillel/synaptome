@@ -10,7 +10,7 @@ gives machine-readable output. These are also the steps of the clean-room check 
 | 3 | It runs | `synaptome --version` | the version you installed |
 | 4 | Set up | `synaptome init` | storage created, hosts listed (none changed), checks pass, next steps |
 | 5 | Checks | `synaptome doctor` | every check `ok` or a notice; exit 0 |
-| 6 | Existing skills | `synaptome inventory` | the skills already installed for Claude Code indexed and audited (none on a new machine) |
+| 6 | Existing skills | `synaptome inventory` | the skills already installed for the agents on this computer indexed and audited (none on a new machine) |
 | 7 | Discover | `synaptome scan --repo anthropics/skills` | candidates found in one public repository |
 | 8 | Evaluate | `synaptome evaluate --next 1` | one candidate quarantined, audited, scored and gated |
 | 9 | Decide | `synaptome approve <capability>` | approved; nothing installed yet |

@@ -1,5 +1,6 @@
 import { type RouteDecision, type Sys, env, openForHook } from '@synaptome/core';
-import { MEANINGS_ASKED, joinMeaning } from '@synaptome/router';
+import { ENCODER } from '@synaptome/language';
+import { MEANINGS_ASKED, joinMeaning, notLearnedYet } from '@synaptome/router';
 import { askRanker, startRanker } from './ranker-client';
 
 export function wakeRanker(sys: Sys, launcher = env('LAUNCHER')): boolean {
@@ -21,7 +22,7 @@ export async function meaningFor(sys: Sys, task: string, launcher?: string, mean
   if (!enabled) return null;
   const started = performance.now();
   const matches = await askRanker(sys.home, task, MEANINGS_ASKED, waitMs, meanwhile);
-  if (matches) return { filter: (d) => joinMeaning(sys, d, matches), ms: Number((performance.now() - started).toFixed(1)) };
+  if (matches) return { filter: (d) => joinMeaning(sys, d, matches, { unread: notLearnedYet(sys, ENCODER, d.selected) }), ms: Number((performance.now() - started).toFixed(1)) };
   wakeRanker(sys, launcher);
   return null;
 }

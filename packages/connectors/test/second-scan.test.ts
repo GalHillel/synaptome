@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tempSystem } from '@synaptome/core';
-import { type FetchLike, createLocalClaudeConnector, createNpmConnector, findLocalClaudeSkills, loopBTools, readHostPackage } from '../src/index';
+import { type FetchLike, createLocalClaudeConnector, createNpmConnector, findLocalSkills, loopBTools, readHostPackage } from '../src/index';
 import { brainDraft } from '../src/collective-brain';
 
 let dir: string;
@@ -93,7 +93,7 @@ describe('plugins on this computer', () => {
   it('one damaged entry does not hide the others, and is reported', async () => {
     for (const n of ['a', 'b']) put(`cache/${n}/skills/${n}/SKILL.md`, skill);
     put('plugins/installed_plugins.json', JSON.stringify({ plugins: { a: [{ installPath: path.join(dir, 'cache', 'a') }], bad: [{ installPath: 5 }], none: null, b: [{ installPath: path.join(dir, 'cache', 'b') }] } }));
-    expect(findLocalClaudeSkills(dir).map((s) => s.origin)).toEqual(['plugin:a', 'plugin:b']);
+    expect(findLocalSkills(dir).map((s) => s.origin)).toEqual(['plugin:a', 'plugin:b']);
     expect((await createLocalClaudeConnector({ claudeRoot: dir }).health()).detail).toContain('"bad"');
     put('plugins/installed_plugins.json', '{');
     expect((await createLocalClaudeConnector({ claudeRoot: dir }).health()).detail).toContain('cannot be read');

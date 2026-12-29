@@ -125,13 +125,19 @@ function numbers(seed: number) {
 describe('200 invented sessions with resumes, forks, helpers and compactions', () => {
   function invented() {
     const pick = numbers(7);
-    const truth = { calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+    const truth = { calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, unpriced: 0 };
+    let cost = 0;
     const all: ReturnType<typeof said>[] = [];
     for (let s = 0; s < 200; s++) {
       const mine: ReturnType<typeof said>[] = [];
       for (let c = 0; c < 3 + pick(20); c++) {
-        const full = { input_tokens: 1 + pick(500), cache_read_input_tokens: pick(90_000), cache_creation_input_tokens: pick(4000), output_tokens: 20 + pick(900) };
-        const from = { id: `m-${s}-${c}`, request: `r-${s}-${c}`, session: `s${s}`, at: s * 1000 + c * 10, side: pick(5) === 0 };
+        const full = { input_tokens: 1 + pick(500), cache_read_input_tokens: pick(180_000), cache_creation_input_tokens: pick(4000), output_tokens: 20 + pick(900) };
+        const model = ['claude-haiku-5-5', 'claude-opus-5-6', 'big'][c % 3]!;
+        const isLong = full.input_tokens + full.cache_read_input_tokens + full.cache_creation_input_tokens > 100_000;
+        const each = { 'claude-haiku-5-5': isLong ? [0.5, 0.05, 0.625, 2.5] : [0.1, 0.01, 0.125, 0.5], 'claude-opus-5-6': [4, 0.2, 5, 20] }[model];
+        if (each) cost += (full.input_tokens * each[0]! + full.cache_read_input_tokens * each[1]! + full.cache_creation_input_tokens * each[2]! + full.output_tokens * each[3]!) / 1_000_000;
+        else truth.unpriced++;
+        const from = { id: `m-${s}-${c}`, request: `r-${s}-${c}`, session: `s${s}`, at: s * 1000 + c * 10, side: pick(5) === 0, model };
         truth.calls++;
         truth.input += full.input_tokens; truth.cacheRead += full.cache_read_input_tokens; truth.cacheWrite += full.cache_creation_input_tokens; truth.output += full.output_tokens;
         const blocks = 1 + pick(4);
@@ -145,14 +151,15 @@ describe('200 invented sessions with resumes, forks, helpers and compactions', (
       if (copied.length) write(`projects/work/s${s}-again.jsonl`, copied);
       all.push(...copied);
     }
-    return { truth, all };
+    return { truth, cost, all };
   }
 
   it('loses no call and counts none twice, unlike a plain sum', async () => {
-    const { truth, all } = invented();
+    const { truth, cost, all } = invented();
     const { calls } = await claude();
     const [sum] = sumBy(calls, 'host');
-    expect({ calls: calls.length, input: sum!.input, cacheRead: sum!.cacheRead, cacheWrite: sum!.cacheWrite, output: sum!.output }).toEqual(truth);
+    expect({ calls: calls.length, input: sum!.input, cacheRead: sum!.cacheRead, cacheWrite: sum!.cacheWrite, output: sum!.output, unpriced: sum!.unpriced }).toEqual(truth);
+    expect(sum!.cost).toBeCloseTo(cost, 4);
     expect(all.reduce((total, r: any) => total + r.message.usage.cache_read_input_tokens, 0) / truth.cacheRead).toBeGreaterThan(1.5);
   });
 });

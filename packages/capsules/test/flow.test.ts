@@ -178,6 +178,58 @@ it('refuses a program that says nothing about what changes with the request', ()
   expect(learn(work.home, work.project, idOf(begun))).toEqual({ problem: 'the program has no values that change with the request' });
 });
 
+describe('a job that is done without the model', () => {
+  const claude = { id: 'claude-code' };
+  const directly = (week: string, more = {}) => {
+    work.put(`payments/${week}.csv`, 'name,amount\nBen,5\nAnna,10\n');
+    return forRequest(work.home, { session: 'direct', project: work.project, text: requestFor(week), host: claude, ...more }, true);
+  };
+  const next = (text: string) => forRequest(work.home, { session: 'direct', project: work.project, text, host: claude, isSmall: true }, true);
+
+  it('answers the person in the agents that can show an answer, and is told to the model once with the next request', () => {
+    work.ready();
+    const said = JSON.parse(directly('2026-W15')!);
+    expect(said).toEqual({ decision: 'block', reason: expect.stringContaining('Written: reports/2026-W15.txt. The report is ready.') });
+    expect(said.reason).toContain(`capsules undo ${samplesOf(folderOf(work.home, work.project)).at(-1)!.id}`);
+    expect(work.read('reports/2026-W15.txt')).toBe(work.report('2026-W15', 10));
+    const told = next('thanks');
+    expect(told).toContain('did a request without you');
+    expect(told).toContain('Written: reports/2026-W15.txt. It is done.');
+    expect(next('thanks')).toBeNull();
+  });
+
+  it('is left to the model in another agent, and when a person did not ask for it', () => {
+    work.ready();
+    expect(directly('2026-W15', { host: { id: 'opencode' } })).toMatch(/^Synaptome did this job already/);
+    work.put('payments/2026-W16.csv', 'name,amount\nBen,5\nAnna,10\n');
+    expect(forRequest(work.home, { session: 's', project: work.project, text: requestFor('2026-W16'), host: claude })).toMatch(/^Synaptome did this job already/);
+  });
+
+  it('goes to the agent after it was taken back, and says nothing of it', () => {
+    work.ready();
+    directly('2026-W15');
+    const folder = folderOf(work.home, work.project);
+    undo(folder, samplesOf(folder).at(-1)!.id);
+    expect(work.jobs()[0]).toMatchObject({ disputes: 1 });
+    expect(next('hello')).toBeNull();
+    expect(directly('2026-W15')).toBeNull();
+    expect(work.read('reports/2026-W15.txt')).toBeNull();
+  });
+
+  it('counts as wrong when it is corrected with a later request of the session, once, and not when another job writes the file again', () => {
+    work.ready();
+    directly('2026-W15');
+    directly('2026-W15');
+    finish(work.home, { session: 'direct', project: work.project });
+    expect(work.jobs()[0].disputes).toBe(0);
+    const { end } = work.ask('2026-W99', { session: 'direct', request: 'Correct the last report, please: the amount of Ben is wrong in it.' });
+    work.put('reports/2026-W15.txt', 'corrected\n');
+    end();
+    finish(work.home, { session: 'direct', project: work.project });
+    expect([work.jobs()[0].disputes, isReady(work.jobs()[0])]).toEqual([1, false]);
+  });
+});
+
 describe('what a program wrote', () => {
   it('goes back as it was, unless somebody changed it after', () => {
     work.ready();

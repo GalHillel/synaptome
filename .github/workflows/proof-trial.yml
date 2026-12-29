@@ -151,6 +151,7 @@ jobs:
       SETTINGS: ${{ matrix.job.settings }}
       WITHOUT_RANKING: ${{ !fromJSON(needs.plan.outputs.request).ranking && '--without-ranking' || '' }}
       ROUND: ${{ matrix.job.round || 1 }}
+      LLAMA_ARG_REASONING_EFFORT: ${{ matrix.job.effort || 'default' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -208,6 +209,8 @@ jobs:
           "$RUNNER_TEMP/model/bin/llama-server" -m "$RUNNER_TEMP/model/model.gguf" --alias "$MODEL_NAME" -c "$CONTEXT" -np 1 -t 4 --jinja --host 127.0.0.1 --port 8080 > "$results/server.log" 2>&1 &
           server=$!
           for i in $(seq 120); do curl -fs http://127.0.0.1:8080/health > /dev/null && break; sleep 2; done
+          curl -fsS http://127.0.0.1:8080/apply-template -d '{"messages":[{"role":"user","content":"hello"}]}' > "$results/template.json"
+          [ "$LLAMA_ARG_REASONING_EFFORT" = default ] || grep -q "Reasoning: $LLAMA_ARG_REASONING_EFFORT" "$results/template.json"
           node scripts/proof/run.ts --folder "$results" --model "$MODEL_NAME" --context "$CONTEXT" --tasks "$TASKS" --only "$ONLY" --arm "$ARM" --crowd "${CROWD:-0}" ${SKILLS:+--skills "$SKILLS" --skills-list scripts/proof/crowd.json} --minutes "$MINUTES" --round "$ROUND" $([ -d candidate ] && echo --package candidate/*.tgz) ${SETTINGS:+--settings "$SETTINGS"} $WITHOUT_RANKING --image proof-agent --network proof --address "$ADDRESS"
           grep -E 'VmHWM|VmRSS' "/proc/$server/status" | tee "$results/memory.txt"
           grep -E 'prompt eval time|eval time' "$results/server.log" | tail -40 > "$results/speed.txt" || true

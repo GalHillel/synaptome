@@ -7,7 +7,7 @@ import { ConnectorRegistry, scan, syncSources } from '@synaptome/discovery';
 import { type HookEntry, foreignOrchestrators, foreignPromptTools, hooksFrom, mcpFrom } from '@synaptome/host-doctor';
 import { jsonText, readJsonStrict, sha256, writeAtomic } from '@synaptome/ownership';
 import { defaultStrategy } from '@synaptome/router';
-import { bridgeInit, bridgeRemove, bridgeStatus } from './commands/bridge';
+import { bridgeInit, bridgeRemove, bridgeStatus, hooksOfHost } from './commands/bridge';
 import { CliError, EXIT } from './ctx';
 import { eligibleForMaterialization, materializeSelection, placedSkills, removeWithdrawnPlaced } from './materialize';
 import { readJsonFile } from './json-file';
@@ -83,12 +83,14 @@ export interface BootstrapPlan {
 
 const ownedBy = (inventory: ProjectInventory) => `${inventory.orchestrators.join(', ')} owns the prompt hook: ${PRODUCT.name} connects with observer hooks only, so there is no second router`;
 
+const isConnected = (sys: Sys, dir: string) => bridgeStatus(dir, sys.home).connected || !!hooksOfHost(sys.home, dir);
+
 export function planBootstrap(sys: Sys, projectDir: string, o: { max?: number } = {}): BootstrapPlan {
   const dir = path.resolve(projectDir);
   const max = o.max ?? 6;
   const profile = profileProject(dir);
   const inventory = projectInventory(dir);
-  const bridged = !!bridgeStatus(dir, sys.home).connected;
+  const bridged = isConnected(sys, dir);
   const notes: string[] = [];
   const useHook = !inventory.orchestrators.length;
   const coexistence = !useHook ? [ownedBy(inventory)]
@@ -303,7 +305,7 @@ export async function bootstrapFromLock(sys: Sys, deps: Deps, projectDir: string
   const inventory = projectInventory(dir);
   const taken = lock.coexistence.some((n) => /owns the prompt hook/.test(n));
   const notes = inventory.orchestrators.length && !taken ? [...lock.coexistence, ownedBy(inventory)] : lock.coexistence;
-  const plan: BootstrapPlan = { dir, profile: profileProject(dir), inventory, bridged: !!bridgeStatus(dir, sys.home).connected, useHook: !taken && !inventory.orchestrators.length, items, excluded: [], contextTokens: lock.contextTokens, notes, coexistence: lock.coexistence };
+  const plan: BootstrapPlan = { dir, profile: profileProject(dir), inventory, bridged: isConnected(sys, dir), useHook: !taken && !inventory.orchestrators.length, items, excluded: [], contextTokens: lock.contextTokens, notes, coexistence: lock.coexistence };
   const res = applyBootstrap(sys, deps, plan, { ...o, reproduces });
   return { ok: !problems.length && !res.skipped.length, ...res, problems, claims, notes };
 }

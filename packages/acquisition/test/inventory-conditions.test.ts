@@ -4,9 +4,9 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildAdapterRegistry } from '@synaptome/adapters';
 import { createLocalClaudeConnector } from '@synaptome/connectors';
-import { getCandidate, getCapability, realPathOf, tempSystem } from '@synaptome/core';
+import { getCandidate, getCapability, realPathOf, setSetting, tempSystem } from '@synaptome/core';
 import { ConnectorRegistry } from '@synaptome/discovery';
-import { type Deps, capabilityDossier, ingestInventory, listInstallations, readCapabilityEntry, reject } from '../src/index';
+import { type Deps, capabilityDossier, evaluateAutonomy, ingestInventory, listInstallations, readCapabilityEntry, reject } from '../src/index';
 import { addFoundSkill } from './found-skill';
 
 const MIT = 'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software';
@@ -181,5 +181,33 @@ describe('the text of a skill', () => {
     sys.db.run("UPDATE capabilities SET record=json_set(record, '$.entryFile', 'GONE.md') WHERE id='acme.notes'");
     expect(readCapabilityEntry(sys, 'acme.notes')).toBeNull();
     expect(getCandidate(sys, 'c-acme.notes')!.state).toBe('registered');
+  });
+});
+
+describe('the skills of the other agents', () => {
+  const other = () => path.join(root, 'other', 'skills');
+  const withOthers = (): Deps => ({ ...deps, connectors: new ConnectorRegistry().register(createLocalClaudeConnector({ claudeRoot: root, folders: () => [{ dir: other(), hosts: ['opencode', 'codex'] }] })) });
+
+  it('are listed with the agents that read them, and are put aside when their folder is gone', async () => {
+    put('notes');
+    const at = put('plans', guide('plans'), path.join(other(), 'plans'));
+    expect(await ingestInventory(sys, withOthers())).toMatchObject({ scanned: 2, indexed: 2 });
+    expect(getCapability(sys, 'local.plans')).toMatchObject({ status: 'registered', installedHosts: ['opencode:external'], record: { platforms: ['opencode', 'codex'], installLocations: [at] } });
+    expect(getCapability(sys, 'local.notes')!.record.platforms).toEqual(['claude-code']);
+    expect(await ingestInventory(sys, withOthers())).toMatchObject({ indexed: 0, unchanged: 2 });
+    fs.rmSync(at, { recursive: true });
+    expect(await ingestInventory(sys, withOthers())).toMatchObject({ gone: 1 });
+    expect(stands('local.plans')).toBe('deprecated');
+    expect(stands('local.notes')).toBe('registered');
+  });
+
+  it('are not covered by a scope that was given before they were read, until their folder is named', async () => {
+    put('plans', guide('plans'), path.join(other(), 'plans'));
+    await ingestInventory(sys, withOthers());
+    const verdict = () => evaluateAutonomy(sys, withOthers(), 'local.plans');
+    setSetting(sys.db, 'autonomy.localInventory', true);
+    expect(verdict()).toMatchObject({ decision: 'DENY', reasons: [expect.stringContaining('folder of other agents')] });
+    setSetting(sys.db, 'autonomy.inventoryRoots', [other()]);
+    expect(JSON.stringify(verdict().reasons)).not.toContain('other agents');
   });
 });

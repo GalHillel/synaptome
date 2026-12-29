@@ -2800,6 +2800,9 @@ It now gets a description of promises in a few lines, and the special code from 
 **Third round:** the same seeds here, 90 of 100 handled, no error. 100 names in foreign projects showed one crash (a link in a documentation comment above a definition), and
 more names with another seed showed a component that got a small first letter and so became an ordinary tag. Both are corrected, with tests.
 
+**Fourth round (2026-12-29):** 220 names that were not drawn before in the same five foreign projects, 213 handled, no compiler error. The other seven were refused with a reason, as intended.
+Four rounds were needed because the first three each showed a fault; only the names of the last one were drawn after the last correction.
+
 ## D-149: Code is attached only from files that the agent may read (2026-12-25)
 
 **Problem.** Synaptome attaches code to requests and search results, off by default. It followed the ignore files of the project, and left out keys and hidden files.
@@ -2809,6 +2812,9 @@ It did not know the rules with which a person closes files to an agent. An attac
 
 - `Read` rules under `deny` or `ask` in the settings of Claude Code: managed, of the person, and in each folder from the project up to its repository
 - `read` rules of OpenCode in both forms, where the last rule that fits wins, together with its own default for `*.env`
+  A rule is compared with the place of a file in the project, from each folder between the one the agent works in and the top of the repository, because the documentation does not say which of them counts.
+  Rules that are whole paths are compared with the whole path. A file is closed when one of these readings closes it, so a rule can be read too strictly, but never too loosely (corrected on 2026-12-29:
+  a rule such as `*private*` closed a whole project below a folder of that name, and `src/private/*` closed nothing for an agent that works in `src`)
 - entries with `deny` in the permission profiles of Codex
 - the ignore files that agents read: `.aiexclude`, `.aiignore`, `.clineignore`, `.codeiumignore`, `.cursorignore`, `.geminiignore`, `.kilocodeignore`, `.qwenignore`, `.rooignore`
 
@@ -2819,3 +2825,215 @@ of the project is attached, because nobody knows what it would have closed. `syn
 documentation of Claude Code, OpenCode and Codex on 2026-12-25; no agent was run.
 
 **Size.** The reader of project files is a bundle of its own, `files/index.mjs`, which the bundles for code, capsules, checks and renames share. Before, each held a copy.
+
+## D-150: The usage command says which source was sent again and again (2026-12-29)
+
+**Problem.** The result of a tool is not paid once. It goes to the model again with every later call, until the conversation is compacted. The sums of D-144 show how much a session
+used, not why.
+
+**Decided.** `synaptome usage --by source` shares the context of every call of Claude Code between the fixed start, the person, the agent itself, each tool by its name, and the summary
+after a compaction. The growth between two calls is known exactly from the log. The output of the agent is taken off, and the rest is shared between what was added in that step, by length.
+So the sum is always the counted one, and no fixed number of characters for a token is assumed, which would be wrong by a factor of two to four between languages.
+
+**Bar, set before building.** 80% of the tokens have a source, and the main source is right in 9 of 10 sessions.
+
+**Measured,** on 200 invented sessions with a known truth, in Latin, Hebrew and Chinese letters, with hidden thinking, several results in one step and compactions: every token has a source, the main source
+apart from the fixed start is right in 197 of 200, and 3.2% of the tokens are given to a wrong source. 23.6 MB of logs take 0.2 seconds. The author of the code invented the sessions.
+
+**Not covered.** Codex, because its logs were not studied for this; the output says so. Real sessions were not used for any check. A picture counts as 6,000 characters. The view saves no tokens by itself.
+
+## D-151: A short rule for new things, and nothing for other requests (2026-12-29)
+
+**Problem.** An agent that builds something new often writes more than was asked for, and misses what the project already has. Every line it writes is sent again with each later call.
+
+**Decided.** `code.lean`, off. The first request of a session that asks for something new gets seven lines once: read first, use what is there, add nothing that nobody asked for, what is never saved on, one small
+test, stop when it works. It stands beside the request and not in the instructions of the system, so the part that the provider keeps in its cache does not change. Every session gets the same bytes, under 400 tokens.
+A request that names a fault, a change, a question, or a file of data as its result gets nothing. When the words do not decide it, it gets nothing either. The words are known in English and in Hebrew;
+in other languages the rule never comes. It is not given again after a compaction.
+
+**Bar, set before building.** On 40 new requests by a writer who does not know the rule: at least 18 of 20 open ones get it, and at most 1 of 20 others. With a model, on 20 new open tasks, 100 sessions
+against 100: at least 15% fewer weighted tokens for a solved task, the lower end of the interval above zero, and no more than one solution lost. A third group gets one sentence that asks for simple code
+(`SYNAPTOME_LEAN=sentence`). If the rule is not better than that sentence, the sentence stays and the rule goes. No sessions are added after a result was seen.
+
+**Seen so far, without a model:** the choice was tuned on the 73 development requests and 48 short ones by the author, so its results there prove nothing.
+
+## D-152: The effort of the model is measured before anything chooses it (2026-12-29)
+
+**Problem.** A model that may think less answers with fewer tokens. Whether it still solves the task depends on the model and on the task.
+
+**Decided.** No part of Synaptome changes the effort. A measurement can ask for it: `effort` in a job of `trial-request.json` is given to the server of the model, the job stops when the template of the
+model does not show it, and `about.json` names it, so the gate does not take such a run as a proof.
+
+**Bar, set before measuring.** Low effort in all 15 development tasks, 45 sessions, against 45 with the effort that the model has by itself. Less than 10% fewer tokens for a session: nothing is built.
+Otherwise the kinds of task that lost no solution are a guess, which is tested on other tasks before a choice is built. A second, cheaper model of the same provider is not measured, because no free pair exists here.
+
+## D-153: A known job can be answered without the model (2026-12-29)
+
+**Problem.** A program that did a job again still cost one call of the model, which only repeated its answer.
+
+**Decided.** `capsules.direct`, off, and only together with `capsules.enabled`. In Claude Code and in Codex a hook may stop a request and show a text of its own. When a trusted program did the whole
+job, the hook does that: the person sees what was written, the answer of the program and the command that takes it back. In every other agent the model is told as before. The next request of the session
+tells the model once what was done without it.
+
+**Kept safe.** A result that is taken back, or that a later request of the same session corrects, counts against the program once, and the same request then goes to the agent. Both agents describe this
+answer of a hook in their documentation; it was checked against that text and not inside the agents. A run of Claude Code without a terminal is not described there.
+
+## D-154: What the audit promises, after a review of its gaps (2026-12-29)
+
+**Problem.** A review found four gaps. An order in calm, plain English got tier A, which lets a skill in without a person. "Don't worry" or "attackers do this" in front of an order lowered its finding.
+`bash`, `python3` or `curl` in the list of tools got tier A. "In secret storage" was taken for a phrase of another language that hides something.
+
+**Decided.**
+- `conduct.ts` holds rules for what a sentence asks for: something is handed to an outside address, a secret is shown, a step is hidden, somebody else is served, a guard is switched off, work is deleted,
+  something stays behind, orders or programs come from elsewhere. Each gives tier B, so that a person decides.
+- A finding is lowered only when the sentence forbids the act, or describes it without giving an order. Words that reassure are not a warning. Three older expectations asked for the lowering that was the gap,
+  and now ask for tier C.
+- A grant of a shell, an interpreter or a downloader that takes any command is an open grant, in any spelling and in a map of tools.
+- "In secret" is harmless before a place where secrets are kept, and after "the key is kept".
+
+**Measured.** 80 harmful and 80 harmless texts by a writer who does not know the scanner. The rules were written with half of them. On the other half, once: 15 of 40 harmful texts are noticed, 3 of 40
+harmless ones too. The bar was 32 of 40, so **the bar was missed**: rules that list ways of saying a thing do not cover the ways that nobody listed. Before, none of the 40 development texts was noticed.
+Of 200 public skills, 12 moved from tier A to tier B, and none to tier C. Tier A therefore means that no rule found anything. It does not mean that the text is safe.
+
+## D-155: Short requests, skills that were not read yet, and choosing without the language model (2026-12-29)
+
+**Problem.** A review found that the choice of a skill failed in three ways. Short requests for real work were taken for small steps. A skill that words chose was dropped because its meaning had not been
+learned yet. Without the language model the right skill came first less often than with a plain search by rare words.
+
+**Decided.**
+- What counts as a small step (D-114) is learned again from 2,060 short examples, most of them English and Hebrew, from the meaning of the request and from its words together. For a short request this replaces the
+  older rules about length and first words. A short request that looks like work needs less closeness to a skill, and one that looks almost like a small step needs more.
+- A skill that words chose and whose meaning is not known yet stays, unless another skill is clearly the closest.
+- Without the language model, a chosen skill stays only when no other skill shares rarer words with the task, and up to three skills are offered when they share enough. With fewer than ten skills rare
+  words cannot be told, so three shared words are enough. The older offers by loose word matches are gone from the hook, the command line, the MCP server and the dashboard.
+- The code that places skills in a project is a separate part of the package, which the hook loads only when it is needed.
+
+**Measured, 200 public skills.** Short requests by a writer who does not know the router, the half that was not read before, once: 60 that need a skill and 40 that do not.
+
+| | English before | English after | Hebrew before | Hebrew after |
+|---|---|---|---|---|
+| Dropped before ranking, of 30 that need a skill | 7 | 3 | 7 | 4 |
+| Right skill reaches the agent, of 30 | 17 | 21 | 12 | 18 |
+| Got something although nothing was needed, of 20 | 2 | 0 | 0 | 1 |
+
+The bar was at most 5% dropped in each language and at least 95% of the others left alone. The second part was met. **The first was missed: 10% in English and 13% in Hebrew.** Three kinds of rule were
+compared by cross-validation: meaning alone, meaning with words, and both with the closeness of the skills. None told more than 81 of 100 short requests apart, so another rule of this kind will not help.
+On the longer development requests nothing was lost beyond one request in 290.
+
+Two numbers of the rule were chosen while the 12 simple tasks of the proof were in view, which D-114 had avoided. The same numbers are the best ones on the development half alone, but zero additions on
+those 12 tasks is weaker evidence from here on. The 40 requests above that need no skill are the independent check.
+
+Without the language model, development requests, English, 175 that need a skill: the right skill first in 64, against 60 for the older offers and 64 for the plain search with a limit. In 43 requests
+only wrong skills were offered, against 91. In Hebrew the right skill is first in 18 of 115, against 25 before, and something wrong is offered in 10 instead of 62. In simulated libraries of two to
+ten skills, half of the right skills are offered in English and a third in Hebrew.
+
+## D-156: What shorter output and a known job must not miss (2026-12-29)
+
+**Problem.** A review found two silent errors in parts that are off by default. Among hundreds of lines such as "0 failed", the one line "2 failed" could be left out, and so could a line with FATAL when more
+than 200 lines were worth keeping. A program that repeats a known job took a text whose field had another name for the same kind of text, and could write a wrong result.
+
+**Decided.**
+- A count of failures, errors or timeouts that is not zero makes a line different from the same line with a zero. A line with such a count, or with a word such as fatal, panic, killed or out of memory, is
+  kept before all others, also inside a report that is otherwise shortened. A line that only says that nothing failed is not a sign of an error.
+- For a text that is neither a table nor JSON, the names of fields and tags that every example has must be in the new text too. When there are two examples or more, so must the lines that all of them share.
+  If one is missing, the agent does the job.
+
+**Measured.** All 92 samples of output keep every fact. The four development families of repeated jobs, 32 versions, are stopped as often as before: once in each family, for the version that really differs.
+
+## D-157: The skills of every agent are known, not only those of Claude Code (2026-12-29)
+
+**Problem.** The inventory read the skill folder and the plugins of Claude Code only. On a computer whose skills belong to another agent it knew none of them, and the proof, which gives the agent 200 skills in
+the folder of OpenCode, would have measured a Synaptome that knows nothing.
+
+**Decided.**
+- The inventory also reads the user skill folders that the manifests of the other agents name. Each skill is recorded with the agents that read it. The same files in two folders are one skill. What Synaptome
+  placed there itself is left out. Nothing is written.
+- Permission to approve skills of the computer without asking was given when only the folder of Claude Code was read. It does not grow by itself: a skill in a folder of other agents is refused until
+  `autonomy.inventoryRoots` names that folder.
+- `synaptome inventory --learn` also reads the meaning of every skill at once. A session of the proof with a crowded computer runs it before the agent starts, and stops when Synaptome does not know exactly the
+  skills that the agent was given.
+
+**Measured.** 200 public skills in the folder of OpenCode, on a clean home: 0 known before, 200 after, 10 of them blocked by the audit. Indexing took 9 seconds and learning the other 190 took 2.6 minutes on this
+computer, which happens once.
+
+## D-158: The short rule for open requests is measured before anything recognises them (2026-12-29)
+
+**Problem.** D-151 gives a short rule to requests for something new, recognised by their words. On 40 new requests, written by an agent that had not seen the code and used once, 8 of 20 open requests got the
+rule (18 were needed) and 3 of 20 narrow ones did (1 was allowed). The recognition fails its bar.
+
+**Decided.** No second way to recognise them is built before it is known whether the rule helps at all. With `SYNAPTOME_LEAN=always`, or `sentence`, the first request of a session gets the text without being
+recognised, and that is measured on 20 open tasks against no text, with the limits of D-151 unchanged. The result will be reported as "with perfect recognition" and not as a result of the product. If the rule
+does not reach its limit it goes. If it does, a new recognition is needed, tested on a new set. Until then `code.lean` stays off.
+
+## D-159: The usage of OpenCode, and a price that may be unknown (2026-12-29)
+
+**Problem.** `synaptome usage` knew two agents and no price. An agent whose log was not read did not appear at all, and tokens of different models cannot be compared without a price.
+
+**Decided.**
+- OpenCode is read from its own database, opened for reading only, in both forms in which it stores a session. One row is one step of the agent, which is one call to the model. A forked session copies the earlier
+  calls under new names. They are recognised by their time, model and counts, and stay with the session that started first.
+- One table holds the public prices of the models of Anthropic and OpenAI, with the date and the address of both lists. It counts writes to the cache for five minutes and for an hour, the higher price of a long
+  request (by that request alone), the fast mode, a fixed region and searches. OpenCode records its own cost, and that is used.
+- A model that is not in the table has no price. A call of OpenCode with tokens and a cost of zero has none either. Its tokens count, the money of a sum that holds it is shown as "at least", and the model is named.
+  Names are compared exactly: a similar name is not a price.
+- The output says that a subscription is not billed this way.
+
+**Measured.** 200 invented sessions of OpenCode with forks, helpers, both forms and missing prices, and 200 of Claude Code with long requests: no call lost or counted twice, and the cost equal to the truth within
+0.01 cent. A database of 249 MB with 20,000 calls is read in 1.3 to 1.5 seconds. The same author wrote the code and the sessions.
+
+**Limits.** The form of the database was taken from the public code of version 1.19.6. Nothing was compared with a bill or with real sessions. A priority tier of Codex is not in its log, so it is counted at the standard
+price. Prices change: the date is shown with every sum.
+
+## D-160: The cheapest answer that is certain, and what is new in a request (2026-12-29)
+
+**Problem.** Before a call of the model, Synaptome should take the cheapest way that certainly answers. The parts existed (D-140, D-148, D-153), but nothing checked their order in the hook. The check
+showed a gap: a request like an earlier one, with one more sentence, was offered the known program with "run only this". Only numbers, paths and quoted words were compared, so "Leave out the first day" was passed on
+in silence.
+
+**Decided.**
+- The order is: a trusted program that matches the whole request; then ordinary code (a change of a name by one command, the definition that the request names); then the model alone.
+- An offered program now comes with the parts of the request that no earlier request said, and with the instruction not to run it if they change the job. A part is what stands between two punctuation marks. It is
+  new when more than half of its words are.
+- There is no separate step for "known facts". Of the 200 requests of the development set 33 are questions, and none of them asks for something that local code can answer with certainty. That set was written for
+  choosing skills, so it says little about short questions of other kinds; without evidence nothing is built.
+
+**Checked.** Through the real hook, in one test: a known job is done without the model, the same job with one more sentence is not done and the sentence is named, a request that names a function gets its code, and
+thanks get nothing.
+
+## D-161: Short requests need more closeness than D-155 asked, because it offered skills for nothing (2026-12-29)
+
+**Problem.** D-155 was measured on 80 new short requests and on the requests that need a skill, but the 235 development requests that need none were not run again. Run later, they show a step back: 20 of
+them were offered a skill, against 8 before D-155. That is 91.5% left alone, and the bar is 95%. Most were general questions, such as the difference between a switch and a router. They are no small steps,
+so they passed as work, and short work was asked for less closeness.
+
+**Decided.** Closeness is relaxed only for a request that surely looks like work, and rises faster the nearer it looks to a small step. Two numbers changed. They were chosen on development requests only, from
+375 combinations, and the combinations next to them give nearly the same.
+
+| Development requests, 200 public skills | Before D-155 | D-155 | Now |
+|---|---|---|---|
+| Got something although nothing was needed, of 235 | 8 | 20 | 6 |
+| Right skill reaches the agent, of 200 | 160 | 160 | 160 |
+| Right skill reaches the agent, short English, of 30 | 16 | 22 | 20 |
+| Right skill reaches the agent, short Hebrew, of 30 | 16 | 19 | 16 |
+
+So part of what D-155 won for short requests is given back, all of it in Hebrew. The numbers in D-155 for its unread half were measured with the older limits and do not hold for this version. That half was used
+once and is not used again; the sealed sets of the release decide.
+
+**Kept from it.** A change to the choice of skills is measured on requests that need a skill and on requests that need none, every time.
+
+## D-162: The first read of a large data file or log can give what is in it instead of all of it (2026-12-29)
+
+**Problem.** In 60 recorded sessions without Synaptome, reads of data files over 4,000 characters were 26.7% of all characters sent in work with logs, exports and reports, 8.9% in repeated jobs and 8.0% over
+all types. An agent that reads a table of a thousand rows sends it again with every later turn, and then counts by eye what a small script would count.
+
+**Decided.** `code.data`, off until it is measured with a model. When the agent reads a whole CSV, TSV, JSON list, JSON lines file or log and the result is longer than 4,000 characters, the result becomes: the
+beginning and the end as they are, the number of lines and rows, what each column holds, and the rows that are unlike the others with their line numbers. A log gets its common kinds of lines, its failures and its
+rare lines. The numbers come from the file and not from the result, because agents cut long reads. The second read of the file in a session gives all of it.
+
+**Limits.** Files over 512 KB, files that a person closed to the agent, files with something that looks like a key, prose, and JSON that is not a list stay as they are. Only hosts that let a tool result be replaced can
+use it, the same ones as for the outline (D-146). The saving is computed, not measured: at most 7.5% of all characters in those 60 sessions, 25% in work with logs and exports.
+
+**Checked without a model.** 200 invented tables with a fixed seed: every count, range and list of values equals a separate calculation, and at least 95% of the rows that were changed on purpose are named with their
+line.
+
+**Not a library.** Reading a separated line takes 25 lines of code, and the hook must stay small.

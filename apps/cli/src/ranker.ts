@@ -2,9 +2,9 @@ import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readCapabilityEntry } from '@synaptome/acquisition';
-import { PRODUCT, type Sys, openForHook, parseFrontmatter } from '@synaptome/core';
-import { isSmallStep, readRequest, writtenInHebrew } from '@synaptome/language';
-import { MEANINGS_ASKED, type MeaningMatch, analyzeTask, decideRoute, excerpt, joinMeaning, learnMeaning, learnedByName, namesASkill, rankByMeaning, readHeads, skillsVersion, smallStep, withoutMeaning } from '@synaptome/router';
+import { PRODUCT, type RouteSelection, type Sys, openForHook, parseFrontmatter } from '@synaptome/core';
+import { encoderFolder, readRequest, smallness, writtenInHebrew } from '@synaptome/language';
+import { MEANINGS_ASKED, type MeaningMatch, analyzeTask, decideRoute, excerpt, joinMeaning, learnMeaning, learnedByName, namesASkill, notLearnedYet, rankByMeaning, readHeads, skillsVersion, smallStep, withoutMeaning } from '@synaptome/router';
 import { aboutHook, deliver } from './hook-route';
 import { writeHookLog } from './hook-state';
 import { neededPart } from './needed-part';
@@ -36,6 +36,8 @@ export interface RankerOptions {
   idleMs: number;
 }
 
+const MOST_LEARNED_AT_ONCE = 100_000;
+
 function textOf(sys: Sys, id: string): string {
   try {
     const entry = readCapabilityEntry(sys, id);
@@ -56,9 +58,10 @@ function oneAtATime<T, R>(work: (input: T) => Promise<R>): (input: T) => Promise
 
 interface Meanings {
   encode(text: string): Promise<Float32Array>;
-  isSmall(text: string, vector: Float32Array): boolean;
+  smallness(text: string, vector: Float32Array): number | null;
   closest(text: string, vector: Float32Array, limit: number, among?: Map<string, string>): Promise<MeaningMatch[]>;
   learned(names: string[]): Map<string, string>;
+  notLearned(skills: RouteSelection[]): Set<string>;
 }
 
 function between(a: Float32Array, b: Float32Array): Float32Array {
@@ -74,10 +77,12 @@ async function decided(hook: Sys, meanings: Meanings, request: HookRequest, elap
   const asked = performance.now();
   const text = asRead(request.text);
   const vector = await meanings.encode(text);
-  const small = meanings.isSmall(text, vector) && !namesASkill(hook, request.text);
+  const looksSmall = meanings.smallness(text, vector);
+  const small = (looksSmall ?? 0) > 0 && !namesASkill(hook, request.text);
   const matches = small ? [] : await meanings.closest(text, vector, MEANINGS_ASKED);
   const meaningMs = Number((performance.now() - asked).toFixed(1));
-  const decision = small ? smallStep(text) : joinMeaning(hook, decideRoute(hook, text, aboutHook(request)), matches);
+  const byWords = small ? null : decideRoute(hook, text, aboutHook(request));
+  const decision = byWords ? joinMeaning(hook, byWords, matches, { unread: meanings.notLearned(byWords.selected), smallness: looksSmall }) : smallStep(text);
   return () => deliver(hook, request, { ...decision, task: request.text }, { started, meaningMs, notes: [], neededPart });
 }
 
@@ -87,7 +92,7 @@ async function shortList(hook: Sys, meanings: Meanings, request: string, names: 
   const whole = names.filter((name) => !known.has(name));
   const text = asRead(request);
   const vector = await meanings.encode(text);
-  if (meanings.isSmall(text, vector) && !namesASkill(hook, request)) return { near: [], whole };
+  if ((meanings.smallness(text, vector) ?? 0) > 0 && !namesASkill(hook, request)) return { near: [], whole };
   const matches = await meanings.closest(text, vector, namedInList(names.length), learned);
   return { near: [...new Set(matches.map((m) => learned.get(m.capabilityId)!))], whole };
 }
@@ -141,6 +146,24 @@ async function practise(hook: Sys, meanings: Meanings): Promise<void> {
   for (const text of [...PRACTICE, ...PRACTICE]) await decided(hook, meanings, { text, host: { id: 'practice', event: '', plain: true } }, 0);
 }
 
+export async function openEncoder() {
+  const folder = encoderFolder();
+  if (!folder) throw new Error('the encoder is not installed; install Synaptome again');
+  return (await import('@synaptome/language/encoder')).Encoder.open(folder);
+}
+
+export async function learnAll(sys: Sys, model: string, open: () => Promise<Encodes>): Promise<number> {
+  const skills = withoutMeaning(sys, model, MOST_LEARNED_AT_ONCE);
+  if (!skills.length) return 0;
+  const encoder = await open();
+  try {
+    for (const skill of skills) await learnMeaning(sys, model, skill, textOf(sys, skill.id), (text) => encoder.encode(text));
+  } finally {
+    await encoder.close();
+  }
+  return skills.length;
+}
+
 export async function runRanker(sys: Sys, options: RankerOptions): Promise<void> {
   const { home } = sys;
   const secret = randomBytes(32).toString('hex');
@@ -161,8 +184,9 @@ export async function runRanker(sys: Sys, options: RankerOptions): Promise<void>
   hook?.db.raw.exec(KEPT_PAGES);
   const meanings: Meanings = {
     encode,
-    isSmall: (text, vector) => isSmallStep(options.model, text, vector),
+    smallness: (text, vector) => smallness(options.model, text, vector),
     learned: (names) => learnedByName(hook ?? sys, options.model, names),
+    notLearned: (skills) => notLearnedYet(hook ?? sys, options.model, skills),
     closest: async (text, vector, limit, among) => {
       const read = readRequest(excerpt(text));
       const about = read.translated.length ? between(vector, await encode(read.text)) : vector;

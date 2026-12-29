@@ -2,11 +2,12 @@ import path from 'node:path';
 import { type Begun, type Tried, begin } from './begin';
 import { agreements } from './jobs';
 import type { Learned } from './learn';
-import { JOB_FILE } from './samples';
+import { JOB_FILE, folderOf, samplesOf, saveSample } from './samples';
 
 const LONGEST_REQUEST = 600;
+const SHOWS_AN_ANSWER = ['claude-code', 'codex'];
 const LONGEST_CHANGE = 200;
-const quoted = (request: string) => `"${request.replace(/\s+/g, ' ').trim().slice(0, LONGEST_REQUEST)}"`;
+const quoted = (request: string, most = LONGEST_REQUEST) => `"${request.replace(/\s+/g, ' ').trim().slice(0, most)}"`;
 
 const SHAPE = `export const values = { name: 'value' };   // what this request says and another one says differently
 export const earlier = { name: 'value' };  // the same names for the earlier request
@@ -26,7 +27,8 @@ export function textFor(begun: Begun, command: string): string {
       const before = begun.job.examples[0].values;
       const names = Object.keys(before).map((name) => (name in begun.values ? `${name}=${JSON.stringify(begun.values[name])}` : `${name}="…"`)).join(' ');
       const open = Object.keys(before).filter((name) => !(name in begun.values)).map((name) => `${name} (last time ${JSON.stringify(before[name])})`);
-      return `Synaptome has a program that did this kind of job before. If this is the same job, run only this${open.length ? ` with ${open.join(' and ')} from the request` : ''}, and answer in one sentence:\n${command} capsules run ${begun.sample.id} ${begun.job.key} ${names}`;
+      const added = begun.added.length ? ` New in this request: ${quoted(begun.added.join(' '), LONGEST_CHANGE)} If that changes the job, do not run it and do the whole request yourself.` : '';
+      return `Synaptome has a program that did this kind of job before.${added} If this is the same job, run only this${open.length ? ` with ${open.join(' and ')} from the request` : ''}, and answer in one sentence:\n${command} capsules run ${begun.sample.id} ${begun.job.key} ${names}`;
     }
     case 'changed':
       return `Synaptome has a program for this job, but something changed: ${correct(begun.why, `${command} capsules learn ${begun.sample.id}`)}`;
@@ -55,7 +57,29 @@ export function saidOfRunning(tried: Tried, learning: string): string {
   return `Nothing was written, because something changed: ${correct(tried.problem, learning)}`;
 }
 
-export function forRequest(home: string, { session, project, text }: { session: string; project: string; text: string }): string | null {
-  const begun = begin(home, { session, project, request: text });
-  return begun && textFor(begun, `node "${path.join(home, 'launch.mjs')}"`);
+function answered({ job, done }: Extract<Begun, { kind: 'done' }>, command: string): string {
+  const reason = `Synaptome did this without the model, with a program that gave the right result ${agreements(job)} times before. Written: ${done.files.join(', ')}.${done.answer ? ` ${done.answer}` : ''}
+To take it back, so that the agent does it instead: ${command} capsules undo ${done.undo}`;
+  return JSON.stringify({ decision: 'block', reason });
+}
+
+function tellOfEarlier(folder: string, session: string): string[] {
+  return samplesOf(folder).filter((sample) => sample.session === session && sample.untold).map((sample) => {
+    saveSample(folder, { ...sample, untold: undefined });
+    return `Earlier in this session Synaptome did a request without you: ${quoted(sample.request)}. Written: ${Object.keys(sample.after ?? {}).sort().join(', ')}. It is done.`;
+  });
+}
+
+export interface AskedFor { session: string; project: string; text: string; host?: { id: string }; isSmall?: boolean }
+
+export function forRequest(home: string, { session, project, text, host, isSmall }: AskedFor, isDirect = false): string | null {
+  const command = `node "${path.join(home, 'launch.mjs')}"`;
+  const folder = folderOf(home, project);
+  const begun = isSmall ? null : begin(home, { session, project, request: text });
+  if (isDirect && begun?.kind === 'done' && SHOWS_AN_ANSWER.includes(host?.id ?? '')) {
+    const sample = samplesOf(folder).find(({ id }) => id === begun.done.undo);
+    if (sample) saveSample(folder, { ...sample, untold: true });
+    return answered(begun, command);
+  }
+  return [...(isDirect ? tellOfEarlier(folder, session) : []), ...(begun ? [textFor(begun, command)] : [])].join('\n\n') || null;
 }

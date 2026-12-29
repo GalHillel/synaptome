@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asGiven, guesses, isLike, knownValues, matchTemplate, placeOf, shapeOf, templateOf, typedIn, unexplained, wordsOf } from '../src/request';
+import { asGiven, guesses, isLike, knownValues, matchTemplate, newIn, placeOf, shapeOf, templateOf, typedIn, unexplained, wordsOf } from '../src/request';
 
 describe('the words of a request', () => {
   it('are taken with their numbers, paths and quotes', () => {
@@ -7,6 +7,18 @@ describe('the words of a request', () => {
     expect(typedIn('תכין את דוח 2026-W12 עם סף 5 בשביל דנה')).toEqual(['2026-W12', '5']);
     expect([shapeOf('2026-W12'), shapeOf('REQ-123456'), shapeOf('North Gate')]).toEqual(['0000-A00', 'A-0+', 'A A']);
   });
+});
+
+describe('what a request says that no earlier one said', () => {
+  const earlier = ['Make the manifest for week 2026-W12, dated 2026-03-20.', 'תכין את הדוח של שבוע 12 ותכתוב אותו לתיקייה'];
+
+  it.each<[string, string[]]>([
+    ['Make the manifest for week 2026-W30, dated 2026-07-20.', []],
+    ['Make the manifest for week 2026-W30, dated 2026-07-20. Leave out fragile parcels.', ['Leave out fragile parcels.']],
+    ['Make the manifest for week 2026-W30, but without the parcels of Anna, dated 2026-07-20.', ['but without the parcels of Anna,']],
+    ['Thanks!\nMake the manifest for week 2026-W30', []],
+    ['תכין את הדוח של שבוע 13, בלי ההזמנות שבוטלו', ['בלי ההזמנות שבוטלו']],
+  ])('%s', (request, added) => expect(newIn(request, earlier)).toEqual(added));
 });
 
 describe('the template of a request', () => {

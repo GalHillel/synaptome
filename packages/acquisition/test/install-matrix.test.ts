@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AdapterRegistry, buildAdapterRegistry, claudeCodeAdapter } from '@synaptome/adapters';
 import { type CandidateDraft, type DiscoveryConnector, type FetchedFile, getCandidate, hashFiles, listNotifications, readTree, sha256, tempSystem, setSetting } from '@synaptome/core';
 import { ConnectorRegistry, checkUpdates, scan, syncSources } from '@synaptome/discovery';
-import { type Deps, applyUpdate, approve, inspectUpdate, promotionPolicy, downgrade, evaluateCandidate, getInstallation, hostLockKey, install, listInstallations, rollback, treeDigest, uninstall, withHostLock } from '../src/index';
+import { type Deps, applyUpdate, approve, checkInstallations, inspectUpdate, promotionPolicy, downgrade, evaluateCandidate, getInstallation, hostLockKey, install, listInstallations, rollback, treeDigest, uninstall, withHostLock } from '../src/index';
 import { reported, startTogether } from './fixtures/start-together';
 
 const ROOT = path.resolve(__dirname, '..', '..', '..');
@@ -193,6 +193,21 @@ describe('install matrix', () => {
     const rb = rollback(sys, deps, v2.id, { force: true });
     expect(fs.readFileSync(path.join(rb.preserved!, 'SKILL.md'), 'utf8')).toContain('My own note.');
     expect(fs.readFileSync(path.join(sandboxTarget(), 'SKILL.md'), 'utf8')).not.toContain('Second edition');
+  });
+
+  it('still protects edits that came back with a rollback', async () => {
+    const id = await discover('acme/release-notes');
+    await evaluateCandidate(sys, deps, id);
+    const [v1, v2] = await upgradeToV2(id);
+    rollback(sys, deps, v2.id);
+    fs.appendFileSync(path.join(sandboxTarget(), 'SKILL.md'), '\nMy own note.\n');
+    const again = install(sys, deps, 'acme.release-notes', { host: 'claude-code', scope: 'sandbox', force: true });
+    expect(rollback(sys, deps, again.id).restored).toBe(v1.id);
+    expect(fs.readFileSync(path.join(sandboxTarget(), 'SKILL.md'), 'utf8')).toContain('My own note.');
+    expect(checkInstallations(sys, deps).map((c) => c.state)).toEqual(['modified']);
+    expect(() => uninstall(sys, deps, v1.id)).toThrow(/changed after Synaptome installed it; nothing was removed/);
+    const gone = uninstall(sys, deps, v1.id, { force: true });
+    expect(fs.readFileSync(path.join(gone.preserved!, 'SKILL.md'), 'utf8')).toContain('My own note.');
   });
 
   it('installations recorded before fingerprints existed are still protected against losing edits', async () => {

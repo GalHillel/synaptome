@@ -49,7 +49,7 @@ afterAll(() => {
 describe('built distribution', () => {
   it('contains only JavaScript, the web assets and a build record, with no TypeScript, no tsx and no repository path', () => {
     const all = fs.readdirSync(out, { recursive: true }).map(String).map((f) => f.replace(/\\/g, '/')).sort();
-    const files = all.filter((f) => !/^(hook\/chunk-[\w-]+\.mjs$|(capsules|checks|code|encoder|files|language|output|plugin|rename|status)(\/|$))/.test(f));
+    const files = all.filter((f) => !/^(hook\/chunk-[\w-]+\.mjs$|(capsules|checks|code|data|encoder|files|language|output|placing|plugin|rename|status)(\/|$))/.test(f));
     expect(all).toContain('encoder/ort-wasm-simd-threaded.wasm');
     expect(all.filter((f) => f.startsWith('language/'))).toEqual(['language/english.txt', 'language/hebrew-words.txt']);
     expect(all.filter((f) => f.startsWith('plugin/'))).toEqual(fs.readdirSync(path.join(ROOT, 'packages/service/plugin')).sort().map((f) => `plugin/${f}`));
@@ -60,15 +60,17 @@ describe('built distribution', () => {
     expect(hook.join('\n')).not.toMatch(/Dynamic require of/);
     expect(all.filter((f) => f.startsWith('code/'))).toEqual(['code/index.mjs']);
     expect(fs.statSync(path.join(out, 'code/index.mjs')).size).toBeLessThan(40_000);
+    expect(all.filter((f) => f.startsWith('data/'))).toEqual(['data/index.mjs']);
+    expect(fs.statSync(path.join(out, 'data/index.mjs')).size).toBeLessThan(15_000);
     expect(all.filter((f) => f.startsWith('files/'))).toEqual(['files/index.mjs']);
     expect(fs.statSync(path.join(out, 'files/index.mjs')).size).toBeLessThan(25_000);
-    for (const name of ['capsules', 'checks', 'code', 'rename']) expect(fs.readFileSync(path.join(out, name, 'index.mjs'), 'utf8'), name).toMatch(/from"\.\.\/files\/index\.mjs"/);
+    for (const name of ['capsules', 'checks', 'code', 'data', 'rename']) expect(fs.readFileSync(path.join(out, name, 'index.mjs'), 'utf8'), name).toMatch(/from"\.\.\/files\/index\.mjs"/);
     expect(all.filter((f) => f.startsWith('output/'))).toEqual(['output/index.mjs']);
     expect(fs.statSync(path.join(out, 'output/index.mjs')).size).toBeLessThan(15_000);
-    expect(all.filter((f) => /^(capsules|checks|status)\//.test(f))).toEqual(['capsules/index.mjs', 'checks/index.mjs', 'status/index.mjs']);
+    expect(all.filter((f) => /^(capsules|checks|placing|status)\//.test(f))).toEqual(['capsules/index.mjs', 'checks/index.mjs', 'placing/index.mjs', 'status/index.mjs']);
     expect(fs.statSync(path.join(out, 'checks/index.mjs')).size).toBeLessThan(25_000);
     expect(fs.statSync(path.join(out, 'capsules/index.mjs')).size).toBeLessThan(50_000);
-    for (const name of ['capsules', 'checks', 'status']) expect(hook.join('\n')).toContain(`import("../${name}/index.mjs")`);
+    for (const name of ['capsules', 'checks', 'data', 'placing', 'status']) expect(hook.join('\n')).toContain(`import("../${name}/index.mjs")`);
     expect(hook.join('\n')).toMatch(/import\("\.\.\/output\/index\.mjs"\)/);
     expect(hook.join('\n')).toMatch(/import\("\.\.\/code\/index\.mjs"\)/);
     expect(hook.join('\n')).not.toMatch(/from"\.\.\/code\/index\.mjs"/);

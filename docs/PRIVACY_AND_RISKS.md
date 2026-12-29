@@ -27,8 +27,14 @@ history. Without `--yes` it only shows what would go. Deleted text is overwritte
 `secure_delete`) and the write-ahead log is emptied, so it does not linger. Capabilities, audits, policy decisions and
 your verdicts are not history of your work and stay. Conversations are never stored.
 
+**Counting tokens.** `synaptome usage` reads the logs that Claude Code, Codex and OpenCode keep on this computer. It shows numbers, models, folders, session ids and names of tools, never the words of a session, and it
+stores and sends nothing.
+
 **Reading your existing skills.** `synaptome inventory` reads the `skills` folder of Claude Code (in `~/.claude`, or in
-`CLAUDE_CONFIG_DIR` when that is set) and installed plugin skill folders to index and audit them. It writes nothing there.
+`CLAUDE_CONFIG_DIR` when that is set), installed plugin skill folders, and the user skill folders of the other supported
+agents, such as `~/.agents/skills` and `~/.config/opencode/skills`, to index and audit them. It writes nothing there.
+Permission to approve skills of the computer without asking covers the other agents' folders only when
+`autonomy.inventoryRoots` names them.
 
 **Not built:** encryption at rest (the home is protected by your account's file permissions).
 
@@ -39,7 +45,7 @@ your verdicts are not history of your work and stay. Conversations are never sto
 | 1 | An agent does not ask Synaptome, so the registry adds little | Medium | High | A prompt hook where the host has one; seen working in OpenCode ([BENCHMARKS.md](BENCHMARKS.md)) | Not measured in Claude Code |
 | 2 | The router misses a fitting capability or picks a poor one | High | Medium | Rarity weighting, stated reasons, near matches, learning from observed use and your verdicts | In a large registry a fitting skill is missed about half the time |
 | 3 | Static audit misses a malicious skill | Medium | High | Tier B always needs approval; real installs need explicit confirmation and budget; snapshots pinned | No sandboxed execution, no dependency data |
-| 4 | Static audit blocks legitimate skills | Medium | Low | Findings shown with file and line; cautionary prose lowered a level | Rules need tuning against more samples |
+| 4 | Static audit blocks legitimate skills | Medium | Low | Findings shown with file and line; a finding is lowered a level where the sentence forbids or describes the act | Rules need tuning against more samples |
 | 5 | A Forge evaluation overstates usefulness | Medium | Medium | Held-out cases by another author, sample size stored with every run, the gate still applies | Few cases |
 | 6 | Licence misjudged | Low | High | Licence from text only; unknown never passes; acceptance recorded with a reason | Pattern-based detection of a fixed set of licences |
 | 7 | Third-party proprietary material redistributed without written permission | Low | High | No third-party proprietary code or text in the repository; ingested copies stay in the local quarantine and are never redistributed | The licences of bundled packages are listed in `THIRD_PARTY_LICENSES.md`, written by the build |

@@ -181,6 +181,12 @@ function readDetails(sys: Sys, model: string, known: Map<string, Head>, ids: str
   if (unread.length) for (const { id, ...rest } of sys.db.all<Details & { id: string }>(`SELECT m.capability_id id, m.sentences, m.details ${STORED}`, JSON.stringify(unread), model)) known.get(id)!.rest = rest;
 }
 
+export function notLearnedYet(sys: Sys, model: string, skills: { capabilityId: string }[]): Set<string> {
+  if (!skills.length) return new Set();
+  const { known } = headsOf(sys, model);
+  return new Set(skills.map((s) => s.capabilityId).filter((id) => !known.has(id)));
+}
+
 export const readHeads = (sys: Sys, model: string): number => headsOf(sys, model).known.size;
 
 const mean = (values: number[]) => values.reduce((sum, x) => sum + x, 0) / values.length;

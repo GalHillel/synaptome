@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { proven, readSessions } from '../../../scripts/v2-gate/sessions.mjs';
+import { sessionFolder } from '../../../scripts/proof/folders';
 import { aboutRun } from '../../../scripts/proof/run';
 
 interface Turn { status?: number; use?: { input: number; output: number } | null; counted?: { input: number; output: number } }
@@ -14,9 +15,9 @@ let folder: string;
 beforeEach(() => { folder = fs.mkdtempSync(path.join(os.tmpdir(), 'session-gate-')); });
 afterEach(() => fs.rmSync(folder, { recursive: true, force: true }));
 
-function keep(job: string, asked: Asked[], about: object = {}) {
+function keep(job: string, asked: Asked[], about: { round?: number } & Record<string, unknown> = {}) {
   const lines = asked.map(({ turns = [{ use: { input: 90, output: 10 } }], said = {}, ...a }) => {
-    const requests = path.join(folder, job, `${a.task}-${job}`, 'requests');
+    const requests = path.join(folder, job, sessionFolder(a.task, job, about.round), 'requests');
     fs.mkdirSync(requests, { recursive: true });
     fs.writeFileSync(path.join(requests, 'turns.jsonl'), turns.map((t, i) => JSON.stringify({ n: i + 1, protocol: 'chat', status: t.status ?? 200, use: t.use ?? null })).join('\n'));
     fs.writeFileSync(path.join(requests, 'counted.json'), JSON.stringify(Object.fromEntries(turns.flatMap((t, i) => (t.counted ? [[i + 1, t.counted]] : [])))));
@@ -56,6 +57,15 @@ describe('the raw evidence of the sessions', () => {
     expect(problems()).toEqual(['layer: it tried single settings and is no proof: code.map=true', 'model: other settings than the frozen ones: model, minutes', 'old, a: another package', 'skills, a: other skills than the chosen ones']);
   });
 
+  it('finds the requests of a later round, and of a version that is repeated in it', () => {
+    keep('second', [{ task: 'a', round: 2 }, { task: 'copy-4', type: 'copy', round: 5 }], { round: 2 });
+    keep('third', [{ task: 'a', round: 3 }], { round: 3 });
+    keep('first', [{ task: 'copy-4', type: 'copy', round: 5 }], { round: 1 });
+    expect(problems()).toEqual([]);
+    fs.renameSync(path.join(folder, 'third', 'a-third-3'), path.join(folder, 'third', 'a-third'));
+    expect(problems()).toEqual(['third, a: its requests are missing']);
+  });
+
   it('refuses missing evidence', () => {
     expect(problems()).toEqual(['no session was recorded']);
     keep('one', [{ task: 'a' }, { task: 'b', synaptome: true, said: { total: 0, turns: 0 } }]);
@@ -69,8 +79,8 @@ describe('the raw evidence of the sessions', () => {
     fs.writeFileSync(file, 'content');
     const sha = createHash('sha256').update('content').digest('hex');
     const env = { AGENT: 'agent@1', RUNTIME_SHA256: 'r1', MODEL_SHA256: 'm1' };
-    expect(aboutRun({ arm: 'clean', context: 1, minutes: 2 }, { package: file, skills: file }, env)).toEqual({ arm: 'clean', context: 1, minutes: 2, agent: 'agent@1', runtime: 'r1', model: 'm1', package: sha, crowd: sha });
-    expect(aboutRun({ arm: 'clean', context: 1, minutes: 2 }, {}, {})).toMatchObject({ agent: null, package: null, crowd: null });
+    expect(aboutRun({ arm: 'clean', context: 1, minutes: 2 }, { package: file, skills: file }, env)).toEqual({ arm: 'clean', round: 1, context: 1, minutes: 2, agent: 'agent@1', runtime: 'r1', model: 'm1', package: sha, crowd: sha });
+    expect(aboutRun({ arm: 'clean', context: 1, minutes: 2, round: 3 }, {}, {})).toMatchObject({ round: 3, agent: null, package: null, crowd: null });
     expect(aboutRun({ arm: 'clean', context: 1, minutes: 2, changed: ['without ranking'] }, {}, {})).toHaveProperty('changed', ['without ranking']);
   });
 });

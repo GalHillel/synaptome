@@ -9,6 +9,7 @@ export interface Call extends Tokens {
   longWrite: number | null;
   reasoning: number | null;
   helper: boolean;
+  cost: number | null;
 }
 
 export interface Reading { calls: Call[]; files: number; skippedLines: number; warnings: string[] }

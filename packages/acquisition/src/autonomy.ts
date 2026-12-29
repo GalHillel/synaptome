@@ -108,6 +108,7 @@ export function evaluateAutonomy(sys: Sys, deps: Deps, capabilityId: string, opt
     try {
       const where = realPathOf(path.dirname(dir));
       if (a.inventoryRoots.length && !a.inventoryRoots.some((r) => isInside(where, r))) return out('DENY', [`it is outside the folder the owner's scope covers (${a.inventoryRoots.join(', ')})`], {}, 'host-install');
+      if (!a.inventoryRoots.length && !cap.record.platforms.includes('claude-code')) return out('DENY', [`it is in a folder of other agents (${cap.record.platforms.join(', ')}), which the owner's scope does not name; add it to autonomy.inventoryRoots`], {}, 'host-install');
       tree = hostTree(dir);
     } catch (e: any) {
       return out('DENY', [`cannot be read: ${e.message}`], {}, 'host-install');

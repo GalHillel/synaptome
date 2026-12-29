@@ -8,6 +8,7 @@ import { registerPromotedSources } from './loop-b-tools';
 import { type GitHubConnector, createGitHubConnector } from './github';
 import type { FetchLike } from './github-api';
 import { createLocalClaudeConnector } from './local-host';
+import { hostEnv, skillFolders } from '@synaptome/hosts';
 import { createMarketplaceConnector } from './marketplace';
 import { createMcpRegistryConnector } from './mcp-registry';
 import { createBlockedConnector, createNpmConnector } from './npm';
@@ -49,7 +50,7 @@ function codedConnectors(sys: Sys, opts: RegistryOptions): { reg: ConnectorRegis
   const reg = new ConnectorRegistry()
     .register(github)
     .register(createMcpRegistryConnector({ fetchImpl: opts.fetchImpl }))
-    .register(createLocalClaudeConnector({ claudeRoot: opts.claudeRoot }))
+    .register(createLocalClaudeConnector({ claudeRoot: opts.claudeRoot, folders: () => skillFolders(hostEnv(), sys.home) }))
     .register(
       createRepoListConnector({
         id: 'official-skills',

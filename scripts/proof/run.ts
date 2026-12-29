@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Session } from './analyse.ts';
+import { sessionFolder } from './folders.ts';
 import { type MeteredSession, meter, modelServerCount, modelServerLayout } from './meter.ts';
 import { startRecorder } from './recorder.ts';
 import { checkTools } from './tools-check.ts';
@@ -16,6 +17,8 @@ export interface RunOptions { tasks: ProofTask[]; folder: string; server: string
 export interface Installed { program: string; seed?: string; settings?: string[] }
 export interface Container { image: string; network: string; address: string }
 
+const ENCODER_FOLDER = 'encoder';
+const LONGEST_INVENTORY_MS = 900_000;
 const SUBJECTS = ['invoices', 'warehouse maps', 'press releases', 'garden plans', 'music scores', 'tax letters', 'train schedules', 'museum labels', 'bread recipes', 'weather charts'];
 
 export function crowdedSkills(folder: string, count: number): void {
@@ -34,8 +37,10 @@ export function sessionOf(task: RunTask, r: TaskResult, crowd: number, synaptome
 }
 
 const signature = (file?: string) => (file ? createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null);
-export function aboutRun(o: Pick<RunOptions, 'arm' | 'context' | 'minutes'> & { changed?: string[] }, files: { package?: string; skills?: string }, env: NodeJS.ProcessEnv = process.env) {
-  return { arm: o.arm, context: o.context, minutes: o.minutes, agent: env.AGENT ?? null, runtime: env.RUNTIME_SHA256 ?? null, model: env.MODEL_SHA256 ?? null, package: signature(files.package), crowd: signature(files.skills), ...(o.changed?.length ? { changed: o.changed } : {}) };
+export function aboutRun(o: Pick<RunOptions, 'arm' | 'context' | 'minutes' | 'round'> & { changed?: string[] }, files: { package?: string; skills?: string }, env: NodeJS.ProcessEnv = process.env) {
+  const effort = env.LLAMA_ARG_REASONING_EFFORT || 'default';
+  const changed = [...(o.changed ?? []), ...(effort === 'default' ? [] : [`effort ${effort}`])];
+  return { arm: o.arm, round: o.round ?? 1, context: o.context, minutes: o.minutes, agent: env.AGENT ?? null, runtime: env.RUNTIME_SHA256 ?? null, model: env.MODEL_SHA256 ?? null, package: signature(files.package), crowd: signature(files.skills), ...(changed.length ? { changed } : {}) };
 }
 
 export function inContainer({ image, network }: Container, name: string, mounts: Record<string, string>, env: Record<string, string>, command: string[]): string[] {
@@ -66,8 +71,10 @@ function verdict(task: ProofTask, project: string): { solved: boolean; problem?:
 export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
   const results: TaskResult[] = [];
   const library = new Map<string, string>();
+  const crowded = !!(o.skills || o.crowd);
+  const prepared = path.join(o.folder, 'prepared');
   for (const task of o.tasks as RunTask[]) {
-    const dir = path.join(o.folder, `${task.id}-${o.arm}${(o.round ?? 1) > 1 ? `-${o.round}` : ''}`);
+    const dir = path.join(o.folder, sessionFolder(task.id, o.arm, o.round));
     const learned = path.join(dir, 'synaptome');
     const saved = path.join(dir, 'result.json');
     if (fs.existsSync(saved)) {
@@ -84,7 +91,7 @@ export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
       fs.mkdirSync(path.dirname(path.join(project, file)), { recursive: true });
       fs.writeFileSync(path.join(project, file), text);
     }
-    if (o.skills) fs.cpSync(o.skills, path.join(config, 'opencode', 'skills'), { recursive: true });
+    if (o.skills) fs.cpSync(o.skills, path.join(config, 'opencode', 'skills'), { recursive: true, preserveTimestamps: true });
     else if (o.crowd) crowdedSkills(path.join(config, 'opencode', 'skills'), o.crowd);
     const recorder = await startRecorder({ target: o.server, folder: path.join(dir, 'requests'), host: o.container?.address });
     const model = `local/${o.model}`;
@@ -100,7 +107,7 @@ export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
     const mounts: Record<string, string> = { '/work': project, '/account': home };
     const start = (label: string, command: string[], env: Record<string, string>) => (o.container ? inContainer(o.container, label, mounts, env, command) : command);
     if (o.synaptome) {
-      const before = (task.family && library.get(task.family)) || o.synaptome.seed;
+      const before = (task.family && library.get(task.family)) || o.synaptome.seed || (fs.existsSync(prepared) ? prepared : undefined);
       if (before) fs.cpSync(before, learned, { recursive: true });
       else fs.mkdirSync(learned);
       if (task.family) library.set(task.family, learned);
@@ -111,11 +118,21 @@ export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
         if (r.status !== 0) throw new Error(`the plugin library of the agent was not placed for ${task.id}: ${(r.stderr || r.error?.message || '').slice(-400)}`);
       }
       const [program, data, place] = o.container ? [`/opt/synaptome/${path.basename(o.synaptome.program)}`, '/synaptome', '/work'] : [o.synaptome.program, learned, project];
-      const steps = [['hosts', 'connect', 'opencode', '--project', place, '--yes'], ...chosen.filter((setting) => !inEnvironment(setting)).map((setting) => ['config', 'set', ...setting])];
+      const learns = fs.existsSync(path.join(path.dirname(o.synaptome.program), ENCODER_FOLDER));
+      const steps = [
+        ...(crowded ? [['--json', 'inventory', ...(learns ? ['--learn'] : [])]] : []),
+        ['hosts', 'connect', 'opencode', '--project', place, '--yes'],
+        ...chosen.filter((setting) => !inEnvironment(setting)).map((setting) => ['config', 'set', ...setting]),
+      ];
       for (const [i, step] of steps.entries()) {
         const [file, ...args] = start(`${name}-step-${i}`, ['node', program, '--home', data, ...step], agentEnv);
-        const r = spawnSync(file, args, { cwd: project, encoding: 'utf8', timeout: 120_000, env: { ...process.env, ...agentEnv, SYNAPTOME_HOST_HOME: home } });
+        const r = spawnSync(file, args, { cwd: project, encoding: 'utf8', timeout: step.includes('inventory') ? LONGEST_INVENTORY_MS : 120_000, env: { ...process.env, ...agentEnv, SYNAPTOME_HOST_HOME: home } });
         if (r.status !== 0) throw new Error(`Synaptome was not connected for ${task.id}: ${step.join(' ')}: ${(r.stderr || r.error?.message || r.stdout).slice(-400)}`);
+        if (!step.includes('inventory')) continue;
+        const { scanned, failed } = JSON.parse(r.stdout);
+        const placed = fs.readdirSync(path.join(config, 'opencode', 'skills')).length;
+        if (scanned - failed !== placed) throw new Error(`Synaptome knows ${scanned - failed} of the ${placed} skills that ${task.id} was given`);
+        if (!before && o.container) fs.cpSync(learned, prepared, { recursive: true });
       }
     }
     const command = [...(o.command ?? ['opencode', 'run', '--format', 'json', '--auto', '-m', model]), task.prompt];
@@ -186,7 +203,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const skills = option('skills');
   const [arm, context, minutes] = [option('arm', 'plain')!, Number(option('context', '65536')), Number(option('minutes', '40'))];
   fs.mkdirSync(folder, { recursive: true });
-  fs.writeFileSync(path.join(folder, 'about.json'), `${JSON.stringify(aboutRun({ arm, context, minutes, changed: [...settings, ...(withRanking ? [] : ['without ranking'])] }, { package: archive, skills: option('skills-list') }))}\n`);
+  fs.writeFileSync(path.join(folder, 'about.json'), `${JSON.stringify(aboutRun({ arm, context, minutes, round: Number(option('round', '1')), changed: [...settings, ...(withRanking ? [] : ['without ranking'])] }, { package: archive, skills: option('skills-list') }))}\n`);
   const common = { folder: path.resolve(folder), model, context, minutes, arm, container, synaptome: program ? { program, seed: seed && path.resolve(seed), settings } : undefined };
   await checkTools(common, runTasks);
   const results = await runTasks({ ...common, tasks: process.argv.includes('--tools-only') ? [] : tasks.filter((t) => !only || only.includes(t.id)), server: option('server', 'http://127.0.0.1:8080')!, crowd: Number(option('crowd', '0')), skills: skills && path.resolve(skills), round: Number(option('round', '1')) });

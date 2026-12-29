@@ -22,7 +22,21 @@ describe('the shape of a file', () => {
     ['a text with one more of the same', 'a.txt', 'open: a1, a2\n', 'open: a1, a2, a3, a4\n', null],
     ['a text with a new sentence', 'a.md', 'Weigh each parcel.\n', 'Weigh each parcel.\nAdd 250 g for glass.\n', 'a 0 a.'],
     ['an empty file', 'a.txt', 'x\n', '\n', 'empty'],
+    ['a text whose field has another name', 'a.txt', 'Customer: Anna\nTotal: 500\n', 'Customer: Ben\nDeposit: 700\n', 'no "Total" any more'],
+    ['a text whose field is written with "="', '.env', 'LIMIT=5\nNAME=x\n', 'QUOTA=5\nNAME=x\n', 'no "LIMIT" any more'],
+    ['a list of fields in one line', 'a.log', 'user=anna, sum=5\n', 'user=ben, tax=7\n', 'no "sum" any more'],
+    ['a YAML file with another name', 'a.yaml', 'order:\n  total_net: 5\n', 'order:\n  total_gross: 5\n', 'no "total_net" any more'],
+    ['an XML file with another tag', 'a.xml', '<order><net>5</net></order>\n', '<order><gross>5</gross></order>\n', 'no "net" any more'],
+    ['a text with the same fields and other values', 'a.txt', 'Customer: Anna\nTotal: 500\n', 'Customer: Ben\nTotal: 700\n', null],
+    ['an address and a time are not fields', 'a.txt', 'see https://a.test at 10:30\n', 'see http://b.test at 11:45\n', null],
   ])('is compared: %s', (_, name, before, now, found) => expect(newShape(name, now, [before])).toBe(found));
+
+  it('asks only for the names that every example has', () => {
+    const seen = ['# Payments\nAnna: 5\nTotal: 5\n', '# Payments\nBen: 7\nTotal: 7\n'];
+    expect(newShape('a.md', '# Payments\nCleo: 9\nTotal: 9\n', seen)).toBeNull();
+    expect(newShape('a.md', '# Payments\nCleo: 9\nDeposit: 9\n', seen)).toBe('no "Total" any more');
+    expect(newShape('a.md', '# Refunds\nCleo: 9\nTotal: 9\n', seen)).toBe('no "# Payments" any more');
+  });
 });
 
 describe('two results', () => {

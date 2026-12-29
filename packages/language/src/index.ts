@@ -4,7 +4,7 @@ import { inHebrewLetters } from './latin-hebrew';
 import { ENGLISH_WORDS, wordsIn } from './places';
 
 export * from './places';
-export { isSmallStep } from './small-step';
+export { WORD_PLACES, smallness, wordPlaces } from './small-step';
 
 export interface Reading {
   text: string;

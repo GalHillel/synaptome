@@ -33,7 +33,8 @@ release notes unless you ask otherwise.
 ## Known limits (not vulnerabilities)
 
 - The audit is static pattern matching. It can miss obfuscation it has no rule for and flags some security writing
-  that quotes attacks; cautionary prose lowers a finding but never hides it.
+  that quotes attacks; cautionary prose lowers a finding but never hides it. A harmful instruction in plain words
+  can still pass without a finding; on texts the rules were not written with, 15 of 40 were noticed (D-154).
 - Executable capability content is never tested dynamically, because no strong isolation provider is available; it
   always needs a person's approval.
 - Upstream releases are pinned and hashed, not signature-verified; capability dependencies are recorded, not checked

@@ -68,6 +68,21 @@ describe('files that an agent may not read', () => {
     expect(openIn(opencode({ permission: { read: { '*private*': 'deny' } } }), 'src')).toEqual(['b.ts', 'keys.json']);
   });
 
+  it('are compared with a rule of OpenCode by their place in the project, not by the folder that holds the project', () => {
+    top = path.join(top, 'private');
+    const denied = opencode({ permission: { read: { '*private*': 'deny' } } });
+    expect(openIn(denied)).toEqual(without('private/c.md', 'src/private/d.md'));
+    expect(openIn(denied, 'src')).toEqual(['b.ts', 'keys.json']);
+    top = path.dirname(top);
+  });
+
+  it('stay closed by a place from the top of the project, and by a whole path, whatever a later rule opens', () => {
+    expect(openIn(opencode({ permission: { read: { 'src/private/*': 'deny' } } }), 'src')).toEqual(['b.ts', 'keys.json']);
+    const whole = path.join(top, `project-${made + 1}`).replaceAll('\\', '/');
+    expect(openIn(opencode({ permission: { read: { [`${whole}/src/*`]: 'deny' } } }))).toEqual(without('src/keys.json', 'src/b.ts', 'src/private/d.md'));
+    expect(openIn(opencode({ permission: { read: { '*keys.json': 'deny', [`${path.dirname(whole)}/*`]: 'allow' } } }))).toEqual(without('keys.json', 'src/keys.json'));
+  });
+
   it('are left out by the rules of OpenCode in both forms, where the last rule that fits wins', () => {
     expect(openIn(opencode({ permission: { read: { '*': 'allow', '*keys.json': 'deny', 'src/keys.json': 'allow' } } }))).toEqual(without('keys.json'));
     expect(openIn({ 'opencode.jsonc': '{\n  // closed\n  "permissions": [{ "action": "read", "resource": "private/*", "effect": "ask" },],\n}' })).toEqual(without('private/c.md'));

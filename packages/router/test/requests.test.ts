@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { estimateTokens, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
-import { classifyIntent, evidenceStrategy, listGaps, near, nearMatches, recordOutcome, renderHostContext, routeTask } from '../src/index';
+import { classifyIntent, evidenceStrategy, listGaps, joinWords, near, recordOutcome, renderHostContext, routeTask } from '../src/index';
 
 let sys: ReturnType<typeof tempSystem>;
 beforeEach(() => {
@@ -63,7 +63,7 @@ describe('the same registry gives the same answer', () => {
     skill('b.twin', 'invoice-reader', text, { tags: ['invoice', 'pdf'] });
     skill('a.twin', 'invoice-reader', text, { tags: ['invoice', 'pdf'] });
     expect(pick('Extract the totals from these invoice PDF files into a table')[0]).toBe('a.twin');
-    expect(nearMatches(sys, 'Extract the totals from these invoice PDF files into a table')[0].capabilityId).toBe('a.twin');
+    expect(joinWords(sys, { ...evidenceStrategy(sys).route('Extract the totals from these invoice PDF files into a table'), selected: [] }).near![0].capabilityId).toBe('a.twin');
   });
 });
 

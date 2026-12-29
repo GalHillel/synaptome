@@ -66,14 +66,15 @@ loads it from `code/index.mjs`, a bundle of its own, only when `code.inRequest` 
 step. `hook-code.ts` puts the text after the chosen skills and keeps in `cache/code` what a session was already given. `map.ts`
 lists the project for the first request (`code.map`), `code.whole` brings a small project in full instead (D-134), and `searched.ts` finds definitions for a search of the agent
 (`code.inSearch`, hook `after-tool`, D-132). The same hook can give the small files of a
-short search result with the result (`code.ahead`), and the outline of a large file at its first read (`code.outline`, D-146).
+short search result with the result (`code.ahead`), the outline of a large file at its first read (`code.outline`, D-146), and
+what a large table or log holds at its first read (`code.data`, D-162; `rows.ts` reads the table, `columns.ts` describes it).
 
 `closed.ts` reads the rules with which a person closes files to an agent, and `project-files.ts` leaves such files out for every feature that reads a
 project (D-149). Both are in `files/index.mjs`, which the bundles for code, capsules, checks and renames load.
 
 `rename.ts` gives a definition of a JavaScript or TypeScript project another name (D-148), for `synaptome rename`. It is a bundle of its own,
 `rename/index.mjs`, because it holds the TypeScript compiler; only that command loads it. `renaming.ts` tells the agent about the command
-(`code.rename`), without the compiler.
+(`code.rename`), without the compiler. `lean.ts` gives a request for something new a short rule, once in a session (`code.lean`, D-151).
 
 `packages/output` shortens what a command printed (D-133). `shorten.ts` is a pure function of the command, its text and its exit
 code; `rare.ts` drops lines whose form repeats, `search.ts`, `git.ts` and `json.ts` know their kinds of output; `kept.ts` keeps the
@@ -83,14 +84,17 @@ whole text in `cache/output`, and `synaptome output KEY` prints it. The hook `af
 project before and after a request, `request.ts` compares requests and finds what changes between them, `begin.ts` decides at the
 start of a request, `learn.ts` takes a program that the agent wrote, `finish.ts` compares it with what was done without it.
 `sandbox.ts` runs a program in a process without rights, `entry.ts` and `shape.ts` stop it when a file is not like the earlier ones,
-`write.ts` writes all of its files or none and can take them back. The hook loads it from `capsules/index.mjs`.
+`write.ts` writes all of its files or none and can take them back. With `capsules.direct` on, `text.ts` answers the person
+without a call of the model in the agents that can show it (D-153). The hook loads it from `capsules/index.mjs`.
 
 `packages/checks` runs the check of a project after an edit (D-141), only when `checks.afterEdit` is on. `command.ts` decides whether
 a command is nothing but a check and finds the one of a project, `run.ts` runs it with a time limit and ends all of its processes,
 `failure.ts` keeps the lines that say why it failed, and `index.ts` holds what a session did. The hook loads it from `checks/index.mjs`.
 
-`packages/usage` counts the tokens of Claude Code and Codex from their own logs (D-144), for `synaptome usage`. `claude.ts` and
-`codex.ts` turn a log into one row for each call to a model, and `index.ts` adds the rows up.
+`packages/usage` counts the tokens of Claude Code, Codex and OpenCode from their own logs (D-144, D-159), for `synaptome usage`. `opencode.ts` reads a
+database, and `prices.ts` holds the public prices with their date. `claude.ts` and
+`codex.ts` turn a log into one row for each call to a model, and `index.ts` adds the rows up. `sources.ts` shares the context of each call
+of Claude Code between what caused it (D-150).
 
 ## Languages
 

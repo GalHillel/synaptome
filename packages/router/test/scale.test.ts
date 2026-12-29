@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { listCapabilities, tempSystem, upsertCapability } from '@synaptome/core';
-import { nearMatches, routeTask } from '../src/index';
+import { decideRoute, joinWords, routeTask } from '../src/index';
 
 const TOPICS = ['react', 'postgres', 'docker', 'invoice', 'playwright', 'kafka', 'figma', 'terraform'];
 let sys: ReturnType<typeof tempSystem>;
@@ -27,7 +27,8 @@ describe('a large registry', () => {
   it('answers an ordinary request in well under a tenth of a second', () => {
     const request = 'review the react component and explain what to change before the release';
     expect(took(() => routeTask(sys, request, {}))).toBeLessThan(150);
-    expect(took(() => nearMatches(sys, request))).toBeLessThan(150);
+    const decided = decideRoute(sys, request);
+    expect(took(() => joinWords(sys, decided))).toBeLessThan(150);
   });
 
   it('answers a request with a pasted log of hundreds of new words without a stall', () => {

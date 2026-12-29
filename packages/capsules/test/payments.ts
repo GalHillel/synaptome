@@ -30,8 +30,7 @@ export function payments() {
   let sessions = 0;
 
   const report = (week: string, amount: number) => `Anna: ${amount}\nBen: 5\ntotal: ${amount + 5}\n`;
-  const ask = (week: string, { amount = 10, request = requestFor(week), input }: { amount?: number; request?: string; input?: string } = {}) => {
-    const session = `s${++sessions}`;
+  const ask = (week: string, { amount = 10, request = requestFor(week), input, session = `s${++sessions}` }: { amount?: number; request?: string; input?: string; session?: string } = {}) => {
     put(`payments/${week}.csv`, input ?? `name,amount\nBen,5\nAnna,${amount}\n`);
     return { session, begun: begin(home, { session, project, request }), end: () => finish(home, { session, project }) };
   };

@@ -9,6 +9,7 @@
   "dependencies": {
     "@synaptome/core": "*",
     "@synaptome/discovery": "*",
+    "@synaptome/hosts": "*",
     "yaml": "2.9.1"
   },
   "sideEffects": false

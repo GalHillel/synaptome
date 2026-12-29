@@ -48,9 +48,9 @@ it('answers with a tool error when the arguments of a call are no object', () =>
 
 it('returns the selection when a note about it cannot be stored', () => {
   const sys = tempSystem();
-  upsertCapability(sys, { id: 'a.release-notes', name: 'release-notes', description: 'Write release notes and changelog documentation', kind: 'skill', domain: 'docs' }, { status: 'approved' });
+  upsertCapability(sys, { id: 'a.release-notes', name: 'release-notes', description: 'Write release notes, a changelog, migration guides and documentation for every package of a project', kind: 'skill', domain: 'docs' }, { status: 'approved' });
   sys.db.raw.exec("CREATE TRIGGER no_near BEFORE INSERT ON events WHEN NEW.type = 'route.near' BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
-  const answer = createMcpHandler(sys, 'claude-code')({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'route_task', arguments: { task: 'Prepare the documentation for the quarterly garden party and the notes of the guests' } } }) as any;
+  const answer = createMcpHandler(sys, 'claude-code')({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'route_task', arguments: { task: 'Order a package of printed guides for the garden project and hang them at the gate' } } }) as any;
   expect(JSON.parse(answer.result.content[0].text).near_matches.map((n: any) => n.capability_id)).toEqual(['a.release-notes']);
   sys.dispose();
 });

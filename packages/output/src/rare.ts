@@ -1,4 +1,4 @@
-import { isPlace, isSignal, shapeOf } from './lines';
+import { isGrave, isPlace, isSignal, shapeOf } from './lines';
 
 const REPEATS = 6;
 const LAST = 10;
@@ -19,7 +19,7 @@ export function rareLines(lines: string[]): { lines: string[]; removed: number }
   const keep = lines.map((line, i) => {
     const before = given.get(shapes[i]) ?? 0;
     given.set(shapes[i], before + 1);
-    if (reports.has(i) && i < last) return reports.get(i)!;
+    if (reports.has(i) && i < last) return reports.get(i)! || (isGrave(line) && seen.get(shapes[i])! < REPEATS);
     if (i >= last || !line.trim() || seen.get(shapes[i])! < REPEATS) return true;
     return before < (isSignal(line) ? MOST_ALIKE : 1);
   });
@@ -37,7 +37,7 @@ function within(lines: string[], keep: boolean[]): boolean[] {
   const kept = keep.flatMap((k, i) => (k ? [i] : []));
   if (kept.length <= MOST_LINES) return keep;
   const chosen = new Set([...kept.slice(0, FIRST), ...kept.slice(-END)]);
-  const ranked = [kept.filter((i) => isPlace(lines[i])), kept.filter((i) => isSignal(lines[i])), kept].map((list) => fromBothEnds(list)).flat();
+  const ranked = [kept.filter((i) => isGrave(lines[i])), kept.filter((i) => isPlace(lines[i])), kept.filter((i) => isSignal(lines[i])), kept].map((list) => fromBothEnds(list)).flat();
   for (const i of ranked) for (const n of [i, i - 1, i + 1]) if (chosen.size < MOST_LINES && keep[n]) chosen.add(n);
   return keep.map((_, i) => chosen.has(i));
 }

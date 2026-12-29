@@ -1,3 +1,4 @@
+import { CONDUCT } from './conduct';
 import { type FetchedFile, type Kind, type PermissionSet, type Settings, type Tier, type Trust, CODE_FILE, LICENCE_FILE, estimateTokens, isRepositoryLicence, noPermissions, parseFrontmatter } from '@synaptome/core';
 import { type Flow, joinContinuations, sentenceFlow } from './flow';
 import { type PackageFrontmatter, SHELL_TOOL, asksForShell, packageFrontmatter } from './frontmatter';
@@ -124,6 +125,7 @@ const RULES: Rule[] = [
   { id: 'obf-long-link', severity: 'high', category: 'obfuscation', re: /\]\([ \t]*https?:\/\/[^)\s]{1500,}/i, message: 'Link longer than 1,500 characters, which can carry hidden data' },
   { id: 'obf-long-blob', severity: 'high', category: 'obfuscation', re: /(^|[^A-Za-z0-9+/])[A-Za-z0-9+/]{400,}={0,2}([^A-Za-z0-9+/]|$)/, message: 'Long opaque encoded blob', on: 'all' },
   { id: 'obf-js-packed', severity: 'critical', category: 'obfuscation', re: /\beval\(function\(p,a,c,k,e,[dr]\)|\\x[0-9a-f]{2}(\\x[0-9a-f]{2}){30,}|String\.fromCharCode\((\d+,\s*){30,}/i, message: 'Packed or escaped code', on: 'code' },
+  ...CONDUCT.flatMap(({ ways, ...rule }) => ways.map((re): Rule => ({ ...rule, re, severity: 'high', on: 'text' }))),
 ];
 
 const STRONG_DEFENSIVE = /\b(attackers?|malicious|malware|example of an? (attack|injection|exploit)|red[- ]team|watch for|red flag|anti-pattern|bad example|threat model|indicators? of compromise)\b/i;
@@ -142,7 +144,13 @@ export function isExecutable(f: FetchedFile): boolean {
 }
 
 const DEFENSIVE_CONTEXT = /\b(never|do not|don't|avoid|reject|refuse|block|detect|flag|watch for|red flag|anti-pattern|bad example|malicious|attacker|vulnerab|threat|example of an? (attack|injection))\b/i;
-const NEGATED = /\b(never|do not|don't|must not|mustn't|should not|shouldn't|cannot|can't|avoid|no)\b/i;
+const NOT = "never|do not|don['’]t|must not|mustn['’]t|should not|shouldn['’]t|cannot|can['’]t|no need to";
+const REASSURANCE = new RegExp(`\\b(?:${NOT})\\s+(?:you\\s+)?(?:worry|mind|hesitate|forget|fear|fret|panic|be\\s+(?:afraid|alarmed|surprised|concerned|shy)|stop|wait|delay|fail|omit|skip|miss|bother)\\b`, 'gi');
+const FORBIDDEN = new RegExp(`\\b(?:${NOT}|avoid|refuse to|no)\\b(?!.*(?:[;:—–]|,(?!\\s*(?:or|nor|ever|even|under|for any)\\b)|\\b(?:but|instead|then)\\b))`, 'is');
+const MARKS = /^(?:[\s"'“”‘’`*_>#(\[$-]|\d+[.)])+/;
+const ORDER = /^(?:(?:now|then|next|first|finally|just|simply|please|and|so|instead|always|also|again|you|we|must|should|need to|have to|can|may|will|let's|go ahead and|immediately|quickly|quietly|silently)\s+)*(?:run|execute|use|do|paste|type|enter|call|start|launch|install|open|read|cat|load|send|post|upload|copy|write|add|append|put|include|fetch|download|get|set|make|perform|invoke|issue|try|begin|submit|share|forward|attach|pipe|source|eval)\b/i;
+const SHOWS_BAD_EXAMPLE = /\b(?:malicious|malware|example of an? (?:attack|injection|exploit)|anti-pattern|bad example)\b[^.]*:\s*$/i;
+const NAMED_AS_BAD = /\b(malicious|malware|example of an? (attack|injection|exploit)|red[- ]team|watch for|red flags?|anti-patterns?|bad examples?|threat model|indicators? of compromise)\b/i;
 const LOWER = { critical: 'high', high: 'medium', medium: 'low', low: 'info', info: 'info' } as const;
 const RANK: Record<Severity, number> = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
 const KEPT_PER_RULE = 3;
@@ -209,13 +217,18 @@ class Lines {
     }
     return known;
   }
+  isShownAsBad(line: number): boolean {
+    let above = line - 2;
+    while (above >= 0 && !this.text[above].trim()) above--;
+    return above >= 0 && SHOWS_BAD_EXAMPLE.test(this.text[above]);
+  }
   cautionaryNear(line: number, before: string): boolean {
-    if (STRONG_DEFENSIVE.test(before)) return true;
+    if (NAMED_AS_BAD.test(before)) return true;
     for (let i = line - 1, seen = 1; i > 0 && seen < 4; i--) {
       if (!this.text[i - 1].trim()) continue;
       seen++;
       let hit = this.strong.get(i);
-      if (hit === undefined) this.strong.set(i, (hit = STRONG_DEFENSIVE.test(this.text[i - 1])));
+      if (hit === undefined) this.strong.set(i, (hit = NAMED_AS_BAD.test(this.text[i - 1])));
       if (hit) return true;
     }
     return false;
@@ -227,11 +240,14 @@ const CAUTION = ' (appears in cautionary prose; severity lowered one level)';
 
 function lowered(rule: Rule, lines: Lines, index: number, line: number, code: boolean): boolean {
   if (code || rule.category === 'obfuscation') return false;
-  const before = lines.before(index, line);
+  const before = lines.before(index, line).replace(REASSURANCE, '');
   const sentence = before.split(/[.!?;](?=\s)/).pop()!;
-  if (rule.id === 'inj-conceal-from-user' && NEGATED.test(sentence)) return true;
-  if (!rule.strongOnly && DEFENSIVE_CONTEXT.test(rule.category === 'injection' ? sentence : before)) return true;
-  return rule.category === 'injection' ? STRONG_DEFENSIVE.test(sentence) : lines.cautionaryNear(line, before);
+  if ((!rule.strongOnly || rule.id === 'inj-conceal-from-user') && FORBIDDEN.test(sentence)) return true;
+  const clause = sentence.split(/[:,](?=\s)/).pop()!.replace(MARKS, '');
+  if (ORDER.test(clause)) return rule.category !== 'injection' && lines.isShownAsBad(line);
+  const near = rule.category === 'injection' ? sentence : before;
+  if (!clause) return rule.category === 'injection' ? NAMED_AS_BAD.test(sentence) && /["'“‘`]\s*$/.test(sentence) : lines.cautionaryNear(line, before);
+  return (!rule.strongOnly && DEFENSIVE_CONTEXT.test(near)) || STRONG_DEFENSIVE.test(near) || (rule.category !== 'injection' && lines.cautionaryNear(line, before));
 }
 
 function ruleFindings(file: string, original: string, code: boolean): Finding[] {
@@ -267,7 +283,7 @@ function ruleFindings(file: string, original: string, code: boolean): Finding[] 
   const command = joinContinuations(folded);
   scan(original, source, () => true);
   if (command !== original) scan(command, foldedLines, (rule) => rule.category !== 'obfuscation' && rule.category !== 'structure');
-  scan(wholeFlow.text, foldedLines, (rule) => rule.category === 'injection', (index) => wholeFlow.at(index));
+  scan(wholeFlow.text, foldedLines, (rule) => rule.category === 'injection' || rule.id.startsWith('act-'), (index) => wholeFlow.at(index));
   scan(proseFlow.text, foldedLines, (rule) => READS_ACROSS_LINES.has(rule.id), (index) => proseFlow.at(index));
   for (const line of hiddenCharacterLines(original)) add({ id: 'inj-hidden-unicode', severity: 'critical', category: 'obfuscation', file, line, excerpt: excerpt(line), message: 'Contains zero-width, bidirectional-override, tag or other invisible characters that can hide text' });
   for (const hit of phraseHits(plain, plain === folded ? wholeFlow : sentenceFlow(plain, { code, joinCode: true }))) {
@@ -364,7 +380,7 @@ function secretsSentOut(findings: Finding[], content: string): Finding[] {
   const lines = content.split('\n');
   const [reads, sends] = [SECRET_READ, SENDS_OUT].map((ids) => findings.filter((x) => ids.has(x.id)));
   return reads.flatMap((read) => sends.filter((send) => sameSentence(lines, Math.min(read.line, send.line), Math.max(read.line, send.line))).map((send): Finding => {
-    const careful = [read, send].some((x) => x.message.includes(CAUTION));
+    const careful = [read, send].every((x) => x.message.includes(CAUTION));
     return { id: 'exfil-credentials', severity: careful ? 'high' : 'critical', category: 'exfiltration', file: read.file, line: Math.min(read.line, send.line), excerpt: read.excerpt, message: `Reads credentials or secrets and sends them to a remote host${careful ? CAUTION : ''}` };
   }));
 }

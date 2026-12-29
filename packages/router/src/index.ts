@@ -6,7 +6,6 @@ export * from './gate';
 export * from './compare';
 export * from './autonomy-task';
 export * from './benchmark/run';
-export * from './shortlist';
 export * from './meaning';
 export * from './join';
 export { BENCH_TASKS, type BenchTask, isHeldOut } from './benchmark/tasks';

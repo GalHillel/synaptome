@@ -165,7 +165,7 @@ export interface DiscoveryConnector {
   title: string;
   description: string;
   official: boolean;
-  root?: string;
+  roots?(): string[];
   supportsFullSync?: boolean;
   terms?: SourceTerms;
   health(): Promise<{ ok: boolean; detail: string; authenticated: boolean; rate?: RateState }>;
@@ -239,7 +239,6 @@ export interface NearMatch {
   capabilityId: string;
   name: string;
   description: string;
-  covers: string[];
 }
 
 export interface RouteDecision {

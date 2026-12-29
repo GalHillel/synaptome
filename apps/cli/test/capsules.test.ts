@@ -99,6 +99,34 @@ describe('a job that repeats, in an agent', () => {
   });
 });
 
+it('answers with the cheapest that is certain: a known program without the model, then code of the project, then nothing', async () => {
+  put('src/fees.ts', 'export function holdFee(nights: number) {\n  return nights * 5;\n}\n');
+  await taught();
+  setSetting(sys.db, 'capsules.direct', true);
+  setSetting(sys.db, 'code.inRequest', true);
+  const hook = (week: string, prompt: string, session = `d${week}`) => {
+    put(`sales/${week}.csv`, `day,amount\n1,${Number(week.slice(-2))}\n2,1\n`);
+    const { code, out: said, err: wrong } = runHookWith(sys.home, ['user-prompt', '--host', 'claude-code'], { hook_event_name: 'UserPromptSubmit', session_id: session, cwd: project, prompt });
+    expect([code, wrong]).toEqual([0, '']);
+    return JSON.parse(said);
+  };
+
+  const known = hook('2026-W15', requestFor('2026-W15'));
+  expect(known).toMatchObject({ decision: 'block', reason: expect.stringContaining('The total is 16.') });
+  expect(JSON.stringify(known)).not.toContain('holdFee');
+  expect(fs.readFileSync(path.join(project, 'totals/2026-W15.txt'), 'utf8')).toBe(totalOf('2026-W15'));
+
+  const more = hook('2026-W16', `${requestFor('2026-W16')} Leave out the first day.`);
+  expect(more.decision).toBeUndefined();
+  expect(more.hookSpecificOutput.additionalContext).toContain('New in this request: "Leave out the first day." If that changes the job, do not run it');
+  expect(fs.existsSync(path.join(project, 'totals/2026-W16.txt'))).toBe(false);
+
+  const another = hook('2026-W18', 'The guests pay too much for a long stay. Please make `holdFee` ask for seven after the third night.', 'another');
+  expect(another.hookSpecificOutput.additionalContext).toContain('return nights * 5;');
+
+  expect(hook('2026-W17', 'thanks, that is all', 'other')).toEqual({ systemMessage: expect.stringContaining('no skill needed') });
+});
+
 describe('synaptome capsules', () => {
   it('lists what was learned, does a request with it from a folder inside, and takes it back', async () => {
     expect(await capsules('capsules')).toContain('No job of this folder was learned');

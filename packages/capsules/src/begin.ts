@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { changedSince, wrongOutput } from './entry';
 import { AGREEMENTS, type Job, isReady, isTrusted, jobsOf, runBesideKnown, saveJob, withTemplate } from './jobs';
-import { asGiven, isLike, knownValues, likeness, matchTemplate, placeOf, unexplained } from './request';
+import { asGiven, isLike, knownValues, likeness, matchTemplate, newIn, placeOf, unexplained } from './request';
 import type { Values } from './sandbox';
 import { HOUR_MS, JOB_FILE, type Sample, folderOf, forgetOldFiles, lookAt, samplesOf, saveSample, startSample } from './samples';
 import { writeAll } from './write';
@@ -13,7 +13,7 @@ export type Tried = { done: Done } | { problem: string };
 export type Begun =
   | { kind: 'done'; job: Job; done: Done }
   | { kind: 'changed'; sample: Sample; why: string }
-  | { kind: 'offer'; job: Job; sample: Sample; values: Record<string, string> }
+  | { kind: 'offer'; job: Job; sample: Sample; values: Record<string, string>; added: string[] }
   | { kind: 'learn'; sample: Sample; earlier: Sample };
 
 function perform(project: string, folder: string, job: Job, sample: Sample, values: Values): Tried {
@@ -70,7 +70,8 @@ export function begin(home: string, { session, project, request }: { session: st
   const near = jobs.find((job) => samples.some((sample) => job.examples.some((e) => e.sample === sample.id) && isLikeNow(sample)));
   if (near) {
     const sample = start();
-    return isReady(near) ? { kind: 'offer', job: near, sample, values: knownValues(request, near.examples[0].values) } : null;
+    const asked = samples.filter(({ id }) => near.examples.some((e) => e.sample === id)).map((s) => s.request);
+    return isReady(near) ? { kind: 'offer', job: near, sample, values: knownValues(request, near.examples[0].values), added: newIn(request, asked) } : null;
   }
   const alike = samples.filter((sample) => sample.session !== session && Object.keys(sample.after ?? {}).length && isLikeNow(sample));
   const share = (sample: Sample) => likeness(sample.request, request).share;

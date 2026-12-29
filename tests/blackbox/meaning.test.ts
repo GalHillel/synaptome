@@ -9,15 +9,16 @@ it('the first question starts the process that ranks by meaning, later ones use 
   const claudeRoot = fakeClaudeRoot([{ name: 'bills', description: 'Prepare an invoice for a customer' }, { name: 'album', description: 'Sort pictures of a family' }]);
   const encoder = writeSmallEncoder(path.join(tempDir('encoder'), 'small'), ['invoice', 'pictures', 'factura']);
   const env = { SYNAPTOME_RANKER: 'on', SYNAPTOME_ENCODER: encoder };
-  const ask = () => syn(home, ['--json', 'route', 'Please prepare the invoice of this month for our customer'], { env, claudeRoot });
+  const ask = () => syn(home, ['--json', 'route', 'The invoice of this month is still missing, can you make one?'], { env, claudeRoot });
   expect(syn(home, ['inventory'], { claudeRoot }).code).toBe(0);
   let last = ask();
-  expect(last.json.near).toBeUndefined();
-  for (let i = 0; i < 60 && !last.json?.near; i++) {
+  expect([last.json.selected, last.json.near]).toEqual([[], []]);
+  const suggested = () => [...last.json.selected, ...last.json.near].map((skill) => skill.capabilityId);
+  for (let i = 0; i < 60 && !suggested().length; i++) {
     await sleep(500);
     last = ask();
   }
-  expect(last.json.near).toBeDefined();
+  expect(suggested()[0]).toBe('local.bills');
   const note = path.join(home, 'ranker.json');
   const { pid } = JSON.parse((await import('node:fs')).readFileSync(note, 'utf8'));
   expect(() => process.kill(pid, 0)).not.toThrow();

@@ -24,7 +24,7 @@ import { ForgeError, forgeAuthor, forgeCheck, forgeDecide, forgeNew, getForge, l
 import { SPECIALISTS, agentRunner, trace } from '@synaptome/agents';
 import { buildProviders, checkProvider, chooseProvider, providerStatus } from '@synaptome/providers';
 import { type CallSource, INTERRUPTED, WorkflowError, approveStep, cancelRun, defaultRunners, findWorkflow, getRun, listRuns, runHistory, runWorkflow, startRun, loadWorkflows } from '@synaptome/workflow';
-import { ActivationError, autonomyForTask, explain, getDecision, listActivations, listDecisions, listGaps, meaningsKept, routeTask } from '@synaptome/router';
+import { ActivationError, autonomyForTask, explain, getDecision, joinWords, listActivations, listDecisions, listGaps, meaningsKept, routeTask } from '@synaptome/router';
 
 import { registeredTasks, schedulePlan } from './operations';
 export * from './operations';
@@ -352,7 +352,7 @@ export function createApi(sys: Sys, opts: { claudeRoot?: string; origin?: string
         const task = str(a?.task, 'task');
         let skipped = '';
         const gate = await opts.gateFor?.(sys, task).catch((e) => ((skipped = `\nmeaning check skipped: ${e?.message ?? e}`), null));
-        const d = routeTask(sys, task, { origin, filter: gate?.filter });
+        const d = routeTask(sys, task, { origin, filter: gate?.filter ?? ((r) => joinWords(sys, r)) });
         const discovery: ScanReport[] = [];
         if (a.discover && d.gaps.length) for (const g of d.gaps.slice(0, 2)) for (const id of ['github', 'mcp-registry']) discovery.push(await scan(sys, connectors.get(id), { mode: 'need', query: g.term, limit: 8, origin: 'router', signal: from?.signal ?? life.stopping.signal }));
         return { ...d, explanation: explain(d) + skipped, discovery };

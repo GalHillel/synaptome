@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ENCODER_FILES } from '@synaptome/language';
 import { startMockModel } from '../../../scripts/proof/mock-model';
-import { crowdedSkills, failure, inContainer, runTasks, sessionOf, unpacked } from '../../../scripts/proof/run';
+import { aboutRun, crowdedSkills, failure, inContainer, runTasks, sessionOf, unpacked } from '../../../scripts/proof/run';
 import { tasks as trial } from '../../../scripts/proof/trial-tasks';
 
 const task = { id: 'write', files: { 'a/in.txt': '4' }, prompt: 'double it', check: "if(require('fs').readFileSync('out.txt','utf8')!=='8')process.exit(1)" };
@@ -82,11 +82,21 @@ describe('proof run', () => {
     await expect(runTasks({ ...options(agent(look), { arm: 'broken', synaptome: { program: path.join(folder, 'missing.mjs') } }) })).rejects.toThrow(/was not connected/);
   }, 60_000);
 
+  it('lets Synaptome know every skill that the agent was given, in each session', async () => {
+    const program = path.resolve('apps/cli/bin/synaptome.mjs');
+    await runTasks({ ...options(agent(''), { arm: 'crowded', crowd: 3, synaptome: { program } }), tasks: [task, { ...task, id: 'again' }] });
+    for (const id of ['write', 'again']) {
+      const home = path.join(folder, `${id}-crowded`);
+      const list = spawnSync(process.execPath, [program, '--home', path.join(home, 'synaptome'), '--json', 'skills', 'list'], { encoding: 'utf8' });
+      expect(JSON.parse(list.stdout).items.map((c: any) => c.name).sort()).toEqual(['helper-0000', 'helper-0001', 'helper-0002']);
+    }
+  }, 60_000);
+
   it('switches single settings on for a measurement, and refuses one that does not exist', async () => {
     const program = path.resolve('apps/cli/bin/synaptome.mjs');
     await runTasks(options(agent(''), { arm: 'map', synaptome: { program, settings: ['code.map=true'] } }));
     const read = spawnSync(process.execPath, [program, '--home', path.join(folder, 'write-map', 'synaptome'), 'config', 'get', 'code'], { encoding: 'utf8' });
-    expect(JSON.parse(read.stdout)).toEqual({ inRequest: false, map: true, whole: false, inSearch: false, ahead: false, outline: false, rename: false });
+    expect(JSON.parse(read.stdout)).toEqual({ inRequest: false, map: true, whole: false, inSearch: false, ahead: false, outline: false, data: false, rename: false, lean: false });
     const look = "require('fs').writeFileSync('out.txt',process.env.SYNAPTOME_INSTRUCTIONS==='short'?'8':'no')";
     const [short] = await runTasks(options(agent(look), { arm: 'instructions', synaptome: { program, settings: ['SYNAPTOME_INSTRUCTIONS=short'] } }));
     expect(short.solved).toBe(true);
@@ -187,6 +197,14 @@ describe('the build that a proof on GitHub keeps', () => {
     expect(workflow).toMatch(/^on:\n {2}push:\n {4}branches: \[v2-proof\]\n/m);
     expect(workflow).toMatch(/^permissions:\n {2}contents: read\n/m);
     expect(workflow).not.toContain('secrets.');
+  });
+
+  it('stops a session whose model was not told the effort that the request names, and says in the record that it was another one', () => {
+    expect(workflow).toContain("LLAMA_ARG_REASONING_EFFORT: ${{ matrix.job.effort || 'default' }}");
+    expect(workflow).toContain('[ "$LLAMA_ARG_REASONING_EFFORT" = default ] || grep -q "Reasoning: $LLAMA_ARG_REASONING_EFFORT" "$results/template.json"');
+    const about = (effort?: string, changed?: string[]) => aboutRun({ arm: 'off', context: 1, minutes: 1, changed }, {}, { LLAMA_ARG_REASONING_EFFORT: effort }) as { changed?: string[] };
+    expect([about().changed, about('default').changed, about('low').changed]).toEqual([undefined, undefined, ['effort low']]);
+    expect(about('low', ['code.map=true']).changed).toEqual(['code.map=true', 'effort low']);
   });
 
   it('starts no measurement before the tools of the agent were used, or when the request does not say whether it ranks', () => {

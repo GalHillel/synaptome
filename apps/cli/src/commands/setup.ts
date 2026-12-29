@@ -11,7 +11,7 @@ import { depsFor } from './acquisition';
 import { applyBootstrap, bootstrapFromLock, bootstrappedProjects, planBootstrap, rollbackBootstrap } from '../bootstrap';
 import { buildDesktopBundle } from '../mcpb';
 import { stopRanker } from '../ranker-client';
-import { bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate, bridgedProjects, launcherPath } from './routing';
+import { bridgeInit, bridgeRemove, bridgeStatus, bridgeUpdate, bridgedProjects, hooksOfHost, launcherPath } from './routing';
 
 const INSTALL_RECORD = 'install.json';
 export const installRecordPath = (sys: Sys) => path.join(sys.home, INSTALL_RECORD);
@@ -191,7 +191,7 @@ export function registerSetup(program: Command) {
     .option('--no-hook', 'with --project: no prompt hook, only the MCP server, the bridge skill and the observer hooks')
     .option('--mcp', 'with --project: add the MCP server and the bridge skill next to the prompt hook (they take room in every turn)')
     .option('--no-observe', 'with --project: no observer hooks (session start and end, skill use, permission requests, subagents)')
-    .option('--inventory', 'index and audit the skills already installed for Claude Code (read only)')
+    .option('--inventory', 'index and audit the skills already installed for the agents on this computer (read only)')
     .action(
       action(async (ctx, opts: { project?: string; hook: boolean; mcp?: boolean; observe: boolean; inventory?: boolean }) => {
         const sys = ctx.sys;
@@ -203,8 +203,10 @@ export function registerSetup(program: Command) {
         const hosts = listHosts(sys).hosts.filter((h) => h.lifecycle !== 'discontinued');
         const inventory = opts.inventory ? await api.call('inventory.run') : null;
         const before = opts.project ? bridgeStatus(opts.project, sys.home) : null;
-        const already = before?.connected && before.home && samePlace(before.home, sys.home) ? before : null;
-        const project = already ? { dir: already.dir, already: true, parts: already.parts } : opts.project ? { ...bridgeInit(sys, opts.project, { hook: opts.hook, mcp: opts.mcp, observe: opts.observe }), already: false, parts: bridgeStatus(opts.project, sys.home).parts } : null;
+        const bridge = before?.connected && before.home && samePlace(before.home, sys.home) ? { ...before, undo: null } : null;
+        const connected = opts.project ? hooksOfHost(sys.home, opts.project) : null;
+        const already = bridge ?? (connected ? { dir: path.resolve(opts.project!), ...connected } : null);
+        const project = already ? { dir: already.dir, already: true, parts: already.parts, undo: already.undo } : opts.project ? { ...bridgeInit(sys, opts.project, { hook: opts.hook, mcp: opts.mcp, observe: opts.observe }), already: false, parts: bridgeStatus(opts.project, sys.home).parts, undo: null } : null;
         const checks = runDiagnostics(sys);
         const failing = checks.filter((c) => c.status === 'fail');
         const record = writeInstallRecord(sys);
@@ -233,7 +235,7 @@ export function registerSetup(program: Command) {
             'WHAT SYNAPTOME WILL AND WILL NOT DO',
             ...PERMISSIONS.map((p) => `  - ${p}`),
             ...(inventory ? ['', 'EXISTING SKILLS', `  ${inventory.indexed} indexed, ${inventory.flagged.length} flagged by the audit`] : []),
-            ...(project ? ['', 'PROJECT', `  ${project.already ? 'was already connected' : 'connected'}: ${project.dir} (${project.parts.map((p) => `${p.name}${p.state === 'ok' ? '' : ` ${p.state}`}`).join(', ')})`, `  undo: ${PRODUCT.bin} bridge remove "${project.dir}"`] : []),
+            ...(project ? ['', 'PROJECT', `  ${project.already ? 'was already connected' : 'connected'}: ${project.dir} (${project.parts.map((p) => `${p.name}${p.state === 'ok' ? '' : ` ${p.state}`}`).join(', ')})`, `  undo: ${project.undo ?? `${PRODUCT.bin} bridge remove "${project.dir}"`}`] : []),
             '',
             'VERIFICATION',
             `  ${checks.length - failing.length} of ${checks.length} checks pass${failing.length ? `; failing: ${failing.map((f) => `${f.label} (${f.detail})`).join('; ')}` : ''}`,

@@ -919,7 +919,7 @@ function removeInstall(sys: Sys, deps: Deps, installationId: string, mode: 'roll
       }
       if (prev) restored = prev.id;
     }
-    const restoredTree = restored ? ops.fingerprint(target) : null;
+    const restoredTree = source?.kind === 'backup' ? (prev?.tree_hash ?? null) : ops.fingerprint(target);
     sys.db.tx(() => {
       sys.db.run('UPDATE installations SET status=?, updated_at=? WHERE id=?', mode, now, installationId);
       if (restored) sys.db.run("UPDATE installations SET status='installed', tree_hash=?, updated_at=? WHERE id=?", restoredTree, now, restored);
@@ -1096,6 +1096,7 @@ export async function applyUpdate(sys: Sys, deps: Deps, candidateId: string): Pr
 export async function ingestInventory(sys: Sys, deps: Deps, opts: { limit?: number } = {}) {
   syncSources(sys, deps.connectors);
   const connector = deps.connectors.get('local-claude');
+  const roots = connector.roots?.() ?? [];
   const report = await scan(sys, connector, { mode: 'broad', limit: 5000, origin: 'cli' });
   const settings = sys.settings();
   const rows = sys.db.all<any>("SELECT id FROM candidates WHERE source_id='local-claude' ORDER BY name LIMIT ?", opts.limit ?? 5000);
@@ -1106,7 +1107,7 @@ export async function ingestInventory(sys: Sys, deps: Deps, opts: { limit?: numb
   };
   const present = rows.filter(({ id }) => {
     const cand = getCandidate(sys, id)!;
-    const left = !!listed && !listed.has(id) && cand.signals.root === connector.root;
+    const left = !!listed && !listed.has(id) && roots.includes(String(cand.signals.root));
     if (fs.existsSync(cand.externalId) && !left) return true;
     out.gone += markGone(sys, cand) ? 1 : 0;
     return false;
@@ -1140,7 +1141,8 @@ export async function ingestInventory(sys: Sys, deps: Deps, opts: { limit?: numb
       const replaced = prior?.candidateId && prior.candidateId !== cand.id ? getCandidate(sys, prior.candidateId) : null;
       if ((prior?.record as any)?.adoption) (rec as any).adoption = (prior!.record as any).adoption;
       (rec as any).licenceAccepted = keptAcceptance(prior, contentHash, audit, pkg.files);
-      rec.platforms = ['claude-code'];
+      const readers = String(cand.signals.hosts || 'claude-code').split(',');
+      rec.platforms = readers;
       const entry = pkg.files.find((f) => f.path === audit.entryFile);
       const retired = prior?.status === 'deprecated' && ((!returned && replaced?.state !== 'gone') || retiredByPerson(sys, prior.id));
       const status = prior?.status === 'rejected' || retired ? undefined : audit.tier === 'C' ? 'blocked' : 'registered';
@@ -1150,7 +1152,7 @@ export async function ingestInventory(sys: Sys, deps: Deps, opts: { limit?: numb
       storeScore(sys, capId, score);
       sys.db.run("UPDATE candidates SET state='registered', capability_id=?, content_hash=?, files=?, upstream_version=?, update_available=0 WHERE id=?", capId, contentHash, j(pkg.files.map((f) => ({ path: f.path, size: f.size, sha256: sha256(f.content) }))), currentVersion(cand), cand.id);
       const instId = `x-${shortHash(cand.externalId, 10)}`;
-      sys.db.run("INSERT INTO installations (id, capability_id, host, scope, target_path, version, content_hash, status, verified, verify_detail, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, content_hash=excluded.content_hash, status=excluded.status, updated_at=excluded.updated_at", instId, capId, 'claude-code', 'external', cand.externalId, currentVersion(cand), contentHash, 'installed', 0, `pre-existing (${origin}); not managed by Synaptome`, nowIso(), nowIso());
+      sys.db.run("INSERT INTO installations (id, capability_id, host, scope, target_path, version, content_hash, status, verified, verify_detail, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, content_hash=excluded.content_hash, status=excluded.status, updated_at=excluded.updated_at", instId, capId, readers[0], 'external', cand.externalId, currentVersion(cand), contentHash, 'installed', 0, `pre-existing (${origin}); not managed by Synaptome`, nowIso(), nowIso());
       out.indexed++;
       out.tiers[audit.tier]++;
       if (audit.tier === 'C') out.flagged.push({ id: capId, name: fmName, reasons: audit.findings.filter((f) => f.severity === 'critical').map((f) => `${f.message} (${f.file}:${f.line})`).slice(0, 3) });

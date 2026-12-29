@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { LOOKS, analyse } from '../proof/analyse.ts';
+import { sessionFolder } from '../proof/folders.ts';
 
 const lines = (file) => fs.readFileSync(file, 'utf8').split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line));
 const percent = (share) => `${(100 * share).toFixed(1)}%`;
@@ -33,7 +34,7 @@ export function readSessions(folder, packageSha, { crowd, ...settings }) {
       const name = `${job}, ${s.task}`;
       if (s.synaptome && ran.package !== packageSha) problems.push(`${name}: another package`);
       if (s.environment === 'crowded' && ran.crowd !== crowd) problems.push(`${name}: other skills than the chosen ones`);
-      const requests = path.join(folder, job, `${s.task}-${ran.arm}`, 'requests');
+      const requests = path.join(folder, job, sessionFolder(s.task, ran.arm, ran.round ?? s.round), 'requests');
       if (!fs.existsSync(path.join(requests, 'turns.jsonl'))) {
         if (s.total || !s.synaptome) problems.push(`${name}: its requests are missing`);
       } else if (!s.unmetered) {

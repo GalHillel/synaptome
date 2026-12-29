@@ -85,6 +85,27 @@ describe('shortening what a command printed', () => {
     expect(shorten({ command: 'npm run load', text: same, exit: null })).toMatchObject({ removed: 0, text: expect.stringContaining('waiting for the server') });
   });
 
+  const suites = (at: number, line: string) => Array.from({ length: 300 }, (_, i) => (i === at ? line : `suite-${i}: 12 passed, 0 failed`));
+  it.each([
+    'suite-150: 10 passed, 2 failed', 'suite-150: 10 passed, 12 failed', 'suite-150: 10 passed, 1 failed test', '✓ suite-150 (12 tests | 2 failed)', 'suite-150: failures: 3, passed: 9', 'suite-150: Failures=3',
+    'suite-150: 4 errors, 0 failed', 'suite-150: 0 passed, 0 failed, 3 timed out', 'suite-150: 12 נכשלו',
+  ])('keeps the one line with a count that is not zero among hundreds of zeros: %s', (line) => {
+    expect(shorten({ command: 'npm test', text: suites(150, line).join('\n'), exit: 1 })!.text).toContain(line);
+  });
+
+  it.each(['FATAL: the disk is full', 'panic: runtime error', 'Segmentation fault (core dumped)', 'worker 7 was killed: out of memory', 'Traceback (most recent call last):', 'Aborted'])('keeps %s among hundreds of other lines with a place or an error', (line) => {
+    const warned = Array.from({ length: 900 }, (_, i) => `src/${'abcdefghij'[i % 10]}${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + ((i * 7) % 23))}.ts:${i}:1 warning about ${['names', 'types', 'spaces', 'imports'][i % 4]} of ${String.fromCharCode(97 + (i % 26)).repeat(3 + (i % 17))}`);
+    for (const at of [300, 450, 610]) {
+      const text = [...warned.slice(0, at), line, ...warned.slice(at)].join('\n');
+      expect(shorten({ command: 'npm run build', text, exit: 1 })!.text, String(at)).toContain(line);
+    }
+  });
+
+  it('keeps a fatal line inside one of many reports that look alike', () => {
+    const report = (i: number) => [`FAIL case ${i}`, '  expected the invoice to have a number of its own', '  actual was the number of the invoice before it', ...(i === 20 ? ['  FATAL: the database is gone'] : []), '  see the log', ''];
+    expect(shorten({ command: 'npm test', text: Array.from({ length: 40 }, (_, i) => report(i)).flat().join('\n'), exit: 1 })!.text).toContain('FATAL: the database is gone');
+  });
+
   it('leaves short text as it is', () => {
     expect(shorten({ command: 'npm test', text: 'ok\n'.repeat(70), exit: 0 })).toBeNull();
   });

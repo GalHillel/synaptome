@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PRODUCT, type RouteDecision, type RouteSelection, type Sys, appendSpool, estimateTokens, isSealed, openForHook } from '@synaptome/core';
-import { decideRoute, droppedByMeaning, nearMatches, recordHostContext, renderHostContext, storeDecision } from '@synaptome/router';
+import { decideRoute, joinWords, recordHostContext, renderHostContext, storeDecision } from '@synaptome/router';
 import { type Told, hookOutput, lineFor } from './hook-line';
 import { meaningFor } from './meaning';
 import type { HookAnswer, HookNote, HookRequest } from './ranker-client';
@@ -29,7 +29,7 @@ export async function routeForHook(home: string | undefined, r: HookRequest, sta
     const meaning = byMeaning
       ? await meaningFor(sys, r.text, r.launcher, matchWords).catch((e) => (notes.push({ level: 'problem', message: `meaning check skipped: ${(e as Error).message}` }), null))
       : null;
-    return await deliver(sys, r, meaning ? meaning.filter(matchWords()) : matchWords(), { started, meaningMs: meaning?.ms, notes });
+    return await deliver(sys, r, meaning ? meaning.filter(matchWords()) : joinWords(sys, matchWords()), { started, meaningMs: meaning?.ms, notes });
   } finally {
     sys.close();
   }
@@ -59,7 +59,7 @@ export async function deliver(sys: Sys, r: HookRequest, decided: RouteDecision, 
   const ready = new Map<string, string>();
   if (d.id && d.selected.length && options.materialize && host.id === 'claude-code') {
     try {
-      const { materializeSelection } = await import('./materialize');
+      const { materializeSelection } = await import('./placing');
       const set = materializeSelection(sys, project!, d.selected.map((s) => s.capabilityId));
       for (const p of set.placed) {
         placed.set(p.capabilityId, p.skill);
@@ -89,13 +89,13 @@ export async function deliver(sys: Sys, r: HookRequest, decided: RouteDecision, 
   let inline: { capabilityId: string; tokens: number; confidence: number; block: string } | null = null;
   if (sent.text && !given && options.inline) {
     try {
-      const { inlineForDecision } = await import('./inline');
+      const { inlineForDecision } = await import('./placing');
       inline = inlineForDecision(sys, d.selected).inlined;
     } catch (e) {
       problem(`inlining failed: ${(e as Error).message}`);
     }
   }
-  let near = d.near ?? (sent.text || d.selected.length ? [] : nearMatches(sys, text, { max: 3, minShared: 3, exclude: droppedByMeaning(d) }));
+  let near = d.near ?? [];
   const others = `not verified for this task: ${near.map((n) => n.capabilityId).join(', ')}`;
   const closest = sent.text ? `${sent.text}\nAlso close, ${others}` : `Synaptome selected no skill. Closest by name and description, ${others}. To read one, run: ${read}`;
   if (inline || estimateTokens(closest) > maxTokens) near = [];

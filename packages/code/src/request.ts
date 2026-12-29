@@ -1,5 +1,6 @@
 import { filesAhead } from './ahead';
 import { firstRead } from './first-read';
+import { leanRule } from './lean';
 import { type RequestOptions, projectForRequest } from './named';
 import type { Named } from './parts';
 import { askedRename, begunRename } from './renaming';
@@ -11,15 +12,17 @@ export type { Named };
 const LONGEST_CONTEXT = 9800;
 const LONGEST_IN: Record<string, number> = { codex: 7500 };
 
-interface Asked { root: string; text: string; host: string; taken: number }
+interface Asked { root: string; text: string; host: string; taken: number; isSmall?: boolean }
 
 interface Renames { rename?: boolean; home: string }
+interface AtRequest extends Omit<RequestOptions, 'named' | 'lookup' | 'most'>, Renames { inRequest?: boolean; lean?: boolean }
 
-export function projectFor({ root, text, host, taken }: Asked, { rename, home, ...options }: RequestOptions & Renames): Named | null {
-  const command = rename ? askedRename(root, home, text, options.sent ?? {}) : null;
-  const most = (LONGEST_IN[host] ?? LONGEST_CONTEXT) - taken - (command?.text.length ?? 0);
-  const project = projectForRequest(root, text, { ...options, most, lookup: () => scanned(root) });
-  return command && project ? { text: `${command.text}\n${project.text}`, sent: { ...command.sent, ...project.sent } } : command ?? project;
+export function projectFor({ root, text, host, taken, isSmall }: Asked, { rename, home, inRequest, lean, sent = {}, ...options }: AtRequest): Named | null {
+  if (isSmall) return lean ? leanRule(text, sent) : null;
+  const first = [rename && askedRename(root, home, text, sent), lean && leanRule(text, sent)].filter((found) => !!found);
+  const most = (LONGEST_IN[host] ?? LONGEST_CONTEXT) - taken - first.reduce((length, found) => length + found.text.length + 1, 0);
+  const all = [...first, projectForRequest(root, text, { ...options, named: inRequest, sent, most, lookup: () => scanned(root) })].filter((found) => !!found);
+  return all.length ? { text: all.map((found) => found.text).join('\n'), sent: Object.assign({}, ...all.map((found) => found.sent)) } : null;
 }
 
 interface Beside extends Renames { ahead?: boolean; inSearch?: boolean; outline?: boolean }

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { defaultClaudeRoot } from '@synaptome/core';
-import { findLocalClaudeSkills } from '@synaptome/connectors';
+import { findLocalSkills } from '@synaptome/connectors';
 import { claudeCodeAdapter } from '../src/index';
 
 const NAMES = ['CLAUDE_CONFIG_DIR', 'SYNAPTOME_CLAUDE_ROOT'];
@@ -23,7 +23,7 @@ afterEach(() => {
 
 it('skills are found in and installed to the folder that the host was told to use', () => {
   process.env.CLAUDE_CONFIG_DIR = folder;
-  expect(findLocalClaudeSkills().map((s) => s.dir)).toEqual([path.join(folder, 'skills', 'mine')]);
+  expect(findLocalSkills().map((s) => s.dir)).toEqual([path.join(folder, 'skills', 'mine')]);
   const target = claudeCodeAdapter().targetFor({ id: 'a.b', name: 'b', kind: 'skill' } as any, 'real', folder);
   expect(JSON.stringify(target)).toContain(JSON.stringify(folder).slice(1, -1));
 });

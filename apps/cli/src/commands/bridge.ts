@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { LEGACY, PRODUCT, type Sys, changedByShell, comparablePath, defaultClaudeRoot, emit, envPath, isSealed, samePlace, sealRecord } from '@synaptome/core';
 import { withHostLock } from '@synaptome/acquisition';
-import { bridgeSkill, connectionsLock, firstBridgeSkill } from '@synaptome/hosts';
+import { bridgeSkill, connectionState, connectionsLock, firstBridgeSkill, listConnections } from '@synaptome/hosts';
 import { OwnershipError, Transaction, jsonText, parseJsonStrict, readJsonStrict, readText, removeEmptyDirs, sameText, sha256, valueSha, withUnrestored, writeAtomic } from '@synaptome/ownership';
 import { CliError, EXIT } from '../ctx';
 import { placedSkills, removeAllPlaced, resealPlaced } from '../materialize';
@@ -317,6 +317,13 @@ function startable(p: string): string {
   return p;
 }
 
+export function hooksOfHost(home: string, projectDir: string) {
+  const connection = listConnections(home).find((r) => r.host === 'claude-code' && r.status === 'connected' && !!r.project && samePlace(r.project, projectDir) && r.artifacts.some((a) => a.part === 'hook'));
+  if (!connection) return null;
+  const parts = connectionState(home, connection).map((p) => ({ name: p.part === 'hook' ? 'prompt hook' : p.part, state: p.state }));
+  return { parts, undo: `${PRODUCT.bin} hosts disconnect claude-code --project "${connection.project}"` };
+}
+
 export function bridgeInit(sys: Sys, projectDir: string, opts: { hook: boolean; mcp?: boolean; observe?: boolean; statusLine?: boolean; materialize?: boolean; inline?: boolean }) {
   const dir = path.resolve(projectDir);
   return guard(() => alone(sys, dir, () => {
@@ -329,6 +336,8 @@ export function bridgeInit(sys: Sys, projectDir: string, opts: { hook: boolean; 
     const served = opts.mcp ?? !opts.hook;
     assertProjectFiles(dir);
     if (load(dir, sys.home)) throw new CliError(`Bridge already initialised in ${dir}`, EXIT.blocked, `check it: ${PRODUCT.bin} bridge status "${dir}"`);
+    const connected = opts.hook || opts.observe !== false ? hooksOfHost(sys.home, dir) : null;
+    if (connected) throw new CliError(`${dir} is already connected by "hosts connect", so a bridge would run every hook twice`, EXIT.blocked, `disconnect it first: ${connected.undo}`);
     if (served && fs.existsSync(skillPath)) throw new CliError(`${skillPath} already exists`, EXIT.blocked, 'Synaptome does not overwrite existing project files');
 
     const mcpNow = served ? readText(mcpPath) : null;

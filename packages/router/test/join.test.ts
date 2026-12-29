@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { type RouteDecision, tempSystem, upsertCapability } from '@synaptome/core';
-import { type MeaningMatch, decideRoute, droppedByMeaning, getDecision, joinMeaning, namesASkill, routeTask, smallStep } from '../src/index';
+import { type MeaningMatch, decideRoute, droppedByMeaning, getDecision, joinMeaning, joinWords, learnMeaning, namesASkill, notLearnedYet, routeTask, smallStep, withoutMeaning } from '../src/index';
 
 let sys: ReturnType<typeof tempSystem>;
 beforeEach(() => { sys = tempSystem(); });
@@ -27,6 +27,29 @@ it('keeps the skill that words and meaning agree on, and offers the other one by
   expect(droppedByMeaning(d)).toEqual(['t.python-testing']);
   expect(d.plan.flatMap((p) => p.capabilityIds)).toEqual(['t.fastapi-patterns']);
   expect(d.plan.map((p) => p.step)).toEqual(d.plan.map((_, i) => i + 1));
+});
+
+it('keeps a skill that words chose while its meaning is not known yet', async () => {
+  const before = two();
+  const [first, second] = chosen(before);
+  for (const skill of withoutMeaning(sys, 'small', 9)) if (skill.id !== second) await learnMeaning(sys, 'small', skill, '', async () => new Float32Array([1, 0]));
+  const unread = notLearnedYet(sys, 'small', before.selected);
+  expect([...unread]).toEqual([second]);
+
+  const far = joinMeaning(sys, before, matches(['far-one'], 0.1), { unread });
+  expect(chosen(far)).toEqual([second]);
+  expect(far.plan.flatMap((p) => p.capabilityIds)).toEqual([second]);
+  expect(droppedByMeaning(far)).toEqual([first]);
+
+  const other = matches(['far-one', first.slice(2)], 0.5);
+  other[0].score = 40;
+  const clear = joinMeaning(sys, before, other, { unread });
+  expect(chosen(clear)).toEqual(['t.far-one']);
+  expect(offered(clear)).toEqual([second, first]);
+
+  sys.db.run("UPDATE capabilities SET description = 'changed since' WHERE id = ?", first);
+  expect([...notLearnedYet(sys, 'small', before.selected)].sort()).toEqual([first, second].sort());
+  expect(notLearnedYet(sys, 'small', []).size).toBe(0);
 });
 
 it('offers what is close in meaning also when no word matched, and nothing when nothing is close', () => {
@@ -107,6 +130,74 @@ it('keeps the reasons of a skill that words chose too, and never chooses one tha
   add('no-python', 'Build web services. Never: python');
   sys.db.run("UPDATE capabilities SET record = json_set(record, '$.activation', json('[\"never: python\"]')) WHERE id = 't.no-python'");
   expect(chosen(joinMeaning(sys, before, clearly(['no-python', 'fastapi-patterns'], 5)))).toEqual([]);
+});
+
+const library = (size: number) => {
+  for (let i = 0; i < size; i++) add(`filler-${i}`, `Handles subject${i} and matter${i} for department${i}`);
+};
+const INVOICE = 'Prepare an invoice with tax for the customer of the shop';
+
+it('without the language model offers what shares enough words in a library of a few skills', () => {
+  add('bills', 'Prepare an invoice for a customer');
+  add('album', 'Sort the pictures of a customer');
+  expect(offered(joinWords(sys, decideRoute(sys, INVOICE)))).toEqual(['t.bills']);
+  expect(offered(joinWords(sys, decideRoute(sys, 'Call the customer about the invoice of last week')))).toEqual([]);
+  expect(offered(joinWords(sys, decideRoute(sys, 'thanks')))).toEqual([]);
+  sys.db.run("UPDATE capabilities SET status = 'blocked' WHERE id = 't.bills'");
+  expect(offered(joinWords(sys, decideRoute(sys, INVOICE)))).toEqual([]);
+});
+
+it('keeps what words chose in a library of a few skills', () => {
+  const before = two();
+  expect(chosen(joinWords(sys, before))).toEqual(chosen(before));
+});
+
+it('without the language model weighs rare words in a larger library, and offers three at most', () => {
+  library(60);
+  add('bills', 'Prepare an invoice with tax for a customer of the shop');
+  add('album', 'Sort the pictures of a family');
+  expect(offered(joinWords(sys, decideRoute(sys, INVOICE)))).toEqual(['t.bills']);
+  expect(offered(joinWords(sys, decideRoute(sys, 'Tell the family about the weather in the mountains of Peru')))).toEqual([]);
+  for (let i = 0; i < 5; i++) add(`bills-${i}`, 'Prepare an invoice with tax for a customer of the shop');
+  expect(offered(joinWords(sys, decideRoute(sys, INVOICE)))).toHaveLength(3);
+});
+
+it('without the language model drops a chosen skill when another one shares more with the task', () => {
+  library(60);
+  const before = two();
+  const closest = joinWords(sys, before);
+  expect(chosen(closest).length).toBeGreaterThan(0);
+  add('pytest-fastapi', 'Build a FastAPI service in Python, with pytest tests for the routers');
+  const d = joinWords(sys, { ...before, selected: before.selected });
+  expect(chosen(d)).toEqual([]);
+  expect(offered(d)![0]).toBe('t.pytest-fastapi');
+  expect(d.plan).toEqual([]);
+  expect(d.excluded.map((x) => x.capabilityId)).toEqual(expect.arrayContaining(chosen(before)));
+});
+
+it('asks less closeness of a short request that is work, and more the smaller it looks', () => {
+  add('far-one', 'Prepare invoices for customers');
+  const before = decideRoute(sys, 'summarise numbers for the accountant');
+  const at = (closeness: number, smallness: number | null) => offered(joinMeaning(sys, before, matches(['far-one'], closeness / 2), { smallness }));
+  expect(at(0.52, null)).toEqual([]);
+  expect(at(0.52, -3)).toEqual(['t.far-one']);
+  expect(at(0.48, -3)).toEqual([]);
+  expect(at(0.64, -1)).toEqual([]);
+  expect(at(0.58, -2)).toEqual([]);
+  expect(at(0.72, -2)).toEqual(['t.far-one']);
+  expect(at(0.88, -1)).toEqual([]);
+  expect(at(0.92, -1)).toEqual(['t.far-one']);
+  expect(at(0.78, 0)).toEqual([]);
+});
+
+it('a short request that was judged as work is work, whatever its length', () => {
+  add('far-one', 'Prepare invoices for customers');
+  const before = decideRoute(sys, 'invoices?');
+  expect(before.analysis.intent!.kind).not.toBe('substantive');
+  expect(offered(joinMeaning(sys, before, matches(['far-one'], 0.5)))).toEqual(before.near);
+  const d = joinMeaning(sys, before, matches(['far-one'], 0.5), { smallness: -3 });
+  expect(offered(d)).toEqual(['t.far-one']);
+  expect(d.analysis.intent!.kind).toBe('substantive');
 });
 
 it('gives nothing for a small step', () => {

@@ -3,7 +3,8 @@ import path from 'node:path';
 import bundled from '../manifests/index';
 import evidence from '../evidence/index';
 import { type HostEvidence, evidenceSchema } from './evidence';
-import { type HostManifest, parseManifest } from './manifest';
+import { detectHost } from './detect';
+import { type HostEnv, type HostManifest, hostEnv, parseManifest, resolveLocation } from './manifest';
 
 export * from './block';
 export * from './config';
@@ -45,4 +46,14 @@ export function hostOfClient(name: string | undefined, catalog: HostCatalog): st
   if (!name) return null;
   const n = name.toLowerCase();
   return catalog.hosts.find((h) => h.clientNames.some((c) => c.toLowerCase() === n))?.id ?? null;
+}
+
+export function skillFolders(env: HostEnv = hostEnv(), home?: string): { dir: string; hosts: string[] }[] {
+  const readers = loadHosts(home).hosts.flatMap((m) => {
+    const user = m.lifecycle === 'discontinued' ? undefined : m.skills?.user;
+    const dirs = user ? [user.dir, ...(user.alsoReads ?? [])].map((dir) => resolveLocation(m, dir, env)).filter((dir) => dir !== null) : [];
+    const present = dirs.length > 0 && detectHost(m, env).present;
+    return dirs.map((dir) => ({ dir: path.normalize(dir), host: m.id, present }));
+  });
+  return [...Map.groupBy(readers, (r) => r.dir)].map(([dir, all]) => ({ dir, hosts: [...new Set([...all.filter((r) => r.present), ...all].map((r) => r.host))] }));
 }

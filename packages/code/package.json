@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./data": "./src/first-data.ts",
     "./rename": "./src/rename.ts",
     "./request": "./src/request.ts"
   },

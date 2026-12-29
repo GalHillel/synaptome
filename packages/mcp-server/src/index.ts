@@ -1,6 +1,6 @@
 import { PRODUCT, type RouteDecision, type Sys, emit, listCapabilities, setOrigin } from '@synaptome/core';
 import { hostOfClient, loadHosts } from '@synaptome/hosts';
-import { ActivationError, activate, approvalOf, droppedByMeaning, nearMatches, recordOutcome, routeTask, summarize } from '@synaptome/router';
+import { ActivationError, activate, approvalOf, joinWords, recordOutcome, routeTask, summarize } from '@synaptome/router';
 import { SKILLS_EXTENSION, offeredSkills, resourceContents, skillByUri } from './skills';
 
 export * from './skills';
@@ -74,10 +74,10 @@ export function createMcpHandler(sys: Sys, hostLabel?: string, opts: McpOptions 
     switch (name) {
       case 'route_task': {
         if (typeof args?.task !== 'string' || !args.task.trim()) return text('route_task needs a non-empty "task" string', true);
-        const d = routeTask(sys, args.task, { origin: 'mcp', host, filter: opts.filterFor?.(args.task) });
+        const d = routeTask(sys, args.task, { origin: 'mcp', host, filter: opts.filterFor?.(args.task) ?? ((r) => joinWords(sys, r)) });
         const row = (id: string) => sys.db.get<{ description: string; status: string; origin: string | null; record?: string }>('SELECT description, status, origin, record FROM capabilities WHERE id = ?', id) ?? { description: '', status: '', origin: null };
         const describe = (id: string) => row(id).description;
-        const near = d.near ?? (!d.selected.length || (d.selected[0].confidence ?? 1) < 0.7 ? nearMatches(sys, args.task, { exclude: [...d.selected.map((s) => s.capabilityId), ...droppedByMeaning(d)] }) : []);
+        const near = d.near ?? [];
         if (near.length) log('route.near', { offered: near.map((n) => n.capabilityId) }, String(d.id));
         return text(
           JSON.stringify({

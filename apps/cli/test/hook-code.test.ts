@@ -25,6 +25,31 @@ const ask = (text = LONG, o: { output?: string | null; session?: string; agent?:
   withProject(sys.home, o.output ?? null, { text, session: o.session ?? 's1', project, host: { ...host, id: o.agent ?? host.id } });
 const CODE = 'export const tries = 3;';
 
+describe('the rule for a small complete change', () => {
+  const RULE = 'How to reach a complete result with little work.';
+  const NEW_THING = 'Please add an export of all uploads as a table, with the time and the size of each of them, for the people in the office who count them.';
+  beforeEach(() => {
+    setSetting(sys.db, 'code.inRequest', false);
+    setSetting(sys.db, 'code.lean', true);
+  });
+
+  it('comes once in a session with a request for something new, long or short, and stands before the code', async () => {
+    expect(await ask('Build me a page for the uploads.')).toContain(RULE);
+    expect(await ask(NEW_THING)).toBeNull();
+    setSetting(sys.db, 'code.inRequest', true);
+    const said = await ask(`${NEW_THING} It belongs into src/retry.js.`, { session: 's2' });
+    expect(said!.indexOf(RULE)).toBeGreaterThan(0);
+    expect(said!.indexOf(CODE)).toBeGreaterThan(said!.indexOf(RULE));
+  });
+
+  it('does not come with other requests, or while it is off', async () => {
+    expect(await ask(LONG)).toBeNull();
+    expect(await ask('Why does the upload stop?')).toBeNull();
+    setSetting(sys.db, 'code.lean', false);
+    expect(await ask('Build me a page for the uploads.', { output: 'as it was' })).toBe('as it was');
+  });
+});
+
 describe('code that a request names, given with the request', () => {
   it('stands after what was already chosen', async () => {
     const said = JSON.parse((await ask(LONG, { output: JSON.stringify({ systemMessage: 'line', hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'a skill' } }) }))!);
@@ -160,6 +185,20 @@ describe('what an agent would read next', () => {
     collectHostEvents(sys);
     expect(sys.db.all('SELECT event FROM host_events')).toEqual([{ event: 'output' }]);
     expect(sys.db.all('SELECT tokens_offered FROM host_sessions')).toEqual([{ tokens_offered: 0 }]);
+  });
+
+  it('is what a large file of data holds at the first read, and all of it at the second', () => {
+    const text = ['day,place,amount', ...Array.from({ length: 500 }, (_, i) => `2026-03-${10 + (i % 19)},${i % 2 ? 'north' : 'south'},${i === 299 ? 'n/a' : i % 60}`)].join('\n');
+    fs.writeFileSync(path.join(project, 'sales.csv'), text);
+    const output = text.split('\n').map((line, i) => `${i + 1}: ${line}`).join('\n');
+    const read = () => after('read', { filePath: path.join(project, 'sales.csv') }, output);
+    expect(read()).toBe('{"off":true}\n');
+    setSetting(sys.db, 'code.data', true);
+    const said = JSON.parse(read()).hookSpecificOutput;
+    expect(said.updatedToolOutput).toContain('place: south (250), north (250)');
+    expect(said.updatedToolOutput).toContain('1 line: amount is not a number\nline 301: ');
+    expect(said.updatedToolOutput.length).toBeLessThan(output.length * 0.6);
+    expect(read()).toBe('');
   });
 
   it('is the command that finishes a rename, at a request and after an edit, also beside a check', () => {

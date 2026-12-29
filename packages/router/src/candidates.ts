@@ -5,6 +5,7 @@ interface Weights {
   exactRarity(term: string): number;
 }
 
+const MOST_WORDS = 200;
 const CLOSENESS = 'bm25(capabilities_fts, 0.0, 8.0, 4.0, 6.0, 1.0)';
 
 export function eligibleWhere(sys: Sys, assumed: Iterable<string> = []): { sql: string; params: string[] } {
@@ -14,6 +15,18 @@ export function eligibleWhere(sys: Sys, assumed: Iterable<string> = []): { sql: 
   const ids = [...assumed];
   const also = ids.length ? ' OR c.id IN (SELECT value FROM json_each(?))' : '';
   return { sql: `(c.status = 'approved'${installed}${also})`, params: ids.length ? [JSON.stringify(ids)] : [] };
+}
+
+export function closestByWords(sys: Sys, terms: string[], limit: number): { capabilityId: string; score: number }[] {
+  const match = terms.slice(0, MOST_WORDS).map((t) => `"${t.replace(/"/g, '')}"`).join(' OR ');
+  const { sql, params } = eligibleWhere(sys);
+  return match ? sys.db.all<{ capabilityId: string; score: number }>(`SELECT c.id capabilityId, -${CLOSENESS} score FROM capabilities_fts CROSS JOIN capabilities c ON c.rowid = capabilities_fts.rowid WHERE capabilities_fts MATCH ? AND ${sql} ORDER BY score DESC, c.id LIMIT ?`, match, ...params, limit) : [];
+}
+
+export function sharingWords(sys: Sys, terms: string[], limit: number): { capabilityId: string; score: number }[] {
+  const { sql, params } = eligibleWhere(sys);
+  const matches = JSON.stringify(terms.slice(0, MOST_WORDS).map((t) => `{name description tags} : "${t.replace(/"/g, '')}"`));
+  return sys.db.all<{ capabilityId: string; score: number }>(`SELECT c.id capabilityId, COUNT(*) score FROM json_each(?) t CROSS JOIN capabilities_fts CROSS JOIN capabilities c ON c.rowid = capabilities_fts.rowid WHERE capabilities_fts MATCH t.value AND ${sql} GROUP BY c.id ORDER BY score DESC, c.id LIMIT ?`, matches, ...params, limit);
 }
 
 export function candidates(sys: Sys, assumed?: Iterable<string>) {

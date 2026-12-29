@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { estimateTokens, tempSystem, upsertCapability } from '@synaptome/core';
-import { ENCODER, encoderFolder, isSmallStep, readRequest } from '@synaptome/language';
+import { ENCODER, encoderFolder, readRequest, smallness } from '@synaptome/language';
 import { Encoder } from '@synaptome/language/encoder';
-import { BENCH_CAPABILITIES, BENCH_TASKS, LANGUAGE_TASKS, analyzeTask, decideRoute, evidenceStrategy, explain, joinMeaning, learnMeaning, nearMatches, rankByMeaning, routeTask, runBenchmark, seedBenchmark, withoutMeaning } from '../src/index';
+import { BENCH_CAPABILITIES, BENCH_TASKS, LANGUAGE_TASKS, analyzeTask, decideRoute, evidenceStrategy, explain, joinMeaning, joinWords, learnMeaning, rankByMeaning, routeTask, runBenchmark, seedBenchmark, withoutMeaning } from '../src/index';
 
 let sys: ReturnType<typeof tempSystem>;
 beforeAll(() => {
@@ -15,8 +15,8 @@ const route = (task: string) => evidenceStrategy(sys).route(task);
 const ids = (task: string) => route(task).selected.map((s) => s.capabilityId);
 
 function offered(task: string): string[] {
-  const selected = ids(task);
-  return selected.length ? selected : nearMatches(sys, task, { max: 3, minShared: 3 }).map((n) => n.capabilityId);
+  const d = joinWords(sys, route(task));
+  return [...d.selected, ...d.near!].map((s) => s.capabilityId);
 }
 
 describe('requests in Hebrew, by words alone', () => {
@@ -55,8 +55,8 @@ describe.skipIf(!encoderFolder())('requests in eight other languages, with the e
       for (const skill of withoutMeaning(sys, ENCODER, 1000)) await learnMeaning(sys, ENCODER, skill, '', (text) => encoder.encode(text));
       for (const { task } of tasks) {
         const vector = await encoder.encode(task);
-        const d = joinMeaning(sys, decideRoute(sys, task), rankByMeaning(sys, ENCODER, vector, analyzeTask(task).terms, 30));
-        known.set(task, isSmallStep(ENCODER, task, vector) ? [] : [...d.selected, ...(d.near ?? [])].map((s) => s.capabilityId));
+        const d = joinMeaning(sys, decideRoute(sys, task), rankByMeaning(sys, ENCODER, vector, analyzeTask(task).terms, 30), { smallness: smallness(ENCODER, task, vector) });
+        known.set(task, (smallness(ENCODER, task, vector) ?? 0) > 0 ? [] : [...d.selected, ...(d.near ?? [])].map((s) => s.capabilityId));
       }
     } finally {
       await encoder.close();

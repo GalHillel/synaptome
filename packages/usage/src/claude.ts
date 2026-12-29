@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { eachLine, filesIn } from './files';
+import { costOf } from './prices';
 import { type Call, KINDS, type Reading, type Tokens, count, totalOf } from './row';
 
 interface Block {
@@ -14,15 +15,16 @@ type Links = Map<string, { parent: string | null; ends: boolean }>;
 
 const NOT_A_MODEL = '<synthetic>';
 
-function tokensOf(usage: any): Tokens & { longWrite: number | null } {
+function usedBy(model: string | null, usage: any): Tokens & Pick<Call, 'model' | 'longWrite' | 'cost'> {
   const split = usage.cache_creation;
   const short = count(split?.ephemeral_5m_input_tokens);
   const long = count(split?.ephemeral_1h_input_tokens);
   const cacheWrite = usage.cache_creation_input_tokens === undefined ? short + long : count(usage.cache_creation_input_tokens);
-  return {
+  const tokens = {
     input: count(usage.input_tokens), cacheRead: count(usage.cache_read_input_tokens), cacheWrite, output: count(usage.output_tokens),
     longWrite: split || cacheWrite === 0 ? Math.min(long, cacheWrite) : null,
   };
+  return { model, ...tokens, cost: costOf(model, tokens, usage) };
 }
 
 const isCopyAfterCompaction = (usage: any) => KINDS.every((_, at) => !usage[['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens'][at]!]);
@@ -43,14 +45,14 @@ function blockIn(record: any, file: string, folder: string, warnings: string[]):
   for (const part of message.usage.iterations ?? []) {
     if (part?.type !== 'advisor_message') continue;
     try {
-      advice.push({ ...from, model: part.model ?? null, ...tokensOf(part), helper: true });
+      advice.push({ ...from, ...usedBy(part.model ?? null, part), helper: true });
     } catch (error) {
       warnings.push(`${file}: an advisor call was left out: ${(error as Error).message}`);
     }
   }
   return {
     file, line: record.uuid ?? '', message: message.id ?? record.uuid ?? '', request: record.requestId ?? null,
-    call: { ...from, model: message.model ?? null, ...tokensOf(message.usage) }, advice,
+    call: { ...from, ...usedBy(message.model ?? null, message.usage) }, advice,
   };
 }
 

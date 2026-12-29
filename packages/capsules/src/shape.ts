@@ -7,6 +7,8 @@ const SAME_AGAIN = /(?<![^\s=:([])([^,;]+)(?:[,;] ?\1)+(?![^\s)\]])/g;
 const ISO_DATE = /^\d{4}-\d\d(?:-\d\d)?/;
 const PARTS = /(?<!\d)(\d\d?)([-/.])(\d\d?)\2\d{4}(?!\d)|((?<!\d)\d{4}(?=[-/]\d|\.\d+\.\d)|(?<=\d[-/])\d{4}(?!\d))|\p{N}+|\p{L}[\p{L}\p{M}]*(?:[ '’-]+\p{L}[\p{L}\p{M}]*)*/gu;
 
+const FIELD = /(?<![\p{L}\p{N}_/.-])(\p{L}[\p{L}\p{M}\p{N}_-]*(?: \p{L}[\p{L}\p{M}\p{N}_-]*){0,3})["']?\s*(?::(?!\/)|=(?!=))|<(\p{L}[\w:.-]*)/gu;
+
 const linesOf = (text: string) => text.replaceAll('\r\n', '\n').split('\n').filter((line) => line.trim());
 
 const kindOf = (value: string) =>
@@ -98,9 +100,20 @@ export function shapesOf(name: string, text: string): string[] {
   return [...new Set(linesOf(text).map((line) => kindOf(line.trimEnd()).replace(/^\s+/, ' ').replace(SAME_AGAIN, '$1')))];
 }
 
+const fieldsOf = (text: string) => [...text.matchAll(FIELD)].map(([, label, tag]) => label ?? tag);
+
+function missingName(name: string, text: string, seen: string[]): string | null {
+  if (TABLE.test(name) || JSON_FILE.test(name)) return null;
+  const namesOf = (one: string) => new Set([...fieldsOf(one), ...(seen.length > 1 ? linesOf(one).map((line) => line.trim()) : [])]);
+  const [first, ...others] = seen.map(namesOf);
+  const now = namesOf(text);
+  const missing = [...(first ?? [])].find((one) => !now.has(one) && others.every((names) => names.has(one)));
+  return missing === undefined ? null : `no "${missing}" any more`;
+}
+
 export function newShape(name: string, text: string, seen: string[]): string | null {
   const known = new Set(seen.flatMap((one) => shapesOf(name, one)));
-  return shapesOf(name, text).find((shape) => !known.has(shape)) ?? null;
+  return shapesOf(name, text).find((shape) => !known.has(shape)) ?? missingName(name, text, seen);
 }
 
 const ordered = (value: unknown): unknown => (Array.isArray(value) ? value.map(ordered) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, ordered(v)])) : value);

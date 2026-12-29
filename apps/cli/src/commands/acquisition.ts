@@ -7,6 +7,7 @@ import { buildAdapterRegistry, unsupportedHosts } from '@synaptome/adapters';
 import { buildConnectorRegistry } from '@synaptome/connectors';
 import { CAPABILITY_STATUS, KINDS, TIERS, TRUST, localTime, type Sys, assertOwner, cliOrigin, isOwnerChannel, emit, envPath, facets, getCapability, listCandidates, listCapabilities, setSetting } from '@synaptome/core';
 import { checkUpdates, syncSources } from '@synaptome/discovery';
+import { ENCODER } from '@synaptome/language';
 import { CliError, type Ctx, EXIT, action, kv, oneOf, print, table, whole } from '../ctx';
 import { readJsonFile } from '../json-file';
 
@@ -445,11 +446,14 @@ export function registerAcquisition(program: Command) {
 
   program
     .command('inventory')
-    .description('index the skills already installed for Claude Code (read-only) and audit them')
+    .description('index the skills already installed for the agents on this computer (read-only) and audit them')
+    .option('--learn', 'also read the meaning of every skill now, not in the background with the first request')
     .action(
-      action(async (ctx) => {
-        if (!ctx.json) process.stderr.write('indexing local Claude Code skills (read-only)...\n');
-        const r = await ingestInventory(ctx.sys, depsFor(ctx.sys));
+      action(async (ctx, opts: { learn?: boolean }) => {
+        if (!ctx.json) process.stderr.write('indexing the skills of the agents on this computer (read-only)...\n');
+        const { learnAll, openEncoder } = await import('../ranker');
+        const found = await ingestInventory(ctx.sys, depsFor(ctx.sys));
+        const r = opts.learn ? { ...found, learned: await learnAll(ctx.sys, ENCODER, openEncoder) } : found;
         ctx.out(r, () => [`scanned ${r.scanned}, indexed ${r.indexed}, unchanged ${r.unchanged}, failed ${r.failed}`, `tiers: A=${r.tiers.A} B=${r.tiers.B} C=${r.tiers.C}`, ...(r.flagged.length ? ['', 'flagged for review (critical findings; nothing was changed on disk):', ...r.flagged.slice(0, 30).map((x) => `  ${x.id}\n    ${x.reasons.join('\n    ')}`)] : [])].join('\n'));
       }),
     );

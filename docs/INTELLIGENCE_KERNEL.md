@@ -50,6 +50,7 @@ it 120 ms, and one more for every 50 skills. Without an answer in time the words
 | The agent's own instructions | off until it is measured (D-135). With `SYNAPTOME_INSTRUCTIONS=short` the OpenCode plugin leaves out sentences about character and style, and touches nothing that the user or the project wrote | the plugin, on every request |
 | Long results of earlier tools | off until it is measured (D-142). With `SYNAPTOME_HISTORY=short` the OpenCode plugin sends only the two ends of a long result that the model has already seen, and says how to get the rest | the plugin, on every request |
 | Searches that cannot find anything | off until it is measured (D-145). With `SYNAPTOME_SEARCH=mended` the OpenCode plugin asks for the files of a folder when only its name was given, for a path in a form that finds it, and for the plain text when a pattern is broken. A pattern that works is never changed | the plugin, before a search |
+| A rule for new things | off until it is measured (D-151). With `code.lean` a request that asks for something new gets seven lines once: read first, use what the project has, add nothing that nobody asked for | the prompt hook, once in a session |
 | Shell command, `synaptome activate` | prints an approved skill; the hook names the command where it offers one | the model |
 | MCP server, `synaptome mcp` | `route_task`, `get_capability`, `search_capabilities`, `record_outcome` | the model |
 | Skill or instructions file | tells the model when to ask | the model |

@@ -143,7 +143,7 @@ Every command takes `--json`, `--home <folder>` and `--help`.
 | `output` | | prints the whole output of a command that was shortened for an agent, or only some lines of it |
 | `capsules` | `list` `learn` `run` `undo` `forget` | programs learned from jobs that repeat in a project: shows them, checks a new one against the earlier results, runs one, takes its files back, deletes them |
 | `rename` | | gives a function, class, type or constant of a JavaScript or TypeScript project another name in every file that uses it; shows the changes, and writes them with `--write` |
-| `usage` | | shows the tokens that Claude Code and Codex used, read from their logs |
+| `usage` | | shows the tokens that Claude Code, Codex and OpenCode used, read from their logs, and what they would cost at public prices; `--by source` shows what was sent again and again in Claude Code |
 | `activate` | | gives the text of one capability |
 | `outcome` | | records how a task went |
 | `decisions` | | the history of routing |

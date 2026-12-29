@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { tempSystem, upsertCapability } from '@synaptome/core';
-import { evidenceStrategy, nearMatches } from '../src/index';
+import { evidenceStrategy, joinWords } from '../src/index';
 
 const TASK = 'Extract the totals from these invoice PDF files into a table';
 
@@ -21,7 +21,7 @@ describe('an approved capability among many that may not be used', () => {
         try {
           const decision = evidenceStrategy(sys).route(TASK);
           expect(decision.selected.map((s) => s.capabilityId)).toEqual(['reader']);
-          expect(nearMatches(sys, TASK).map((m) => m.capabilityId)).toEqual(['reader']);
+          expect(joinWords(sys, { ...decision, selected: [] }).near!.map((m) => m.capabilityId)).toEqual(['reader']);
           if (noise) expect(decision.excluded.some((e) => /not approved|blocked/.test(e.reason))).toBe(true);
         } finally {
           sys.dispose();

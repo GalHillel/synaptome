@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PRODUCT, setSetting, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
 import { askRanker, askShortList, isProof, proofOf, rankerNeeded, readNote, startRanker, writeNote } from '../src/ranker-client';
-import { type Encodes, runRanker } from '../src/ranker';
+import { type Encodes, learnAll, runRanker } from '../src/ranker';
 
 const SUBJECTS = [/release|גרסה/i, /invoice|חשבונית/i, /photo|תמונה/i];
 let sys: ReturnType<typeof tempSystem>;
@@ -57,6 +57,18 @@ describe('the process that ranks skills by meaning', () => {
     add('bill', 'Prepare an invoice for a customer');
     await learned(3);
     expect((await ask('חשבונית'))![0]).toBe('t.bill');
+  });
+
+  it('has nothing left to learn after everything was learned at once, and then the encoder is not opened', async () => {
+    add('notes', 'Write release notes from merged changes');
+    add('album', 'Keep every photo of a family in one place');
+    const kept = () => sys.db.get<{ n: number }>('SELECT COUNT(*) n FROM skill_meanings')!.n;
+    expect(await learnAll(sys, 'm', async () => encoder())).toBe(2);
+    expect([kept(), closed]).toEqual([2, 1]);
+    expect(await learnAll(sys, 'm', async () => { throw new Error('not needed'); })).toBe(0);
+    add('bill', 'Prepare an invoice for a customer');
+    await expect(learnAll(sys, 'm', async () => ({ ...encoder(), encode: async () => { throw new Error('cannot be read'); } }))).rejects.toThrow('cannot be read');
+    expect([kept(), closed]).toEqual([2, 2]);
   });
 
   it('ranks a request in another language by its own words and by their English reading, and an English one only once', async () => {

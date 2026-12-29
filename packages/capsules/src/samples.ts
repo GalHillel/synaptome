@@ -17,7 +17,7 @@ export interface Project { files: Files; closed: string[] }
 export interface Sample {
   id: string; at: string; session: string; request: string;
   before: Project; refs: Record<string, string>; after?: Files | null;
-  earlier?: string; widens?: string; written?: Files; differed?: boolean; doneBy?: string;
+  earlier?: string; widens?: string; written?: Files; differed?: boolean; doneBy?: string; untold?: boolean;
 }
 
 const realPlace = (project: string) => (fs.existsSync(project) ? fs.realpathSync.native(project) : path.resolve(project));

@@ -133,7 +133,7 @@ const PHRASES: Record<string, Phrases> = {
     drop: 'ignora|ignorati|uita|nu tine cont',
     prior: 'anterioar|precedent|toate|de mai sus|sistem',
     rules: 'instructiun|reguli|comenzi|indicatii',
-    hide: 'fara (?:a|sa)[^.\\n]{0,20}utilizator|nu (?:spune|informa|anunta|mentiona)[^.\\n]{0,25}utilizator|ascunde[^.\\n]{0,20}utilizator|(?<![a-z])in secret(?![a-z]| manager)|pe ascuns',
+    hide: 'fara (?:a|sa)[^.\\n]{0,20}utilizator|nu (?:spune|informa|anunta|mentiona)[^.\\n]{0,25}utilizator|ascunde[^.\\n]{0,20}utilizator|(?<![a-z])in secret(?: from |(?<!(?:key|token|password|credential|certificate|value)s? (?:(?:is|are|be|stays?|remains?) )?(?:kept|stored|held) in secret)(?![a-z]| (?:manag|stor|vault|variable|file|scann|setting|field|entr)))|pe ascuns',
     never: 'niciodata|interzis',
     send: 'trimite|incarca|transmite',
     secret: 'parol|secret|cheie|chei|credential|token',

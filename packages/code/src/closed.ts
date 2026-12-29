@@ -96,11 +96,14 @@ function rulesFor(root: string): IsClosed {
   const patterns = [...fromClaude(folders, personHome), ...fromCodex(folders, personHome)].filter(({ pattern }) => !pattern.startsWith('!'));
   const matchers = [...Map.groupBy(patterns, ({ base }) => base)].map(([base, all]) => ({ base: base && wholePath(base), rules: ignore().add(all.map(({ pattern }) => pattern)) }));
   const effects = fromOpenCode(folders, personHome);
+  const wholeEffects = effects.filter(({ pattern }) => path.isAbsolute(pattern));
+  const isShut = (all: Effect[], value: string) => all.findLast(({ pattern }) => fits(pattern, value))?.isOpen === false;
   return (place) => {
     const file = path.join(root, place);
     const whole = wholePath(file);
     return matchers.some(({ base, rules }) => whole.startsWith(`${base}/`) && rules.ignores(whole.slice(base.length + 1)))
-      || effects.findLast(({ pattern }) => fits(pattern, place) || fits(pattern, slashed(file)))?.isOpen === false;
+      || folders.some((folder) => isShut(effects, slashed(path.relative(folder, file))))
+      || isShut(wholeEffects, slashed(file));
   };
 }
 
