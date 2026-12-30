@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { inspectHost, maskSecrets } from '../src/index';
 
 let root: string;
@@ -103,4 +103,14 @@ it('looks where the host looks: the folder it was told to use, and the managed f
 it.skipIf(process.platform !== 'win32')('finds the entry of a project whatever the case of the path', () => {
   put(path.join(root, '.claude.json'), { projects: { [project.toUpperCase()]: { mcpServers: { here: { command: 'x' } } } } });
   expect(inspect().mcp.map((m) => m.name)).toEqual(['here']);
+});
+
+it('reads the settings below the folder of the person that was named, and not the one of the computer', () => {
+  vi.stubEnv('CLAUDE_CONFIG_DIR', '');
+  vi.stubEnv('SYNAPTOME_HOST_HOME', root);
+  put(path.join(claude, 'settings.json'), { hooks: stop('node here.js') });
+  const { read, hooks } = inspectHost({ project, managedSettings: path.join(root, 'managed', 'managed-settings.json') });
+  vi.unstubAllEnvs();
+  expect(hooks.map((h) => h.command)).toEqual(['node here.js']);
+  expect(read.filter((r) => path.relative(root, r.file).startsWith('..'))).toEqual([]);
 });

@@ -178,23 +178,34 @@ describe('the process that ranks skills by meaning', () => {
     await until(async () => (await list('חשבונית')) === null);
   });
 
-  it('answers the hook of a plugin with that list, and says nothing without a request, without skills or without the process', async () => {
+  const listFor = async (payload: object) => {
+    const child = spawn(process.execPath, [path.resolve(import.meta.dirname, '..', 'bin', 'synaptome.mjs'), '--home', sys.home, 'hook', 'skill-list', '--host', 'opencode']);
+    let said = '';
+    child.stdout.on('data', (d) => (said += d));
+    child.stdin.end(JSON.stringify(payload));
+    expect(await once(child, 'close')).toEqual([0, null]);
+    return said && JSON.parse(said);
+  };
+
+  it('answers the hook of a plugin with that list, and says nothing without a request or without skills', async () => {
     add('notes', 'Write release notes');
-    const hook = async (payload: object) => {
-      const child = spawn(process.execPath, [path.resolve(import.meta.dirname, '..', 'bin', 'synaptome.mjs'), '--home', sys.home, 'hook', 'skill-list', '--host', 'opencode']);
-      let said = '';
-      child.stdout.on('data', (d) => (said += d));
-      child.stdin.end(JSON.stringify(payload));
-      expect(await once(child, 'close')).toEqual([0, null]);
-      return said && JSON.parse(said);
-    };
-    const asked = { prompt: 'release', skills: ['notes', 'elsewhere'] };
-    expect(await hook(asked)).toBe('');
+    add('bill', 'Prepare an invoice for a customer');
     start();
-    await learned(1);
-    expect(await hook(asked)).toEqual({ near: ['notes'], whole: ['elsewhere'] });
-    expect(await hook({ ...asked, prompt: ' ' })).toBe('');
-    expect(await hook({ prompt: 'release' })).toBe('');
+    await learned(2);
+    const asked = { prompt: 'release', skills: ['notes', 'elsewhere'] };
+    expect(await listFor(asked)).toEqual({ near: ['notes'], whole: ['elsewhere'] });
+    expect(await listFor({ ...asked, prompt: ' ' })).toBe('');
+    expect(await listFor({ prompt: 'release' })).toBe('');
+  });
+
+  it('names every known skill of the list when the process does not run, in the order of the list', async () => {
+    const names = Array.from({ length: 120 }, (_, k) => `s${k}`).reverse();
+    sys.db.tx(() => { for (const name of [...names].sort()) upsertCapability(sys, { id: `t.${name}`, name, description: 'Prepare an invoice', kind: 'skill', domain: 'docs', entryFile: 'SKILL.md' } as any, { status: 'approved' }); });
+    upsertCapability(sys, { id: 't.bad', name: 'bad', description: 'invoice', kind: 'skill', domain: 'docs', entryFile: 'SKILL.md' } as any, { status: 'blocked' });
+    const asked = { prompt: 'invoice', skills: ['bad', ...names, 'elsewhere'] };
+    expect(await listFor(asked)).toEqual({ near: names, whole: ['bad', 'elsewhere'] });
+    setSetting(sys.db, 'routing.hook.shortSkillList', false);
+    expect(await listFor(asked)).toBe('');
   });
 
   it('names fifty of a list of sixty, and a hundred of a very long one', async () => {

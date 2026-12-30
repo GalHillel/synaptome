@@ -5,7 +5,7 @@ import { LEGACY, PRODUCT, envPath } from './identity';
 
 export function defaultClaudeRoot(): string {
   const configured = process.env.CLAUDE_CONFIG_DIR ?? '';
-  return envPath('CLAUDE_ROOT') ?? (path.isAbsolute(configured) ? configured : path.join(os.homedir(), '.claude'));
+  return envPath('CLAUDE_ROOT') ?? (path.isAbsolute(configured) ? configured : path.join(process.env.SYNAPTOME_HOST_HOME || os.homedir(), '.claude'));
 }
 
 const isFile = (file: string) => {

@@ -39,7 +39,7 @@ if (process.argv.includes('after-tool')) {
 }
 if (process.argv.includes('skill-list')) {
   if (prompt === 'crash') process.exit(3);
-  if (prompt !== 'silent') console.log(JSON.stringify({ near: prompt === 'thanks' ? [] : ['s7', 's3'], whole: skills.filter((name) => name === 'theirs') }));
+  if (prompt !== 'silent') console.log(JSON.stringify({ near: prompt === 'thanks' ? [] : prompt === 'every' ? skills.filter((name) => name !== 'theirs') : ['s7', 's3'], whole: skills.filter((name) => name === 'theirs') }));
   process.exit(0);
 }
 if (prompt === 'crash') { console.error('first\\nthe disk is full'); process.exit(3); }
@@ -304,6 +304,13 @@ describe('the plugin of an agent that takes only plugins', () => {
     expect(short).toContain(SHORT);
     await send([said('crash')]);
     expect(await systemFor('ses_1', whole)).toEqual([short]);
+  });
+
+  it('does not speak of the closest names or of others when every skill is named', async () => {
+    const { folder } = connected('opencode');
+    const { send, systemFor } = await firstVersion(folder);
+    await send([said('every')]);
+    expect(await systemFor('ses_1', system(...TWENTY, 'theirs'))).toEqual([system('theirs').replace('</available_skills>', () => `  By name only: ${TWENTY.join(', ')}\n</available_skills>`)]);
   });
 
   it('shortens the list in version 2 too', async () => {

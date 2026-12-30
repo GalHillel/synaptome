@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ENCODER_FILES } from '@synaptome/language';
 import { startMockModel } from '../../../scripts/proof/mock-model';
-import { aboutRun, crowdedSkills, failure, inContainer, runTasks, sessionOf, unpacked } from '../../../scripts/proof/run';
+import { aboutRun, canLearn, crowdedSkills, failure, inContainer, runTasks, sessionOf, unpacked } from '../../../scripts/proof/run';
 import { tasks as trial } from '../../../scripts/proof/trial-tasks';
 
 const task = { id: 'write', files: { 'a/in.txt': '4' }, prompt: 'double it', check: "if(require('fs').readFileSync('out.txt','utf8')!=='8')process.exit(1)" };
@@ -180,6 +180,14 @@ describe('the package that a session runs with', () => {
     const archive = packed(['synaptome.mjs', 'plugin/server.js']);
     expect(() => unpacked(archive)).toThrow(/encoder/);
     fs.rmSync(path.dirname(path.dirname(unpacked(archive, false))), { recursive: true });
+  });
+
+  it('is asked to learn skills only when it has every file of the language model', () => {
+    const answers = [['encoder/ort-wasm-simd-threaded.wasm', 'plugin/server.js', 'synaptome.mjs'], ['encoder/model.onnx'], ['encoder/table.bin']].map((files) => {
+      packed(files);
+      return canLearn(path.join(folder, 'package', 'synaptome.mjs'));
+    });
+    expect(answers).toEqual([false, false, true]);
   });
 
   it.each(FILES)('is refused without %s', (absent) => {

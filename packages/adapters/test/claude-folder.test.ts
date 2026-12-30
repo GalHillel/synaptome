@@ -6,7 +6,7 @@ import { defaultClaudeRoot } from '@synaptome/core';
 import { findLocalSkills } from '@synaptome/connectors';
 import { claudeCodeAdapter } from '../src/index';
 
-const NAMES = ['CLAUDE_CONFIG_DIR', 'SYNAPTOME_CLAUDE_ROOT'];
+const NAMES = ['CLAUDE_CONFIG_DIR', 'SYNAPTOME_CLAUDE_ROOT', 'SYNAPTOME_HOST_HOME'];
 let before: (string | undefined)[];
 let folder: string;
 beforeEach(() => {
@@ -26,6 +26,13 @@ it('skills are found in and installed to the folder that the host was told to us
   expect(findLocalSkills().map((s) => s.dir)).toEqual([path.join(folder, 'skills', 'mine')]);
   const target = claudeCodeAdapter().targetFor({ id: 'a.b', name: 'b', kind: 'skill' } as any, 'real', folder);
   expect(JSON.stringify(target)).toContain(JSON.stringify(folder).slice(1, -1));
+});
+
+it('the folder of the person that every other agent uses is used for Claude Code too', () => {
+  process.env.SYNAPTOME_HOST_HOME = folder;
+  expect(defaultClaudeRoot()).toBe(path.join(folder, '.claude'));
+  process.env.CLAUDE_CONFIG_DIR = path.resolve('elsewhere');
+  expect(defaultClaudeRoot()).toBe(path.resolve('elsewhere'));
 });
 
 it('its own setting comes first, and a relative folder is not used', () => {

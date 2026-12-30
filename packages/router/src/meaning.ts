@@ -191,11 +191,15 @@ export const readHeads = (sys: Sys, model: string): number => headsOf(sys, model
 
 const mean = (values: number[]) => values.reduce((sum, x) => sum + x, 0) / values.length;
 
-export function learnedByName(sys: Sys, model: string, names: string[]): Map<string, string> {
+export function knownByName(sys: Sys, names: string[]): Map<string, string> {
   const { sql, params } = eligibleWhere(sys);
-  const { known } = headsOf(sys, model);
   const rows = sys.db.all<{ id: string; name: string }>(`SELECT c.id, c.name FROM capabilities c WHERE c.name IN (SELECT value FROM json_each(?)) AND ${sql}`, JSON.stringify(names), ...params);
-  return new Map(rows.filter((c) => known.has(c.id)).map((c) => [c.id, c.name]));
+  return new Map(rows.map((c) => [c.id, c.name]));
+}
+
+export function learnedByName(sys: Sys, model: string, names: string[]): Map<string, string> {
+  const { known } = headsOf(sys, model);
+  return new Map([...knownByName(sys, names)].filter(([id]) => known.has(id)));
 }
 
 export function rankByMeaning(sys: Sys, model: string, request: Float32Array, terms: string[], limit: number, among?: { has(id: string): boolean }): MeaningMatch[] {

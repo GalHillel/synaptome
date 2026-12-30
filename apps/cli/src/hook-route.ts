@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PRODUCT, type RouteDecision, type RouteSelection, type Sys, appendSpool, estimateTokens, isSealed, openForHook } from '@synaptome/core';
-import { decideRoute, joinWords, recordHostContext, renderHostContext, storeDecision } from '@synaptome/router';
+import { decideRoute, joinWords, knownByName, recordHostContext, renderHostContext, storeDecision } from '@synaptome/router';
 import { type Told, hookOutput, lineFor } from './hook-line';
 import { meaningFor } from './meaning';
-import type { HookAnswer, HookNote, HookRequest } from './ranker-client';
+import type { HookAnswer, HookNote, HookRequest, ShortList } from './ranker-client';
 
 function projectOptions(home: string, project: string | undefined): { materialize: boolean; inline: boolean } {
   if (!project) return { materialize: false, inline: false };
@@ -30,6 +30,18 @@ export async function routeForHook(home: string | undefined, r: HookRequest, sta
       ? await meaningFor(sys, r.text, r.launcher, matchWords).catch((e) => (notes.push({ level: 'problem', message: `meaning check skipped: ${(e as Error).message}` }), null))
       : null;
     return await deliver(sys, r, meaning ? meaning.filter(matchWords()) : joinWords(sys, matchWords()), { started, meaningMs: meaning?.ms, notes });
+  } finally {
+    sys.close();
+  }
+}
+
+export function everyName(home: string, names: string[]): ShortList | null {
+  const sys = openForHook(home, { busyMs: 250 });
+  if (!sys) return null;
+  try {
+    if (!sys.settings().routing.hook.shortSkillList) return null;
+    const known = new Set(knownByName(sys, names).values());
+    return { near: names.filter((name) => known.has(name)), whole: names.filter((name) => !known.has(name)) };
   } finally {
     sys.close();
   }

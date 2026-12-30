@@ -45,7 +45,7 @@ it 120 ms, and one more for every 50 skills. Without an answer in time the words
 | Way | What it does | Who decides |
 |---|---|---|
 | Prompt hook, `synaptome hook user-prompt` | routes a prompt and adds a short summary of what fits, at most 800 tokens; adds nothing when nothing fits | the host, on every prompt |
-| Short list, `synaptome hook skill-list` | OpenCode and Kilo Code put the description of every installed skill into every request. The plugin replaces them by the names of the closest skills (D-127); `routing.hook.shortSkillList` turns it off | the plugin, once for a session |
+| Short list, `synaptome hook skill-list` | OpenCode and Kilo Code put the description of every installed skill into every request. The plugin replaces them by the names of the closest skills (D-127), or by the names of all that Synaptome knows while the ranking process is not ready (D-174); `routing.hook.shortSkillList` turns it off | the plugin, once for a session |
 | Short tool texts | OpenCode and Kilo Code send the description of every tool with every request. The plugin keeps the first sentence, the rules, limits, defaults, labels and warnings (D-128); `SYNAPTOME_TOOL_TEXT=whole` turns it off | the plugin, on every request |
 | The agent's own instructions | off until it is measured (D-135). With `SYNAPTOME_INSTRUCTIONS=short` the OpenCode plugin leaves out sentences about character and style, and touches nothing that the user or the project wrote | the plugin, on every request |
 | Long results of earlier tools | off until it is measured (D-142). With `SYNAPTOME_HISTORY=short` the OpenCode plugin sends only the two ends of a long result that the model has already seen, and says how to get the rest | the plugin, on every request |

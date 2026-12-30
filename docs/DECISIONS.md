@@ -3217,3 +3217,15 @@ The rule gives each task the same weight. The plain sum of tokens points the oth
 | Capsules | 217, 220 | 228, 210 | 209, 201 | 221, 217 |
 
 **Not met.** The limit of 200 ms holds in two of the four series for the layers together and in none for capsules. This was the third attempt, after D-169 and an attempt to read the project in the ranking process. What is left is the start of Node.js, about 70 ms, the start of the hook, the answer of the ranking process and one reading of the project. The simple requests of the release condition are not affected: they are not long enough for these layers. The settings stay off.
+
+## D-174: The list of skills is short from the first request, with or without the ranking process (2026-12-30)
+
+**Measured first.** 200 public skills, gpt-oss-20b in OpenCode, 15 development tasks, three rounds, 45 sessions on each side: the agent alone against the agent with Synaptome in its default settings. The rule was written before the first session. With Synaptome the sessions used 47.9% fewer tokens (95%: 33.4 to 59.0) and solved 24 against 22 (95%: 11.1 points fewer to 20.0 more). By the rule this saves; it shows no gain in quality. It is one model, one agent and a development set.
+
+**Problem,** found in the recorded requests after the decision. The first request carried the whole list in all 45 sessions with Synaptome, and 20 of them carried it to the end. The names were chosen by the ranking process only. It is not ready when the first request leaves, and it closes after 20 minutes without use, which a slow first answer can exceed: the 20 sessions are exactly those whose first request took longer than 1,400 seconds. After three attempts the plugin gave up.
+
+**Decided.** Without an answer from the ranking process the hook reads the names from the database and gives all that Synaptome knows, without their descriptions. A skill that is unknown or blocked keeps its full entry, as before. The list is chosen once for a session, so it no longer changes after the first request and the cache of the provider holds.
+
+**Measured,** the built package on Windows, the same 200 skills, no ranking process: 91,370 characters become 3,225, about 22,843 and 806 tokens (estimated from the length). All 200 names are there. The answer takes 158 ms (median of 12), 196 at most, once for a session.
+
+**Cost.** About 570 tokens more in each request than the list of the closest 50. The comparison above was made before this change and stays as it was measured.

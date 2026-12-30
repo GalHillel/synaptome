@@ -88,7 +88,8 @@ async function listHook(home: string | undefined) {
   const text = wordsOf(payload?.prompt).trim();
   if (process.env.SYNAPTOME_INTERNAL_CALL === '1' || !text || !Array.isArray(payload.skills)) return;
   const { askShortList, resolveHome } = await import('./ranker-client');
-  const list = await askShortList(resolveHome(home), text, payload.skills, LIST_WAIT_MS);
+  const [place, names] = [resolveHome(home), payload.skills.filter((name: unknown) => typeof name === 'string')];
+  const list = (await askShortList(place, text, names, LIST_WAIT_MS)) ?? (await import('./hook-route')).everyName(place, names);
   if (list) process.stdout.write(`${JSON.stringify(list)}\n`);
 }
 

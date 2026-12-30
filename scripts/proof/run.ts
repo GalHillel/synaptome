@@ -17,7 +17,7 @@ export interface RunOptions { tasks: ProofTask[]; folder: string; server: string
 export interface Installed { program: string; seed?: string; settings?: string[] }
 export interface Container { image: string; network: string; address: string }
 
-const ENCODER_FOLDER = 'encoder';
+const RANKING_FILES = ['encoder/model.onnx', 'encoder/table.bin'];
 const LONGEST_INVENTORY_MS = 900_000;
 const SUBJECTS = ['invoices', 'warehouse maps', 'press releases', 'garden plans', 'music scores', 'tax letters', 'train schedules', 'museum labels', 'bread recipes', 'weather charts'];
 
@@ -48,11 +48,13 @@ export function inContainer({ image, network }: Container, name: string, mounts:
   return ['docker', 'run', '--rm', '--init', '--name', name, '--network', network, ...user, ...Object.entries(mounts).flatMap(([inside, folder]) => ['-v', `${folder}:${inside}`]), '-w', '/work', ...Object.keys(env).flatMap((key) => ['-e', key]), image, ...command];
 }
 
+export const canLearn = (program: string) => RANKING_FILES.every((file) => fs.existsSync(path.join(path.dirname(program), file)));
+
 export function unpacked(archive: string, withRanking = true): string {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-package-'));
   const r = spawnSync('tar', ['-xzf', path.basename(archive), '-C', path.relative(path.dirname(archive), folder).replaceAll(path.sep, '/')], { cwd: path.dirname(archive), encoding: 'utf8' });
   const program = path.join(folder, 'package', 'synaptome.mjs');
-  const missing = [program, ...[...(withRanking ? ['encoder/model.onnx', 'encoder/table.bin'] : []), 'plugin/server.js'].map((f) => path.join(folder, 'package', f))].filter((f) => !fs.existsSync(f));
+  const missing = [program, ...[...(withRanking ? RANKING_FILES : []), 'plugin/server.js'].map((f) => path.join(folder, 'package', f))].filter((f) => !fs.existsSync(f));
   if (r.status === 0 && !missing.length) return program;
   fs.rmSync(folder, { recursive: true, force: true });
   throw new Error(`${archive} is not a complete package: ${missing.map((f) => path.relative(folder, f)).join(', ') || r.stderr}`);
@@ -118,7 +120,7 @@ export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
         if (r.status !== 0) throw new Error(`the plugin library of the agent was not placed for ${task.id}: ${(r.stderr || r.error?.message || '').slice(-400)}`);
       }
       const [program, data, place] = o.container ? [`/opt/synaptome/${path.basename(o.synaptome.program)}`, '/synaptome', '/work'] : [o.synaptome.program, learned, project];
-      const learns = fs.existsSync(path.join(path.dirname(o.synaptome.program), ENCODER_FOLDER));
+      const learns = canLearn(o.synaptome.program);
       const steps = [
         ...(crowded ? [['--json', 'inventory', ...(learns ? ['--learn'] : [])]] : []),
         ['hosts', 'connect', 'opencode', '--project', place, '--yes'],

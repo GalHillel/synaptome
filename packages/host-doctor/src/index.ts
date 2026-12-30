@@ -165,7 +165,7 @@ const hasVariable = (s: string) => /\$\{|%[A-Z_]+%|\$[A-Z_]/.test(s);
 
 export function inspectHost(opts: Options = {}): HostReport {
   const configured = path.isAbsolute(process.env.CLAUDE_CONFIG_DIR ?? '') ? process.env.CLAUDE_CONFIG_DIR! : null;
-  const claudeHome = opts.claudeHome ?? configured ?? path.join(os.homedir(), '.claude');
+  const claudeHome = opts.claudeHome ?? configured ?? path.join(process.env.SYNAPTOME_HOST_HOME || os.homedir(), '.claude');
   const project = opts.project ? path.resolve(opts.project) : null;
   const pathEnv = opts.pathEnv ?? process.env.PATH ?? '';
   const read: HostReport['read'] = [];

@@ -33,7 +33,7 @@ export async function shortened(system, session) {
   const others = entries.length - whole.length - near.length;
   const after = [
     ...whole.map((entry) => entry.text),
-    near.length ? '  By name only, the closest to the first request: ' + near.join(', ') + '\n' : '',
+    near.length ? '  By name only' + (others ? ', the closest to the first request: ' : ': ') + near.join(', ') + '\n' : '',
     others ? '  ' + others + ' more are installed. The skill tool loads each by its name, and Synaptome names those that fit with each message.\n' : '',
   ].join('');
   return before.length - after.length < LEAST_SAVED ? system : system.replace(before, () => after);
