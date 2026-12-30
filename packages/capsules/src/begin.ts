@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { noteLarge } from '@synaptome/core/large';
 import { changedSince, wrongOutput } from './entry';
 import { AGREEMENTS, type Job, isReady, isTrusted, jobsOf, runBesideKnown, saveJob, withTemplate } from './jobs';
 import { asGiven, isLike, knownValues, likeness, matchTemplate, newIn, placeOf, unexplained } from './request';
@@ -45,13 +46,21 @@ function removeLeftOver(file: string): void {
 
 const filesOf = ({ before, after }: Sample) => [...Object.keys(before.files), ...Object.keys(after ?? {})];
 
-export function begin(home: string, { session, project, request }: { session: string; project: string; request: string }): Begun | null {
+export function readAhead(home: string, project: string) {
   const folder = folderOf(home, project);
-  const seen = lookAt(project, folder);
+  const seen = lookAt(project, folder, () => noteLarge(home, project, 'capsules'));
   if (!seen) return null;
-  removeLeftOver(path.join(project, JOB_FILE));
   const jobs = jobsOf(folder).filter(isTrusted);
   const samples = forgetOldFiles(folder, new Set(jobs.flatMap((job) => job.examples.map((e) => e.sample))));
+  return { folder, seen, jobs, samples };
+}
+
+export type Ahead = ReturnType<typeof readAhead>;
+
+export function begin(home: string, { session, project, request }: { session: string; project: string; request: string }, ahead: Ahead = readAhead(home, project)): Begun | null {
+  if (!ahead) return null;
+  const { folder, seen, jobs, samples } = ahead;
+  removeLeftOver(path.join(project, JOB_FILE));
   const now = { request, files: Object.keys(seen.refs) };
   const isLikeNow = (sample: Sample) => isLike({ request: sample.request, files: Object.keys(sample.before.files) }, now);
   const start = (earlier?: string) => startSample(folder, { session, request, ...seen, ...(earlier ? { earlier } : {}) });

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { Marks } from './mask';
 
-export interface Rule { kind: string; pattern: RegExp; member?: boolean; withBody?: boolean }
+export interface Rule { kind: string; pattern: () => RegExp; member?: boolean; withBody?: boolean }
 export interface Language {
   marks: Marks;
   ends: 'braces' | 'block' | 'indent' | 'word' | 'semicolon';
@@ -14,7 +14,10 @@ export interface Language {
 const C_MARKS: Marks = { line: ['//'], block: [['/*', '*/']], quotes: ['"'], long: [], char: true };
 const JS_MARKS: Marks = { line: ['//'], block: [['/*', '*/']], quotes: ['"', "'"], long: [], template: true, regex: true };
 const NAME = '[\\p{L}_$][\\p{L}\\p{N}_$]*';
-const rule = (kind: string, pattern: string, member = false): Rule => ({ kind, pattern: new RegExp(pattern.replaceAll('NAME', `(${NAME})`), 'u'), member });
+const rule = (kind: string, pattern: string, member = false): Rule => {
+  let made: RegExp | undefined;
+  return { kind, pattern: () => (made ??= new RegExp(pattern.replaceAll('NAME', `(${NAME})`), 'u')), member };
+};
 const NOT_A_CALL = '(?!(?:if|for|while|switch|catch|return|function|new|else|do|with|throw|await|typeof|using|lock|foreach|when|super|this|sizeof|assert|match|loop|unsafe|guard|defer|yield|case|import|from|export|constructor\\b\\s*;)\\b)';
 
 const javascript: Language = {
@@ -88,7 +91,7 @@ export const LANGUAGES: Record<string, Language> = {
     above: /^\s*#(?!!)/,
     rules: [rule('function', '^\\s*(?:function\\s+)?([\\w-]+)\\s*\\(\\)'), rule('function', '^\\s*function\\s+([\\w-]+)')],
   },
-  sql: { marks: { line: ['--'], block: [['/*', '*/']], quotes: ["'"], long: ['$$'] }, ends: 'semicolon', above: /^\s*--/, rules: [{ kind: 'definition', pattern: /^\s*create\s+(?:or\s+replace\s+)?(?:temp(?:orary)?\s+|unique\s+|materialized\s+|virtual\s+)*(?:table|view|index|function|procedure|trigger|type|sequence|schema)\s+(?:if\s+not\s+exists\s+)?["`[]?([\w.]+)/iu }] },
+  sql: { marks: { line: ['--'], block: [['/*', '*/']], quotes: ["'"], long: ['$$'] }, ends: 'semicolon', above: /^\s*--/, rules: [{ kind: 'definition', pattern: () => /^\s*create\s+(?:or\s+replace\s+)?(?:temp(?:orary)?\s+|unique\s+|materialized\s+|virtual\s+)*(?:table|view|index|function|procedure|trigger|type|sequence|schema)\s+(?:if\s+not\s+exists\s+)?["`[]?([\w.]+)/iu }] },
 };
 
 const ENDINGS: Record<string, string> = {

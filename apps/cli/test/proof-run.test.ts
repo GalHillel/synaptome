@@ -211,6 +211,7 @@ describe('the build that a proof on GitHub keeps', () => {
     expect(workflow).toMatch(/^ {2}run:\n {4}needs: \[plan, skills, package, tools\]\n {4}if: .*needs\.tools\.result == 'success'/m);
     expect(workflow).toContain('run.ts --tools-only ');
     expect(workflow).toContain(`jq -e '.ranking | type == "boolean"' scripts/proof/trial-request.json`);
+    expect(workflow).toContain(`jq -e 'all(.jobs[]; (.crowd // 0) == 0 or .skills == true)' scripts/proof/trial-request.json`);
     expect(workflow).not.toMatch(/ranking [!=]=/);
     expect(typeof JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../../../scripts/proof/trial-request.json'), 'utf8')).ranking).toBe('boolean');
   });

@@ -3,11 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { PRODUCT, DATABASE_VERSION, resolveHome } from '@synaptome/core';
+import { DATABASE_VERSION, PRODUCT, renameWithRetry, resolveHome } from '@synaptome/core';
 import type { Reason } from './hook-line';
 
 const KEEP_BYTES = 128 * 1024;
 const REMEMBER_MS = 2 * 864e5;
+const TRIES_FOR_A_HELD_FILE = 3;
+const MOST_LOOKED_AT = 20;
 const day = (at: number) => at > Date.now() - 864e5;
 
 export function outsideFolder(create = true): string | null {
@@ -103,14 +105,19 @@ export function keepLine(homeArg: string | undefined, session: string, line: str
 export function takeLine(homeArg: string | undefined, session: string): string | null {
   const file = path.join(resolveHome(homeArg), 'cache', 'lines', `${shortHash(session)}.txt`);
   const mine = `${file}.${process.pid}`;
+  let line: string;
   try {
-    fs.renameSync(file, mine);
-    const line = fs.readFileSync(mine, 'utf8');
-    fs.rmSync(mine);
-    return line;
+    renameWithRetry(file, mine, TRIES_FOR_A_HELD_FILE);
+    line = fs.readFileSync(mine, 'utf8');
   } catch {
     return null;
   }
+  try {
+    fs.rmSync(mine);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : line;
+  }
+  return line;
 }
 
 const sentFile = (home: string, session: string) => path.join(home, 'cache', 'code', `${shortHash(session)}.sent`);
@@ -133,8 +140,9 @@ export function keepSent(home: string, session: string, sent: Record<string, str
 export const forgetSent = (homeArg: string | undefined, session: string) => fs.rmSync(sentFile(resolveHome(homeArg), session), { force: true });
 
 function forgetOld(dir: string) {
-  for (const f of fs.readdirSync(dir)) {
-    if (!/\.(told|turn|txt|sent)$/.test(f)) continue;
+  const kept = fs.readdirSync(dir).filter((f) => /\.(told|turn|txt|sent)(\.\d+)?$/.test(f));
+  const from = Math.floor(Math.random() * kept.length);
+  for (const f of [...kept.slice(from), ...kept.slice(0, from)].slice(0, MOST_LOOKED_AT)) {
     const file = path.join(dir, f);
     if ((fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) < Date.now() - REMEMBER_MS) fs.rmSync(file, { force: true });
   }

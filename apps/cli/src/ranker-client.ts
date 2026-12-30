@@ -135,12 +135,13 @@ const DELIVERED_WITHIN = 1000;
 
 export type HookReply = { answer: HookAnswer } | { failed: { message: string; errcode?: number } } | { late: boolean };
 
-export async function askHookAnswer(home: string, hook: HookRequest, elapsed: number): Promise<HookReply> {
+export async function askHookAnswer(home: string, hook: HookRequest, elapsed: number, meanwhile?: () => unknown): Promise<HookReply> {
   const waitMs = readNote(home)?.waitMs ?? WAIT_MS;
   const started = performance.now();
   const reply = await talk<HookReply>(home, {
     request: { hook, elapsed },
     waitMs,
+    meanwhile,
     take: (message, say) => {
       if (message.ready) return void say({ take: true }, DELIVERED_WITHIN);
       return message.answer || message.failed ? message : undefined;

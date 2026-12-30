@@ -50,6 +50,29 @@ describe('the rule for a small complete change', () => {
   });
 });
 
+describe('a project that is too large to be given whole', () => {
+  it('is not looked through again in the next hour, in any session', async () => {
+    setSetting(sys.db, 'code.inRequest', false);
+    setSetting(sys.db, 'code.whole', true);
+    const long = path.join(project, 'long.txt');
+    fs.writeFileSync(long, 'x'.repeat(9000));
+    expect(await ask()).toBeNull();
+    fs.rmSync(long);
+    expect(await ask(LONG, { session: 's2' })).toBeNull();
+    fs.rmSync(path.join(sys.home, 'cache', 'large'), { recursive: true });
+    expect(await ask(LONG, { session: 's3' })).toContain(CODE);
+  });
+
+  it('is not looked through for a repeated job either', async () => {
+    setSetting(sys.db, 'code.inRequest', false);
+    setSetting(sys.db, 'capsules.enabled', true);
+    for (let i = 0; i < 201; i++) fs.writeFileSync(path.join(project, `f${i}.js`), '');
+    await ask();
+    expect(fs.readdirSync(path.join(sys.home, 'cache', 'large'))).toEqual([expect.stringMatching(/\.capsules$/)]);
+    expect(fs.existsSync(path.join(sys.home, 'capsules'))).toBe(false);
+  });
+});
+
 describe('code that a request names, given with the request', () => {
   it('stands after what was already chosen', async () => {
     const said = JSON.parse((await ask(LONG, { output: JSON.stringify({ systemMessage: 'line', hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'a skill' } }) }))!);
@@ -169,6 +192,12 @@ describe('what an agent would read next', () => {
     expect(said.updatedToolOutput).toBeUndefined();
     expect(after('glob', { pattern: 'src/*' }, file())).toBe('');
     expect(after('glob', { pattern: 'src/*' }, file(), { compacted: true })).toContain('src/retry.js');
+  });
+
+  it('does not switch a plugin off when a file is read in between', () => {
+    setSetting(sys.db, 'code.ahead', true);
+    expect(after('read', { filePath: file() }, 'text')).toBe('');
+    expect(after('glob', { pattern: 'src/*' }, file())).toContain('src/retry.js');
   });
 
   it('is the outline of a large file at the first read, counted as saved, and all of it at the second', () => {

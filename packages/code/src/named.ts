@@ -6,7 +6,7 @@ import { projectMap } from './map';
 import type { Near } from './near';
 import { headerOf, outlined } from './outline';
 import { LARGEST_READ, type Named, type Part, fileKey, filesPart, part, readable, shown } from './parts';
-import { type Place, isProjectFolder, placeIn } from './project-files';
+import { type Place, type RulesRead, isProjectFolder, placeIn } from './project-files';
 import { namesIn } from './words';
 
 export interface Lookup { define(name: string, limit?: number): Defined[]; near(name: string, limit: number, folder?: string): Near }
@@ -53,18 +53,21 @@ function folderParts(root: string, { place }: Place): Part[] {
   return parts.length === found.files.length && lengthOf(parts) <= LONGEST ? parts : [found.list];
 }
 
-function wholeParts(root: string): Part[] {
-  const found = filesPart(root, '');
-  if (!found?.all || found.files.length > MOST_IN_WHOLE) return [];
+function wholeParts(root: string): Part[] | null {
+  const found = filesPart(root, '', MOST_IN_WHOLE);
+  if (!found) return [];
+  if (!found.all) return null;
   const parts: Part[] = [];
   const unread: string[] = [];
+  const rules: RulesRead = new Map();
   let length = 0;
   for (const file of found.files) {
-    const place = placeIn(root, file);
-    if (!place || place.size > LARGEST_READ) return [];
+    const place = placeIn(root, file, rules);
+    if (!place) return [];
+    if (place.size > LARGEST_READ) return null;
     const text = readable(root, place);
     if (text === null) unread.push(`${shown(file)} (${place.size} bytes)`);
-    else if ((length += text.length) > LONGEST_WHOLE) return [];
+    else if ((length += text.length) > LONGEST_WHOLE) return null;
     else parts.push(part(fileKey(file), ` lines="1-${text.split('\n').length}"`, text));
   }
   return parts.length && unread.length ? [...parts, part('not-shown="files"', '', unread.join('\n'))] : parts;
@@ -97,9 +100,9 @@ function namedParts(root: string, text: string, lookup?: () => Lookup | null): P
   return [...files.flatMap((file) => filePart(root, file)), ...folders.flatMap((folder) => folderParts(root, folder)), ...(defined ? names.flatMap((name) => definitionPart(root, defined, name, known)) : [])];
 }
 
-export interface RequestOptions { named?: boolean; map?: boolean; whole?: boolean; sent?: Record<string, string>; lookup?: () => Lookup | null; most?: number }
+export interface RequestOptions { named?: boolean; map?: boolean; whole?: boolean; sent?: Record<string, string>; lookup?: () => Lookup | null; most?: number; tooLarge?: () => void }
 
-export function projectForRequest(root: string, text: string, { named = false, map = false, whole = false, sent = {}, lookup, most = LONGEST }: RequestOptions): Named | null {
+export function projectForRequest(root: string, text: string, { named = false, map = false, whole = false, sent = {}, lookup, most = LONGEST, tooLarge }: RequestOptions): Named | null {
   if (!isProjectFolder(root)) return null;
   const room = Math.min(most, LONGEST) - HEAD.length;
   const chosen: Part[] = [];
@@ -107,7 +110,8 @@ export function projectForRequest(root: string, text: string, { named = false, m
     if (sent[each.key] !== each.state && !chosen.some(({ key }) => key === each.key) && lengthOf([...chosen, each]) <= room) chosen.push(each);
   };
   const all = whole && !(WHOLE in sent) ? wholeParts(root) : [];
-  if (all.length && lengthOf(all) <= room - WHOLE_HEAD.length) {
+  if (!all) tooLarge?.();
+  if (all?.length && lengthOf(all) <= room - WHOLE_HEAD.length) {
     return { text: [HEAD, WHOLE_HEAD, ...all.map((each) => each.text)].join('\n'), sent: { [WHOLE]: '1', ...Object.fromEntries(all.map(({ key, state }) => [key, state])) } };
   }
   if (named) namedParts(root, text, lookup).forEach(add);

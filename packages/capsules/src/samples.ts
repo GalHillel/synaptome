@@ -31,11 +31,27 @@ export function save(file: string, value: unknown): void {
   fs.renameSync(part, file);
 }
 
+const readBefore = new Map<string, string>();
+const namesIn = (folder: string) => (fs.existsSync(folder) ? fs.readdirSync(folder).filter((name) => name.endsWith('.json')).sort() : []);
+
+export async function readSamples(home: string, project: string): Promise<void> {
+  const folder = samplesIn(folderOf(home, project));
+  await Promise.all(namesIn(folder).map((name) => path.join(folder, name)).map(async (file) => {
+    const text = await fs.promises.readFile(file, 'utf8').catch(() => null);
+    if (text !== null) readBefore.set(file, text);
+  }));
+}
+
+function textOnce(file: string): string {
+  const text = readBefore.get(file) ?? fs.readFileSync(file, 'utf8');
+  readBefore.delete(file);
+  return text;
+}
+
 export function load<T>(folder: string): T[] {
-  if (!fs.existsSync(folder)) return [];
-  return fs.readdirSync(folder).filter((name) => name.endsWith('.json')).sort().flatMap((name) => {
+  return namesIn(folder).flatMap((name) => {
     try {
-      return [JSON.parse(fs.readFileSync(path.join(folder, name), 'utf8')) as T];
+      return [JSON.parse(textOnce(path.join(folder, name))) as T];
     } catch {
       return [];
     }
@@ -44,14 +60,18 @@ export function load<T>(folder: string): T[] {
 
 interface InProject { name: string; size: number; stamp: string }
 
-function filesIn(root: string): InProject[] | null {
+function filesIn(root: string, tooLarge?: () => void): InProject[] | null {
   if (!isProjectFolder(root)) return null;
   const { files, all } = projectFiles(root, MOST_FILES, wholeProject());
+  if (!all) {
+    tooLarge?.();
+    return null;
+  }
   const found = files.filter((name) => name !== JOB_FILE).map((name) => {
     const { size, mtimeMs, ctimeMs } = fs.statSync(path.join(root, name));
     return { name, size, stamp: `${size} ${mtimeMs} ${ctimeMs}` };
   });
-  return all && found.reduce((sum, { size }) => sum + size, 0) <= MOST_TEXT ? found : null;
+  return found.reduce((sum, { size }) => sum + size, 0) <= MOST_TEXT ? found : null;
 }
 
 const textOf = (root: string, { name, size }: InProject) => readable(root, { place: name, isFolder: false, size, rules: [] });
@@ -102,8 +122,8 @@ const readWhenAsked = (folder: string, refs: Record<string, string>): Files =>
 
 const newId = (at: string) => `${at.replace(/\D/g, '')}-${randomBytes(3).toString('hex')}`;
 
-export function lookAt(root: string, folder: string): Pick<Sample, 'before' | 'refs'> | null {
-  const files = filesIn(root);
+export function lookAt(root: string, folder: string, tooLarge?: () => void): Pick<Sample, 'before' | 'refs'> | null {
+  const files = filesIn(root, tooLarge);
   if (!files) return null;
   const seen = seenOf(folder);
   const isKnown = ({ name, stamp }: InProject) => seen[name]?.stamp === stamp;

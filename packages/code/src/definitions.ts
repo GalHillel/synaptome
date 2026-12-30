@@ -127,9 +127,9 @@ export function definitionsIn(text: string, language: string): Definition[] {
     while (open.length && open.at(-1)!.end <= i) open.pop();
     const parent = open.at(-1);
     if ((parent && !HOLDS_OTHERS.has(parent.kind)) || open.length >= DEEPEST || !lines[i].trim() || lines[i].length > LONGEST_LINE || goesOn.has(i - 1)) continue;
-    const rule = rules.find(({ pattern, member }) => (parent || !member) && pattern.test(lines[i]));
+    const rule = rules.find(({ pattern, member }) => (parent || !member) && pattern().test(lines[i]));
     if (!rule) continue;
-    const name = rule.pattern.exec(lines[i])![1];
+    const name = rule.pattern().exec(lines[i])![1];
     const reached = reach(i);
     if (rule.withBody && !reached.body) continue;
     const before = found.at(-1);

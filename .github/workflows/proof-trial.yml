@@ -21,6 +21,7 @@ jobs:
       - id: read
         run: |
           jq -e '.ranking | type == "boolean"' scripts/proof/trial-request.json
+          jq -e 'all(.jobs[]; (.crowd // 0) == 0 or .skills == true)' scripts/proof/trial-request.json
           echo "request=$(jq -c . scripts/proof/trial-request.json)" >> "$GITHUB_OUTPUT"
 
   skills:

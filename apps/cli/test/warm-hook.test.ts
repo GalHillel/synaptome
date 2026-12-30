@@ -3,6 +3,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { Worker } from 'node:worker_threads';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PRODUCT, setSetting, tempSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
 import { answerFor } from '../src/hook';
@@ -218,4 +219,37 @@ it('the hook falls back when a process says it is ready and then never delivers'
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   writeNote(sys.home, { pid: process.pid, at: Date.now(), secret: 's', version: PRODUCT.version, waitMs: 200, port: (server.address() as net.AddressInfo).port });
   expect(await askHookAnswer(sys.home, request(ENGLISH), 0)).toEqual({ late: true });
+});
+
+const OTHER_PROCESS = `
+const { parentPort } = require('node:worker_threads');
+const { createHmac } = require('node:crypto');
+const server = require('node:net').createServer((socket) => {
+  const say = (message) => socket.write(JSON.stringify(message) + '\\n');
+  socket.setEncoding('utf8').on('error', () => undefined).on('data', (text) => {
+    const m = JSON.parse(text);
+    if (m.nonce) return say({ proof: createHmac('sha256', 's').update('answers\\0' + m.nonce).digest('hex'), nonce: 'n' });
+    if (m.hook) parentPort.postMessage('asked');
+    if (m.hook) return setTimeout(say, 40, { ready: true });
+    say({ answer: { output: 'in time', notes: [] } });
+  });
+});
+server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port));`;
+
+it('the hook does its other work after it asked, and still hears an answer that came during that work', async () => {
+  const other = new Worker(OTHER_PROCESS, { eval: true });
+  try {
+    const port = await new Promise<number>((resolve) => other.once('message', resolve));
+    const asked = new Promise((resolve) => other.once('message', resolve));
+    writeNote(sys.home, { pid: process.pid, at: Date.now(), secret: 's', version: PRODUCT.version, waitMs: 100, port });
+    let times = 0;
+    const work = () => setTimeout(() => {
+      times++;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+    }, 1);
+    expect(await askHookAnswer(sys.home, request(ENGLISH), 0, work)).toEqual({ answer: { output: 'in time', notes: [] } });
+    expect([await asked, times]).toEqual(['asked', 1]);
+  } finally {
+    await other.terminate();
+  }
 });

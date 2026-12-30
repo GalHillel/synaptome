@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openSystem, upsertCapability, writeSnapshot } from '@synaptome/core';
-import { keepLine, takeLine } from '../src/hook-state';
+import { keepLine, keepSent, takeLine } from '../src/hook-state';
 
 vi.setConfig({ testTimeout: 90_000 });
 
@@ -66,6 +66,55 @@ it('has nothing to give when another tool that ended at the same moment moved th
   moved.mockRestore();
   keepLine(home, 's', 'text');
   expect([takeLine(home, 's'), takeLine(home, 's')]).toEqual(['text', null]);
+});
+
+it('leaves the text to another tool that moved the file on after it was read here', () => {
+  keepLine(home, 's', 'text');
+  const read = fs.readFileSync;
+  const reading = vi.spyOn(fs, 'readFileSync').mockImplementationOnce((file) => {
+    const text = read(file, 'utf8');
+    fs.renameSync(file as string, `${file}.other`);
+    return text;
+  });
+  expect(takeLine(home, 's')).toBeNull();
+  reading.mockRestore();
+  const lines = path.join(home, 'cache', 'lines');
+  expect(fs.readdirSync(lines).map((name) => fs.readFileSync(path.join(lines, name), 'utf8'))).toEqual(['text']);
+});
+
+it('gives the text also when another program holds its file for a moment, and clears what could not be removed', () => {
+  const held = () => {
+    throw Object.assign(new Error('held'), { code: 'EPERM' });
+  };
+  keepLine(home, 's', 'text');
+  const moving = vi.spyOn(fs, 'renameSync').mockImplementationOnce(held);
+  const removing = vi.spyOn(fs, 'rmSync').mockImplementationOnce(held);
+  expect([takeLine(home, 's'), takeLine(home, 's')]).toEqual(['text', null]);
+  moving.mockRestore();
+  removing.mockRestore();
+  const lines = path.join(home, 'cache', 'lines');
+  const [left] = fs.readdirSync(lines);
+  fs.utimesSync(path.join(lines, left!), new Date(0), new Date(0));
+  keepLine(home, 'other', 'text');
+  expect(fs.readdirSync(lines)).not.toContain(left);
+});
+
+it('looks at a few old files for each new session, however many there are, until all of them are gone', () => {
+  const dir = path.join(home, 'cache', 'code');
+  fs.mkdirSync(dir, { recursive: true });
+  const old = Array.from({ length: 300 }, (_, i) => `${i}.sent`);
+  for (const name of old) {
+    fs.writeFileSync(path.join(dir, name), '{}');
+    fs.utimesSync(path.join(dir, name), 0, 0);
+  }
+  const looked = vi.spyOn(fs, 'statSync');
+  keepSent(home, 'first', {});
+  expect(looked.mock.calls.filter(([file]) => String(file).endsWith('.sent'))).toHaveLength(20);
+  looked.mockRestore();
+  for (let i = 0; i < 100; i++) keepSent(home, `session-${i}`, {});
+  const left = fs.readdirSync(dir);
+  expect(left.filter((name) => old.includes(name)).length).toBeLessThan(20);
+  expect(left.filter((name) => !old.includes(name))).toHaveLength(101);
 });
 
 it('adds nothing to a simple request, and forgets what an earlier request would have got', async () => {

@@ -21,8 +21,21 @@ const WORTH_IT = 0.6;
 
 const cut = (text: string) => (text.length > LONGEST_LINE ? `${text.slice(0, LONGEST_LINE)}...` : text);
 
-function linesUnlike(text: string): { about: string[]; unlike: Unlike[]; unit: string } | null {
-  const lines = text.split('\n').map((line, i) => ({ at: String(i + 1), text: line, cells: [], shape: shapeOf(line) })).filter((line) => line.text.trim());
+const alike = (line: string) => line.replace(/\d+/g, (digits) => (/[1-9]/.test(digits) ? '1' : '0').repeat(digits.length));
+
+function kindOf(): (line: string) => { shape: string; isGrave: boolean } {
+  const known = new Map<string, { shape: string; isGrave: boolean }>();
+  return (line) => {
+    const key = alike(line);
+    const kind = known.get(key) ?? { shape: shapeOf(key), isGrave: isGrave(key) };
+    known.set(key, kind);
+    return kind;
+  };
+}
+
+function linesUnlike(all: string[]): { about: string[]; unlike: Unlike[]; unit: string } | null {
+  const kind = kindOf();
+  const lines = all.flatMap((text, i) => (text.trim() ? [{ at: String(i + 1), text, cells: [], ...kind(text) }] : []));
   const shapes = [...Map.groupBy(lines, ({ shape }) => shape).values()].sort((a, b) => b.length - a.length);
   if (shapes.length > lines.length * REGULAR) return null;
   const often = shapes.filter((same) => same.length > RARE);
@@ -31,7 +44,7 @@ function linesUnlike(text: string): { about: string[]; unlike: Unlike[]; unit: s
   return {
     unit: 'line',
     about: [...some, ...(often.length > MOST_SHAPES ? [`and ${often.length - MOST_SHAPES} more kinds that come more than ${RARE} times`] : [])],
-    unlike: [{ why: 'a failure is reported', rows: lines.filter((line) => isGrave(line.text)) }, { why: `the form comes at most ${RARE} times`, rows: rare.filter((line) => !isGrave(line.text)) }].filter(({ rows }) => rows.length),
+    unlike: [{ why: 'a failure is reported', rows: lines.filter((line) => line.isGrave) }, { why: `the form comes at most ${RARE} times`, rows: rare.filter((line) => !line.isGrave) }].filter(({ rows }) => rows.length),
   };
 }
 
@@ -66,7 +79,7 @@ export function firstLook(root: string, { tool, input, output }: ToolCall, sent:
   const first = text && Number(input.limit ?? Infinity) >= Math.min(lines.length, 2000) ? beginning(output) : null;
   if (!text || first === null) return null;
   const table = tableIn(file, text);
-  const seen = table ? { ...lookAt(table), unit: table.unit } : /\.json$/i.test(file) ? null : linesUnlike(text);
+  const seen = table ? { ...lookAt(table), unit: table.unit } : /\.json$/i.test(file) ? null : linesUnlike(lines);
   if (!seen) return null;
   const last = table?.unit === 'item' ? [] : lines.slice(-LAST_LINES).map((line, i) => `${lines.length - LAST_LINES + i + 1}: ${cut(line)}`);
   const head = `${first}${last.length ? `...\n${last.join('\n')}\n` : ''}

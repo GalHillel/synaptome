@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./answer": "./src/answer.ts",
     "./lines": "./src/lines.ts"
   },
   "sideEffects": false

@@ -23,8 +23,7 @@ function home() {
   homes.push(h);
   return h;
 }
-const run = (args: string[], input?: string) => {
-  const h = home();
+const run = (args: string[], input?: string, h = home()) => {
   return spawnSync(process.execPath, [path.join(out, `${PRODUCT.bin}.mjs`), '--home', h, ...args], { encoding: 'utf8', input, cwd: os.tmpdir(), env: cleanEnv({ SYNAPTOME_CLAUDE_ROOT: path.join(h, 'no-claude') }) });
 };
 
@@ -94,6 +93,18 @@ describe('built distribution', () => {
     expect(s.status, s.stderr).toBe(0);
     expect(JSON.parse(s.stdout)).toMatchObject({ capabilities: expect.anything() });
     expect(s.stderr).toBe('');
+  });
+
+  it('keeps the compiled hook in its data folder, only for a hook and only when the folder is there', () => {
+    const h = home();
+    const input = JSON.stringify({ session_id: 's', prompt: 'say hello', hook_event_name: 'UserPromptSubmit' });
+    expect(run(['--version'], undefined, h).status).toBe(0);
+    expect(fs.existsSync(path.join(h, 'cache', 'compiled'))).toBe(false);
+    expect(run(['hook', 'user-prompt'], input, h).status).toBe(0);
+    expect(fs.readdirSync(path.join(h, 'cache', 'compiled')).length).toBe(1);
+    const none = path.join(h, 'none');
+    expect(run(['hook', 'user-prompt'], input, none).status).toBe(0);
+    expect(fs.existsSync(none)).toBe(false);
   });
 
   it('serves the prebuilt Command Center without esbuild', async () => {

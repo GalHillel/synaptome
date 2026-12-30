@@ -25,10 +25,10 @@ export function readable(root: string, { place, size }: Place): string | null {
 
 export const wholeProject = (): Place => ({ place: '', isFolder: true, size: 0, rules: [] });
 
-export function filesPart(root: string, folder: string): { files: string[]; all: boolean; list: Part } | null {
+export function filesPart(root: string, folder: string, most = MOST_IN_FOLDER): { files: string[]; all: boolean; list: Part } | null {
   const found = folder ? placeIn(root, folder) : wholeProject();
   if (!found?.isFolder) return null;
-  const { files, all } = projectFiles(root, MOST_IN_FOLDER, found);
+  const { files, all } = projectFiles(root, most, found);
   if (!files.length) return null;
-  return { files, all, list: part(`folder="${shown(folder) || '.'}"`, all ? ` files="${files.length}"` : ` shown="the first ${MOST_IN_FOLDER} files"`, files.map(shown).join('\n')) };
+  return { files, all, list: part(`folder="${shown(folder) || '.'}"`, all ? ` files="${files.length}"` : ` shown="the first ${most} files"`, files.map(shown).join('\n')) };
 }

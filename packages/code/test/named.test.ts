@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { definitionsIn } from '../src/definitions';
 import { languageOf } from '../src/languages';
 import { projectForRequest } from '../src/named';
+import { projectAhead, projectFor } from '../src/request';
 import { scanned } from '../src/scan';
 
 let root: string;
@@ -157,6 +158,22 @@ describe('a small project, given as a whole', () => {
     expect(whole()).toBeNull();
   });
 
+  it('reports a project that is too large, and not one that is empty or has too little room left', () => {
+    let reports = 0;
+    const tooLarge = () => reports++;
+    expect(whole({ tooLarge })).toBeNull();
+    write({ 'a.js': 'let a;', 'b.txt': 'x'.repeat(5000) });
+    whole({ tooLarge, most: 5000 });
+    whole({ tooLarge });
+    expect(reports).toBe(0);
+    write({ 'b.txt': 'x'.repeat(7995) });
+    whole({ tooLarge });
+    expect(reports).toBe(1);
+    write({ 'b.txt': '', ...Object.fromEntries(Array.from({ length: 39 }, (_, i) => [`c${i}.js`, ''])) });
+    whole({ tooLarge });
+    expect(reports).toBe(2);
+  });
+
   it('is given once, and later requests bring only what changed', () => {
     write({ 'a.js': 'let a;', 'b.js': 'let b;' });
     const { sent } = whole()!;
@@ -204,4 +221,32 @@ describe('the map of a project', () => {
     write({ 'b.js': 'let b;' });
     expect(projectForRequest(root, 'Fix a.js', { named: true, map: true })!.text).toMatch(/let a;[^]*map="this project"/);
   });
+});
+
+describe('parts that are read before it is known how much room is left', () => {
+  const options = { named: true, inRequest: true, lean: true };
+
+  it('are the same as those read afterwards, for any room', () => {
+    write({ 'a.md': 'a'.repeat(3000), 'b.md': 'b'.repeat(2500), 'c.md': 'c'.repeat(1500) });
+    const seen = new Set<number>();
+    for (const [whole, host] of [[false, 'opencode'], [true, 'opencode'], [true, 'codex']] as const) {
+      const [asked, given] = [{ root, host, text: 'Build me a page that shows a.md, b.md and c.md beside each other' }, { ...options, whole, home: root }];
+      const find = projectAhead(asked, given);
+      for (let taken = 0; taken <= 10_000; taken += 250) {
+        const found = find(taken);
+        expect(found, `${taken}`).toEqual(projectFor({ ...asked, taken }, given));
+        seen.add(found?.text.length ?? 0);
+      }
+    }
+    expect(seen.size).toBeGreaterThan(3);
+  });
+});
+
+it('looks once at the ignore files of a folder, however many files are given from it', () => {
+  write({ '.gitignore': 'out\n', ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`src/deep/${i}.js`, `let a${i};\n`])) });
+  const looks = vi.spyOn(fs, 'lstatSync');
+  expect(Object.keys(projectForRequest(root, 'Find out why it is slow', { whole: true })!.sent)).toHaveLength(13);
+  const times = looks.mock.calls.filter(([file]) => path.relative(root, String(file)) === path.join('src', 'deep', '.cursorignore')).length;
+  looks.mockRestore();
+  expect(times).toBe(1);
 });

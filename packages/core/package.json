@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./checks": "./src/checks.ts",
+    "./large": "./src/large.ts",
     "./powershell": "./src/powershell.ts",
     "./proc": "./src/proc.ts"
   },

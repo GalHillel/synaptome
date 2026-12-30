@@ -3037,3 +3037,120 @@ use it, the same ones as for the outline (D-146). The saving is computed, not me
 line.
 
 **Not a library.** Reading a separated line takes 25 lines of code, and the hook must stay small.
+
+## D-163: Four layers met their bars with a model, three did not, and all stay off until they are measured together (2026-12-30)
+
+**Measured.** 507 sessions of OpenCode 1.19.6 with gpt-oss-20b on the development tasks, all of them counted. The other side of every row is Synaptome connected with all of these layers off, not the agent alone.
+Tokens are the estimate over tasks with its 80% interval. Solved tasks are given for the same number of sessions of both sides.
+
+| Layer | Fewer tokens | Fewer turns | Solved, with and without | Result |
+|---|---|---|---|---|
+| `code.whole` | 40.3% (28.6 to 50.7) | 36.0% | 28 and 29 of 45 | meets its bar |
+| `code.ahead` | 18.9% (5.2 to 31.5) | 16.9% | 29 and 29 of 45 | meets its bar |
+| Mended searches (D-145) | 6.3% (-16.0 to 23.9) | 5.5% | 29 and 29 of 45 | meets its bar: 95.8% fewer lost searches, 2 against 48 |
+| Shorter instructions (D-135) | -3.6% (-24.3 to 13.6) | -3.3% | 28 and 29 of 45 | meets its bar: 254 tokens less in the same request, 3.1% of a turn, and no harm |
+| `code.inRequest` | 36.1% (23.9 to 46.7) | 32.1% | 51 and 56 of 90 | out: two fewer solved tasks were allowed |
+| `code.map`, both series | 8.7% (-4.5 to 20.0) | | 54 and 52 of 90 | out: the interval touches zero after its one extension |
+| `output.shorten`, long outputs | 14.5% (3.2 to 24.8) | -1.2% | 42 and 47 of 69 on both sets | out: more than two points fewer solved, and one task went from three solved to none |
+
+**What this does not show.** The differences in solved tasks are within chance, also the five of `code.inRequest` (95% interval from 20 points fewer to 9 more). The layer goes out because the rule was set before the
+sessions ran. The rule names both a limit for the number and the words "no task lost"; no task was lost, and the stricter reading was taken. The bar for the shorter instructions speaks of the mean turn of the base: against
+the old base, in which every search failed (D-138), 254 tokens would be 2.4%. The projects of these tasks are small, which favours `code.whole`. One small open model was measured.
+
+**What was learned.** In one repair, sessions that got the code with the request solved 1 of 6, the others 6 of 6. With the text in front of it the model stopped after two edits; without it, it read the file again and found
+the last condition of the README. Fewer turns can mean less checking, so `code.whole` has to be measured together with the check after an edit (D-141).
+
+**Next.** No default changes. The layers that met their bars are measured together, against the agent without Synaptome.
+
+## D-164: The checks of the development tasks wait up to 25 seconds for a program (2026-12-30)
+
+**Problem.** One check on a hosted Windows computer refused a right solution. Its own tests had 8 seconds, and three other checks were running. The same could happen to a session on a busy machine.
+
+**Decided.** In four development sets (large files, renames, wishes, data) the time limits inside the checks go from 5 to 9 seconds to 20 or 25. A comparison shows that nothing else in these files changed. No session with a
+model had run on them. The runner still ends every check after 30 seconds, so a program that hangs is still refused. The frozen proof tasks are not touched.
+
+**Known and left as it is.** The runner lets the model write at most 4,096 tokens in one turn. Of 687 sessions in the first two series, 24 ended because of it, 16 of them in one task. The arms differ: 5 of 45 with the files beside a search, 6 of 159 with every layer off, none of 45 with short instructions and none of 69 with shortened output. The limit stays the same for
+the rest of the development series, so that they can be compared, and is decided again before the calibration of the proof.
+
+## D-165: A large project is looked through once an hour, and the compiled hook is kept (2026-12-30)
+
+**Problem.** On a quiet computer the hook met its limit for the 12 simple tasks: p95 of 187 ms with no skills and 190 ms with 200, start of the process included. In a large project two layers did not. Attaching a small project whole
+took 237 ms and repeated jobs 283 ms, although both add nothing there. The time went into the patterns of 14 languages, built in every call, into walking the same files again, and into compiling the code of the hook.
+
+**Decided.** A pattern is built when it is first used. A project that proved too large for one of these steps is remembered in the data folder for an hour, and the step is skipped. The hook keeps its compiled code in `cache/compiled` with the
+compile cache of Node.js, only inside a data folder that exists.
+
+**Measured,** old and new build in turns, 40 calls each, one large project, one computer with Windows:
+
+| Step | p50 before | p50 now | p95 before | p95 now |
+|---|---|---|---|---|
+| all layers off | 174 ms | 160 ms | 196 ms | 202 ms |
+| small project attached whole | 226 ms | 177 ms | 258 ms | 191 ms |
+| repeated jobs | 249 ms | 175 ms | 280 ms | 197 ms |
+
+**The step after a search.** The same memory holds for the definitions that are added to a search. Files are read side by side when an empty search is answered with lines of text. In the same project, 20 calls before and 40 after, not in
+turns: p95 after a search from 210 to 179 ms, after an empty search from 322 to 256 ms.
+
+**Cost.** The first request of an hour in such a project still pays the walk. A project that shrinks below the limit gets its files again after an hour at most.
+
+## D-166: A new session looks at 20 old session files, not at all of them (2026-12-30)
+
+**Problem.** The first time something was added in a session, the hook read the date of every file that earlier sessions had left, to delete those older than two days. With 615 files this took about 20 ms of the call.
+
+**Decided.** It looks at 20 files at most, from a random place in the list. A folder with fewer files is cleared as before. In a larger one every new session adds one file and can delete 20, so old files still go.
+
+**Measured,** old and new build in turns, 40 calls each, a data folder with about 650 session files, one computer with Windows: after a search with three layers on, p50 from 194 to 172 ms and p95 from 232 to 207 ms. That is still above
+200 ms, so the three layers together are not accepted yet.
+
+**What this says about earlier numbers.** The timings used a new session for every call and so filled the folder. Times after a tool that were measured before this change are too high, most of all for the layers together.
+
+## D-167: A text is counted only where every file can be read, and a read file loads no code for searches (2026-12-30)
+
+**Problem.** When an agent looked for a text among file names and found nothing, the hook answered with the lines that hold the text, as "8 of N". In a project with more than 200 files or 2 MB it had read only the first of them, so N was
+too low and nothing said so. It was also the slowest call of all. And after every read of a file the hook loaded the code for searches, which has nothing to add there.
+
+**Decided.** The lines are given only when all files of the project, or of the folder that was searched, could be read. A project known to be too large is not walked for this. After a read, the code package is loaded only when the outline of
+large files is on. The plugin is still told that the hook is on, so that it asks again at the next search.
+
+**Measured,** old and new build in turns, 40 calls each, a large project, three layers on, one computer with Windows. The same build compared with itself differs by up to 11 ms in p95, so smaller differences are not counted.
+
+| After | p50 before | p50 now | p95 before | p95 now |
+|---|---|---|---|---|
+| a read file | 147 ms | 136 ms | 171 ms | 151 ms |
+| an empty search for a text | 222 ms | 164 ms | 270 ms | 196 ms |
+| a search with results | no difference that can be told from the noise | | | |
+
+**Tried and not kept,** because no gain could be told from the noise: the hook as one file and not 18, reading the ignore files of a folder once per call, and loading the hook with `require`.
+
+**Cost.** In a large project an empty search for a text is no longer completed, unless it was limited to a folder that can be read whole. The saving of this layer was measured in small projects only.
+
+## D-168: The first look at a data file is still too slow, and stays off (2026-12-30)
+
+**Problem.** The limit for this call is a p95 of 200 ms. On a quiet computer it took 324 ms for a table of 0.5 MB, 278 ms for a log of that size and 226 ms for a table of 0.04 MB.
+
+**Decided.** The form of a log line is found once for all lines that differ only in their digits, as long as zero stays zero. For 900 invented files the answer was the same as before. The setting stays off and is not measured with a model
+until the call meets its limit.
+
+**Measured,** old and new build in turns, 50 calls, a log of 0.5 MB: p50 from 236 to 217 ms, p95 from 268 to 234 ms. For tables, cutting lines without quotes directly and leaving out sorting and the search for equal rows where all values differ
+gave nothing that could be told from the noise, so that code was not kept. A large table still takes about 275 ms and a small one about 210 ms.
+
+**Known.** Most of the time for a table goes into counting its different values. A smaller size limit would not be enough, because the small table is above the limit too.
+
+## D-169: Project text is read while the ranking process answers (2026-12-30)
+
+**Problem.** The time before a request was measured for a large project and for a small step only, where these settings add almost nothing. For a normal request in a project of 30 files, whole files with the request made the hook take a p95 of about 300 ms. The limit is 200 ms.
+
+**Decided.** The hook first sends its question to the ranking process. While it waits, it loads the code for the settings that are on and reads the project and the stored examples of earlier work. Nothing is written into the project in that time. The parts are chosen for the
+largest room there is, and chosen again when the text about skills leaves too little of it. The ignore files of a folder are read once per call, not once per file. The stored examples are read side by side.
+
+**Measured,** old and new build in turns, 40 calls each, p95 in ms:
+
+| Project | All off | Whole files, files ahead and search | Repeated jobs |
+|---|---|---|---|
+| 30 files | 189, now 175 | 306, now 246 | 267, now 221 |
+| 1 file | 186, now 166 | 229, now 210 | 244, now 213 |
+| large | 198, now 184 | 187, now 180 | 189, now 170 |
+
+Reading the files of the project side by side as well saved at most 4 ms, which cannot be told from the noise, so it was not kept.
+
+**Known.** In a small project these settings are still above the limit. They stay off.

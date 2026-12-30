@@ -53,6 +53,15 @@ describe('the first look at a large file of data', () => {
     ]) expect(text).toContain(said);
   });
 
+  it('tells lines of a log apart by whether something failed, not by their other numbers', () => {
+    const lines = Array.from({ length: 400 }, (_, i) => `step ${i} took ${i * 7} ms with 0 errors`);
+    lines[120] = 'step 120 took 840 ms with 3 errors';
+    lines[300] = 'step 300 took 2100 ms with 10 errors';
+    const { text } = look('run.log', lines.join('\n'))!;
+    expect(text).toContain('398 lines like: step 0 took 0 ms with 0 errors\n');
+    expect(text).toContain('2 lines: a failure is reported\nline 121: step 120 took 840 ms with 3 errors\nline 301: ');
+  });
+
   it('counts what it does not show', () => {
     const all = rows();
     for (let i = 0; i < 30; i++) all[i * 10][3] = 'n/a';

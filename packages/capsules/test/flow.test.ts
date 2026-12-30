@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { agreements, finish, folderOf, forgetCapsules, forRequest, isReady, learn, runFor, saidOfLearning, saidOfRunning, textFor, undo } from '../src/index';
-import { JOB_FILE, forgetOldFiles, samplesOf } from '../src/samples';
+import { agreements, begin, finish, folderOf, forgetCapsules, forRequest, isReady, learn, readAhead, runFor, saidOfLearning, saidOfRunning, textFor, undo } from '../src/index';
+import { JOB_FILE, forgetOldFiles, readSamples, samplesOf, saveSample } from '../src/samples';
 import { PROGRAM, RULES, asJob, idOf, payments, requestFor } from './payments';
 
 const KEY = `token = ${['sk', 'a1b2c3d4e5f6g7h8'].join('-')}\n`;
@@ -323,6 +323,18 @@ describe('what is kept', () => {
     expect(samplesOf(folder)).toEqual([]);
     work.ask('2026-W13').end();
     expect(Object.keys(samplesOf(folder)[0].before.files)).toHaveLength(153);
+  });
+
+  it('is offered in the same way when its examples were read before, and those are read again the next time', async () => {
+    work.byHand('2026-W12');
+    const folder = folderOf(work.home, work.project);
+    await readSamples(work.home, work.project);
+    const [sample] = samplesOf(folder);
+    saveSample(folder, { ...sample, session: 'changed since' });
+    expect(samplesOf(folder)[0].session).toBe('changed since');
+    await readSamples(work.home, work.project);
+    const begun = begin(work.home, { session: 'x', project: work.project, request: requestFor('2026-W13') }, readAhead(work.home, work.project));
+    expect(begun).toMatchObject({ kind: 'learn', earlier: { id: sample.id } });
   });
 
   it('is said to an agent as a command of the program that is installed', () => {

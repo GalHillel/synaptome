@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { type Named, type Part, fileKey, part, readable } from './parts';
-import { isProjectFolder, placeIn } from './project-files';
+import { type RulesRead, isProjectFolder, placeIn } from './project-files';
 import type { ToolCall } from './searched';
 
 const LONGEST_FILE = 4000;
@@ -21,9 +21,10 @@ export function filesAhead(root: string, { tool, output, known = [] }: ToolCall,
   const fresh = [...new Set(files.map(inProject))].filter((file) => !file.startsWith('..') && !path.isAbsolute(file) && !read.has(file));
   if (fresh.length > MOST_FILES) return null;
   const parts: Part[] = [];
+  const rules: RulesRead = new Map();
   let length = 0;
   for (const file of fresh) {
-    const place = placeIn(root, file);
+    const place = placeIn(root, file, rules);
     const text = place && !place.isFolder ? readable(root, place) : null;
     if (!text || text.length > LONGEST_FILE) continue;
     const each = part(fileKey(file), ` lines="1-${text.split('\n').length}"`, text);

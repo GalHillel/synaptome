@@ -26,6 +26,14 @@ function rulesIn(root: string, folder: string): Rules[] {
   });
 }
 
+export type RulesRead = Map<string, Rules[]>;
+
+function rulesOnce(root: string, folder: string, read: RulesRead): Rules[] {
+  const known = read.get(folder) ?? rulesIn(root, folder);
+  read.set(folder, known);
+  return known;
+}
+
 function isIgnored(place: string, isFolder: boolean, rules: Rules[]): boolean {
   let ignored = false;
   for (const { folder, rules: own, isFinal } of rules) {
@@ -48,9 +56,9 @@ export function isProjectFolder(folder: string): boolean {
 
 export interface Place { place: string; isFolder: boolean; size: number; rules: Rules[] }
 
-export function placeIn(root: string, asked: string): Place | null {
+export function placeIn(root: string, asked: string, read: RulesRead = new Map()): Place | null {
   const names = asked.split('/');
-  let rules = rulesIn(root, '');
+  let rules = rulesOnce(root, '', read);
   let place = '';
   for (const [i, name] of names.entries()) {
     if (!name || name === '..' || name.startsWith('.')) return null;
@@ -58,7 +66,7 @@ export function placeIn(root: string, asked: string): Place | null {
     const stat = fs.lstatSync(path.join(root, place), { throwIfNoEntry: false });
     const isFolder = !!stat?.isDirectory();
     if (!stat || (!isFolder && !stat.isFile()) || isLeftOut(name, place, isFolder, rules)) return null;
-    if (isFolder) rules = [...rules, ...rulesIn(root, place)];
+    if (isFolder) rules = [...rules, ...rulesOnce(root, place, read)];
     if (i === names.length - 1) return isFolder || !closedIn(root)(place) ? { place, isFolder, size: stat.size, rules } : null;
     if (!isFolder) return null;
   }

@@ -1,4 +1,5 @@
 import { KEEPS_LINE, worthRouting } from './hook-text';
+import type { Loaded } from './hook-code';
 import type { NotRun } from './hook-state';
 import type { HookAnswer, HookHost, HookRequest } from './ranker-client';
 import { checksIn } from '@synaptome/core/checks';
@@ -155,27 +156,33 @@ async function promptAnswer(home: string | undefined, opts: HookOptions, payload
   }
   const session = message.id ? { id: message.id, project: message.project } : undefined;
   const request: HookRequest = { text, launcher: opts.launcher, session, project: process.env.CLAUDE_PROJECT_DIR, host };
+  const asked = message.id && message.project && !message.input && text.length >= SHORTEST_WITH_CODE ? { text, session: message.id, project: message.project, host } : null;
+  if (session && payload.compacted === true) (await import('./hook-state')).forgetSent(home, session.id);
+  let loading: Promise<Loaded> | undefined;
+  const loadWhileWaiting = (from: NonNullable<typeof asked>) => {
+    loading = import('./hook-code').then((code) => code.loadFor(home, from));
+    loading.catch(() => undefined);
+  };
   let r: HookAnswer;
   try {
-    r = await answerFor(home, request, started);
+    r = await answerFor(home, request, started, asked ? () => loadWhileWaiting(asked) : undefined);
   } catch (e) {
     return whyNot(home, session?.id ?? '', host, text, e);
   }
   for (const n of r.notes) await noteHook(home, n.level, n.message);
   if (r.closed) return whyNot(home, session?.id ?? '', host, text);
-  if (session && payload.compacted === true) (await import('./hook-state')).forgetSent(home, session.id);
-  if (!session?.project || message.input || text.length < SHORTEST_WITH_CODE) return r.output;
+  if (!asked) return r.output;
   try {
-    return await (await import('./hook-code')).withProject(home, r.output, { text, session: session.id, project: session.project, host });
+    return await (await import('./hook-code')).withProject(home, r.output, asked, loading);
   } catch (e: any) {
     await noteHook(home, 'problem', `nothing of the project was given with the request: ${e?.message ?? e}`);
     return r.output;
   }
 }
 
-export async function answerFor(home: string | undefined, request: HookRequest, started: number): Promise<HookAnswer> {
+export async function answerFor(home: string | undefined, request: HookRequest, started: number, meanwhile?: () => unknown): Promise<HookAnswer> {
   const { askHookAnswer, resolveHome } = await import('./ranker-client');
-  const reply = await askHookAnswer(resolveHome(home), request, performance.now() - started);
+  const reply = await askHookAnswer(resolveHome(home), request, performance.now() - started, meanwhile);
   if ('answer' in reply) return reply.answer;
   if ('failed' in reply) throw Object.assign(new Error(reply.failed.message), { errcode: reply.failed.errcode });
   return (await import('./hook-route')).routeForHook(home, request, started, !reply.late);

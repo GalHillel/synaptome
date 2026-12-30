@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { type Begun, type Tried, begin } from './begin';
+import { type Ahead, type Begun, type Tried, begin } from './begin';
 import { agreements } from './jobs';
 import type { Learned } from './learn';
 import { JOB_FILE, folderOf, samplesOf, saveSample } from './samples';
@@ -72,10 +72,10 @@ function tellOfEarlier(folder: string, session: string): string[] {
 
 export interface AskedFor { session: string; project: string; text: string; host?: { id: string }; isSmall?: boolean }
 
-export function forRequest(home: string, { session, project, text, host, isSmall }: AskedFor, isDirect = false): string | null {
+export function forRequest(home: string, { session, project, text, host, isSmall }: AskedFor, isDirect = false, ahead?: Ahead): string | null {
   const command = `node "${path.join(home, 'launch.mjs')}"`;
   const folder = folderOf(home, project);
-  const begun = isSmall ? null : begin(home, { session, project, request: text });
+  const begun = isSmall ? null : begin(home, { session, project, request: text }, ahead);
   if (isDirect && begun?.kind === 'done' && SHOWS_AN_ANSWER.includes(host?.id ?? '')) {
     const sample = samplesOf(folder).find(({ id }) => id === begun.done.undo);
     if (sample) saveSample(folder, { ...sample, untold: true });

@@ -77,7 +77,7 @@ function textAskedAsFile({ tool, input }: ToolCall): string | null {
   return tool.toLowerCase() === 'glob' && text.length > 1 && !NAME_PATTERN.test(text) ? text : null;
 }
 
-export function besideSearch(root: string, call: ToolCall, { sent = {}, lookup }: { sent?: Record<string, string>; lookup: () => Lookup | null }): Named | null {
+export async function besideSearch(root: string, call: ToolCall, { sent = {}, isLarge = false, lookup }: { sent?: Record<string, string>; isLarge?: boolean; lookup: () => Lookup | null }): Promise<Named | null> {
   const search = searchOf(call);
   if (!search || !isProjectFolder(root)) return null;
   const isWholeDisk = path.parse(search.folder).root === search.folder;
@@ -86,7 +86,7 @@ export function besideSearch(root: string, call: ToolCall, { sent = {}, lookup }
   const output = call.output.trim();
   const isEmpty = !output || NOTHING.test(output);
   const asFile = isEmpty ? textAskedAsFile(call) : null;
-  const lines = asFile && linesWith(root, folder, asFile);
+  const lines = asFile && !(isLarge && !folder) && await linesWith(root, folder, asFile);
   if (lines) return sent[lines.key] === lines.state ? null : { text: `${HEAD}\n${lines.text}`, sent: { [lines.key]: lines.state } };
   const said = output.split('\n').length <= SHORT_OUTPUT ? output : '';
   const { found, total } = (search.name && lookup()?.near(search.name, MOST_CHECKED, folder)) || { found: [], total: 0 };

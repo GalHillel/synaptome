@@ -137,6 +137,12 @@ const { fileURLToPath } = await import('node:url');
 process.env.${PRODUCT.envPrefix}_LAUNCHER ??= fileURLToPath(import.meta.url);
 globalThis.__${PRODUCT.envPrefix}_INSTALL__ = { kind: 'package', root: fileURLToPath(new URL('.', import.meta.url)) };
 const hookCall = (() => { const a = process.argv.slice(2).filter((x, i, all) => x !== '--home' && all[i - 1] !== '--home' && !x.startsWith('--home=')); return a[0] === 'hook'; })();
+if (hookCall) {
+  const at = process.argv.indexOf('--home');
+  const home = at < 0 ? process.env.${PRODUCT.envPrefix}_HOME : process.argv[at + 1];
+  const { existsSync } = await import('node:fs');
+  if (home && existsSync(home)) (await import('node:module')).enableCompileCache(home + '/cache/compiled');
+}
 const { main } = await import(hookCall ? './hook/index.mjs' : './cli.mjs');
 await main(process.argv);
 `,
