@@ -2,4 +2,4 @@ export { CodeIndex, type Defined, type Definition, type Found } from './code-ind
 export { definitionsIn } from './definitions';
 export { isIndexed, languageOf } from './languages';
 export { readable, wholeProject } from './parts';
-export { isProjectFolder, projectFiles } from './project-files';
+export { isProjectFolder, placeIn, projectFiles } from './project-files';

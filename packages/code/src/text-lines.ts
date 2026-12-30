@@ -26,7 +26,7 @@ export async function linesWith(root: string, folder: string, text: string): Pro
   const rows: string[] = [];
   let total = 0;
   for (const { place, size } of near.filter((_, i) => holding[i])) {
-    for (const [i, line] of (readable(root, { place, isFolder: false, size, rules: [] })?.split('\n') ?? []).entries()) {
+    for (const [i, line] of (readable(root, { place, size })?.split('\n') ?? []).entries()) {
       if (line.includes(text) && ++total <= MOST_LINES) rows.push(`${shown(place)}:${i + 1}: ${line.trim()}`.slice(0, LONGEST_LINE));
     }
   }

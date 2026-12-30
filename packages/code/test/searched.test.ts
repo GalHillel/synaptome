@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CodeIndex } from '../src/index';
-import type { Lookup } from '../src/named';
+import type { Lookup } from '../src/scan';
 import { scanned } from '../src/scan';
 import { besideCall } from '../src/request';
 import { besideSearch } from '../src/searched';

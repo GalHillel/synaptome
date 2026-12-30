@@ -1,4 +1,4 @@
-import { type Job, isTrusted, jobsOf, saveJob, withExample, withTemplate } from './jobs';
+import { type Job, cleanUp, isTrusted, jobsOf, saveJob, withExample, withTemplate } from './jobs';
 import { asGiven, guesses, matchTemplate } from './request';
 import { type Files, type Values, runJob } from './sandbox';
 import { type Project, type Sample, changesBetween, folderOf, readProject, samplesOf, saveSample } from './samples';
@@ -37,11 +37,7 @@ export function undo(folder: string, id: string): string[] {
   return files;
 }
 
-export function finish(home: string, { session, project }: { session: string; project: string }): null {
-  const folder = folderOf(home, project);
-  const ofSession = samplesOf(folder).filter((s) => s.session === session);
-  const now = ofSession.length ? readProject(project) : null;
-  if (!now) return null;
+function settle(folder: string, session: string, ofSession: Sample[], now: Project): void {
   const isLast = (file: string, i: number) => !ofSession.slice(i + 1).some((later) => file in { ...givenBy(later), ...later.after });
   for (const [i, sample] of ofSession.entries()) {
     const given = Object.fromEntries(Object.entries(givenBy(sample) ?? {}).filter(([file]) => isLast(file, i)));
@@ -50,14 +46,22 @@ export function finish(home: string, { session, project }: { session: string; pr
   const sample = samplesOf(folder).findLast((s) => s.session === session)!;
   const given = givenBy(sample);
   const after = given ?? changesBetween(sample.before, now);
-  if (given && sample.after) return null;
+  if (given && sample.after) return;
   saveSample(folder, { ...sample, after });
-  if (given || !after || !Object.keys(after).length) return null;
+  if (given || !after || !Object.keys(after).length) return;
   const until = Date.now() + LONGEST_MS;
   for (const job of jobsOf(folder).filter(isTrusted)) {
     if (Date.now() > until) break;
     const said = compared(job, sample, after);
     if (said) saveJob(folder, withExample(said.agrees ? { ...job, templates: withTemplate(job.templates, sample.request, said.values) } : job, { sample: sample.id, ...said }));
   }
+}
+
+export function finish(home: string, { session, project }: { session: string; project: string }): null {
+  const folder = folderOf(home, project);
+  const ofSession = samplesOf(folder).filter((s) => s.session === session);
+  const now = ofSession.length ? readProject(project) : null;
+  if (now) settle(folder, session, ofSession, now);
+  if (ofSession.length) cleanUp(folder);
   return null;
 }

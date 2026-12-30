@@ -54,7 +54,6 @@ const codeBeside: Plugin = {
   setup(b) {
     b.onResolve({ filter: /^@synaptome\/code\/request$/ }, () => ({ path: '../code/index.mjs', external: true }));
     b.onResolve({ filter: /^@synaptome\/code\/data$/ }, () => ({ path: '../data/index.mjs', external: true }));
-    b.onResolve({ filter: /^@synaptome\/output$/ }, () => ({ path: '../output/index.mjs', external: true }));
     b.onResolve({ filter: /^\.\/person-status$/ }, () => ({ path: '../status/index.mjs', external: true }));
     b.onResolve({ filter: /^\.\/placing$/ }, () => ({ path: '../placing/index.mjs', external: true }));
     b.onResolve({ filter: /^@synaptome\/(?:capsules|checks)$/ }, ({ path: name }) => ({ path: `../${name.split('/')[1]}/index.mjs`, external: true }));
@@ -69,7 +68,7 @@ const filesBeside: Plugin = {
 };
 
 const codeBundle = await build({
-  entryPoints: { 'files/index': path.join(root, 'packages/code/src/project-files.ts'), 'code/index': path.join(root, 'packages/code/src/request.ts'), 'data/index': path.join(root, 'packages/code/src/first-data.ts'), 'output/index': path.join(root, 'packages/output/src/index.ts'), 'capsules/index': path.join(root, 'packages/capsules/src/index.ts'), 'checks/index': path.join(root, 'packages/checks/src/index.ts'), 'status/index': path.join(root, 'apps/cli/src/person-status.ts'), 'placing/index': path.join(root, 'apps/cli/src/placing.ts') },
+  entryPoints: { 'files/index': path.join(root, 'packages/code/src/project-files.ts'), 'code/index': path.join(root, 'packages/code/src/request.ts'), 'data/index': path.join(root, 'packages/code/src/first-data.ts'), 'capsules/index': path.join(root, 'packages/capsules/src/index.ts'), 'checks/index': path.join(root, 'packages/checks/src/index.ts'), 'status/index': path.join(root, 'apps/cli/src/person-status.ts'), 'placing/index': path.join(root, 'apps/cli/src/placing.ts') },
   outdir: out, outExtension: { '.js': '.mjs' },
   bundle: true, platform: 'node', format: 'esm', target: 'node24', minify: true,
   tsconfig: path.join(root, 'tsconfig.json'),
@@ -163,7 +162,7 @@ fs.writeFileSync(
     name: PRODUCT.bin, version: PRODUCT.version, description: repoPkg.description, type: 'module', license: 'Apache-2.0',
     repository: repoPkg.repository, homepage: repoPkg.homepage, bugs: repoPkg.bugs,
     engines: { node: '>=24' }, bin: { [PRODUCT.bin]: `${PRODUCT.bin}.mjs` },
-    files: [`${PRODUCT.bin}.mjs`, 'cli.mjs', 'hook/', 'capsules/', 'checks/', 'code/', 'data/', 'files/', 'output/', 'placing/', 'status/', 'web/', 'encoder/', 'language/', 'plugin/', 'rename/', 'build-info.json', 'README.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md'],
+    files: [`${PRODUCT.bin}.mjs`, 'cli.mjs', 'hook/', 'capsules/', 'checks/', 'code/', 'data/', 'files/', 'placing/', 'status/', 'web/', 'encoder/', 'language/', 'plugin/', 'rename/', 'build-info.json', 'README.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md'],
   }, null, 2) + '\n',
 );
 fs.copyFileSync(path.join(root, 'packaging', 'README.md'), path.join(out, 'README.md'));

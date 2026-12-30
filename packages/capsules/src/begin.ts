@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { noteLarge } from '@synaptome/core/large';
 import { changedSince, wrongOutput } from './entry';
-import { AGREEMENTS, type Job, isReady, isTrusted, jobsOf, runBesideKnown, saveJob, withTemplate } from './jobs';
+import { AGREEMENTS, type Job, isReady, isTrusted, jobsOf, runBesideKnown, samplesKept, saveJob, withTemplate } from './jobs';
 import { asGiven, isLike, knownValues, likeness, matchTemplate, newIn, placeOf, unexplained } from './request';
 import type { Values } from './sandbox';
-import { HOUR_MS, JOB_FILE, type Sample, folderOf, forgetOldFiles, lookAt, samplesOf, saveSample, startSample } from './samples';
+import { HOUR_MS, JOB_FILE, type Sample, folderOf, lookAt, samplesOf, saveSample, startSample } from './samples';
 import { writeAll } from './write';
 
 export interface Done { files: string[]; answer: string; undo: string }
@@ -51,8 +51,7 @@ export function readAhead(home: string, project: string) {
   const seen = lookAt(project, folder, () => noteLarge(home, project, 'capsules'));
   if (!seen) return null;
   const jobs = jobsOf(folder).filter(isTrusted);
-  const samples = forgetOldFiles(folder, new Set(jobs.flatMap((job) => job.examples.map((e) => e.sample))));
-  return { folder, seen, jobs, samples };
+  return { folder, seen, jobs, samples: samplesKept(folder, jobs) };
 }
 
 export type Ahead = ReturnType<typeof readAhead>;

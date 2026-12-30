@@ -7,7 +7,7 @@ export interface Named { text: string; sent: Record<string, string> }
 export interface Part { key: string; state: string; text: string }
 
 export const LARGEST_READ = 512 * 1024;
-export const MOST_IN_FOLDER = 60;
+const MOST_IN_FOLDER = 60;
 const SECRET = /(?<![A-Za-z0-9])(?:(?:sk|pk|rk|xox[a-z]|glpat|npm|hf|gh[a-z]|github_pat)[-_]|AKIA|ASIA|AIza|eyJ)[-_A-Za-z0-9.]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY/;
 
 const stateOf = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
@@ -16,7 +16,7 @@ export const part = (key: string, about: string, text: string): Part => ({ key, 
 export const shown = (place: string) => place.replace(/[\p{C}"<>]/gu, '?');
 export const fileKey = (place: string) => `file="${shown(place)}"`;
 
-export function readable(root: string, { place, size }: Place): string | null {
+export function readable(root: string, { place, size }: Pick<Place, 'place' | 'size'>): string | null {
   if (size > LARGEST_READ) return null;
   const bytes = fs.readFileSync(path.join(root, place));
   const text = bytes.toString('utf8').replace(/^\ufeff/, '').replaceAll('\r\n', '\n').replace(/\n+$/, '');

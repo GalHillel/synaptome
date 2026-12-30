@@ -2,9 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { appendSpool, collectHostEvents, setSetting, tempSystem } from '@synaptome/core';
-import { keptOutput } from '@synaptome/output';
-import { withProject } from '../src/hook-code';
-import { withContext } from '../src/hook-line';
+import { withContext, withProject } from '../src/hook-code';
 import { forgetSent } from '../src/hook-state';
 import { runHookWith } from './fixtures/run-hook';
 
@@ -16,7 +14,7 @@ beforeEach(() => {
   project = path.join(sys.home, 'work');
   fs.mkdirSync(path.join(project, 'src'), { recursive: true });
   fs.writeFileSync(path.join(project, 'src', 'retry.js'), 'export const tries = 3;\n');
-  setSetting(sys.db, 'code.inRequest', true);
+  setSetting(sys.db, 'code.whole', true);
 });
 afterEach(() => sys.dispose());
 
@@ -29,14 +27,14 @@ describe('the rule for a small complete change', () => {
   const RULE = 'How to reach a complete result with little work.';
   const NEW_THING = 'Please add an export of all uploads as a table, with the time and the size of each of them, for the people in the office who count them.';
   beforeEach(() => {
-    setSetting(sys.db, 'code.inRequest', false);
+    setSetting(sys.db, 'code.whole', false);
     setSetting(sys.db, 'code.lean', true);
   });
 
   it('comes once in a session with a request for something new, long or short, and stands before the code', async () => {
     expect(await ask('Build me a page for the uploads.')).toContain(RULE);
     expect(await ask(NEW_THING)).toBeNull();
-    setSetting(sys.db, 'code.inRequest', true);
+    setSetting(sys.db, 'code.whole', true);
     const said = await ask(`${NEW_THING} It belongs into src/retry.js.`, { session: 's2' });
     expect(said!.indexOf(RULE)).toBeGreaterThan(0);
     expect(said!.indexOf(CODE)).toBeGreaterThan(said!.indexOf(RULE));
@@ -52,8 +50,6 @@ describe('the rule for a small complete change', () => {
 
 describe('a project that is too large to be given whole', () => {
   it('is not looked through again in the next hour, in any session', async () => {
-    setSetting(sys.db, 'code.inRequest', false);
-    setSetting(sys.db, 'code.whole', true);
     const long = path.join(project, 'long.txt');
     fs.writeFileSync(long, 'x'.repeat(9000));
     expect(await ask()).toBeNull();
@@ -64,7 +60,7 @@ describe('a project that is too large to be given whole', () => {
   });
 
   it('is not looked through for a repeated job either', async () => {
-    setSetting(sys.db, 'code.inRequest', false);
+    setSetting(sys.db, 'code.whole', false);
     setSetting(sys.db, 'capsules.enabled', true);
     for (let i = 0; i < 201; i++) fs.writeFileSync(path.join(project, `f${i}.js`), '');
     await ask();
@@ -73,7 +69,7 @@ describe('a project that is too large to be given whole', () => {
   });
 });
 
-describe('code that a request names, given with the request', () => {
+describe('the project, given with the request', () => {
   it('stands after what was already chosen', async () => {
     const said = JSON.parse((await ask(LONG, { output: JSON.stringify({ systemMessage: 'line', hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'a skill' } }) }))!);
     expect(said.systemMessage).toBe('line');
@@ -91,15 +87,13 @@ describe('code that a request names, given with the request', () => {
 
   it('is not given for a small step, when it is switched off, or without data', async () => {
     expect(await ask('Set the tries in src/retry.js to 5, please.', { output: 'as it was' })).toBe('as it was');
-    setSetting(sys.db, 'code.inRequest', false);
+    setSetting(sys.db, 'code.whole', false);
     expect(await ask(LONG, { output: 'as it was' })).toBe('as it was');
     expect(await withProject(path.join(sys.home, 'none'), 'as it was', { text: LONG, session: 's', project, host })).toBe('as it was');
   });
 
-  it('brings a small project as a whole when that is switched on alone', async () => {
+  it('brings every file, also those that the request does not name', async () => {
     fs.writeFileSync(path.join(project, 'README.md'), 'Failed uploads are tried three times.\n');
-    setSetting(sys.db, 'code.inRequest', false);
-    setSetting(sys.db, 'code.whole', true);
     const said = await ask('The users are not happy with the uploads and nobody knows why that is. Find out what is wrong and describe it to me, please.');
     expect(said).toContain('All files of this project follow in full');
     expect(said).toContain('tried three times');
@@ -115,13 +109,15 @@ describe('code that a request names, given with the request', () => {
   });
 
   it('never makes the whole context longer than an agent takes', async () => {
-    fs.writeFileSync(path.join(project, 'README.md'), 'x'.repeat(5900));
+    const readme = (length: number) => fs.writeFileSync(path.join(project, 'README.md'), 'x'.repeat(length));
     const output = JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'y'.repeat(5000) } });
-    const said = JSON.parse((await ask(LONG, { output }))!).hookSpecificOutput.additionalContext;
-    expect(said).toContain(CODE);
-    expect(said.length).toBeLessThan(10_000);
-    forgetSent(sys.home, 's1');
-    expect(JSON.parse((await ask(LONG, { agent: 'codex' }))!).hookSpecificOutput.additionalContext.length).toBeLessThan(7500);
+    readme(5900);
+    expect(await ask(LONG, { output })).toBe(output);
+    const contextOf = async (o: { session: string; agent?: string }) => JSON.parse((await ask(LONG, o))!).hookSpecificOutput.additionalContext;
+    expect((await contextOf({ session: 's2', agent: 'codex' })).length).toBeLessThan(7500);
+    readme(7600);
+    expect((await contextOf({ session: 's3' })).length).toBeLessThan(10_000);
+    expect(await ask(LONG, { session: 's4', agent: 'codex' })).toBeNull();
   });
 
   it('is joined in the form that each kind of agent reads', () => {
@@ -250,66 +246,6 @@ describe('what an agent would read next', () => {
   });
 });
 
-describe('a long result of a command', () => {
-  const TEXT = Array.from({ length: 200 }, (_, i) => `row ${i} was written`).join('\n');
-  const after = (more = {}) => runHookWith(sys.home, ['after-tool'], { hook_event_name: 'PostToolUse', session_id: 's1', cwd: project, tool_name: 'bash', tool_input: { command: 'npm run load' }, tool_response: TEXT, exit: 0, ...more });
-  const shown = (more = {}) => JSON.parse(after(more).out).hookSpecificOutput.updatedToolOutput;
-  beforeEach(() => setSetting(sys.db, 'output.shorten', true));
-
-  it('is shorter, and says how to read all of it', () => {
-    const text = shown();
-    expect(text.length).toBeLessThan(TEXT.length / 3);
-    const [, file, key] = /\[Shortened by Synaptome\. All of it: node "(.+)" output ([0-9a-f]{16})\]$/.exec(text)!;
-    expect(file).toBe(path.join(sys.home, 'launch.mjs'));
-    expect(keptOutput(sys.home, key)).toBe(TEXT);
-  });
-
-  it('keeps the shape in which the agent gave it', () => {
-    const whole = { stdout: TEXT, stderr: 'a warning', interrupted: false, isImage: false };
-    expect(shown({ tool_name: 'Bash', tool_response: whole })).toEqual({ ...whole, stdout: expect.stringContaining('[Shortened by Synaptome.') });
-    expect(shown({ tool_response: { output: TEXT } })).toEqual({ output: expect.stringContaining('[Shortened by Synaptome.') });
-  });
-
-  it('stays whole when nothing would be left out for sure, for other tools, and when it is off', () => {
-    expect(after({ exit: undefined }).out).toBe('');
-    expect(after({ tool_name: 'read' }).out).toBe('');
-    expect(after({ tool_input: { command: 'cat rows.txt' } }).out).toBe('');
-    setSetting(sys.db, 'output.shorten', false);
-    expect(after().out).toBe('');
-    expect(after({ from_plugin: true }).out).toBe('{"off":true}\n');
-  });
-
-  it('stays whole when it cannot be kept, and the log says why', () => {
-    fs.mkdirSync(path.join(sys.home, 'cache'), { recursive: true });
-    fs.writeFileSync(path.join(sys.home, 'cache', 'output'), 'in the way');
-    expect(after()).toMatchObject({ code: 0, out: '' });
-    expect(fs.readFileSync(path.join(sys.home, 'logs', 'hook.log'), 'utf8')).toContain('problem after-tool:');
-  });
-
-  it('needs no key when only equal lines were joined', () => {
-    const text = shown({ tool_response: 'waiting for the server\n'.repeat(80), exit: null });
-    expect(text).not.toContain('output ');
-    expect(fs.existsSync(path.join(sys.home, 'cache', 'output'))).toBe(false);
-  });
-
-  it('stands beside what a search is given', () => {
-    setSetting(sys.db, 'code.inSearch', true);
-    const hits = Array.from({ length: 80 }, (_, i) => `src/a.js:${i + 1}:let tries = ${i}`).join('\n');
-    const said = JSON.parse(after({ tool_input: { command: 'rg -n tries src' }, tool_response: hits }).out).hookSpecificOutput;
-    expect(said.additionalContext).toContain('src/retry.js:1-1');
-    expect(said.updatedToolOutput).toContain('[Shortened by Synaptome.');
-  });
-
-  it('is counted for the session that received it, also when all of it was read later', () => {
-    const key = / output ([0-9a-f]{16})\]$/.exec(shown())![1];
-    appendSpool(sys.home, { ts: new Date().toISOString(), sid: '', host: 'synaptome', ev: 'output-read', subject: key });
-    appendSpool(sys.home, { ts: new Date().toISOString(), sid: '', host: 'synaptome', ev: 'output-read', subject: 'unknown' });
-    collectHostEvents(sys);
-    expect(sys.db.all('SELECT session_id, event, subject FROM host_events ORDER BY id')).toEqual([{ session_id: 's1', event: 'output', subject: key }, { session_id: 's1', event: 'output-read', subject: key }]);
-    expect(sys.db.all('SELECT id, host, tokens_offered FROM host_sessions')).toEqual([{ id: 's1', host: 'claude-code', tokens_offered: 0 }]);
-  });
-});
-
 describe('a check after an edit', () => {
   const after = (tool: string, input: object, more = {}) => runHookWith(sys.home, ['after-tool'], { hook_event_name: 'PostToolUse', from_plugin: true, session_id: 's1', cwd: project, tool_name: tool, tool_input: input, tool_response: 'done', ...more }).out;
   const edit = (more = {}) => after('edit', { filePath: 'src/retry.js' }, { edited: true, ...more });
@@ -329,6 +265,17 @@ describe('a check after an edit', () => {
     expect(said(edit({ from_plugin: undefined }))).toBe('Check your changes with: npm test');
     after('bash', { command: 'npm test' }, { exit: 0 });
     expect(edit({ from_plugin: undefined })).toBe('');
+  });
+
+  it('says that a changed file cannot be loaded, alone or before the check of the project', () => {
+    const problem = '[Synaptome] src/retry.js cannot be loaded, line 1: this file is an ES module, where require is not defined: use import';
+    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ type: 'module', scripts: { test: 'node -e "process.exit(0)"' } }));
+    fs.writeFileSync(path.join(project, 'src', 'retry.js'), "const fs = require('fs');\nfs.readdirSync('.');\n");
+    setSetting(sys.db, 'checks.loads', true);
+    expect(said(edit())).toBe(`${problem}\n\nCheck your changes with: npm test`);
+    setSetting(sys.db, 'checks.afterEdit', false);
+    expect(edit()).toBe('');
+    expect(said(edit({ session_id: 's2' }))).toBe(problem);
   });
 
   it('is nothing when it is off, and a plugin is told to ask no more after an edit', () => {

@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Known } from './entry';
 import { type Piece, templateOf } from './request';
 import { type Input, type Ran, type Values, runJob } from './sandbox';
-import { type Sample, load, save } from './samples';
+import { type Sample, forgetOldFiles, hasOld, load, samplesOf, save } from './samples';
 
 export const AGREEMENTS = 2;
 const MOST_DISPUTES = 1;
@@ -64,3 +64,12 @@ export function runBesideKnown(job: Job, now: Input, samples: Sample[]): { ran: 
   });
   return { ran, known };
 }
+
+const neededBy = (jobs: Job[]) => new Set(jobs.flatMap((job) => job.examples.map((e) => e.sample)));
+
+export function samplesKept(folder: string, jobs: Job[]): Sample[] {
+  const samples = samplesOf(folder);
+  return hasOld(samples, neededBy(jobs)) ? forgetOldFiles(folder, neededBy(jobs)) : samples;
+}
+
+export const cleanUp = (folder: string) => forgetOldFiles(folder, neededBy(jobsOf(folder).filter(isTrusted)));

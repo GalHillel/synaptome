@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { Defined } from './code-index';
 import { definitionsIn } from './definitions';
 import { languageOf } from './languages';
-import type { Lookup } from './named';
+import type { Lookup } from './scan';
 import { headerOf } from './outline';
 import { type Named, filesPart, part, readable, shown } from './parts';
 import { isProjectFolder, placeIn } from './project-files';

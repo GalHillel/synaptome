@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agreements, begin, finish, folderOf, forgetCapsules, forRequest, isReady, learn, readAhead, runFor, saidOfLearning, saidOfRunning, textFor, undo } from '../src/index';
 import { JOB_FILE, forgetOldFiles, readSamples, samplesOf, saveSample } from '../src/samples';
 import { PROGRAM, RULES, asJob, idOf, payments, requestFor } from './payments';
@@ -288,6 +288,49 @@ describe('what is kept', () => {
     const ids = samplesOf(folder).map((sample) => sample.id);
     expect(forgetOldFiles(folder, new Set(ids.slice(0, 2))).map((sample) => sample.id)).toEqual(ids.slice(0, 2));
     expect(samplesOf(folder)[0].before.files['payments/2026-W12.csv']).toBe('name,amount\nBen,5\nAnna,10');
+  });
+
+  it('is at most forty examples at the end of a turn, and before a request when no turn ends', () => {
+    work.ask('2026-W12').end();
+    const folder = folderOf(work.home, work.project);
+    const [first] = samplesOf(folder);
+    const more = (n: number, from: number) => Array.from({ length: n }, (_, i) => saveSample(folder, { ...first, id: `2020${String(from + i).padStart(13, '0')}-abcdef`, session: 'earlier' }));
+    more(60, 0);
+    work.ask('2026-W13').end();
+    expect(samplesOf(folder)).toHaveLength(40);
+    more(60, 100);
+    expect(readAhead(work.home, work.project)!.samples).toHaveLength(40);
+    expect(samplesOf(folder)).toHaveLength(40);
+  });
+
+  it('is not older than thirty days when a request reads it', () => {
+    work.ask('2026-W12').end();
+    const folder = folderOf(work.home, work.project);
+    const [sample] = samplesOf(folder);
+    const old = new Date(Date.now() - 31 * 864e5);
+    saveSample(folder, { ...sample, at: old.toISOString() });
+    fs.utimesSync(path.join(folder, 'samples', `${sample.id}.json`), old, old);
+    expect(readAhead(work.home, work.project)!.samples).toEqual([]);
+    expect(samplesOf(folder)).toEqual([]);
+  });
+
+  it('is not cleaned before a request when nothing is old', () => {
+    work.ready();
+    const looks = vi.spyOn(fs, 'statSync');
+    readAhead(work.home, work.project);
+    const kept = looks.mock.calls.filter(([file]) => String(file).startsWith(folderOf(work.home, work.project)));
+    looks.mockRestore();
+    expect(kept).toEqual([]);
+  });
+
+  it('loses a text that no example holds at the end of a turn', () => {
+    const turn = work.ask('2026-W12');
+    const texts = path.join(folderOf(work.home, work.project), 'texts');
+    const old = new Date(Date.now() - 2 * 36e5);
+    fs.writeFileSync(path.join(texts, 'unused.json'), '{}');
+    fs.utimesSync(path.join(texts, 'unused.json'), old, old);
+    turn.end();
+    expect(fs.readdirSync(texts)).not.toContain('unused.json');
   });
 
   it('is left out when a text of it is gone', () => {

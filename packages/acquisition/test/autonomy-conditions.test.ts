@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildAdapterRegistry } from '@synaptome/adapters';
 import { createLocalClaudeConnector } from '@synaptome/connectors';
 import { getCapability, realPathOf, setSetting, tempSystem } from '@synaptome/core';
@@ -424,6 +424,48 @@ describe('a skill found in a source', () => {
         expect(log().at(-1)).toMatchObject({ action: 'install', decision: 'ROLLBACK', reasons: ['verification failed after install (the install target moved while it was being installed); rolled back'], evidence: { target: target() } });
         expect(fs.existsSync(target())).toBe(false);
         expect(fs.existsSync(path.join(root, 'elsewhere', 'notes'))).toBe(false);
+      });
+
+      it('is reported and logged when it cannot be taken back', () => {
+        const inner = fs.renameSync;
+        const remove = fs.rmSync;
+        const isPlaced = (at: fs.PathLike) => String(at).startsWith(target()) && fs.existsSync(path.join(target(), 'SKILL.md'));
+        const held = () => { throw Object.assign(new Error('EBUSY: a program holds the file'), { code: 'EBUSY' }); };
+        const spies = [
+          vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => (isPlaced(from) ? held() : inner(from, to))),
+          vi.spyOn(fs, 'rmSync').mockImplementation((at, options) => (isPlaced(at) ? held() : remove(at, options))),
+        ];
+        const done = put(moved(3));
+        for (const spy of spies) spy.mockRestore();
+        const reasons = [expect.stringMatching(/^verification failed after install .* could not be taken back from .*EBUSY/)];
+        expect(done).toMatchObject({ decision: 'QUARANTINE', installed: true, reasons });
+        expect(log().at(-1)).toMatchObject({ action: 'install', decision: 'QUARANTINE', reasons, evidence: { target: target() } });
+        expect(fs.existsSync(path.join(target(), 'SKILL.md'))).toBe(true);
+      });
+
+      it('says why it was refused, also when the reason is gone a moment later', () => {
+        const parts = deps();
+        for (const n of [2, 3, 4]) {
+          let asked = 0;
+          const get = (host: string) => {
+            if (++asked === n) throw new Error('EMFILE: too many open files');
+            return parts.adapters.get(host);
+          };
+          expect(put({ ...parts, adapters: { ...parts.adapters, get } } as never), `call ${n}`).toMatchObject({ installed: false, reasons: ['EMFILE: too many open files'] });
+          expect(fs.existsSync(target())).toBe(false);
+        }
+      });
+
+      it('is tried again later after an error of the database, which has a code and is not a refusal', () => {
+        const run = sys.db.run.bind(sys.db);
+        const spy = vi.spyOn(sys.db, 'run').mockImplementation((sql: string, ...values: any[]) => {
+          if (sql.includes('INTO installations')) throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' });
+          return run(sql, ...values);
+        });
+        const done = put();
+        spy.mockRestore();
+        expect(done).toMatchObject({ decision: 'ROLLBACK', installed: false, reasons: [expect.stringMatching(/database is locked/)] });
+        expect(fs.existsSync(target())).toBe(false);
       });
 
       describe('and later', () => {

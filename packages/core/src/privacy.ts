@@ -26,7 +26,7 @@ const CATEGORIES: Category[] = [
   {
     kind: 'sessions',
     title: 'Agent sessions',
-    holds: 'session ids and project folders; event names, tool names and the skill or capability loaded (never prompts, tool inputs, file contents or commands); with output.shorten on, also the whole output of the commands that were shortened, in cache/output; with capsules.enabled on, also requests and the text files of the projects where they were made, as they were before and after, in capsules',
+    holds: 'session ids and project folders; event names, tool names and the skill or capability loaded (never prompts, tool inputs, file contents or commands); with capsules.enabled on, also requests and the text files of the projects where they were made, as they were before and after, in capsules',
     tables: [{ table: 'host_sessions', ts: 'last_seen_at' }, { table: 'host_events', ts: 'ts' }, { table: 'signals', ts: 'ts', where: "evidence = 'host-event'" }, { table: 'events', ts: 'ts', where: SESSION_EVENTS }],
     retention: (sys) => `events older than ${sys.settings().service.retentionDays} days removed by the service's daily retention job; sessions kept until purged`,
   },

@@ -252,7 +252,8 @@ export function autonomyInstall(sys: Sys, deps: Deps, capabilityId: string, opts
   if (opts.dryRun) return { capabilityId, decision: 'ALLOW', reasons: [`would install into ${target}`], installed: false };
   try {
     install(sys, deps, capabilityId, { host, scope: 'sandbox', by: POLICY_ACTOR });
-    if (movedSince()) throw new AcquisitionError('blocked', movedSince());
+    const moved = movedSince();
+    if (moved) throw new AcquisitionError('blocked', moved);
     const real = install(sys, deps, capabilityId, { host, scope: 'real', confirmReal: true, by: POLICY_ACTOR });
     const check = checkInstallations(sys, deps).find((c) => c.id === real.id);
     const problem = movedSince() || (check && check.state !== 'ok' ? check.state : '');

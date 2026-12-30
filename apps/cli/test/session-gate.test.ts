@@ -53,8 +53,8 @@ describe('the raw evidence of the sessions', () => {
     keep('old', [{ task: 'a', synaptome: true }], { package: 'p0' });
     keep('model', [{ task: 'a' }], { model: 'm2', minutes: 60 });
     keep('skills', [{ task: 'a', environment: 'crowded' }], { crowd: null });
-    keep('layer', [{ task: 'a' }], { changed: ['code.map=true'] });
-    expect(problems()).toEqual(['layer: it tried single settings and is no proof: code.map=true', 'model: other settings than the frozen ones: model, minutes', 'old, a: another package', 'skills, a: other skills than the chosen ones']);
+    keep('layer', [{ task: 'a' }], { changed: ['code.whole=true'] });
+    expect(problems()).toEqual(['layer: it tried single settings and is no proof: code.whole=true', 'model: other settings than the frozen ones: model, minutes', 'old, a: another package', 'skills, a: other skills than the chosen ones']);
   });
 
   it('finds the requests of a later round, and of a version that is repeated in it', () => {

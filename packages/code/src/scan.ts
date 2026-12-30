@@ -3,9 +3,10 @@ import path from 'node:path';
 import type { Defined } from './code-index';
 import { definitionsIn } from './definitions';
 import { languageOf } from './languages';
-import type { Lookup } from './named';
-import { nearest } from './near';
+import { type Near, nearest } from './near';
 import { projectFiles } from './project-files';
+
+export interface Lookup { define(name: string, limit?: number): Defined[]; near(name: string, limit: number, folder?: string): Near }
 
 const MOST_FILES = 200;
 const LARGEST_FILE = 256 * 1024;

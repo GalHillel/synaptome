@@ -1,8 +1,8 @@
 import path from 'node:path';
-import { isGrave, shapeOf } from '@synaptome/output/lines';
 import { type Unlike, lookAt } from './columns';
 import { readable, shown } from './parts';
 import { isProjectFolder, placeIn } from './project-files';
+import { isGrave, shapeOf } from './rare-lines';
 import { tableIn } from './rows';
 import type { ToolCall } from './searched';
 

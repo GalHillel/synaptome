@@ -61,10 +61,9 @@ not leave out, `definitions.ts` finds definitions in thirteen languages after `m
 `code-index.ts` stores them with the words of each piece and answers `define`, `outline` and `search`. An update reads only
 files whose size, time or hash changed. No other package uses the index yet.
 
-`named.ts` finds the files, folders and definitions that a request names and reads them from the disk (D-131). The prompt hook
-loads it from `code/index.mjs`, a bundle of its own, only when `code.inRequest` is on and the request is longer than a small
-step. `hook-code.ts` puts the text after the chosen skills and keeps in `cache/code` what a session was already given. `map.ts`
-lists the project for the first request (`code.map`), `code.whole` brings a small project in full instead (D-134), and `searched.ts` finds definitions for a search of the agent
+`whole.ts` gives a small project in full with the first request of a session (`code.whole`, D-134). The prompt hook loads it from
+`code/index.mjs`, a bundle of its own, only when that setting is on and the request is longer than a small step. `hook-code.ts`
+puts the text after the chosen skills and keeps in `cache/code` what a session was already given. `searched.ts` finds definitions for a search of the agent
 (`code.inSearch`, hook `after-tool`, D-132). The same hook can give the small files of a
 short search result with the result (`code.ahead`), the outline of a large file at its first read (`code.outline`, D-146), and
 what a large table or log holds at its first read (`code.data`, D-162; `rows.ts` reads the table, `columns.ts` describes it).
@@ -75,10 +74,6 @@ project (D-149). Both are in `files/index.mjs`, which the bundles for code, caps
 `rename.ts` gives a definition of a JavaScript or TypeScript project another name (D-148), for `synaptome rename`. It is a bundle of its own,
 `rename/index.mjs`, because it holds the TypeScript compiler; only that command loads it. `renaming.ts` tells the agent about the command
 (`code.rename`), without the compiler. `lean.ts` gives a request for something new a short rule, once in a session (`code.lean`, D-151).
-
-`packages/output` shortens what a command printed (D-133). `shorten.ts` is a pure function of the command, its text and its exit
-code; `rare.ts` drops lines whose form repeats, `search.ts`, `git.ts` and `json.ts` know their kinds of output; `kept.ts` keeps the
-whole text in `cache/output`, and `synaptome output KEY` prints it. The hook `after-tool` calls it when `output.shorten` is on.
 
 `packages/capsules` does jobs that repeat (D-140), only when `capsules.enabled` is on. `samples.ts` keeps the text files of a
 project before and after a request, `request.ts` compares requests and finds what changes between them, `begin.ts` decides at the

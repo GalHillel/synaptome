@@ -2,10 +2,10 @@ import { isKnownLarge, noteLarge } from '@synaptome/core/large';
 import { filesAhead } from './ahead';
 import { firstRead } from './first-read';
 import { leanRule } from './lean';
-import { type Lookup, type RequestOptions, projectForRequest } from './named';
+import { type RequestOptions, projectForRequest } from './whole';
 import type { Named } from './parts';
 import { askedRename, begunRename } from './renaming';
-import { scanned } from './scan';
+import { type Lookup, scanned } from './scan';
 import { type ToolCall, besideSearch } from './searched';
 
 export type { Named };
@@ -23,13 +23,13 @@ function definitionsOf(home: string, root: string): Lookup | null {
 }
 
 interface Renames { rename?: boolean; home: string }
-interface AtRequest extends Omit<RequestOptions, 'named' | 'lookup' | 'most' | 'tooLarge'>, Renames { inRequest?: boolean; lean?: boolean }
+interface AtRequest extends Omit<RequestOptions, 'most' | 'tooLarge'>, Renames { lean?: boolean }
 
-export function projectFor({ root, text, host, taken, isSmall }: Asked, { rename, home, inRequest, lean, sent = {}, ...options }: AtRequest): Named | null {
+export function projectFor({ root, text, host, taken, isSmall }: Asked, { rename, home, whole, lean, sent = {} }: AtRequest): Named | null {
   if (isSmall) return lean ? leanRule(text, sent) : null;
   const first = [rename && askedRename(root, home, text, sent), lean && leanRule(text, sent)].filter((found) => !!found);
   const most = (LONGEST_IN[host] ?? LONGEST_CONTEXT) - taken - first.reduce((length, found) => length + found.text.length + 1, 0);
-  const all = [...first, projectForRequest(root, text, { ...options, named: inRequest, sent, most, lookup: () => definitionsOf(home, root), tooLarge: () => noteLarge(home, root, 'whole') })].filter((found) => !!found);
+  const all = [...first, projectForRequest(root, { whole, sent, most, tooLarge: () => noteLarge(home, root, 'whole') })].filter((found) => !!found);
   return all.length ? { text: all.map((found) => found.text).join('\n'), sent: Object.assign({}, ...all.map((found) => found.sent)) } : null;
 }
 

@@ -3154,3 +3154,66 @@ largest room there is, and chosen again when the text about skills leaves too li
 Reading the files of the project side by side as well saved at most 4 ms, which cannot be told from the noise, so it was not kept.
 
 **Known.** In a small project these settings are still above the limit. They stay off.
+
+## D-170: No saving is claimed for the connection alone (2026-12-30)
+
+**Question.** Every saving measured so far compares a setting with Synaptome connected and all settings off. This comparison is with the agent alone, without Synaptome.
+
+**Rule, written before the first session.** 15 development tasks, 6 rounds, 90 sessions on each side, no list of extra skills, decided once. It saves if tokens fall by 10% or more, the lower end of the 95% range is above zero and at most 2 solutions are lost. It harms if a whole range is on the wrong side or 9 solutions are lost. Everything else is undecided.
+
+**Measured,** OpenCode with gpt-oss-20b:
+
+| | Agent alone | Synaptome, all settings off | Difference by the rule | 95% range |
+|---|---|---|---|---|
+| Tokens | 8,067,538 | 8,411,319 | 6.4% fewer | 8.7% more to 18.4% fewer |
+| Turns | 1,006 | 1,107 | 6.7% more | 18.2% more to 3.0% fewer |
+| Seconds | 90,721 | 87,333 | 6.9% less | 2.0% more to 14.5% less |
+| Solved | 51 | 56 | 5.6 points more | 8.9 points fewer to 20.0 more |
+
+The rule gives each task the same weight. The plain sum of tokens points the other way: 4.3% more with Synaptome.
+
+**Decided.** Undecided. Nothing is claimed for the connection alone, neither a saving nor harm. From here on a saving is only reported against the agent alone. A number against Synaptome with all settings off describes one setting.
+
+**Limits.** The two sides ran on different days. Between them the workflow began to set the reasoning level to its default. The level was recorded as medium for the agent alone and was not recorded for the other side. The length of the replies is almost the same on both sides, with quarters of 43, 63 and 202 tokens per turn against 42, 65 and 215.
+
+## D-171: A changed file that cannot be loaded is named at once (2026-12-30)
+
+**Observed.** 180 sessions of the 15 development tasks, OpenCode with gpt-oss-20b: 73 failed. In 49 of these nothing was run after the last change. 13 of the 73 left a file that cannot be loaded: nine times `require` in an ES module, twice JSON, twice Python. None of the 107 solved sessions did. Nine of the 13 are one task.
+
+**Decided.** `checks.loads`, off by default. After an edit of a JavaScript or JSON file, the hook parses the file. It never runs code of the project. A file that loads adds nothing. For one that does not, one line names the file, the line and the reason, and is not repeated while the problem stays the same. JavaScript is parsed inside the hook, and only a doubtful file is given to `node --check`, whose answer decides.
+
+**Checked without a model.** 520 valid files of installed packages: no alarm. The end state of the 180 sessions: silent for all 107 that were solved, and it names 11 of the 13. The whole hook after an edit, 30 calls per kind of file, on Windows: p95 of 165 to 186 ms, against 153 to 162 ms when it is off.
+
+**Left out.** Python needs a process of its own, which took the p95 to 263 ms. The limit is 200 ms. TypeScript and JSON with comments are not read either.
+
+**Not known yet.** Whether more tasks are solved. The 13 sessions are 7.2% of all sessions, so 7.2 points is the most this could add on these tasks. It has to be measured on tasks that were not used here. The earlier decision not to build a check of the syntax rested on a count that did not include JavaScript.
+
+## D-172: Three settings that did not pass are taken out of the code (2026-12-30)
+
+**Why.** D-163 decided by rules written before the sessions that `code.inRequest`, `code.map` and `output.shorten` do not come in. They were off by default and never part of a release.
+
+| Setting | Tokens | Solved, with and without |
+|---|---|---|
+| `code.inRequest`, parts of the project that a request names | 36.1% fewer | 51 and 56 of 90 |
+| `code.map`, a list of the project | 8.7% fewer, 80% range from 4.5% more to 20.0% fewer | 54 and 52 of 90 |
+| `output.shorten`, a shorter output of commands | 14.5% fewer | 42 and 47 of 69 |
+
+**Decided.** Their code, their tests and the command `synaptome output` are removed. `code.whole`, which gives a small project in full, stays as it was measured, with the same text. It is still off. What the first look at a table or log needs to tell lines apart moved to `packages/code`, and the package `output` is gone.
+
+**What this costs.** With `code.whole` on, a file that changes later in the session is not given again. That was already so in the measured sessions, because `code.inRequest` was off in them.
+
+## D-173: Less work before a normal request, and the limit is still not met with every layer on (2026-12-30)
+
+**Observed.** A processor profile of the hook in a project of 30 files, with the settings of stage 5 on. Three parts of the time bought nothing. Each file of a small project was checked against the ignore rules twice. The tables that recognise 52 languages were loaded for one small function. Old examples of capsules were cleaned up before every request.
+
+**Decided.** A listed file is only checked once more for being a regular file, and its size is read. The function moved to the file that uses it. Examples are cleaned up at the end of a turn. Before a request this happens only when there are more than forty or one is older than thirty days, so what is promised about keeping them stays true for agents that do not report the end of a turn. What the agent is given is the same, character for character.
+
+**Measured,** on Windows, both builds in turns, each with a ranking process of its own, 40 calls, two series for a project of 5 files and two for one of 30. The p95 in milliseconds, before and after:
+
+| | 5 files | 30 files | 5 files | 30 files |
+|---|---|---|---|---|
+| All off | 168, 171 | 165, 174 | 167, 177 | 172, 176 |
+| Layers measured together | 207, 193 | 231, 211 | 212, 202 | 228, 198 |
+| Capsules | 217, 220 | 228, 210 | 209, 201 | 221, 217 |
+
+**Not met.** The limit of 200 ms holds in two of the four series for the layers together and in none for capsules. This was the third attempt, after D-169 and an attempt to read the project in the ranking process. What is left is the start of Node.js, about 70 ms, the start of the hook, the answer of the ranking process and one reading of the project. The simple requests of the release condition are not affected: they are not long enough for these layers. The settings stay off.

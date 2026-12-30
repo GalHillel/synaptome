@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tasks as developTasks } from '../../../scripts/proof/mixed/develop';
+import { tasks as builtTasks } from '../../../scripts/proof/mixed/develop-built';
 import { tasks as checkedTasks } from '../../../scripts/proof/mixed/develop-checked';
 import { tasks as dataTasks } from '../../../scripts/proof/mixed/develop-data';
 import { tasks as largeTasks } from '../../../scripts/proof/mixed/develop-large';
@@ -17,7 +18,7 @@ import type { MixedTask } from '../../../scripts/proof/mixed/kit';
 import type { PackedTask } from '../../../scripts/proof/mixed/packed';
 
 const TYPES = ['understand', 'fix', 'build', 'operate', 'repeat', 'simple'] as const;
-const developed: MixedTask[] = [...developTasks, ...outputTasks, ...checkedTasks, ...dataTasks, ...largeTasks, ...renameTasks, ...wishTasks, ...openTasks];
+const developed: MixedTask[] = [...developTasks, ...outputTasks, ...checkedTasks, ...builtTasks, ...dataTasks, ...largeTasks, ...renameTasks, ...wishTasks, ...openTasks];
 const python = ['python3', 'python'].some((name) => spawnSync(name, ['-c', 'pass']).status === 0);
 let root: string;
 
@@ -56,7 +57,7 @@ describe('the mixed workload', { timeout: 90_000 }, () => {
     for (const type of TYPES.slice(0, 5)) expect(developTasks.filter((t) => t.type === type), type).toHaveLength(3);
     expect(developTasks.every((t) => t.id.startsWith('develop-'))).toBe(true);
     const proof = new Set(tasks.flatMap((t) => [t.id, t.prompt, t.check]));
-    expect([outputTasks.length, checkedTasks.length, dataTasks.length, largeTasks.length, renameTasks.length, wishTasks.length]).toEqual([8, 24, 8, 10, 6, 10]);
+    expect([outputTasks.length, checkedTasks.length, builtTasks.length, dataTasks.length, largeTasks.length, renameTasks.length, wishTasks.length]).toEqual([8, 24, 24, 8, 10, 6, 10]);
     expect(checkedTasks.filter((t) => t.language === 'python')).toHaveLength(12);
     expect(developed.filter((t) => [t.id, t.prompt, t.check].some((x) => proof.has(x)))).toEqual([]);
   });
@@ -103,13 +104,13 @@ describe('the mixed workload', { timeout: 90_000 }, () => {
 
   it('refuses the likely mistake in a task that came with one', async () => {
     const passed: string[] = [];
-    await forEach([...dataTasks, ...largeTasks, ...renameTasks, ...wishTasks], async (t) => {
+    await forEach([...builtTasks, ...dataTasks, ...largeTasks, ...renameTasks, ...wishTasks], async (t) => {
       if (await passes(t, 'mistaken', { ...t.files, ...(t as PackedTask).wrong })) passed.push(t.id);
     });
     expect(passed).toEqual([]);
   });
 
-  it.each([...TYPES.map((type) => [type, 'in the proof', tasks] as const), ...TYPES.slice(0, 5).map((type) => [type, 'for development', developed] as const)])('%s %s: the check refuses the untouched project and accepts a right one', async (type, _, set) => {
+  it.each([...TYPES.map((type) => [type, 'in the proof', tasks] as const), ...TYPES.slice(0, 5).map((type) => [type, 'for development', developed.filter((t) => !t.id.startsWith('built-'))] as const), ...[0, 1, 2].map((part) => ['build', `that is new, part ${part + 1} of 3`, builtTasks.filter((_, i) => i % 3 === part)] as const)])('%s %s: the check refuses the untouched project and accepts a right one', async (type, _, set) => {
     const wrong: string[] = [];
     await forEach(set.filter((t) => t.type === type), async (t) => {
       if (await passes(t, 'untouched', t.files)) wrong.push(`${t.id} passes untouched`);

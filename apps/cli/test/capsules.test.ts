@@ -103,7 +103,7 @@ it('answers with the cheapest that is certain: a known program without the model
   put('src/fees.ts', 'export function holdFee(nights: number) {\n  return nights * 5;\n}\n');
   await taught();
   setSetting(sys.db, 'capsules.direct', true);
-  setSetting(sys.db, 'code.inRequest', true);
+  setSetting(sys.db, 'code.whole', true);
   const hook = (week: string, prompt: string, session = `d${week}`) => {
     put(`sales/${week}.csv`, `day,amount\n1,${Number(week.slice(-2))}\n2,1\n`);
     const { code, out: said, err: wrong } = runHookWith(sys.home, ['user-prompt', '--host', 'claude-code'], { hook_event_name: 'UserPromptSubmit', session_id: session, cwd: project, prompt });

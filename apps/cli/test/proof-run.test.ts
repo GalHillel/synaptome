@@ -94,9 +94,9 @@ describe('proof run', () => {
 
   it('switches single settings on for a measurement, and refuses one that does not exist', async () => {
     const program = path.resolve('apps/cli/bin/synaptome.mjs');
-    await runTasks(options(agent(''), { arm: 'map', synaptome: { program, settings: ['code.map=true'] } }));
-    const read = spawnSync(process.execPath, [program, '--home', path.join(folder, 'write-map', 'synaptome'), 'config', 'get', 'code'], { encoding: 'utf8' });
-    expect(JSON.parse(read.stdout)).toEqual({ inRequest: false, map: true, whole: false, inSearch: false, ahead: false, outline: false, data: false, rename: false, lean: false });
+    await runTasks(options(agent(''), { arm: 'whole', synaptome: { program, settings: ['code.whole=true'] } }));
+    const read = spawnSync(process.execPath, [program, '--home', path.join(folder, 'write-whole', 'synaptome'), 'config', 'get', 'code'], { encoding: 'utf8' });
+    expect(JSON.parse(read.stdout)).toEqual({ whole: true, inSearch: false, ahead: false, outline: false, data: false, rename: false, lean: false });
     const look = "require('fs').writeFileSync('out.txt',process.env.SYNAPTOME_INSTRUCTIONS==='short'?'8':'no')";
     const [short] = await runTasks(options(agent(look), { arm: 'instructions', synaptome: { program, settings: ['SYNAPTOME_INSTRUCTIONS=short'] } }));
     expect(short.solved).toBe(true);
@@ -204,7 +204,7 @@ describe('the build that a proof on GitHub keeps', () => {
     expect(workflow).toContain('[ "$LLAMA_ARG_REASONING_EFFORT" = default ] || grep -q "Reasoning: $LLAMA_ARG_REASONING_EFFORT" "$results/template.json"');
     const about = (effort?: string, changed?: string[]) => aboutRun({ arm: 'off', context: 1, minutes: 1, changed }, {}, { LLAMA_ARG_REASONING_EFFORT: effort }) as { changed?: string[] };
     expect([about().changed, about('default').changed, about('low').changed]).toEqual([undefined, undefined, ['effort low']]);
-    expect(about('low', ['code.map=true']).changed).toEqual(['code.map=true', 'effort low']);
+    expect(about('low', ['code.whole=true']).changed).toEqual(['code.whole=true', 'effort low']);
   });
 
   it('starts no measurement before the tools of the agent were used, or when the request does not say whether it ranks', () => {

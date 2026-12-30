@@ -1,7 +1,6 @@
 import { LONGEST_SMALL_STEP, appendSpool, estimateTokens, openForHook } from '@synaptome/core';
 import { isKnownLarge } from '@synaptome/core/large';
-import { answerWith, textOf } from '@synaptome/output/answer';
-import { withContext } from './hook-line';
+import { answerWith, textOf } from './tool-answer';
 import { keepSent, sentTo } from './hook-state';
 import type { HookHost } from './ranker-client';
 
@@ -24,6 +23,14 @@ async function added(home: string, at: InProject, reason: string, find: (sent: S
 
 type Asked = InProject & { text: string };
 
+export function withContext(host: HookHost, output: string | null, more: string): string {
+  if (host.plain) return [output, more].filter(Boolean).join('\n\n');
+  const said = output ? JSON.parse(output) : {};
+  if (host.steps) return JSON.stringify({ ...said, injectSteps: [...(said.injectSteps ?? []), { systemMessage: { systemMessage: more } }] });
+  const context = said.hookSpecificOutput?.additionalContext;
+  return JSON.stringify({ ...said, hookSpecificOutput: { hookEventName: host.event, additionalContext: context ? `${context}\n\n${more}` : more } });
+}
+
 export async function loadFor(home: string | undefined, { host, project, session, text }: Asked) {
   const sys = openForHook(home);
   if (!sys) return null;
@@ -31,7 +38,7 @@ export async function loadFor(home: string | undefined, { host, project, session
     const { capsules, code } = sys.settings();
     const isSmall = estimateTokens(text) <= LONGEST_SMALL_STEP;
     const whole = code.whole && !isSmall && !isKnownLarge(sys.home, project, 'whole');
-    const asksCode = code.lean || whole || (!isSmall && (code.inRequest || code.map || code.rename));
+    const asksCode = code.lean || whole || (!isSmall && code.rename);
     const [jobs, inCode] = await Promise.all([
       capsules.enabled && !isKnownLarge(sys.home, project, 'capsules') ? import('@synaptome/capsules') : null,
       asksCode ? import('@synaptome/code/request') : null,
@@ -64,30 +71,31 @@ export async function withProject(at: string | undefined, output: string | null,
   return found?.text ? withContext(asked.host, output, found.text) : output;
 }
 
-function saved(home: string, at: InProject, text: string, shorter: { text: string; key?: string } | null): string | null {
+function saved(home: string, at: InProject, text: string, shorter: string | null): string | null {
   if (!shorter) return null;
-  appendSpool(home, { ts: new Date().toISOString(), sid: at.session, host: at.host.id, ev: 'output', project: at.project, tokens: estimateTokens(text) - estimateTokens(shorter.text), subject: shorter.key });
-  return shorter.text;
+  appendSpool(home, { ts: new Date().toISOString(), sid: at.session, host: at.host.id, ev: 'output', project: at.project, tokens: estimateTokens(text) - estimateTokens(shorter) });
+  return shorter;
 }
 
 export async function besideTool(home: string | undefined, at: InProject, payload: any): Promise<string | null> {
   const sys = openForHook(home);
   if (!sys) return null;
   try {
-    const { capsules, checks: { afterEdit }, code, output: { shorten } } = sys.settings();
+    const { capsules, checks: { afterEdit, loads }, code } = sys.settings();
     const { tool_name: tool, tool_input: input = {}, tool_response: response, edited, ended, exit, known, from_plugin: isPlugin } = payload;
     const isRead = !edited && /^read$/i.test(tool);
     const inData = isRead && code.data;
     const inCode = edited ? code.rename : code.ahead || code.inSearch || code.outline;
-    if (!(ended ? capsules.enabled : afterEdit || inCode || (!edited && (code.data || shorten)))) return isPlugin === true ? '{"off":true}' : null;
+    if (!(ended ? capsules.enabled : afterEdit || loads || inCode || (!edited && code.data))) return isPlugin === true ? '{"off":true}' : null;
     if (ended) return (await import('@synaptome/capsules')).finish(sys.home, at);
     const checked = afterEdit ? await added(sys.home, at, 'after an edit', async (sent) => (await import('@synaptome/checks')).besideWork(at.project, { tool, input, exit }, sent, isPlugin === true)) : null;
+    const broken = loads ? await added(sys.home, at, 'after an edit', async (sent) => (await import('@synaptome/checks')).besideEdit(at.project, { tool, input, exit }, sent)) : null;
     const text = textOf(response);
     const call = { tool, input, output: text, known };
     const look = inData ? await added(sys.home, at, 'beside a read', async (sent) => (await import('@synaptome/code/data')).firstLook(at.project, call, sent)) : null;
     const found = look ?? (inCode && (!isRead || code.outline) ? await added(sys.home, at, 'beside a search', async (sent) => (await import('@synaptome/code/request')).besideCall(at.project, call, sent, { ...code, home: sys.home })) : null);
-    const shorter = saved(sys.home, at, text, found?.replaces ? (found as { text: string }) : shorten ? (await import('@synaptome/output')).shortResult(sys.home, payload, text) : null);
-    return answerWith(at.host.event, response, { more: [checked?.text, found?.replaces ? null : found?.text].filter(Boolean).join('\n\n') || null, shorter });
+    const shorter = saved(sys.home, at, text, found?.replaces ? found.text : null);
+    return answerWith(at.host.event, response, { more: [broken?.text, checked?.text, found?.replaces ? null : found?.text].filter(Boolean).join('\n\n') || null, shorter });
   } finally {
     sys.close();
   }

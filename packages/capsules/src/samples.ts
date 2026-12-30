@@ -74,7 +74,7 @@ function filesIn(root: string, tooLarge?: () => void): InProject[] | null {
   return found.reduce((sum, { size }) => sum + size, 0) <= MOST_TEXT ? found : null;
 }
 
-const textOf = (root: string, { name, size }: InProject) => readable(root, { place: name, isFolder: false, size, rules: [] });
+const textOf = (root: string, { name, size }: InProject) => readable(root, { place: name, size });
 const closedOf = (files: InProject[], isClosed: (file: InProject) => boolean) => files.filter(isClosed).map(({ name, size }) => `${name} ${size}`);
 
 export function readProject(root: string): Project | null {
@@ -166,6 +166,9 @@ function forgetFiles(dir: string, isOld: (id: string, at: number, i: number) => 
     if (isOld(path.parse(name).name, fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Infinity, i)) fs.rmSync(file, { force: true });
   }
 }
+
+export const hasOld = (samples: Sample[], needed: Set<string>): boolean =>
+  samples.some(({ id, at }, i) => !needed.has(id) && (samples.length - i > MOST_SAMPLES || Date.parse(at) < Date.now() - DAYS_KEPT * DAY_MS));
 
 export function forgetOldFiles(folder: string, needed: Set<string>): Sample[] {
   const isOld = (id: string, at: number, i: number) => !needed.has(id) && (i >= MOST_SAMPLES || at < Date.now() - DAYS_KEPT * DAY_MS);

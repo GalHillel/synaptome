@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildAdapterRegistry } from '@synaptome/adapters';
 import { createLocalClaudeConnector } from '@synaptome/connectors';
-import { capabilityHistory, getCapability, tempSystem, upsertCapability } from '@synaptome/core';
+import { capabilityHistory, getCapability, setSetting, tempSystem, upsertCapability } from '@synaptome/core';
 import { ConnectorRegistry, syncSources } from '@synaptome/discovery';
 import { activeAdoption, hostTree } from '../src/adopt';
 import { type Deps, adoptHostCapability, ingestInventory, listLedger, reviewHostCapability, revokeHostApproval, verifyHostApproval } from '../src/index';
@@ -156,6 +156,14 @@ describe('a review', () => {
     expect(review(id).approval.blockers.join('\n')).toMatch(/status approved: only a registered host install/);
   });
 
+  it('names each reason of the gate once, and a licence only where it can be accepted', async () => {
+    const id = await skill('notes', { 'SKILL.md': guide('notes'), LICENSE: 'Proprietary. All rights reserved.' });
+    setSetting(sys.db, 'policy.denyNamePatterns', ['notes']);
+    const { blockers, requires } = review(id).approval;
+    expect(blockers).toEqual(['1 critical security finding(s)', 'Tier C', 'gate: deny rule']);
+    expect(requires.join('\n')).toMatch(/--accept-licence .*not compatible/);
+  });
+
   it('asks for the licence only until it was accepted', async () => {
     const id = await skill('notes', { 'SKILL.md': guide('notes') });
     expect(review(id).approval.requires.join('\n')).toMatch(/--accept-licence .*licence unknown: not established/);
@@ -208,6 +216,17 @@ describe('an approval', () => {
     adopt(id);
     sys.db.run("UPDATE capabilities SET origin='source' WHERE id=?", id);
     expect(() => revokeHostApproval(sys, id, { by, reason: 'x' })).toThrow(/no active owner approval/);
+  });
+
+  it('is checked again under new rules together with what the skill depends on', async () => {
+    const id = await skill('notes', { 'SKILL.md': guide('notes'), LICENSE: MIT, 'requirements.txt': 'requests==2.32.0\n' });
+    adopt(id, { acknowledgeExecutable: true });
+    const names = () => sys.db.all<{ name: string }>('SELECT name FROM dependencies WHERE capability_id=?', id).map(({ name }) => name);
+    expect(names()).toEqual(['pypi:requests']);
+    sys.db.run('DELETE FROM dependencies');
+    sys.db.run("UPDATE audits SET rules='earlier'");
+    expect(verifyHostApproval(sys, id)).toEqual({ ok: true, suspended: false });
+    expect(names()).toEqual(['pypi:requests']);
   });
 
   it('is suspended when a host install is approved without one, and only then', async () => {

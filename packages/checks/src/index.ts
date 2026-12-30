@@ -5,6 +5,7 @@ import { projectFiles } from '@synaptome/code';
 import { checksIn } from '@synaptome/core/checks';
 import { isRepeatable, knownCheck } from './command';
 import { failureIn } from './failure';
+import { doesNotLoad } from './loads';
 import { runCheck } from './run';
 
 const SHELL = /^(?:bash|shell|powershell)$/i;
@@ -15,6 +16,7 @@ const OURS = /synaptome-job\.mjs$/;
 const LONGEST_MS = 10_000;
 const MOST_RUNS = 6;
 const MOST_FILES = 2000;
+const MOST_EDITED = 5;
 const KEPT_AS = 'check of the project';
 
 export interface Call { tool: string; input: any; exit: unknown }
@@ -68,4 +70,17 @@ export async function besideWork(project: string, call: Call, sent: Record<strin
   if (!filesOf(call).some((file) => !ONLY_TEXT.test(file) && !OURS.test(file))) return null;
   const found = await afterEdit(project, state, mayRun);
   return found && { text: found.text, sent: kept(found.state) };
+}
+
+export async function besideEdit(project: string, call: Call, sent: Record<string, string>): Promise<Said | null> {
+  const said: string[] = [];
+  const state: Record<string, string> = {};
+  for (const file of filesOf(call).slice(0, MOST_EDITED)) {
+    const found = await doesNotLoad(project, file);
+    if (!found) continue;
+    const key = `loads ${found.place}`;
+    if (found.text && sent[key] !== found.text) said.push(found.text);
+    if (found.text || sent[key]) state[key] = found.text ?? '';
+  }
+  return Object.keys(state).length ? { text: said.join('\n') || null, sent: state } : null;
 }
