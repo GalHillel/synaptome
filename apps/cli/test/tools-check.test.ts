@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { runTasks } from '../../../scripts/proof/run';
-import { checkTools, toolProblems } from '../../../scripts/proof/tools-check';
+import { checkTools, sentAnyway, toolProblems } from '../../../scripts/proof/tools-check';
 
 const AGENT = `
 const fs = require('fs');
@@ -59,6 +59,30 @@ describe('the check of the agent tools before a measurement', () => {
     const r = spawnSync(process.execPath, [path.resolve('scripts/proof/run.ts'), '--folder', path.join(folder, 'results'), '--model', 'm'], { encoding: 'utf8', env: { ...kept, PATH: folder, GITHUB_ACTIONS: 'true' } });
     expect(r.stderr.replaceAll('\r\n', '\n')).toMatch(/nothing was measured:\nread: was not used\n[^]*spawn opencode ENOENT/);
     expect(r.status).toBe(1);
+  });
+
+  it('finds helper tools that were sent although the arm leaves them out', () => {
+    const request = (name: string, ...tools: string[]) => fs.writeFileSync(path.join(folder, name), JSON.stringify({ tools: tools.map((tool) => ({ function: { name: tool } })) }));
+    request('001.body');
+    expect(sentAnyway(folder)).toEqual(['no request with tools was kept, so nothing shows which tools were sent']);
+    request('002.body', 'bash', 'skill');
+    expect(sentAnyway(folder)).toEqual([]);
+    request('003.body', 'bash', 'todowrite', 'task');
+    expect(sentAnyway(folder)).toEqual(['task: was sent to the model', 'todowrite: was sent to the model']);
+  });
+
+  it('stops a measurement without helper tools when the agent sends them', async () => {
+    const synaptome = { program: 'none', settings: ['SYNAPTOME_TOOLS=used'] };
+    const run = async (o: any) => {
+      const at = path.join(o.folder, 'tools-plain');
+      fs.mkdirSync(path.join(at, 'requests'), { recursive: true });
+      fs.writeFileSync(path.join(at, 'agent.log'), '');
+      fs.writeFileSync(path.join(at, 'requests', '001.body'), JSON.stringify({ tools: [{ function: { name: 'task' } }] }));
+      return [{ solved: true }] as any;
+    };
+    const options = { folder, model: 'm', context: 65536, minutes: 1, arm: 'plain' };
+    await expect(checkTools({ ...options, synaptome }, run)).rejects.toThrow(/task: was sent to the model/);
+    await expect(checkTools(options, run)).rejects.not.toThrow(/was sent to the model/);
   });
 
   it('names a tool that was not used and one that answered something else', () => {

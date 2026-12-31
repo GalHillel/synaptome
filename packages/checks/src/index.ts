@@ -7,6 +7,7 @@ import { isRepeatable, knownCheck } from './command';
 import { failureIn } from './failure';
 import { doesNotLoad } from './loads';
 import { runCheck } from './run';
+import { notRunYet } from './tried';
 
 const SHELL = /^(?:bash|shell|powershell)$/i;
 const EDITS = /^(?:apply_patch|edit|multiedit|patch|write)$/i;
@@ -18,6 +19,7 @@ const MOST_RUNS = 6;
 const MOST_FILES = 2000;
 const MOST_EDITED = 5;
 const KEPT_AS = 'check of the project';
+const ASKED_TO_RUN = 'asked to run the code';
 
 export interface Call { tool: string; input: any; exit: unknown }
 export interface Said { text: string | null; sent: Record<string, string> }
@@ -70,6 +72,12 @@ export async function besideWork(project: string, call: Call, sent: Record<strin
   if (!filesOf(call).some((file) => !ONLY_TEXT.test(file) && !OURS.test(file))) return null;
   const found = await afterEdit(project, state, mayRun);
   return found && { text: found.text, sent: kept(found.state) };
+}
+
+export function besideNewCode(project: string, call: Call, sent: Record<string, string>): Said | null {
+  if (sent[ASKED_TO_RUN]) return null;
+  const text = notRunYet(project, filesOf(call).filter((file) => !OURS.test(file)));
+  return text ? { text, sent: { [ASKED_TO_RUN]: 'yes' } } : null;
 }
 
 export async function besideEdit(project: string, call: Call, sent: Record<string, string>): Promise<Said | null> {

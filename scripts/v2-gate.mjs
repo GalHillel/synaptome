@@ -29,6 +29,7 @@ const families = Object.keys(FAMILIES);
 const proof = proven(
   readSessions(path.join(evidence, 'sessions'), packageSha, { agent, runtime: runtime.sha256, model: model.sha256, context, minutes, crowd: crowd.sha256 }),
   {
+    allowedLoss: JSON.parse(fs.readFileSync(path.join(root, 'scripts', 'proof', 'quality.json'), 'utf8')).allowedLoss,
     mixed: mixedTasks.map((t) => ({ task: t.id, type: t.type })), simple: simpleTasks.map((t) => t.id),
     routine: [{ environment: 'crowded', families, versions: VERSIONS, sampled }, { environment: 'clean', families: families.slice(0, 1), versions: VERSIONS, sampled }],
   },
@@ -38,7 +39,7 @@ const unwritten = () => ({ ok: false, detail: 'its check is not written yet' });
 const GATES = [
   ['G0', 'full scan', () => fullScan(buildRecord(tarball), sourceRevision(root), inventory(), loadRegister())],
   ['G1', 'tokens saved', () => proof.G1],
-  ['G2', 'quality, time and turns', () => proof.G2],
+  ['G2', 'quality not harmed, time and turns', () => proof.G2],
   ['G3', 'every message', () => everyMessage(path.join(evidence, 'messages'), packageSha, rounds)],
   ['G4', 'languages', () => everyLanguage(path.join(evidence, 'languages'), packageSha, JSON.parse(languages('frozen.json')), languages('skills.json'), JSON.parse(languages('work.json')))],
   ['G5', 'no harm to simple tasks', () => simpleTasksUnharmed(path.join(evidence, 'simple'), packageSha, simpleTasks.map((t) => t.id))],

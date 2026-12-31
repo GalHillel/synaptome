@@ -278,6 +278,32 @@ describe('a check after an edit', () => {
     expect(said(edit({ session_id: 's2' }))).toBe(problem);
   });
 
+  it('says once that new code was not run, only where the project has no check', () => {
+    setSetting(sys.db, 'checks.afterEdit', false);
+    setSetting(sys.db, 'checks.tried', true);
+    runHookWith(sys.home, ['user-prompt'], { hook_event_name: 'UserPromptSubmit', cwd: project, prompt: LONG, session_id: 's1' });
+    expect(edit()).toBe('');
+    fs.writeFileSync(path.join(project, 'package.json'), '{}');
+    expect(said(edit())).toMatch(/^\[Synaptome\] Nothing has run this code yet\. Before you finish, run it once/);
+    expect(edit()).toBe('');
+  });
+
+  it('adds nothing to new code of a small request, and asks again with the next larger one', () => {
+    setSetting(sys.db, 'checks.afterEdit', false);
+    setSetting(sys.db, 'checks.tried', true);
+    fs.writeFileSync(path.join(project, 'package.json'), '{}');
+    const request = (prompt: string) => runHookWith(sys.home, ['user-prompt'], { hook_event_name: 'UserPromptSubmit', cwd: project, prompt, session_id: 's1' });
+    request('Set tries to 5 in src/retry.js.');
+    expect(edit()).toBe('');
+    request('Set tries to 7 in the file src/retry.js please.');
+    expect(edit()).toBe('');
+    request(LONG);
+    request('Set tries to 7 in the file src/retry.js please.');
+    expect(edit()).toBe('');
+    request(LONG);
+    expect(said(edit())).toContain('Nothing has run this code yet');
+  });
+
   it('is nothing when it is off, and a plugin is told to ask no more after an edit', () => {
     setSetting(sys.db, 'checks.afterEdit', false);
     setSetting(sys.db, 'code.inSearch', true);

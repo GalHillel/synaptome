@@ -4,14 +4,17 @@ import { agentsIn, shortInstructions } from './instructions.js';
 import { forgetFiles, modelAsked, resultFor, toolChanged } from './results.js';
 import { mendSearch } from './searches.js';
 import { requested, shortened } from './skills.js';
-import { toolText, toolUsed } from './tools.js';
+import { leaveUnused, toolText, toolUsed } from './tools.js';
 
 const END_LENGTH = 200;
 
 async function server({ client, directory }) {
   const compacted = new Set();
   return {
-    config: async (config) => agentsIn(config),
+    config: async (config) => {
+      agentsIn(config);
+      leaveUnused(config);
+    },
     'chat.message': async ({ sessionID }, { message, parts }) => {
       const text = parts.filter((part) => part.type === 'text' && !part.synthetic).map((part) => part.text).join('\n');
       if (!text.trim()) return;

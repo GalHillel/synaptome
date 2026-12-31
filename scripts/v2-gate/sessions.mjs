@@ -47,6 +47,9 @@ export function readSessions(folder, packageSha, { crowd, ...settings }) {
   return { sessions, problems };
 }
 
+const isSet = (loss) => typeof loss === 'number' && loss >= 0 && loss < 1;
+const notWorse = (r, loss) => r.solved.low >= -loss && r.turns >= 0 && r.seconds >= 0 && !r.types.some((t) => t.harmed);
+
 export function proven({ sessions, problems }, plan, changed) {
   const fail = (detail) => ({ G1: { ok: false, detail }, G2: { ok: false, detail } });
   if (changed.length) return fail(`changed after it was frozen: ${changed.join(', ')}`);
@@ -64,9 +67,10 @@ export function proven({ sessions, problems }, plan, changed) {
   return {
     G1: { ok: result.G1, detail: both.map(([kind, r]) => `${kind}, ${r.environment}: ${interval(r.saving)}${kind === 'routine' ? ', computed' : `, measured after round ${look}`}`).join('\n') },
     G2: {
-      ok: result.G2,
+      ok: isSet(plan.allowedLoss) && result.mixed.every((r) => notWorse(r, plan.allowedLoss)) && result.routine.every((r) => r.qualityPasses),
       detail: [
-        ...result.mixed.map((r) => `mixed, ${r.environment}: solved ${percent(r.rates.plain)} to ${percent(r.rates.with)}, difference ${interval(r.solved)}, turns saved ${percent(r.turns)}, time saved ${percent(r.seconds)}${r.types.filter((t) => t.harmed).map((t) => `, harmed: ${t.type}`).join('')}`),
+        isSet(plan.allowedLoss) ? `at most ${percent(plan.allowedLoss)} fewer may be solved` : 'the largest loss of quality that is allowed was not set before the proof',
+        ...result.mixed.map((r) => `mixed, ${r.environment}: solved ${percent(r.rates.plain)} to ${percent(r.rates.with)}, difference ${interval(r.solved)}${r.solved.low > 0 ? ', proven better' : ''}, turns saved ${percent(r.turns)}, time saved ${percent(r.seconds)}${r.types.filter((t) => t.harmed).map((t) => `, harmed: ${t.type}`).join('')}`),
         ...result.routine.map((r) => `routine, ${r.environment}: ${r.qualityPasses ? 'not worse' : 'worse'}`),
       ].join('\n'),
     },

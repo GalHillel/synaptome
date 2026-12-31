@@ -1,1028 +1,355 @@
 {
- "attempt": 2,
- "runtime": {
-  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz",
-  "sha256": "20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83"
- },
- "model": {
-  "name": "gpt-oss-20b",
-  "url": "https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/41e8a94d15d62070b36cf4553a0250717ecf46b8/gpt-oss-20b-MXFP4.gguf",
-  "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901"
- },
- "agent": "opencode-ai@1.19.6",
- "context": 65536,
- "encoder": {
-  "url": "https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m/resolve/c721113d59a1d91b447450324f51c4b3332c924a"
- },
- "jobs": [
-  {
-   "name": "checked-1-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-till-cents,checked-night-shift,checked-renewal-days",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true
-  },
-  {
-   "name": "checked-1-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-till-cents,checked-night-shift,checked-renewal-days",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-2-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-meter-restart,checked-lot-order,checked-tenant-settings",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true
-  },
-  {
-   "name": "checked-2-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-meter-restart,checked-lot-order,checked-tenant-settings",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-3-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-contact-csv,checked-shared-places,checked-signal-hub",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true
-  },
-  {
-   "name": "checked-3-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-contact-csv,checked-shared-places,checked-signal-hub",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-4-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-week-numbers,checked-route-choice,checked-shared-costs",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true
-  },
-  {
-   "name": "checked-4-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-week-numbers,checked-route-choice,checked-shared-costs",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-5-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-table-options,checked-recipe-servings,checked-note-search",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true
-  },
-  {
-   "name": "checked-5-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-table-options,checked-recipe-servings,checked-note-search",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-6-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-note-tags,checked-cache-lifetime,checked-letter-blocks",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true
-  },
-  {
-   "name": "checked-6-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-note-tags,checked-cache-lifetime,checked-letter-blocks",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-7-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-plural-messages,checked-library-fines,checked-room-series",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true
-  },
-  {
-   "name": "checked-7-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-plural-messages,checked-library-fines,checked-room-series",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-8-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-odd-fixtures,checked-nested-lists,checked-mail-conditions",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true
-  },
-  {
-   "name": "checked-8-1",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-odd-fixtures,checked-nested-lists,checked-mail-conditions",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 1,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-1-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-till-cents,checked-night-shift,checked-renewal-days",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true
-  },
-  {
-   "name": "checked-1-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-till-cents,checked-night-shift,checked-renewal-days",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-2-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-meter-restart,checked-lot-order,checked-tenant-settings",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true
-  },
-  {
-   "name": "checked-2-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-meter-restart,checked-lot-order,checked-tenant-settings",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-3-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-contact-csv,checked-shared-places,checked-signal-hub",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true
-  },
-  {
-   "name": "checked-3-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-contact-csv,checked-shared-places,checked-signal-hub",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-4-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-week-numbers,checked-route-choice,checked-shared-costs",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true
-  },
-  {
-   "name": "checked-4-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-week-numbers,checked-route-choice,checked-shared-costs",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-5-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-table-options,checked-recipe-servings,checked-note-search",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true
-  },
-  {
-   "name": "checked-5-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-table-options,checked-recipe-servings,checked-note-search",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-6-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-note-tags,checked-cache-lifetime,checked-letter-blocks",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true
-  },
-  {
-   "name": "checked-6-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-note-tags,checked-cache-lifetime,checked-letter-blocks",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-7-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-plural-messages,checked-library-fines,checked-room-series",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true
-  },
-  {
-   "name": "checked-7-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-plural-messages,checked-library-fines,checked-room-series",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-8-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-odd-fixtures,checked-nested-lists,checked-mail-conditions",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true
-  },
-  {
-   "name": "checked-8-2",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-odd-fixtures,checked-nested-lists,checked-mail-conditions",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 2,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-1-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-till-cents,checked-night-shift,checked-renewal-days",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true
-  },
-  {
-   "name": "checked-1-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-till-cents,checked-night-shift,checked-renewal-days",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-2-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-meter-restart,checked-lot-order,checked-tenant-settings",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true
-  },
-  {
-   "name": "checked-2-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-meter-restart,checked-lot-order,checked-tenant-settings",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-3-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-contact-csv,checked-shared-places,checked-signal-hub",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true
-  },
-  {
-   "name": "checked-3-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-contact-csv,checked-shared-places,checked-signal-hub",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-4-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-week-numbers,checked-route-choice,checked-shared-costs",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true
-  },
-  {
-   "name": "checked-4-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-week-numbers,checked-route-choice,checked-shared-costs",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-5-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-table-options,checked-recipe-servings,checked-note-search",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true
-  },
-  {
-   "name": "checked-5-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-table-options,checked-recipe-servings,checked-note-search",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-6-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-note-tags,checked-cache-lifetime,checked-letter-blocks",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true
-  },
-  {
-   "name": "checked-6-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-note-tags,checked-cache-lifetime,checked-letter-blocks",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-7-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-plural-messages,checked-library-fines,checked-room-series",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true
-  },
-  {
-   "name": "checked-7-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-plural-messages,checked-library-fines,checked-room-series",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-8-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-odd-fixtures,checked-nested-lists,checked-mail-conditions",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true
-  },
-  {
-   "name": "checked-8-3",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-odd-fixtures,checked-nested-lists,checked-mail-conditions",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 3,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-1-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-till-cents,checked-night-shift,checked-renewal-days",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true
-  },
-  {
-   "name": "checked-1-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-till-cents,checked-night-shift,checked-renewal-days",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-2-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-meter-restart,checked-lot-order,checked-tenant-settings",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true
-  },
-  {
-   "name": "checked-2-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-meter-restart,checked-lot-order,checked-tenant-settings",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-3-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-contact-csv,checked-shared-places,checked-signal-hub",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true
-  },
-  {
-   "name": "checked-3-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-contact-csv,checked-shared-places,checked-signal-hub",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-4-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-week-numbers,checked-route-choice,checked-shared-costs",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true
-  },
-  {
-   "name": "checked-4-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-week-numbers,checked-route-choice,checked-shared-costs",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-5-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-table-options,checked-recipe-servings,checked-note-search",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true
-  },
-  {
-   "name": "checked-5-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-table-options,checked-recipe-servings,checked-note-search",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-6-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-note-tags,checked-cache-lifetime,checked-letter-blocks",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true
-  },
-  {
-   "name": "checked-6-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-note-tags,checked-cache-lifetime,checked-letter-blocks",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-7-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-plural-messages,checked-library-fines,checked-room-series",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true
-  },
-  {
-   "name": "checked-7-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-plural-messages,checked-library-fines,checked-room-series",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-8-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-odd-fixtures,checked-nested-lists,checked-mail-conditions",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true
-  },
-  {
-   "name": "checked-8-4",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-odd-fixtures,checked-nested-lists,checked-mail-conditions",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 4,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-1-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-till-cents,checked-night-shift,checked-renewal-days",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true
-  },
-  {
-   "name": "checked-1-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-till-cents,checked-night-shift,checked-renewal-days",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-2-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-meter-restart,checked-lot-order,checked-tenant-settings",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true
-  },
-  {
-   "name": "checked-2-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-meter-restart,checked-lot-order,checked-tenant-settings",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-3-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-contact-csv,checked-shared-places,checked-signal-hub",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true
-  },
-  {
-   "name": "checked-3-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-contact-csv,checked-shared-places,checked-signal-hub",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-4-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-week-numbers,checked-route-choice,checked-shared-costs",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true
-  },
-  {
-   "name": "checked-4-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-week-numbers,checked-route-choice,checked-shared-costs",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-5-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-table-options,checked-recipe-servings,checked-note-search",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true
-  },
-  {
-   "name": "checked-5-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-table-options,checked-recipe-servings,checked-note-search",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-6-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-note-tags,checked-cache-lifetime,checked-letter-blocks",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true
-  },
-  {
-   "name": "checked-6-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-note-tags,checked-cache-lifetime,checked-letter-blocks",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-7-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-plural-messages,checked-library-fines,checked-room-series",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true
-  },
-  {
-   "name": "checked-7-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-plural-messages,checked-library-fines,checked-room-series",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-8-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-odd-fixtures,checked-nested-lists,checked-mail-conditions",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true
-  },
-  {
-   "name": "checked-8-5",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-odd-fixtures,checked-nested-lists,checked-mail-conditions",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 5,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-1-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-till-cents,checked-night-shift,checked-renewal-days",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true
-  },
-  {
-   "name": "checked-1-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-till-cents,checked-night-shift,checked-renewal-days",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-2-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-meter-restart,checked-lot-order,checked-tenant-settings",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true
-  },
-  {
-   "name": "checked-2-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-meter-restart,checked-lot-order,checked-tenant-settings",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-3-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-contact-csv,checked-shared-places,checked-signal-hub",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true
-  },
-  {
-   "name": "checked-3-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-contact-csv,checked-shared-places,checked-signal-hub",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-4-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-week-numbers,checked-route-choice,checked-shared-costs",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true
-  },
-  {
-   "name": "checked-4-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-week-numbers,checked-route-choice,checked-shared-costs",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-5-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-table-options,checked-recipe-servings,checked-note-search",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true
-  },
-  {
-   "name": "checked-5-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-table-options,checked-recipe-servings,checked-note-search",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-6-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-note-tags,checked-cache-lifetime,checked-letter-blocks",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true
-  },
-  {
-   "name": "checked-6-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-note-tags,checked-cache-lifetime,checked-letter-blocks",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-7-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-plural-messages,checked-library-fines,checked-room-series",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true
-  },
-  {
-   "name": "checked-7-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-plural-messages,checked-library-fines,checked-room-series",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  },
-  {
-   "name": "checked-8-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-odd-fixtures,checked-nested-lists,checked-mail-conditions",
-   "arm": "off",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true
-  },
-  {
-   "name": "checked-8-6",
-   "tasks": "scripts/proof/mixed/develop-checked.ts",
-   "only": "checked-odd-fixtures,checked-nested-lists,checked-mail-conditions",
-   "arm": "checks",
-   "crowd": 0,
-   "minutes": 90,
-   "round": 6,
-   "synaptome": true,
-   "settings": "checks.afterEdit=true"
-  }
- ],
- "ranking": false
+  "runtime": {
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz",
+    "sha256": "20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83"
+  },
+  "model": {
+    "name": "gpt-oss-20b",
+    "url": "https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/41e8a94d15d62070b36cf4553a0250717ecf46b8/gpt-oss-20b-MXFP4.gguf",
+    "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901"
+  },
+  "agent": "opencode-ai@1.19.6",
+  "context": 65536,
+  "encoder": {
+    "url": "https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m/resolve/c721113d59a1d91b447450324f51c4b3332c924a"
+  },
+  "jobs": [
+    {
+      "name": "routine-pickup-1",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-pickup-00,develop-routine-pickup-01,develop-routine-pickup-02,develop-routine-pickup-03,develop-routine-pickup-04,develop-routine-pickup-05,develop-routine-pickup-06,develop-routine-pickup-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 1,
+      "synaptome": true
+    },
+    {
+      "name": "routine-pickup-1",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-pickup-00,develop-routine-pickup-01,develop-routine-pickup-02,develop-routine-pickup-03,develop-routine-pickup-04,develop-routine-pickup-05,develop-routine-pickup-06,develop-routine-pickup-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 1,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-station-1",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-station-00,develop-routine-station-01,develop-routine-station-02,develop-routine-station-03,develop-routine-station-04,develop-routine-station-05,develop-routine-station-06,develop-routine-station-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 1,
+      "synaptome": true
+    },
+    {
+      "name": "routine-station-1",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-station-00,develop-routine-station-01,develop-routine-station-02,develop-routine-station-03,develop-routine-station-04,develop-routine-station-05,develop-routine-station-06,develop-routine-station-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 1,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-duty-1",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-duty-00,develop-routine-duty-01,develop-routine-duty-02,develop-routine-duty-03,develop-routine-duty-04,develop-routine-duty-05,develop-routine-duty-06,develop-routine-duty-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 1,
+      "synaptome": true
+    },
+    {
+      "name": "routine-duty-1",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-duty-00,develop-routine-duty-01,develop-routine-duty-02,develop-routine-duty-03,develop-routine-duty-04,develop-routine-duty-05,develop-routine-duty-06,develop-routine-duty-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 1,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-count-1",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-count-00,develop-routine-count-01,develop-routine-count-02,develop-routine-count-03,develop-routine-count-04,develop-routine-count-05,develop-routine-count-06,develop-routine-count-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 1,
+      "synaptome": true
+    },
+    {
+      "name": "routine-count-1",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-count-00,develop-routine-count-01,develop-routine-count-02,develop-routine-count-03,develop-routine-count-04,develop-routine-count-05,develop-routine-count-06,develop-routine-count-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 1,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-pickup-2",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-pickup-00,develop-routine-pickup-01,develop-routine-pickup-02,develop-routine-pickup-03,develop-routine-pickup-04,develop-routine-pickup-05,develop-routine-pickup-06,develop-routine-pickup-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 2,
+      "synaptome": true
+    },
+    {
+      "name": "routine-pickup-2",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-pickup-00,develop-routine-pickup-01,develop-routine-pickup-02,develop-routine-pickup-03,develop-routine-pickup-04,develop-routine-pickup-05,develop-routine-pickup-06,develop-routine-pickup-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 2,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-station-2",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-station-00,develop-routine-station-01,develop-routine-station-02,develop-routine-station-03,develop-routine-station-04,develop-routine-station-05,develop-routine-station-06,develop-routine-station-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 2,
+      "synaptome": true
+    },
+    {
+      "name": "routine-station-2",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-station-00,develop-routine-station-01,develop-routine-station-02,develop-routine-station-03,develop-routine-station-04,develop-routine-station-05,develop-routine-station-06,develop-routine-station-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 2,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-duty-2",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-duty-00,develop-routine-duty-01,develop-routine-duty-02,develop-routine-duty-03,develop-routine-duty-04,develop-routine-duty-05,develop-routine-duty-06,develop-routine-duty-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 2,
+      "synaptome": true
+    },
+    {
+      "name": "routine-duty-2",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-duty-00,develop-routine-duty-01,develop-routine-duty-02,develop-routine-duty-03,develop-routine-duty-04,develop-routine-duty-05,develop-routine-duty-06,develop-routine-duty-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 2,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-count-2",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-count-00,develop-routine-count-01,develop-routine-count-02,develop-routine-count-03,develop-routine-count-04,develop-routine-count-05,develop-routine-count-06,develop-routine-count-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 2,
+      "synaptome": true
+    },
+    {
+      "name": "routine-count-2",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-count-00,develop-routine-count-01,develop-routine-count-02,develop-routine-count-03,develop-routine-count-04,develop-routine-count-05,develop-routine-count-06,develop-routine-count-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 2,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-pickup-3",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-pickup-00,develop-routine-pickup-01,develop-routine-pickup-02,develop-routine-pickup-03,develop-routine-pickup-04,develop-routine-pickup-05,develop-routine-pickup-06,develop-routine-pickup-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 3,
+      "synaptome": true
+    },
+    {
+      "name": "routine-pickup-3",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-pickup-00,develop-routine-pickup-01,develop-routine-pickup-02,develop-routine-pickup-03,develop-routine-pickup-04,develop-routine-pickup-05,develop-routine-pickup-06,develop-routine-pickup-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 3,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-station-3",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-station-00,develop-routine-station-01,develop-routine-station-02,develop-routine-station-03,develop-routine-station-04,develop-routine-station-05,develop-routine-station-06,develop-routine-station-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 3,
+      "synaptome": true
+    },
+    {
+      "name": "routine-station-3",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-station-00,develop-routine-station-01,develop-routine-station-02,develop-routine-station-03,develop-routine-station-04,develop-routine-station-05,develop-routine-station-06,develop-routine-station-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 3,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-duty-3",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-duty-00,develop-routine-duty-01,develop-routine-duty-02,develop-routine-duty-03,develop-routine-duty-04,develop-routine-duty-05,develop-routine-duty-06,develop-routine-duty-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 3,
+      "synaptome": true
+    },
+    {
+      "name": "routine-duty-3",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-duty-00,develop-routine-duty-01,develop-routine-duty-02,develop-routine-duty-03,develop-routine-duty-04,develop-routine-duty-05,develop-routine-duty-06,develop-routine-duty-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 3,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-count-3",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-count-00,develop-routine-count-01,develop-routine-count-02,develop-routine-count-03,develop-routine-count-04,develop-routine-count-05,develop-routine-count-06,develop-routine-count-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 3,
+      "synaptome": true
+    },
+    {
+      "name": "routine-count-3",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-count-00,develop-routine-count-01,develop-routine-count-02,develop-routine-count-03,develop-routine-count-04,develop-routine-count-05,develop-routine-count-06,develop-routine-count-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 3,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-pickup-4",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-pickup-00,develop-routine-pickup-01,develop-routine-pickup-02,develop-routine-pickup-03,develop-routine-pickup-04,develop-routine-pickup-05,develop-routine-pickup-06,develop-routine-pickup-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 4,
+      "synaptome": true
+    },
+    {
+      "name": "routine-pickup-4",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-pickup-00,develop-routine-pickup-01,develop-routine-pickup-02,develop-routine-pickup-03,develop-routine-pickup-04,develop-routine-pickup-05,develop-routine-pickup-06,develop-routine-pickup-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 4,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-station-4",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-station-00,develop-routine-station-01,develop-routine-station-02,develop-routine-station-03,develop-routine-station-04,develop-routine-station-05,develop-routine-station-06,develop-routine-station-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 4,
+      "synaptome": true
+    },
+    {
+      "name": "routine-station-4",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-station-00,develop-routine-station-01,develop-routine-station-02,develop-routine-station-03,develop-routine-station-04,develop-routine-station-05,develop-routine-station-06,develop-routine-station-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 4,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-duty-4",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-duty-00,develop-routine-duty-01,develop-routine-duty-02,develop-routine-duty-03,develop-routine-duty-04,develop-routine-duty-05,develop-routine-duty-06,develop-routine-duty-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 4,
+      "synaptome": true
+    },
+    {
+      "name": "routine-duty-4",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-duty-00,develop-routine-duty-01,develop-routine-duty-02,develop-routine-duty-03,develop-routine-duty-04,develop-routine-duty-05,develop-routine-duty-06,develop-routine-duty-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 4,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    },
+    {
+      "name": "routine-count-4",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-count-00,develop-routine-count-01,develop-routine-count-02,develop-routine-count-03,develop-routine-count-04,develop-routine-count-05,develop-routine-count-06,develop-routine-count-07",
+      "arm": "off",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 4,
+      "synaptome": true
+    },
+    {
+      "name": "routine-count-4",
+      "tasks": "scripts/proof/mixed/develop-routine.ts",
+      "only": "develop-routine-count-00,develop-routine-count-01,develop-routine-count-02,develop-routine-count-03,develop-routine-count-04,develop-routine-count-05,develop-routine-count-06,develop-routine-count-07",
+      "arm": "capsules",
+      "crowd": 0,
+      "minutes": 36,
+      "round": 4,
+      "synaptome": true,
+      "settings": "capsules.enabled=true"
+    }
+  ],
+  "ranking": false
 }

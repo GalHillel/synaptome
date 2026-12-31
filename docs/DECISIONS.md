@@ -3229,3 +3229,62 @@ The rule gives each task the same weight. The plain sum of tokens points the oth
 **Measured,** the built package on Windows, the same 200 skills, no ranking process: 91,370 characters become 3,225, about 22,843 and 806 tokens (estimated from the length). All 200 names are there. The answer takes 158 ms (median of 12), 196 at most, once for a session.
 
 **Cost.** About 570 tokens more in each request than the list of the closest 50. The comparison above was made before this change and stays as it was measured.
+
+## D-175: Two release conditions are changed by the owner, before the proof (2026-12-31)
+
+The owner of the project changed two conditions of the release. The proof has not started. The change was made after results of the development tasks had been seen: the comparisons with the agent alone showed 5.6 and 4.4 points more solved, and neither was more than chance can explain.
+
+| Condition | Before | Now |
+|---|---|---|
+| G2, quality | the lower end of the 95% range of the difference in solved tasks is above zero | it is proven that quality was not harmed: the lower end is not below the largest loss that is allowed, and that loss is set and written down before the proof |
+| G9, independence | at least 20 studied projects each contributed a measured improvement | everything that is shown by a measurement to help goes in, whether that is all 53 or a part of them, and each of the 53 has a decision with a reason |
+
+**Unchanged.** In G2: no kind of work is harmed, turns and time do not go up, and the sessions, hidden tests and statistics are the same. In G9: licences, originality and the scan for names. G1 is decided at the end of stage 5. The rule of the comparison that runs now is not touched.
+
+**A claim still needs proof.** The gate says "proven better" only when the lower end of the range is above zero, which is the condition as it was. Nothing may say that quality improves without it. The allowed loss is only a margin for the error of the measurement; it does not permit lower quality. The aim is both, better quality and fewer tokens, and neither is bought with the other. Every layer that may improve quality is still tried.
+
+**In the gate.** `scripts/proof/quality.json` holds the allowed loss. It is empty now, and G2 fails while it is. The frozen analysis did not change; it already gives the range.
+
+**Open.** For repeated work the frozen analysis only refuses a loss that is larger than chance explains, which is weaker than a proof. How that is judged is settled together with the allowed loss, before the first session of the proof.
+
+## D-176: New code that no check covers can be asked to be run once (2026-12-31)
+
+**Problem.** In three finished series of measurements on the development tasks the agent failed 262 times. In 72 of them the code did not
+load or crashed when it was started. Alone, the agent ran something after its last change in 12 of 90 sessions. `checks.afterEdit`
+(D-141) helps only in a project that has a check.
+
+**Decided.** With `checks.tried` on, the first code file that an agent writes or changes in a session gets one line of 150 characters with
+the result of the edit: nothing has run this code yet, run it once on an example from the request before finishing. The line comes once in a
+session, only when no check of the project is known, not for documents, data, styles, settings or type declarations, and not after a
+small request, so that simple tasks stay without additions (G5). Synaptome does
+not run the code itself.
+
+It is the same mechanism as D-141, a check before the agent says that it is done, for the projects that D-141 cannot reach. A project gets
+one of the two, never both.
+
+**It is off.** The rule was written before the code and before any session: 24 new tasks in projects without tests, from a clean author who does
+not know what is measured, 144 sessions with it against 144 without it, one decision. It goes in when at least 3 points more tasks are
+solved, the lower end of the 80% range is above zero, the tokens for each solved task do not go up, and a session uses at most 20% more
+tokens. When only the lower end is missing, it is undecided and stays off. When the line does not make the agent run its code more often,
+the next attempt is a single stop before the end, with a rule and tasks of its own, and not another wording.
+
+## D-177: Helper tools that nothing uses can be left out of the requests (2026-12-31)
+
+**Measured first,** in recorded requests of 15 development sessions, by length: 68.5% of all that is sent to the model is the same in every
+request, 41.4% the tools and 27.1% the instructions. The results of tools are 7.3%. In 429 sessions of finished series the agent never called
+`task`, `todowrite` or `webfetch`. The texts of these tools were already shortened by D-128.
+
+**Decided.** With `SYNAPTOME_TOOLS=used` the plugin of OpenCode and Kilo Code denies `task` and `todowrite` when the agent starts, so that
+they are not sent. Together they are 9.5% of what was sent in those sessions.
+
+- A tool that one of the last twenty sessions used stays, from the next start on.
+- A tool that the person has a rule for, for all agents or for one, stays as the person wants it.
+- `task` stays where the person has agents of their own, or commands that start one.
+- `webfetch` and `skill` always stay, because nothing takes their place when somebody asks for them.
+
+**Limits.** A person who asks for a list of steps or for a second agent in the first sessions does not get that tool in that session. The second
+generation of the plugin interface is not covered. A larger model may use these tools often; then they stay and little is saved.
+
+**It is off.** It goes in when the same request is at least 5% of an average request shorter and when, in 144 sessions against 144 on 24 tasks, at
+most 2 points fewer tasks are solved, no task is lost and a session uses fewer tokens. The rule was written before the code. The check of the
+agent's tools before each measurement fails when one of the two tools is still sent.

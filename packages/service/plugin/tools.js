@@ -16,6 +16,7 @@ const SENTENCES = /(?<=[.!?])\s+(?=[A-Z])/;
 const SAME = 0.8;
 const FEWEST_WORDS = 4;
 const STARTS_AS_RARE = new Set(['task', 'todowrite', 'webfetch', 'websearch', 'skill']);
+const HELPERS = ['task', 'todowrite'];
 const SESSIONS_REMEMBERED = 20;
 const REMEMBERED_IN = path.join(home, 'cache', `tools-${host}.json`);
 
@@ -92,6 +93,17 @@ const noted = new Set();
 
 export const toolText = (tool, text) =>
   (typeof text !== 'string' || process.env.SYNAPTOME_TOOL_TEXT === 'whole' ? text : shortText(text, !used.has(tool) && (knowsAll || STARTS_AS_RARE.has(tool))));
+
+export function leaveUnused(config) {
+  if (process.env.SYNAPTOME_TOOLS !== 'used') return;
+  const agents = Object.values(config.agent ?? {}).filter(Boolean);
+  const ruled = new Set([config, ...agents].flatMap((one) => [one.tools, one.permission]).flatMap((rules) => (rules && typeof rules === 'object' ? Object.keys(rules) : [])));
+  const startsOthers = agents.some((agent) => agent.mode !== 'primary') || Object.values(config.command ?? {}).some((command) => command?.subtask || command?.agent);
+  const unused = HELPERS.filter((tool) => !used.has(tool) && !ruled.has(tool) && !(tool === 'task' && startsOthers));
+  if (!unused.length) return;
+  const own = typeof config.permission === 'string' ? { '*': config.permission } : config.permission;
+  config.permission = { ...own, ...Object.fromEntries(unused.map((tool) => [tool, 'deny'])) };
+}
 
 export function toolUsed(id, tool) {
   const note = JSON.stringify([id, tool]);

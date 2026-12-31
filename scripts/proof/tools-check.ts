@@ -34,12 +34,22 @@ export function toolProblems(log: string): string[] {
   });
 }
 
+const HELPERS = ['task', 'todowrite'];
+
+export function sentAnyway(folder: string): string[] {
+  const requests = fs.readdirSync(folder).filter((file) => file.endsWith('.body')).map((file) => JSON.parse(fs.readFileSync(path.join(folder, file), 'utf8')).tools ?? []);
+  const sent = new Set(requests.flat().map((tool: { function: { name: string } }) => tool.function.name));
+  return sent.size ? HELPERS.filter((name) => sent.has(name)).map((name) => `${name}: was sent to the model`) : ['no request with tools was kept, so nothing shows which tools were sent'];
+}
+
 export async function checkTools(o: Omit<RunOptions, 'tasks' | 'server' | 'crowd'>, run: typeof runTasks): Promise<void> {
   const mock = await startMockModel({ answers: [{ when: REQUEST, times: 2, tools: LOOK }, { when: FOUND, tools: CHANGE }] });
   const folder = path.join(o.folder, 'tools-check');
   try {
     const [result] = await run({ ...o, folder, tasks: [task], server: `http://127.0.0.1:${mock.port}`, minutes: 5, crowd: 1, skills: undefined, round: 1 });
-    const problems = toolProblems(fs.readFileSync(path.join(folder, `${task.id}-${o.arm}`, 'agent.log'), 'utf8'));
+    const session = path.join(folder, `${task.id}-${o.arm}`);
+    const problems = toolProblems(fs.readFileSync(path.join(session, 'agent.log'), 'utf8'));
+    if (o.synaptome?.settings?.includes('SYNAPTOME_TOOLS=used')) problems.push(...sentAnyway(path.join(session, 'requests')));
     if (!result.solved) problems.push(`${result.ended}: ${result.problem}`);
     if (problems.length) throw new Error(`the tools of the agent do not work here, so nothing was measured:\n${problems.join('\n')}`);
   } finally {

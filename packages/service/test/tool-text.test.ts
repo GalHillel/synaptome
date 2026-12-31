@@ -125,6 +125,46 @@ describe('the plugin that shortens them', () => {
     expect((await texts(await load(), 'webfetch', 'task', 'deploy')).shown).toEqual([SHORT, RARE, SHORT]);
   });
 
+  describe('with SYNAPTOME_TOOLS=used', () => {
+    const settled = async (config: object) => {
+      const { hooks } = await texts(await load());
+      await hooks.config(config);
+      return config;
+    };
+    beforeEach(() => vi.stubEnv('SYNAPTOME_TOOLS', 'used'));
+
+    it('leaves out the two helpers that nothing used, after every rule of the person', async () => {
+      expect(await settled({})).toEqual({ permission: { task: 'deny', todowrite: 'deny' } });
+      expect(await settled({ permission: 'ask' })).toEqual({ permission: { '*': 'ask', task: 'deny', todowrite: 'deny' } });
+      expect(Object.keys((await settled({ permission: { bash: 'ask', '*': 'allow' } }) as any).permission)).toEqual(['bash', '*', 'task', 'todowrite']);
+    });
+
+    it('keeps a helper from the next start on once a session used it', async () => {
+      const { hooks } = await texts(await load());
+      await hooks['tool.execute.after']({ tool: 'todowrite', sessionID: 'a' }, {});
+      expect(await settled({})).toEqual({ permission: { task: 'deny' } });
+    });
+
+    it.each([
+      [{ permission: { task: 'ask', todowrite: 'allow' } }],
+      [{ tools: { task: true, todowrite: true } }],
+      [{ agent: { mine: { permission: { task: 'allow', todowrite: 'allow' } } } }],
+      [{ agent: { mine: { tools: { task: true, todowrite: true } } } }],
+    ])('changes nothing where the person has a rule of their own: %j', async (config) => {
+      const before = structuredClone(config);
+      expect(await settled(config)).toEqual(before);
+    });
+
+    it.each([[{ agent: { reviewer: { mode: 'subagent' } } }], [{ agent: { any: { prompt: 'Review.' } } }], [{ command: { look: { template: 'Look.', subtask: true } } }]])('keeps the helper that starts other agents for the agents and commands of the person: %j', async (own) => {
+      expect(await settled(own)).toEqual({ ...own, permission: { todowrite: 'deny' } });
+    });
+
+    it('does nothing when it is off', async () => {
+      vi.stubEnv('SYNAPTOME_TOOLS', '');
+      expect(await settled({})).toEqual({});
+    });
+  });
+
   it('after twenty sessions takes every tool that none of them used for one that is hardly used', async () => {
     const { hooks } = await texts(await load());
     for (let i = 0; i < 25; i++) await hooks['tool.execute.after']({ tool: i ? 'bash' : 'deploy', sessionID: `s${i}` }, {});

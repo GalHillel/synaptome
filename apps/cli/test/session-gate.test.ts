@@ -88,7 +88,7 @@ describe('the raw evidence of the sessions', () => {
 describe('the gates for savings and quality', () => {
   const TYPES = ['fix', 'build'];
   const mixed = Array.from({ length: 36 }, (_, i) => ({ task: `t${i}`, type: TYPES[i % 2] }));
-  const plan = { mixed, simple: ['hello'], routine: ['clean', 'crowded'].map((environment) => ({ environment, families: ['sales'], versions: 4, sampled: 3 })) };
+  const plan = { allowedLoss: 0.05, mixed, simple: ['hello'], routine: ['clean', 'crowded'].map((environment) => ({ environment, families: ['sales'], versions: 4, sampled: 3 })) };
   const both = ['clean', 'crowded'].flatMap((environment) => [false, true].map((synaptome) => ({ environment, synaptome })));
   const session = (s: object, i: number) => ({ round: 1, solved: true, turns: 5, seconds: 5, total: 1000 + i, ...s });
   const all = (change: (s: any, i: number) => void = () => {}) => {
@@ -106,6 +106,26 @@ describe('the gates for savings and quality', () => {
     expect([G1.ok, G2.ok]).toEqual([true, true]);
     expect(G1.detail.split('\n').map((l: string) => l.replace(/[\d.]+% \(.*\)/, 'N'))).toEqual(['mixed, clean: N, measured after round 1', 'mixed, crowded: N, measured after round 1', 'routine, clean: N, computed', 'routine, crowded: N, computed']);
     expect(G2.detail).toContain('mixed, clean: solved 33.3% to 100.0%');
+    expect(G2.detail.match(/, proven better/g)).toHaveLength(2);
+  });
+
+  it('passes work that is proven not worse, and does not call it better', () => {
+    const { G2 } = proven(all((s, i) => { s.solved = s.type === 'sales' || i % 3 > 0; }), plan, []);
+    expect(G2.ok).toBe(true);
+    expect(G2.detail).toContain('at most 5.0% fewer may be solved');
+    expect(G2.detail).not.toContain('proven better');
+  });
+
+  it('refuses a loss that may be larger than the allowed one, more turns, and an allowed loss that nobody set', () => {
+    const uncertain = () => all((s, i) => { if (s.type !== 'sales') s.solved = (i + (s.synaptome ? 1 : 0)) % 2 > 0; });
+    expect(proven(uncertain(), plan, []).G2.ok).toBe(false);
+    expect(proven(uncertain(), { ...plan, allowedLoss: 0.99 }, []).G2.detail).not.toContain('proven better');
+    expect(proven(all((s) => { if (s.synaptome) s.turns = 6; }), plan, []).G2.ok).toBe(false);
+    for (const allowedLoss of [null, undefined, -0.1, 1, '0.05']) {
+      const { G1, G2 } = proven(all(), { ...plan, allowedLoss }, []);
+      expect([G1.ok, G2.ok]).toEqual([true, false]);
+      expect(G2.detail).toContain('the largest loss of quality that is allowed was not set before the proof');
+    }
   });
 
   it('fail apart: tokens in one environment, or quality of the same sessions', () => {
