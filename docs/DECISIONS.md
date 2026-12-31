@@ -3288,3 +3288,81 @@ generation of the plugin interface is not covered. A larger model may use these 
 **It is off.** It goes in when the same request is at least 5% of an average request shorter and when, in 144 sessions against 144 on 24 tasks, at
 most 2 points fewer tasks are solved, no task is lost and a session uses fewer tokens. The rule was written before the code. The check of the
 agent's tools before each measurement fails when one of the two tools is still sent.
+
+## D-178: Long results of earlier tools are no longer shortened (2026-12-31)
+
+**Found by calculation, without a session with it.** D-142 asked for 10% fewer tokens on 11 tasks with long output. On 42 recorded sessions of these tasks
+the rules of the layer take away at most 8.6% of what is sent, 10.0% without the rule for the price. This is the best case: the agent does
+the same as before and never reads a shortened result again. The layer cannot reach its bar, so it was not run and its code is removed.
+
+**What it does not say.** In ordinary development tasks the results of tools are 7.3% of what is sent. In much longer sessions the share is
+larger, and shortening them could help there. No such sessions were recorded here, so nothing is claimed about them.
+
+## D-179: Claude Code can list skills by name only, and it stays off (2026-12-31)
+
+**Why.** Claude Code gives the list of skills 1% of the context window. With 200 skills and a window of 1M tokens the list is about 9,950 tokens
+in every turn, 852 of them names. The hook cannot shorten that list. A setting of the project can.
+
+**Decided.** `synaptome hosts names-only claude-code on` writes one value and one guard into the project's `.claude/settings.local.json`, and
+`off` puts back every byte. It is part of the connection, so disconnecting removes it too. Personal settings are never written.
+
+- The value is 0.0001 and not 0: what Claude Code does with a budget of nothing is not documented.
+- When Synaptome does not run, the descriptions come back in three places: the hook itself, the launcher when the program is gone or does not
+  start, and a guard at the start of a session that needs no Node.js.
+- After a failure it stays off until the person turns it on. Turning it on again by itself could hide the descriptions in every second session.
+
+**Calculated, not measured.** 350 development requests with a marked skill, the local encoder, no agent. Missed means: Synaptome did not send a
+right skill, and no right skill has a description in the list. Which descriptions Claude Code leaves out today depends on use, so the order
+was drawn 400 times. Worst case, in which a name alone never helps:
+
+| Window | Skills | Missed today | Names only | Added |
+|---|---|---|---|---|
+| 1M | 200 | 6.8% | 25.7% | 18.9 points |
+| 1M | 600 | 29.6% | 41.7% | 12.1 points |
+| 1M | 1,000 | 43.2% | 50.6% | 7.3 points |
+| 200K | 200 | 22.8% | 25.7% | 2.9 points |
+| 200K | 600 and 1,000 | 41.7% and 50.6% | the same | 0 |
+
+When a word that the name shares with the request is enough, 200 skills and 1M give 22.6% against 6.1%. In the larger libraries other skills may fit
+too and are not marked, so those rows are too high for both sides.
+
+**It is off, and the bar failed.** At most 5 points were allowed, written before the calculation. The command says so when it is turned on. What
+would change this is a better delivery by Synaptome, 260 of 350 with 200 skills, and not a different bar. The saving counts as proven only
+after a check by hand in Claude Code, with tokens and quality together.
+
+## D-180: The check after an edit is out (2026-12-31)
+
+**Measured.** `checks.afterEdit` (D-141), 24 tasks with a check of their own, 144 sessions with it against 144 without it, OpenCode with gpt-oss-20b, decided
+once by a rule that was written before. 47 tasks solved with it, 53 without: 4.2 points fewer, 80% range 8.3 fewer to 0.0. At least 3 points more
+were needed. Tokens: 1.3% fewer by task, 4.1% more by sum.
+
+**Why.** The line did change what the agent does: it ran the tests in 43 sessions against 7. But the tests that a project already has did not see the
+mistakes. Of 38 sessions that ran them after the last change, 2 ended with a failing test and 20 were not solved. 86 of the 97 failures are wrong
+results in cases that the request names and no test covers.
+
+**Decided.** The layer and its code are removed. `checks.loads` (D-171) and `checks.tried` (D-176) stay, off, until they are measured. The next idea has to
+compare the work with the request, not with the tests that are there. Paid models and Claude Code were not measured.
+
+## D-181: One process for all messages of OpenCode and Kilo Code (2026-12-31)
+
+**Problem.** The hook took 200 to 270 ms of 200 allowed when code of the project comes with a request (D-173). About 70 ms of that is Node.js
+starting, and most of the rest is loading the same files again for each message.
+
+**Decided.** With `SYNAPTOME_PLUGIN_STAYS=on` the plugin starts one process when the agent starts and sends it every message as a line. The process
+belongs to the agent: it has no port, installs nothing and ends when the agent ends, also when the agent is killed. The same code answers in both
+ways. Until it is ready, when it ends, says something that cannot be read, or needs more than half of the time that a message has, that message goes
+to a new process as before, within the same limit. After two such cases the plugin does not try again. When the program on disk was replaced, it ends.
+
+**Measured**, against limits that were written before it was built, on Windows, on a quiet computer, 40 messages for each number, in turns with the way of today:
+
+| | One process | A new one each time |
+|---|---|---|
+| Before a request, half of the messages | 27 to 47 ms | 182 to 247 ms |
+| Before a request, 95 of 100 messages | up to 54 ms | up to 270 ms |
+| After a search, 95 of 100 messages | up to 9 ms | up to 197 ms |
+
+The text was the same for 200 of 200 messages. The process was killed at a random moment in 100 messages, in 48 of them before the answer: all 100 were
+answered, the slowest in 252 ms. It took 73 MB at the start and 78 MB after 1,000 messages.
+
+**Not known yet, and the reason why it is off:** these measurements used the files of the plugin in Node.js. OpenCode runs them in another program, and that was not
+tried. The check of the tools in a proof run does it when the setting is on. Claude Code and Codex start a command for each event, so this cannot help there.

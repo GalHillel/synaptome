@@ -53,6 +53,8 @@ record that arrives with a repository is not believed (D-079, D-081). See `docs/
 
 The plugins for agents that take no hook commands are the files in `packages/service/plugin`. They are shipped as they are, and
 `packages/service/src/plugin-folder.ts` writes them into the data folder when a host is connected or Synaptome is upgraded.
+With `SYNAPTOME_PLUGIN_STAYS=on` the plugin of OpenCode and Kilo Code sends its messages to one process, `apps/cli/src/hook-stay.ts`, instead of
+starting one for each (D-181).
 
 ## Code index
 
@@ -82,10 +84,9 @@ start of a request, `learn.ts` takes a program that the agent wrote, `finish.ts`
 `write.ts` writes all of its files or none and can take them back. With `capsules.direct` on, `text.ts` answers the person
 without a call of the model in the agents that can show it (D-153). The hook loads it from `capsules/index.mjs`.
 
-`packages/checks` runs the check of a project after an edit (D-141), only when `checks.afterEdit` is on. `command.ts` decides whether
-a command is nothing but a check and finds the one of a project, `run.ts` runs it with a time limit and ends all of its processes,
-`failure.ts` keeps the lines that say why it failed, and `index.ts` holds what a session did. With `checks.loads` on, `loads.ts` says that a changed file cannot be loaded (D-171), and with
-`checks.tried` on, `tried.ts` asks once in a session to run new code that no check of the project covers (D-176). The hook loads it from `checks/index.mjs`.
+`packages/checks` holds two lines about an edit, both off. With `checks.loads` on, `loads.ts` says that a changed file cannot be loaded (D-171). With
+`checks.tried` on, `tried.ts` asks once in a session to run new code that no check of the project covers (D-176); `command.ts` finds the check of a
+project. The hook loads them from `checks/index.mjs`.
 
 `packages/usage` counts the tokens of Claude Code, Codex and OpenCode from their own logs (D-144, D-159), for `synaptome usage`. `opencode.ts` reads a
 database, and `prices.ts` holds the public prices with their date. `claude.ts` and

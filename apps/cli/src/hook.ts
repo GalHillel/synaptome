@@ -50,9 +50,8 @@ export interface HookOptions { launcher?: string; wrap?: string; host?: string; 
 
 export async function runHook(event: string, home: string | undefined, opts: HookOptions = {}) {
   try {
-    if (event === 'user-prompt') await promptHook(home, opts);
-    else if (event === 'skill-list') await listHook(home);
-    else if (event === 'after-tool') await toolHook(home, opts);
+    if (event in ANSWERS) await answerOnce(event, home, opts);
+    else if (event === 'stay') await (await import('./hook-stay')).stay((asked, payload) => answerTo(asked, home, opts, payload));
     else if (event === 'observe') await observeHook(home, opts.launcher);
     else if (event === 'status-line') await statusLineHook(home, opts.wrap);
   } catch (e: any) {
@@ -61,9 +60,38 @@ export async function runHook(event: string, home: string | undefined, opts: Hoo
   process.exitCode = 0;
 }
 
-async function promptHook(home: string | undefined, opts: HookOptions) {
-  const output = process.env.SYNAPTOME_INTERNAL_CALL === '1' ? null : await (opts.later ? laterOutput : promptOutput)(home, opts, await readPayload(home, 'user-prompt'));
+type Answers = (home: string | undefined, opts: HookOptions, payload: any) => Promise<string | null>;
+const ANSWERS: Record<string, Answers> = {
+  'user-prompt': (home, opts, payload) => (opts.later ? laterOutput : promptOutput)(home, opts, payload),
+  'skill-list': listOutput,
+  'after-tool': toolOutput,
+};
+
+async function answerTo(event: string, home: string | undefined, opts: HookOptions, payload: any): Promise<string | null> {
+  if (process.env.SYNAPTOME_INTERNAL_CALL === '1') return null;
+  try {
+    return await ANSWERS[event](home, opts, payload);
+  } catch (e: any) {
+    await noteHook(home, 'problem', `${event}: ${e?.message ?? String(e)}`);
+    if (event === 'user-prompt') await listDescriptions(opts.host ?? CLAUDE_CODE);
+    return null;
+  }
+}
+
+async function answerOnce(event: string, home: string | undefined, opts: HookOptions) {
+  const output = process.env.SYNAPTOME_INTERNAL_CALL === '1' ? null : await answerTo(event, home, opts, await readPayload(home, event));
   if (output || opts.steps || opts.later) process.stdout.write((output || '{}') + '\n');
+}
+
+const CLAUDE_CODE = 'claude-code';
+
+async function listDescriptions(host: string, project = process.env.CLAUDE_PROJECT_DIR): Promise<string> {
+  if (host !== CLAUDE_CODE || !project) return '';
+  try {
+    return (await import('@synaptome/hosts/names-only')).showDescriptions(project) ? '. The skill descriptions are listed again' : '';
+  } catch {
+    return '';
+  }
 }
 
 async function laterOutput(home: string | undefined, opts: HookOptions, payload: any): Promise<string | null> {
@@ -83,33 +111,30 @@ async function laterOutput(home: string | undefined, opts: HookOptions, payload:
 
 const LIST_WAIT_MS = 1000;
 
-async function listHook(home: string | undefined) {
-  const payload = await readPayload(home, 'skill-list');
+async function listOutput(home: string | undefined, _opts: HookOptions, payload: any): Promise<string | null> {
   const text = wordsOf(payload?.prompt).trim();
-  if (process.env.SYNAPTOME_INTERNAL_CALL === '1' || !text || !Array.isArray(payload.skills)) return;
+  if (!text || !Array.isArray(payload.skills)) return null;
   const { askShortList, resolveHome } = await import('./ranker-client');
   const [place, names] = [resolveHome(home), payload.skills.filter((name: unknown) => typeof name === 'string')];
   const list = (await askShortList(place, text, names, LIST_WAIT_MS)) ?? (await import('./hook-route')).everyName(place, names);
-  if (list) process.stdout.write(`${JSON.stringify(list)}\n`);
+  return list && JSON.stringify(list);
 }
 
-async function toolHook(home: string | undefined, opts: HookOptions) {
-  const payload = await readPayload(home, 'after-tool');
+async function toolOutput(home: string | undefined, opts: HookOptions, payload: any): Promise<string | null> {
   const [id, project] = [given(payload?.session_id), given(payload?.cwd)];
-  if (process.env.SYNAPTOME_INTERNAL_CALL === '1' || !id || !project) return;
+  if (!id || !project) return null;
   const agent = given(payload.agent_id);
   const session = agent ? `${id}/${agent}` : id;
   if (payload.compacted === true) (await import('./hook-state')).forgetSent(home, session);
   const host: HookHost = { id: opts.host ?? 'claude-code', event: given(payload.hook_event_name) ?? 'PostToolUse', plain: false };
-  const output = await (await import('./hook-code')).besideTool(home, { session, project, host }, payload);
-  if (output) process.stdout.write(`${output}\n`);
+  return (await import('./hook-code')).besideTool(home, { session, project, host }, payload);
 }
 
 async function promptOutput(home: string | undefined, opts: HookOptions, payload: any): Promise<string | null> {
   const id = opts.host ?? 'claude-code';
   const message = messageOf(payload, opts.steps, id);
   const host: HookHost = { id, event: message.event, plain: !!opts.plain, steps: opts.steps };
-  const answer = payload ? await promptAnswer(home, opts, payload, message, host) : await tell(home, 'unreadable', host, '', { why: UNREADABLE, passing: true });
+  const answer = payload ? await promptAnswer(home, opts, payload, message, host) : await tell(home, 'unreadable', host, '', { why: UNREADABLE, passing: true }, undefined);
   const keep = message.id && KEEPS_LINE.includes(host.id);
   if (!answer || (!keep && !message.input)) return answer;
   const { systemMessage, hookSpecificOutput } = JSON.parse(answer);
@@ -168,10 +193,10 @@ async function promptAnswer(home: string | undefined, opts: HookOptions, payload
   try {
     r = await answerFor(home, request, started, asked ? () => loadWhileWaiting(asked) : undefined);
   } catch (e) {
-    return whyNot(home, session?.id ?? '', host, text, e);
+    return whyNot(home, message, host, text, e);
   }
   for (const n of r.notes) await noteHook(home, n.level, n.message);
-  if (r.closed) return whyNot(home, session?.id ?? '', host, text);
+  if (r.closed) return whyNot(home, message, host, text);
   if (!asked) return r.output;
   try {
     return await (await import('./hook-code')).withProject(home, r.output, asked, loading);
@@ -189,16 +214,17 @@ export async function answerFor(home: string | undefined, request: HookRequest, 
   return (await import('./hook-route')).routeForHook(home, request, started, !reply.late);
 }
 
-async function whyNot(home: string | undefined, session: string, host: HookHost, text: string, error?: unknown): Promise<string | null> {
+async function whyNot(home: string | undefined, message: Message, host: HookHost, text: string, error?: unknown): Promise<string | null> {
   const { closedReason, failedReason } = await import('./hook-state');
   const notRun = error ? { ...failedReason(error), once: true } : closedReason(home);
   await noteHook(home, 'problem', `${notRun.why}; prompt passed through unrouted`);
-  return tell(home, session, host, text, notRun);
+  return tell(home, message.id ?? '', host, text, notRun, message.project);
 }
 
-async function tell(home: string | undefined, session: string, host: HookHost, text: string, notRun: NotRun & { once?: boolean }): Promise<string | null> {
+async function tell(home: string | undefined, session: string, host: HookHost, text: string, notRun: NotRun & { once?: boolean }, project: string | undefined): Promise<string | null> {
+  const listed = await listDescriptions(host.id, process.env.CLAUDE_PROJECT_DIR ?? project);
   const { SHOWS_LINE, hookOutput, lineFor } = await import('./hook-line');
-  if (!host.plain && SHOWS_LINE.includes(host.id)) return hookOutput(host, '', lineFor({ kind: 'failed', ...notRun }, text));
+  if (!host.plain && SHOWS_LINE.includes(host.id)) return hookOutput(host, '', lineFor({ kind: 'failed', ...notRun }, text) + listed);
   const { firstTime } = await import('./hook-state');
   if (notRun.reason === 'busy' && firstTime(`busy ${home} ${session}`)) return null;
   if (!firstTime(`${home} ${session}`)) return null;

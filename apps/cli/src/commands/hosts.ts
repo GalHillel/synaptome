@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
-import type { Command } from 'commander';
+import { Argument, type Command } from 'commander';
 import { localTime, PRODUCT } from '@synaptome/core';
 import { type ConnectionPlan, type FeatureStatus, HostError, MANIFEST_SCHEMA, customHostsDir, hostMatrix, hostVersion, loadHosts, matrixMarkdown, parseManifest } from '@synaptome/hosts';
+import { inspectHost } from '@synaptome/host-doctor';
 import { OwnershipError } from '@synaptome/ownership';
-import { type HostTarget, checkHost, connectHost, connectionOf, disconnectHost, hostManifest, listHostConnections, listHosts, planHost, recoverHosts } from '@synaptome/service';
+import { type HostTarget, checkHost, connectHost, connectionOf, disconnectHost, hostManifest, listByName, listHostConnections, listHosts, planHost, recoverHosts } from '@synaptome/service';
 import { CliError, EXIT, action, kv, print, table } from '../ctx';
 import { readJsonFile } from '../json-file';
 
@@ -139,13 +140,32 @@ export function registerHosts(program: Command) {
     );
 
   hosts
+    .command('names-only <host>')
+    .description('Claude Code: list skills by name, without their descriptions. Off by default: more skills may be missed (docs/HOSTS.md)')
+    .addArgument(new Argument('<state>', 'on, or off to put the settings back exactly').choices(['on', 'off']))
+    .option('--project <dir>', 'the project folder (default: this folder)')
+    .action(
+      action((ctx, id: string, state: string, o: TargetOpts) => {
+        const on = state === 'on';
+        const blocked = on && inspectHost({ project: path.resolve(o.project ?? process.cwd()) }).findings.find((f) => ['hooks-disabled', 'managed-hooks-only'].includes(f.code));
+        if (blocked) throw new CliError(`Synaptome could not suggest a skill here, or bring the descriptions back: ${blocked.message}`, EXIT.blocked, `see ${blocked.where}`);
+        const r = guard(() => listByName(ctx.sys, targetOf(id, o), on));
+        ctx.out({ ok: true, ...r }, () => [
+          on ? `skills are listed by name only in this project: ${r.file}` : r.changed ? `the descriptions are listed again; ${r.file} is as it was` : 'the descriptions were listed already; nothing was changed',
+          ...(r.kept ? ['a value that you changed was left as it is'] : []),
+          ...(on ? ['calculated, not measured: with 200 skills and a window of 1M tokens, a fitting skill can be missed in up to 26 of 100 requests that need one, against 7 today', 'the descriptions come back by themselves when Synaptome does not run', `undo: ${PRODUCT.bin} hosts names-only ${id} off`] : []),
+        ].join('\n'));
+      }),
+    );
+
+  hosts
     .command('status')
     .description('every connection and whether its files are still as written')
     .action(
       action((ctx) => {
         const c = listHostConnections(ctx.sys);
         const bad = c.filter((x) => x.status !== 'left' && (x.status !== 'connected' || x.parts.some((p) => p.state !== 'ok')));
-        ctx.out({ ok: !bad.length, connections: c }, () => (c.length ? c.map((x) => `${x.host}  ${x.scope === 'project' ? x.project : 'user account'}${x.status === 'applying' ? `  INTERRUPTED (run: ${PRODUCT.bin} hosts repair)` : x.status === 'left' ? '  DISCONNECTED, but what you changed is still there:' : x.outdated ? `  OLD: ${x.outdated} (run: ${PRODUCT.bin} repair --fix)` : ''}\n${x.parts.map((p) => `  ${p.state.padEnd(10)} ${`${p.part}${p.count > 1 ? ` (${p.count})` : ''}`.padEnd(12)} ${p.file}${p.shared ? '  (shared)' : ''}`).join('\n')}`).join('\n') : 'no host is connected'));
+        ctx.out({ ok: !bad.length, connections: c }, () => (c.length ? c.map((x) => `${x.host}  ${x.scope === 'project' ? x.project : 'user account'}${x.status === 'applying' ? `  INTERRUPTED (run: ${PRODUCT.bin} hosts repair)` : x.status === 'left' ? '  DISCONNECTED, but what you changed is still there:' : x.outdated ? `  OLD: ${x.outdated} (run: ${PRODUCT.bin} repair --fix)` : ''}\n${x.parts.map((p) => `  ${p.state.padEnd(10)} ${`${p.part}${p.count > 1 ? ` (${p.count})` : ''}`.padEnd(12)} ${p.file}${p.shared ? '  (shared)' : ''}${p.part === 'names' && p.state === 'missing' ? `  the descriptions are listed again; to hide them: ${PRODUCT.bin} hosts names-only ${x.host} on` : ''}`).join('\n')}`).join('\n') : 'no host is connected'));
         if (bad.length) process.exitCode = EXIT.blocked;
       }),
     );

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { PRODUCT, type Sys, emit, envPath, samePlace } from '@synaptome/core';
 import { withHostLock } from '@synaptome/acquisition';
-import { type ConnectContext, type ConnectOptions, type ConnectionRecord, FEATURES, type HostManifest, type HostScope, type PartKind, connect, connectionAt, connectionState, damagedConnections, detectHost, disconnect, findProgram, featureStatus, hostEnv, hostVersion, isOutdated, listConnections, loadHosts, planConnection, recoverConnections, renewConnections, runHost } from '@synaptome/hosts';
+import { type ConnectContext, type ConnectOptions, type ConnectionRecord, FEATURES, type HostManifest, type HostScope, type PartKind, connect, connectionAt, connectionState, damagedConnections, detectHost, disconnect, findProgram, featureStatus, hostEnv, hostVersion, isOutdated, listConnections, loadHosts, planConnection, recoverConnections, renewConnections, runHost, setNamesOnly } from '@synaptome/hosts';
 import { launchFile, launchIsCurrent, writeLaunch } from './launch';
 import { pluginsIn } from './plugin-folder';
 
@@ -26,7 +26,7 @@ function options(sys: Sys, t: HostTarget): ConnectOptions {
   return {
     scope: t.scope ?? 'project', parts: t.parts, observe: t.observe, launcher: t.portable ? null : bin,
     server: t.portable ? { command: 'npx', args: ['-y', portable, 'mcp'] } : { command: 'node', args: [bin, '--home', sys.home, 'mcp'] },
-    cli, ...(t.portable ? { hookCli: cli } : { hookCli: cliFor(launchFile(sys.home), sys.home), plugins: pluginsIn(sys.home), lineCli: `${cliFor(launchFile(sys.home), sys.home)} line` }),
+    cli, ...(t.portable ? { hookCli: cli } : { hookCli: cliFor(launchFile(sys.home), sys.home), plugins: pluginsIn(sys.home), lineCli: `${cliFor(launchFile(sys.home), sys.home)} line`, launch: launchFile(sys.home) }),
   };
 }
 const projectOf = (t: HostTarget) => ((t.scope ?? 'project') === 'project' ? path.resolve(t.project ?? process.cwd()) : undefined);
@@ -45,11 +45,18 @@ export function disconnectHost(sys: Sys, id: string) {
   return r;
 }
 export const connectionOf = (sys: Sys, t: HostTarget) => connectionAt(sys.home, t.host, t.scope ?? 'project', projectOf(t) ?? null);
+export function listByName(sys: Sys, t: HostTarget, on: boolean) {
+  const id = connectionOf(sys, t);
+  const r = listConnections(sys.home).find((x) => x.id === id);
+  const done = setNamesOnly(context(sys, projectOf(t)), hostManifest(sys, t.host), id, launchOf(sys, r ?? { host: t.host, launcher: launcherPath() }), on);
+  emit(sys.db, 'host.names-only', t.host, { connection: id, on });
+  return done;
+}
 export const recoverHosts = (sys: Sys) => recoverConnections(context(sys));
 
-function launchOf(sys: Sys, r: ConnectionRecord) {
-  const { server, cli, hookCli, plugins, lineCli, launcher } = options(sys, { host: r.host, portable: !r.launcher });
-  return { server, cli, hookCli, plugins, lineCli, launcher };
+function launchOf(sys: Sys, r: Pick<ConnectionRecord, 'host' | 'launcher'>) {
+  const { server, cli, hookCli, plugins, lineCli, launch, launcher } = options(sys, { host: r.host, portable: !r.launcher });
+  return { server, cli, hookCli, plugins, lineCli, launch, launcher };
 }
 
 function outdated(sys: Sys, r: ConnectionRecord, hosts: HostManifest[]): string | null {

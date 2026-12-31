@@ -23,7 +23,7 @@ const said = async (name: string, text: string) => {
 };
 async function edited(...files: string[]): Promise<string | null> {
   const input = files.length === 1 ? { filePath: path.join(project, files[0]) } : { patchText: files.map((f) => `*** Update File: ${f}`).join('\n') };
-  const found = await besideEdit(project, { tool: files.length === 1 ? 'write' : 'apply_patch', input, exit: undefined }, sent);
+  const found = await besideEdit(project, { tool: files.length === 1 ? 'write' : 'apply_patch', input }, sent);
   sent = { ...sent, ...found?.sent };
   return found?.text ?? null;
 }
@@ -121,6 +121,6 @@ describe('beside an edit', () => {
 
   it('ignores tools that change no file', async () => {
     put('a.json', '{');
-    expect(await besideEdit(project, { tool: 'read', input: { filePath: 'a.json' }, exit: undefined }, {})).toBeNull();
+    expect(await besideEdit(project, { tool: 'read', input: { filePath: 'a.json' } }, {})).toBeNull();
   });
 });

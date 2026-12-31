@@ -13,6 +13,7 @@ export * from './content';
 export * from './detect';
 export * from './evidence';
 export * from './manifest';
+export * from './names-only';
 
 export interface HostCatalog { hosts: HostManifest[]; evidence: HostEvidence[]; problems: { file: string; message: string }[]; custom: Set<string> }
 

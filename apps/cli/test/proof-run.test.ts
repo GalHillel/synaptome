@@ -77,6 +77,7 @@ describe('proof run', () => {
     const results = await runTasks({ ...options(agent(look), { arm: 'with', synaptome: { program } }), tasks: versions });
     expect(results.map((r) => r.solved)).toEqual([true, true]);
     expect(['sum-0', 'sum-1'].map((id) => fs.readFileSync(path.join(folder, `${id}-with`, 'synaptome', 'seen.txt'), 'utf8'))).toEqual(['x', 'xx']);
+    expect(['sum-0', 'sum-1'].map((id) => fs.readdirSync(path.join(folder, `${id}-with`, 'synaptome', 'connections')).filter((f) => f.endsWith('.json')).length)).toEqual([1, 1]);
     const sessions = fs.readFileSync(path.join(folder, 'sessions.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     expect(sessions).toMatchObject([{ task: 'sum-0', type: 'sum', environment: 'clean', synaptome: true, round: 1 }, { task: 'sum-1', round: 2 }]);
     await expect(runTasks({ ...options(agent(look), { arm: 'broken', synaptome: { program: path.join(folder, 'missing.mjs') } }) })).rejects.toThrow(/was not connected/);

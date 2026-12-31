@@ -2,12 +2,9 @@ import { run } from './ask.js';
 
 const IN_SHELL = /\b(?:e?grep|fgrep|rg|ag|ack|findstr|select-string|sls|find)\b/i;
 const SHELLS = ['bash', 'shell', 'powershell'];
-const CHECKS = /\b(?:tests?|t|spec|check|lint|clippy|vet|tsc|pytest|unittest|jest|vitest|mocha|ruff|flake8|mypy|pyright|eslint|biome)\b/i;
-const LONG = 600;
 const LONG_READ = 8000;
 const LONGEST_MS = 2000;
 const LONGEST_COMPARING_MS = 10_000;
-const LONGEST_CHECKING_MS = 15_000;
 const EDITS = ['apply_patch', 'edit', 'multiedit', 'patch', 'write'];
 const CHANGING = [...EDITS, ...SHELLS];
 const off = new Set();
@@ -27,14 +24,14 @@ export const forgetFiles = (session) => known.delete(session);
 
 const isSearch = (tool, input) => tool === 'grep' || tool === 'glob' || (SHELLS.includes(tool) && IN_SHELL.test(input?.command ?? ''));
 
-export async function resultFor(tool, input, output, exit, session, folder, wasCompacted = () => false) {
+export async function resultFor(tool, input, output, session, folder, wasCompacted = () => false) {
   const edited = EDITS.includes(tool);
   const files = filesOf(session, tool, input);
-  const isWanted = edited || isSearch(tool, input) || (tool === 'read' && output?.length > LONG_READ) || (SHELLS.includes(tool) && (output?.length > LONG || CHECKS.test(input?.command ?? '')));
+  const isWanted = edited || isSearch(tool, input) || (tool === 'read' && output?.length > LONG_READ);
   if (off.has(edited) || typeof output !== 'string' || !isWanted) return output;
   try {
-    const call = { hook_event_name: 'PostToolUse', from_plugin: true, session_id: session, cwd: folder, tool_name: tool, tool_input: input, tool_response: output, exit, edited, known: files, ...(wasCompacted() ? { compacted: true } : {}) };
-    const said = await run('after-tool', call, edited ? LONGEST_CHECKING_MS : LONGEST_MS);
+    const call = { hook_event_name: 'PostToolUse', from_plugin: true, session_id: session, cwd: folder, tool_name: tool, tool_input: input, tool_response: output, edited, known: files, ...(wasCompacted() ? { compacted: true } : {}) };
+    const said = await run('after-tool', call, LONGEST_MS);
     if (said.off === true) off.add(edited);
     const { additionalContext, updatedToolOutput = output } = said.hookSpecificOutput ?? {};
     return additionalContext ? `${updatedToolOutput}\n\n${additionalContext}` : updatedToolOutput;

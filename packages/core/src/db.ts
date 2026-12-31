@@ -346,7 +346,7 @@ export const DEFAULT_SETTINGS = {
   },
   code: { whole: false, inSearch: false, ahead: false, outline: false, data: false, rename: false, lean: false },
   capsules: { enabled: false, direct: false },
-  checks: { afterEdit: false, loads: false, tried: false },
+  checks: { loads: false, tried: false },
   ui: { theme: 'auto' as 'auto' | 'light' | 'dark', mouse: false, onboarded: false },
   service: {
     retentionDays: 30,

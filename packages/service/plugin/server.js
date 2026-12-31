@@ -1,5 +1,4 @@
-import { ask } from './ask.js';
-import { shortenHistory } from './history.js';
+import { ask, keepOpen } from './ask.js';
 import { agentsIn, shortInstructions } from './instructions.js';
 import { forgetFiles, modelAsked, resultFor, toolChanged } from './results.js';
 import { mendSearch } from './searches.js';
@@ -9,6 +8,7 @@ import { leaveUnused, toolText, toolUsed } from './tools.js';
 const END_LENGTH = 200;
 
 async function server({ client, directory }) {
+  keepOpen();
   const compacted = new Set();
   return {
     config: async (config) => {
@@ -36,10 +36,7 @@ async function server({ client, directory }) {
     'tool.execute.after': async ({ tool, sessionID, args }, result) => {
       toolUsed(sessionID, tool);
       toolChanged(sessionID, tool);
-      result.output = await resultFor(tool, args, result.output, result.metadata?.exit, sessionID, directory, () => compacted.delete(sessionID));
-    },
-    'experimental.chat.messages.transform': async (_, { messages }) => {
-      if (process.env.SYNAPTOME_HISTORY === 'short') shortenHistory(messages);
+      result.output = await resultFor(tool, args, result.output, sessionID, directory, () => compacted.delete(sessionID));
     },
     'experimental.chat.system.transform': async ({ sessionID }, output) => {
       void modelAsked(sessionID, directory);
@@ -49,6 +46,7 @@ async function server({ client, directory }) {
 }
 
 async function setup({ session, location, tool }) {
+  keepOpen();
   const newest = new Map();
   await tool?.hook('execute.after', async (event) => {
     toolUsed(event.sessionID, event.tool);
@@ -56,7 +54,7 @@ async function setup({ session, location, tool }) {
     const said = event.result?.content;
     const part = typeof said === 'string' ? { type: 'text', text: said } : said?.length === 1 ? said[0] : {};
     if (event.status !== 'completed' || part.type !== 'text') return;
-    const text = await resultFor(event.tool, event.input, part.text, event.result.metadata?.exit, event.sessionID, location.directory);
+    const text = await resultFor(event.tool, event.input, part.text, event.sessionID, location.directory);
     if (text !== part.text) event.result = { ...event.result, content: typeof said === 'string' ? text : [{ ...part, text }] };
   });
   await session.hook('prompt', async (event) => {

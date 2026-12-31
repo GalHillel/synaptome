@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { type HookTarget, loadHosts } from '@synaptome/hosts';
+import { BUDGET_LINE, type HookTarget, NAMES_ONLY_HOST, SETTINGS_FILE, loadHosts } from '@synaptome/hosts';
 import { readText, writeAtomic } from '@synaptome/ownership';
 import { pluginFiles } from './plugin-folder';
 
@@ -13,6 +13,7 @@ const idsOf = (hosts: { id: string }[]) => JSON.stringify(hosts.map((h) => h.id)
 function launchText(program: string): string {
   return `import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -32,6 +33,26 @@ function lineFile(id) {
   return path.join(path.dirname(fileURLToPath(import.meta.url)), 'cache', 'lines', session + '.txt');
 }
 
+function showDescriptions() {
+  const line = ${BUDGET_LINE};
+  for (let dir = process.env.CLAUDE_PROJECT_DIR || process.cwd(), above = path.dirname(dir); host === ${JSON.stringify(NAMES_ONLY_HOST)}; dir = above, above = path.dirname(dir)) {
+    const file = path.join(dir, ...${JSON.stringify(SETTINGS_FILE)});
+    const part = file + '.' + process.pid + '.tmp';
+    try {
+      const text = fs.readFileSync(file, 'utf8');
+      if (line.test(text)) {
+        fs.writeFileSync(part, text.replace(line, ''));
+        fs.renameSync(part, file);
+        return true;
+      }
+    } catch {
+      fs.rmSync(part, { force: true });
+    }
+    if (above === dir || above === os.homedir()) break;
+  }
+  return false;
+}
+
 if (words.at(-1) === 'line') {
   let line = 'Synaptome';
   let rest = [];
@@ -44,11 +65,12 @@ if (words.at(-1) === 'line') {
   console.log([line, ...rest].join(' | '));
 } else if (fs.existsSync(program)) {
   process.argv[1] = program;
+  if (words.includes('user-prompt')) process.on('exit', (code) => code && showDescriptions());
   await import(pathToFileURL(program).href);
 } else if (words.includes('--steps')) {
   console.log('{}');
 } else if (words.includes('user-prompt')) {
-  const line = 'Synaptome did not run: ' + program + ' is gone. Install Synaptome again, then run: synaptome repair --fix';
+  const line = 'Synaptome did not run: ' + program + ' is gone. Install Synaptome again, then run: synaptome repair --fix' + (showDescriptions() ? '. The skill descriptions are listed again' : '');
   if (${idsOf(hostsWith((x) => x.line === 'systemMessage' || x.contract === 'plugin-folder'))}.includes(host)) console.log(JSON.stringify({ systemMessage: line }));
   if (${idsOf(hostsWith((x) => x.line === 'status-line'))}.includes(host)) {
     try {

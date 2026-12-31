@@ -66,6 +66,8 @@ The database moves to schema 26; the upgrade makes a copy first.
   before it asks, and accepts `y` only after the last line was shown. `o` shows the last result or error in full.
 - The Terminal Workbench reports a failed scan or evaluation as failed, lists blocked capabilities, offers to remove an
   installation from the Skills view, and follows a theme that was changed elsewhere.
+- `synaptome hosts names-only claude-code on` makes Claude Code list the skills of one project by name only, and `off` puts the
+  settings back exactly. Off by default: by calculation more fitting skills can be missed (`docs/HOSTS.md`).
 
 ### Fixed
 

@@ -6,10 +6,11 @@ import { OwnershipError, Transaction, jsonText, readText, removeEmptyDirs, renam
 import { addBlock, readBlock, removeBlock } from './block';
 import { type ConfigFormat, type ListAddress, type TextEdit, addEntry, addItem, editBetween, existingLevels, hasItem, listItems, parseConfig, readEntry, removeEntry, removeItem, undoEdit, undoEntry, undoItem } from './config';
 import { bridgeSkill, instructionBlock } from './content';
+import { BUDGET, NAMES_ONLY_HOST, descriptionsGuard } from './names-only';
 import { type HostEnv, type HostManifest, type HookTarget, type HostScope, type ServerLaunch, configFile, fill, resolveLocation, stdioEntry } from './manifest';
 
 export const SERVER_NAME = 'synaptome';
-export type PartKind = 'mcp' | 'skill' | 'hook' | 'instructions' | 'plugin' | 'line';
+export type PartKind = 'mcp' | 'skill' | 'hook' | 'instructions' | 'plugin' | 'line' | 'names';
 type Address = { kind: 'mcp'; format: ConfigFormat; key: string[] } | { kind: 'entry'; format: ConfigFormat; key: string[]; name: string } | { kind: 'hook'; format: ListAddress['format']; key: string[]; create?: Record<string, unknown> } | { kind: 'skill' } | { kind: 'plugin' } | { kind: 'instructions' };
 export interface Artifact { part: PartKind; file: string; address: Address; value: unknown; sha: string; created: boolean; keep?: number; edit?: TextEdit; foreign?: boolean; leftover?: boolean }
 export interface ConnectionRecord {
@@ -19,7 +20,7 @@ export interface ConnectionRecord {
 }
 export interface PlannedChange { parts: PartKind[]; file: string; action: 'create' | 'add' | 'shared'; added: { line: number; text: string }[]; unchangedLines: number }
 export interface ConnectionPlan { id: string; host: string; title: string; scope: HostScope; project: string | null; changes: PlannedChange[]; notes: string[]; fingerprint: string }
-export interface ConnectOptions { scope: HostScope; parts?: Partial<Record<PartKind, boolean>>; server: ServerLaunch; cli: string; hookCli?: string; plugins?: string; lineCli?: string; launcher?: string | null; observe?: boolean }
+export interface ConnectOptions { scope: HostScope; parts?: Partial<Record<PartKind, boolean>>; server: ServerLaunch; cli: string; hookCli?: string; plugins?: string; lineCli?: string; launch?: string; launcher?: string | null; observe?: boolean }
 export interface ConnectContext { home: string; env: HostEnv; lock?: <T>(target: string, fn: () => T) => T }
 
 export class HostError extends Error {
@@ -229,6 +230,10 @@ function wantedParts(m: HostManifest, o: ConnectOptions, env: HostEnv): { parts:
     if (file) parts.push({ part: 'hook', file, address: { kind: 'hook', format: hook.format, key: hook.key, ...(hook.create ? { create: hook.create } : {}) }, value: fill(hook.item, { hook: command, plugin: o.plugins && pathToFileURL(path.join(o.plugins, m.id)).href, pluginFile: o.plugins && path.join(o.plugins, m.id, 'index.js') }) });
     if (file && hook.helpers) parts.push({ part: 'hook', file, address: { kind: 'hook', format: hook.format, key: hook.helpers.key, ...(hook.create ? { create: hook.create } : {}) }, value: fill(hook.helpers.item, { hook: command }) });
     if (file && o.observe !== false) for (const ob of hook.observe ?? []) parts.push({ part: 'hook', file, address: { kind: 'hook', format: hook.format, key: ob.key }, value: fill(ob.item, { observe: `${o.hookCli ?? o.cli} hook observe` }) });
+    if (file && o.launch && m.id === NAMES_ONLY_HOST && o.parts?.names) {
+      parts.push({ part: 'names', file, address: { kind: 'entry', format: hook.format, key: [], name: BUDGET.name }, value: BUDGET.value });
+      parts.push({ part: 'names', file, address: { kind: 'hook', format: hook.format, key: ['hooks', 'SessionStart'] }, value: descriptionsGuard(file, o.launch, env.platform) });
+    }
     const lineFile = hook.status?.file ? resolveLocation(m, hook.status.file, env) : file;
     const status = lineFile && hook.status && o.lineCli ? statusLinePart(hook.status, hook.format, lineFile, o.lineCli) : undefined;
     if (status) parts.push(status);
@@ -406,7 +411,7 @@ export function recoverConnections(ctx: ConnectContext, except?: string) {
   });
 }
 
-type Launch = Pick<ConnectOptions, 'server' | 'cli' | 'hookCli' | 'plugins' | 'lineCli' | 'launcher'>;
+type Launch = Pick<ConnectOptions, 'server' | 'cli' | 'hookCli' | 'plugins' | 'lineCli' | 'launch' | 'launcher'>;
 function choicesOf(r: ConnectionRecord): Pick<ConnectOptions, 'scope' | 'parts' | 'observe'> {
   if (r.options) return { scope: r.scope, ...r.options };
   const has = (k: PartKind) => r.artifacts.some((a) => a.part === k);
@@ -432,6 +437,7 @@ export function renewConnections(ctx: ConnectContext, renewals: Renewal[]): void
     const todo = renewals.map((x) => ({ ...x, record: records.find((r) => r.id === x.id) })).flatMap((x) => (x.record?.status === 'connected' ? [{ ...x, record: x.record }] : []));
     const edited = todo.flatMap((x) => x.record.artifacts.filter((a) => !a.foreign && !a.leftover && a.part !== 'line' && changedByPerson(a)));
     if (edited.length) throw new HostError('conflict', `${edited[0].file} was changed since Synaptome wrote it, so it was left as it is`, 'disconnect that host and connect it again');
+    const listedAgain = new Set(todo.filter((x) => x.record.artifacts.some((a) => a.part === 'names' && current(a, read(a.file)) === undefined)).map((x) => x.id));
     const within = (x: (typeof todo)[number]): ConnectContext => ({ home: ctx.home, env: x.env });
     const before = new Map<string, Buffer | null>();
     const recordFiles = () => (fs.existsSync(recordsDir(ctx.home)) ? fs.readdirSync(recordsDir(ctx.home)).filter((f) => f.endsWith('.json')).map((f) => path.join(recordsDir(ctx.home), f)) : []);
@@ -456,11 +462,12 @@ export function renewConnections(ctx: ConnectContext, renewals: Renewal[]): void
       }
       for (const x of todo) disconnect(within(x), x.id);
       for (const x of todo) {
-        const choices = choicesOf(x.record);
+        const chosen = choicesOf(x.record);
+        const choices = listedAgain.has(x.id) ? { ...chosen, parts: { ...chosen.parts, names: false } } : chosen;
         const theirs = x.record.artifacts.filter((a) => a.foreign && !x.record.artifacts.some((b) => b.part === a.part && !b.foreign));
         const parts = { ...choices.parts, ...Object.fromEntries(theirs.map((a) => [a.part, false])) };
         const { record } = connect(within(x), x.manifest, { ...choices, ...x.launch, parts });
-        writeRecord(ctx.home, { ...record, artifacts: [...theirs, ...record.artifacts], options: x.record.options });
+        writeRecord(ctx.home, { ...record, artifacts: [...theirs, ...record.artifacts], options: listedAgain.has(x.id) ? choices : x.record.options });
       }
     } catch (e) {
       for (const file of recordFiles()) if (!before.has(file)) putBack(file, null);
@@ -470,6 +477,49 @@ export function renewConnections(ctx: ConnectContext, renewals: Renewal[]): void
     } finally {
       for (const x of todo) if (!lost.has(recordFile(ctx.home, x.id))) fs.rmSync(renewingFile(ctx.home, x.id), { force: true });
     }
+  });
+}
+
+export interface NamesOnly { file: string; on: boolean; changed: boolean; kept: boolean }
+export function setNamesOnly(ctx: ConnectContext, m: HostManifest, id: string, launch: Launch, on: boolean): NamesOnly {
+  const wanted = (r: ConnectionRecord) => wantedParts(m, { ...choicesOf(r), ...launch, parts: { ...choicesOf(r).parts, names: true } }, ctx.env).parts.filter((p) => p.part === 'names');
+  return whileLocked(ctx, () => filesOf(listConnections(ctx.home).filter((r) => r.id === id)), () => {
+    const r = listConnections(ctx.home).find((x) => x.id === id);
+    if (r?.status !== 'connected') throw missing(ctx.home, id);
+    const parts = wanted(r);
+    if (!parts.length || !r.artifacts.some((a) => a.part === 'hook')) throw new HostError('unsupported', `${m.title} cannot list skills by name only through this connection`, `it needs ${NAMES_ONLY_HOST}, connected to a project with its prompt hook and without --portable`);
+    const file = parts[0].file;
+    assertInside(r.project, file);
+    const before = read(file);
+    if (before == null) throw new HostError('changed', `${file} is gone, so nothing was changed`, 'disconnect the host and connect it again');
+    const mine = r.artifacts.filter((a) => a.part === 'names');
+    const stays: Artifact[] = [];
+    let text = before;
+    for (const a of [...mine].reverse()) {
+      const found = current(a, text);
+      if (found === undefined) continue;
+      if (shaOf(found) === a.sha) text = withoutPart(a, text) ?? text;
+      else stays.unshift(a);
+    }
+    const added: Artifact[] = [];
+    for (const p of on ? parts : []) {
+      if (current(p, text) !== undefined) throw new HostError('conflict', `${file} already has a value of its own for "${BUDGET.name}"; it was left as it is`, 'remove it, then run this again');
+      const next = withPart(p, text);
+      added.push({ ...p, sha: shaOf(p.value), created: false, edit: textEdit(text, next), ...('key' in p.address ? { keep: existingLevels(text, p.address.format, p.address.key, file) } : {}) });
+      text = next;
+    }
+    const record: ConnectionRecord = { ...r, artifacts: [...r.artifacts.filter((a) => a.part !== 'names'), ...added], options: { ...choicesOf(r), parts: { ...choicesOf(r).parts, names: on } } };
+    const txn = new Transaction();
+    try {
+      if (on) writeRecord(ctx.home, record);
+      if (text !== before) txn.write(file, text, before);
+      if (!on) writeRecord(ctx.home, record);
+    } catch (e) {
+      const unrestored = txn.rollback();
+      writeRecord(ctx.home, r);
+      throw withUnrestored(e, unrestored);
+    }
+    return { file, on, changed: text !== before, kept: stays.length > 0 };
   });
 }
 

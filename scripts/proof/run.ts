@@ -110,7 +110,7 @@ export async function runTasks(o: RunOptions): Promise<TaskResult[]> {
     const start = (label: string, command: string[], env: Record<string, string>) => (o.container ? inContainer(o.container, label, mounts, env, command) : command);
     if (o.synaptome) {
       const before = (task.family && library.get(task.family)) || o.synaptome.seed || (fs.existsSync(prepared) ? prepared : undefined);
-      if (before) fs.cpSync(before, learned, { recursive: true });
+      if (before) fs.cpSync(before, learned, { recursive: true, filter: (from) => path.relative(before, from) !== 'connections' });
       else fs.mkdirSync(learned);
       if (task.family) library.set(task.family, learned);
       Object.assign(mounts, { '/synaptome': learned, '/opt/synaptome:ro': path.dirname(o.synaptome.program) });

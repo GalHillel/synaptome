@@ -18,7 +18,7 @@ const put = (name: string, text = '1\n') => {
   fs.writeFileSync(path.join(project, name), text);
 };
 const call = (tool: string, input: unknown) => {
-  const found = besideNewCode(project, { tool, input, exit: undefined }, sent);
+  const found = besideNewCode(project, { tool, input }, sent);
   sent = { ...sent, ...found?.sent };
   return found?.text ?? null;
 };

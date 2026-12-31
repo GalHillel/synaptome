@@ -1,9 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { checksIn } from '@synaptome/core/checks';
 
-const INTO_FOLDER = /^cd\s+(?![/\\~])(?!\w:)(?!.*\.\.)[\w./\\-]+$/;
-const LEAVES_SOMETHING = /[<>]|\s(?:--(?:fix|write|update|watch|snapshot-update|in-?place)[\w-]*|-[uwi])(?=\s|=|$)/i;
 const REACHES_OUT = /\b(?:deploy|publish|release|push|upload|install|delete|drop|migrate)\b/i;
 const SCRIPT = /^(?:npm|pnpm|yarn|bun)(?: run)? (?:-\S+ )*([\w:.-]+)/;
 const NO_TESTS = /no test specified/;
@@ -25,14 +22,6 @@ function staysHere(step: string, scripts: Record<string, string>): boolean {
   return ![step, ...(name ? [scripts[`pre${name}`], scripts[name], scripts[`post${name}`]] : [])].some((text) => text && REACHES_OUT.test(text));
 }
 
-export function isRepeatable(command: string, folder: string): boolean {
-  if (LEAVES_SOMETHING.test(command)) return false;
-  const steps = command.split('&&').map((step) => step.trim());
-  const scripts = scriptsOf(folder);
-  const checks = steps.filter((step) => !INTO_FOLDER.test(step));
-  return checks.length > 0 && checks.every((step) => checksIn(step, 0).some((kind) => kind !== 'build') && staysHere(step, scripts));
-}
-
 const textOf = (file: string) => fs.readFileSync(file, 'utf8');
 
 function pythonCheck(folder: string): string | null {
@@ -47,9 +36,10 @@ function pythonCheck(folder: string): string | null {
 }
 
 export function knownCheck(folder: string): string | null {
-  const { test } = scriptsOf(folder);
+  const scripts = scriptsOf(folder);
+  const { test } = scripts;
   const has = (name: string) => fs.existsSync(path.join(folder, name));
   const runner = RUNNERS.find(([lock]) => has(lock))?.[1] ?? 'npm';
   const found = test && !NO_TESTS.test(test) ? `${runner} test` : (TESTS_OF.find(([file]) => has(file))?.[1] ?? pythonCheck(folder));
-  return found && isRepeatable(found, folder) ? found : null;
+  return found && staysHere(found, scripts) ? found : null;
 }

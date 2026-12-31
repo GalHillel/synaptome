@@ -173,6 +173,32 @@ gets all of it as one plugin folder. A connection that an earlier version wrote 
 - Hooks start `launch.mjs` in the Synaptome home folder, so a hook you trusted in the agent stays the same after an update.
 - After an upgrade, `synaptome repair --fix` writes the files of the new version for every connection.
 
+### Claude Code: skills by name only
+
+Off by default. In a project that is connected with its hook:
+
+```bash
+synaptome hosts names-only claude-code on
+synaptome hosts names-only claude-code off
+```
+
+`on` writes `"skillListingBudgetFraction": 0.0001` and one `SessionStart` hook into the project's `.claude/settings.local.json`. By the
+documentation of Claude Code every name then stays in the list and the descriptions go. Your personal settings are not changed. `off` takes
+both out, and the file is byte for byte what it was; what you changed in between stays. A value of your own is never replaced.
+
+The descriptions are listed again, and stay so until you run `on` again, when:
+
+- the hook cannot answer: the data is missing, damaged, held or from another version, or the message cannot be read;
+- the program of Synaptome is gone or does not start;
+- a session starts without `node` or without the folder of Synaptome.
+
+Not covered: `disableAllHooks` that is set later, and a hook that Claude Code stops because it takes too long. Run `off` then.
+
+Everything here is calculated, not measured, and Claude Code was never started for it. With 200 skills and a window of 1M tokens a turn is about
+9,100 tokens shorter. The price is choice: of 350 development requests that need a skill, the right one would be neither suggested by Synaptome
+nor described in the list in up to 25.7%, against 6.8% today. That is more than the 5 points that were allowed before the calculation, so the
+option stays off (D-179). With a window of 200K most descriptions are missing already: up to 25.7% against 22.8%, and about 1,100 tokens a turn.
+
 ## Add a host
 
 `synaptome hosts template` prints a manifest to start from. Check it, then add it:

@@ -226,19 +226,16 @@ describe('what an agent would read next', () => {
     expect(read()).toBe('');
   });
 
-  it('is the command that finishes a rename, at a request and after an edit, also beside a check', () => {
+  it('is the command that finishes a rename, at a request and after an edit', () => {
     setSetting(sys.db, 'code.rename', true);
-    setSetting(sys.db, 'checks.afterEdit', true);
     const file = path.join(project, 'src', 'money.js');
     fs.writeFileSync(file, 'export function fmt(value) {\n  return value;\n}\n');
     fs.writeFileSync(path.join(project, 'src', 'user.js'), "import { fmt } from './money.js';\nexport const user = fmt(1);\n");
-    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }));
     const command = `rename fmt formatMoney --write`;
     expect(runHookWith(sys.home, ['user-prompt'], { hook_event_name: 'UserPromptSubmit', cwd: project, prompt: 'Rename the function fmt of src/money.js to formatMoney everywhere it is used in this project, with the documents. Names that only hold these letters stay as they are.', session_id: 's9' }).out).toContain(command);
     fs.writeFileSync(file, 'export function formatMoney(value) {\n  return value;\n}\n');
     const said = after('edit', { filePath: file, oldString: 'function fmt(', newString: 'function formatMoney(' }, 'done', { edited: true });
     expect(said).toContain(command);
-    expect(said).toContain('Check your changes with: npm test');
   });
 
   it('is nothing while both are off', () => {
@@ -246,40 +243,25 @@ describe('what an agent would read next', () => {
   });
 });
 
-describe('a check after an edit', () => {
+describe('what is said about an edit', () => {
   const after = (tool: string, input: object, more = {}) => runHookWith(sys.home, ['after-tool'], { hook_event_name: 'PostToolUse', from_plugin: true, session_id: 's1', cwd: project, tool_name: tool, tool_input: input, tool_response: 'done', ...more }).out;
   const edit = (more = {}) => after('edit', { filePath: 'src/retry.js' }, { edited: true, ...more });
   const said = (out: string) => JSON.parse(out).hookSpecificOutput.additionalContext;
   beforeEach(() => {
-    setSetting(sys.db, 'checks.afterEdit', true);
     fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }));
   });
 
-  it('is run again when the agent ran it before, and its result stands beside the edit', () => {
-    expect(said(edit())).toBe('Check your changes with: npm test');
-    expect(after('bash', { command: 'npm test' }, { exit: 0 })).toBe('');
-    expect(said(edit())).toBe('[Synaptome ran the check] `npm test` passes after this change, so it need not run again.');
-  });
-
-  it('is only named to an agent that may keep its commands in a sandbox', () => {
-    expect(said(edit({ from_plugin: undefined }))).toBe('Check your changes with: npm test');
-    after('bash', { command: 'npm test' }, { exit: 0 });
-    expect(edit({ from_plugin: undefined })).toBe('');
-  });
-
-  it('says that a changed file cannot be loaded, alone or before the check of the project', () => {
+  it('says that a changed file cannot be loaded', () => {
     const problem = '[Synaptome] src/retry.js cannot be loaded, line 1: this file is an ES module, where require is not defined: use import';
     fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ type: 'module', scripts: { test: 'node -e "process.exit(0)"' } }));
     fs.writeFileSync(path.join(project, 'src', 'retry.js'), "const fs = require('fs');\nfs.readdirSync('.');\n");
     setSetting(sys.db, 'checks.loads', true);
-    expect(said(edit())).toBe(`${problem}\n\nCheck your changes with: npm test`);
-    setSetting(sys.db, 'checks.afterEdit', false);
+    expect(said(edit())).toBe(problem);
     expect(edit()).toBe('');
     expect(said(edit({ session_id: 's2' }))).toBe(problem);
   });
 
   it('says once that new code was not run, only where the project has no check', () => {
-    setSetting(sys.db, 'checks.afterEdit', false);
     setSetting(sys.db, 'checks.tried', true);
     runHookWith(sys.home, ['user-prompt'], { hook_event_name: 'UserPromptSubmit', cwd: project, prompt: LONG, session_id: 's1' });
     expect(edit()).toBe('');
@@ -289,7 +271,6 @@ describe('a check after an edit', () => {
   });
 
   it('adds nothing to new code of a small request, and asks again with the next larger one', () => {
-    setSetting(sys.db, 'checks.afterEdit', false);
     setSetting(sys.db, 'checks.tried', true);
     fs.writeFileSync(path.join(project, 'package.json'), '{}');
     const request = (prompt: string) => runHookWith(sys.home, ['user-prompt'], { hook_event_name: 'UserPromptSubmit', cwd: project, prompt, session_id: 's1' });
@@ -305,7 +286,6 @@ describe('a check after an edit', () => {
   });
 
   it('is nothing when it is off, and a plugin is told to ask no more after an edit', () => {
-    setSetting(sys.db, 'checks.afterEdit', false);
     setSetting(sys.db, 'code.inSearch', true);
     expect(edit()).toBe('{"off":true}\n');
     expect(after('grep', { pattern: 'tries' })).toContain('src/retry.js:1-1');

@@ -86,22 +86,21 @@ export async function besideTool(home: string | undefined, at: InProject, payloa
   const sys = openForHook(home);
   if (!sys) return null;
   try {
-    const { capsules, checks: { afterEdit, loads, tried }, code } = sys.settings();
-    const { tool_name: tool, tool_input: input = {}, tool_response: response, edited, ended, exit, known, from_plugin: isPlugin } = payload;
+    const { capsules, checks: { loads, tried }, code } = sys.settings();
+    const { tool_name: tool, tool_input: input = {}, tool_response: response, edited, ended, known, from_plugin: isPlugin } = payload;
     const isRead = !edited && /^read$/i.test(tool);
     const inData = isRead && code.data;
     const inCode = edited ? code.rename : code.ahead || code.inSearch || code.outline;
-    if (!(ended ? capsules.enabled : afterEdit || loads || tried || inCode || (!edited && code.data))) return isPlugin === true ? '{"off":true}' : null;
+    if (!(ended ? capsules.enabled : loads || tried || inCode || (!edited && code.data))) return isPlugin === true ? '{"off":true}' : null;
     if (ended) return (await import('@synaptome/capsules')).finish(sys.home, at);
-    const checked = afterEdit ? await added(sys.home, at, 'after an edit', async (sent) => (await import('@synaptome/checks')).besideWork(at.project, { tool, input, exit }, sent, isPlugin === true)) : null;
-    const broken = loads ? await added(sys.home, at, 'after an edit', async (sent) => (await import('@synaptome/checks')).besideEdit(at.project, { tool, input, exit }, sent)) : null;
-    const untried = tried ? await added(sys.home, at, 'after an edit', async (sent) => (sent[IS_LARGER] ? (await import('@synaptome/checks')).besideNewCode(at.project, { tool, input, exit }, sent) : null)) : null;
+    const broken = loads ? await added(sys.home, at, 'after an edit', async (sent) => (await import('@synaptome/checks')).besideEdit(at.project, { tool, input }, sent)) : null;
+    const untried = tried ? await added(sys.home, at, 'after an edit', async (sent) => (sent[IS_LARGER] ? (await import('@synaptome/checks')).besideNewCode(at.project, { tool, input }, sent) : null)) : null;
     const text = textOf(response);
     const call = { tool, input, output: text, known };
     const look = inData ? await added(sys.home, at, 'beside a read', async (sent) => (await import('@synaptome/code/data')).firstLook(at.project, call, sent)) : null;
     const found = look ?? (inCode && (!isRead || code.outline) ? await added(sys.home, at, 'beside a search', async (sent) => (await import('@synaptome/code/request')).besideCall(at.project, call, sent, { ...code, home: sys.home })) : null);
     const shorter = saved(sys.home, at, text, found?.replaces ? found.text : null);
-    return answerWith(at.host.event, response, { more: [broken?.text, checked?.text, untried?.text, found?.replaces ? null : found?.text].filter(Boolean).join('\n\n') || null, shorter });
+    return answerWith(at.host.event, response, { more: [broken?.text, untried?.text, found?.replaces ? null : found?.text].filter(Boolean).join('\n\n') || null, shorter });
   } finally {
     sys.close();
   }

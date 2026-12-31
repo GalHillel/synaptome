@@ -14,6 +14,7 @@ const LOOK = [
   { name: 'bash', arguments: { command: 'cat notes/first.txt && node -p 6*7 && python3 -c "print(6*9)"' }, shows: '42\n54' },
   { name: 'skill', arguments: { name: 'helper-0000' }, shows: 'helper-0000' },
 ];
+const STAYS = { name: 'bash', arguments: { command: "cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | grep -o 'hook sta[y]'" }, shows: 'hook stay' };
 const CHANGE = [
   { name: 'edit', arguments: { filePath: NOTES, oldString: 'copper', newString: 'silver' }, shows: '' },
   { name: 'write', arguments: { filePath: '/work/notes/second.txt', content: 'written' }, shows: '' },
@@ -25,9 +26,9 @@ const task = {
   check: "const r=(f)=>require('fs').readFileSync('notes/'+f+'.txt','utf8').trim();if(r('first')!=='seven silver lamps'||r('second')!=='written')throw new Error('the files are not as the tools should leave them')",
 };
 
-export function toolProblems(log: string): string[] {
+export function toolProblems(log: string, look = LOOK): string[] {
   const used = log.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line).part).filter((part) => part?.type === 'tool');
-  return [...LOOK, ...CHANGE].flatMap(({ name, shows }) => {
+  return [...look, ...CHANGE].flatMap(({ name, shows }) => {
     const states = used.filter((part) => part.tool === name).map((part) => part.state);
     if (states.some((s) => s.status === 'completed' && String(s.output).includes(shows))) return [];
     return [`${name}: ${states.length ? states.map((s) => s.error ?? `unexpected answer: ${String(s.output).slice(0, 200)}`).join('; ') : 'was not used'}`];
@@ -43,12 +44,13 @@ export function sentAnyway(folder: string): string[] {
 }
 
 export async function checkTools(o: Omit<RunOptions, 'tasks' | 'server' | 'crowd'>, run: typeof runTasks): Promise<void> {
-  const mock = await startMockModel({ answers: [{ when: REQUEST, times: 2, tools: LOOK }, { when: FOUND, tools: CHANGE }] });
+  const look = o.synaptome?.settings?.includes('SYNAPTOME_PLUGIN_STAYS=on') ? [...LOOK, STAYS] : LOOK;
+  const mock = await startMockModel({ answers: [{ when: REQUEST, times: 2, tools: look }, { when: FOUND, tools: CHANGE }] });
   const folder = path.join(o.folder, 'tools-check');
   try {
     const [result] = await run({ ...o, folder, tasks: [task], server: `http://127.0.0.1:${mock.port}`, minutes: 5, crowd: 1, skills: undefined, round: 1 });
     const session = path.join(folder, `${task.id}-${o.arm}`);
-    const problems = toolProblems(fs.readFileSync(path.join(session, 'agent.log'), 'utf8'));
+    const problems = toolProblems(fs.readFileSync(path.join(session, 'agent.log'), 'utf8'), look);
     if (o.synaptome?.settings?.includes('SYNAPTOME_TOOLS=used')) problems.push(...sentAnyway(path.join(session, 'requests')));
     if (!result.solved) problems.push(`${result.ended}: ${result.problem}`);
     if (problems.length) throw new Error(`the tools of the agent do not work here, so nothing was measured:\n${problems.join('\n')}`);

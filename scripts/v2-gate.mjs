@@ -35,11 +35,13 @@ const proof = proven(
   },
   changedSince(JSON.parse(fs.readFileSync(FROZEN, 'utf8'))),
 );
+const MEASURED = `Only ${agent} with ${model.name} was measured. Paid models and Claude Code were not.`;
+const onlyThere = ({ ok, detail }) => ({ ok, detail: [detail, MEASURED].filter(Boolean).join('\n') });
 const unwritten = () => ({ ok: false, detail: 'its check is not written yet' });
 const GATES = [
   ['G0', 'full scan', () => fullScan(buildRecord(tarball), sourceRevision(root), inventory(), loadRegister())],
-  ['G1', 'tokens saved', () => proof.G1],
-  ['G2', 'quality not harmed, time and turns', () => proof.G2],
+  ['G1', 'tokens saved', () => onlyThere(proof.G1)],
+  ['G2', 'quality not harmed, time and turns', () => onlyThere(proof.G2)],
   ['G3', 'every message', () => everyMessage(path.join(evidence, 'messages'), packageSha, rounds)],
   ['G4', 'languages', () => everyLanguage(path.join(evidence, 'languages'), packageSha, JSON.parse(languages('frozen.json')), languages('skills.json'), JSON.parse(languages('work.json')))],
   ['G5', 'no harm to simple tasks', () => simpleTasksUnharmed(path.join(evidence, 'simple'), packageSha, simpleTasks.map((t) => t.id))],

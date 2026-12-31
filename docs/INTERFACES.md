@@ -87,7 +87,7 @@ Every command takes `--json`, `--home <folder>` and `--help`.
 
 | Command | Parts | What it does |
 |---|---|---|
-| `hosts` | `list` `show` `connect` `disconnect` `status` `check` `repair` `matrix` `add` `template` | finds and connects agents |
+| `hosts` | `list` `show` `connect` `disconnect` `names-only` `status` `check` `repair` `matrix` `add` `template` | finds and connects agents |
 | `bridge` | `init` `verify` `remove` `status` `refresh` `update` `adopt` | the connection of one project to Claude Code |
 | `bootstrap` | | gives a project a few approved skills that fit it, and a lockfile |
 | `desktop` | `bundle` | builds an extension file for Claude Desktop |

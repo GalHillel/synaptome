@@ -20,7 +20,7 @@ afterEach(() => {
 
 const ANSWERS = `let input = '';
 for await (const part of process.stdin) input += part;
-const { prompt, session_id, cwd, skills, compacted, tool_name, tool_input, tool_response, exit, ended, known } = JSON.parse(input);
+const { prompt, session_id, cwd, skills, compacted, tool_name, tool_input, tool_response, ended, known } = JSON.parse(input);
 if (process.argv.includes('after-tool')) {
   if (ended) {
     const { appendFileSync, existsSync } = await import('node:fs');
@@ -32,7 +32,7 @@ if (process.argv.includes('after-tool')) {
   if (asked === 'crash') process.exit(3);
   if (asked === 'off') console.log('{"off":true}');
   else if (asked === 'known') console.log(JSON.stringify({ hookSpecificOutput: { additionalContext: known.join() } }));
-  else if (asked === 'long') console.log(JSON.stringify({ hookSpecificOutput: { updatedToolOutput: 'short, exit ' + exit } }));
+  else if (asked === 'long') console.log(JSON.stringify({ hookSpecificOutput: { updatedToolOutput: 'short' } }));
   else if (asked === 'long rg') console.log(JSON.stringify({ hookSpecificOutput: { updatedToolOutput: 'short', additionalContext: 'more' } }));
   else if (asked !== 'silent') console.log(JSON.stringify({ hookSpecificOutput: { additionalContext: [tool_name, asked, tool_response, session_id, cwd, compacted ?? ''].join('|') } }));
   process.exit(0);
@@ -105,7 +105,7 @@ describe('the plugin of an agent that takes only plugins', () => {
     const { plan, folder } = connected(host);
     expect(JSON.parse(fs.readFileSync(file, 'utf8')).plugin).toEqual(['other', pathToFileURL(folder).href]);
     expect(fs.readdirSync(project)).toEqual([settings]);
-    expect(fs.readdirSync(folder).sort()).toEqual(['ask.js', 'history.js', 'instructions.js', 'package.json', 'results.js', 'searches.js', 'server.js', 'skills.js', 'tools.js', 'tui.js']);
+    expect(fs.readdirSync(folder).sort()).toEqual(['ask.js', 'instructions.js', 'package.json', 'results.js', 'searches.js', 'server.js', 'skills.js', 'tools.js', 'tui.js']);
     disconnectHost(sys, plan.id);
     expect(fs.readFileSync(file, 'utf8')).toBe('{\n  "plugin": ["other"]\n}\n');
   });
@@ -144,36 +144,22 @@ describe('the plugin of an agent that takes only plugins', () => {
 
   it('asks about a long file that was read, and not about a short one', async () => {
     const { after } = await firstVersion(connected('opencode').folder);
-    expect(await after('read', { filePath: 'a.js', pattern: 'long' }, 'x'.repeat(8001))).toBe('short, exit undefined');
+    expect(await after('read', { filePath: 'a.js', pattern: 'long' }, 'x'.repeat(8001))).toBe('short');
     expect(await after('read', { filePath: 'a.js', pattern: 'long' }, 'x'.repeat(8000))).toBe('x'.repeat(8000));
   });
 
   it('puts a shorter result in the place of a long one', async () => {
     const { after } = await firstVersion(connected('opencode').folder);
     const long = 'x'.repeat(700);
-    expect(await after('bash', { command: 'long' }, long, { exit: 1 })).toBe('short, exit 1');
     expect(await after('bash', { command: 'long rg' }, long)).toBe('short\n\nmore');
-    expect(await after('bash', { command: 'silent' }, long)).toBe(long);
-    expect(await after('bash', { command: 'long' })).toBe('found');
+    expect(await after('grep', { pattern: 'long' }, long)).toBe('short');
+    expect(await after('grep', { pattern: 'silent' }, long)).toBe(long);
     expect(await after('read', { filePath: 'long' }, long)).toBe(long);
   });
 
-  it('cuts old results in the copy for the model only when that is on', async () => {
-    const hooks = await (await load(connected('opencode').folder, 'server.js')).server({ client: {}, directory: project });
-    const cutTo = async () => {
-      const output = 'x'.repeat(9000);
-      const messages = [{ role: 'assistant', parts: [{ type: 'tool', tool: 'bash', callID: 'c1', state: { status: 'completed', input: {}, output } }] }, ...Array.from({ length: 2 }, () => ({ role: 'assistant', parts: [] }))].map(({ role, parts }) => ({ info: { role, sessionID: 'ses_1' }, parts }));
-      await hooks['experimental.chat.messages.transform']({}, { messages });
-      return (messages[0]!.parts[0] as any).state.output.length;
-    };
-    expect(await cutTo()).toBe(9000);
-    vi.stubEnv('SYNAPTOME_HISTORY', 'short');
-    expect(await cutTo()).toBeLessThan(800);
-  });
-
-  it('asks after an edit and after a short check, and an edit that is off leaves searches as they are', async () => {
+  it('asks after an edit, not after a command that searches nothing, and an edit that is off leaves searches as they are', async () => {
     const { after } = await firstVersion(connected('opencode').folder);
-    expect(await after('bash', { command: 'npm test' }, 'ok')).toContain('\n\nbash|npm test|ok|');
+    expect(await after('bash', { command: 'npm test' }, 'x'.repeat(700))).toBe('x'.repeat(700));
     expect(await after('edit', { filePath: 'a.js', pattern: 'x' })).toContain('\n\nedit|x|found|');
     expect(await after('edit', { filePath: 'a.js', pattern: 'off' })).toBe('found');
     expect(await after('write', { filePath: 'a.js', pattern: 'x' })).toBe('found');
@@ -230,7 +216,7 @@ describe('the plugin of an agent that takes only plugins', () => {
     };
     expect(await after({ result: { content: 'found', metadata: { n: 1 } } })).toEqual({ content: `found\n\ngrep|plan|found|s|${project}|`, metadata: { n: 1 } });
     expect((await after({ result: { content: [{ type: 'text', text: 'a' }] } })).content).toEqual([{ type: 'text', text: `a\n\ngrep|plan|a|s|${project}|` }]);
-    expect(await after({ tool: 'bash', input: { command: 'long' }, result: { content: 'x'.repeat(700), metadata: { exit: 2 } } })).toEqual({ content: 'short, exit 2', metadata: { exit: 2 } });
+    expect(await after({ input: { pattern: 'long' }, result: { content: 'x'.repeat(700), metadata: { n: 2 } } })).toEqual({ content: 'short', metadata: { n: 2 } });
     const two = { content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] };
     expect(await after({ result: two })).toEqual(two);
     expect(await after({ status: 'error', error: 'x' })).toBeUndefined();
