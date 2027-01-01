@@ -3364,5 +3364,20 @@ to a new process as before, within the same limit. After two such cases the plug
 The text was the same for 200 of 200 messages. The process was killed at a random moment in 100 messages, in 48 of them before the answer: all 100 were
 answered, the slowest in 252 ms. It took 73 MB at the start and 78 MB after 1,000 messages.
 
+The first look at a long table or log (`code.data`, D-162) missed its limit of 200 ms twice. Through this process 95 of 100 reads take up to 80, 19 and 50 ms for a
+table of 0.5 MB, one of 0.04 MB and a log, and 313, 233 and 261 ms with a new process each time.
+
 **Not known yet, and the reason why it is off:** these measurements used the files of the plugin in Node.js. OpenCode runs them in another program, and that was not
 tried. The check of the tools in a proof run does it when the setting is on. Claude Code and Codex start a command for each event, so this cannot help there.
+
+## D-182: Twelve jobs of a measurement at the same time (2027-01-01)
+
+**Problem.** A measurement ran 7 jobs at a time, beside the 3 jobs of the normal checks. The series that are left before the joint measurement ends would
+take more than nine days.
+
+**Decided.** A measurement runs up to 12 jobs at a time, 15 with the normal checks. The documented limit is 20. It starts only with a new series, and only
+when the series before it ended without a restriction or a long wait for a machine. Every arm of a series runs with the same number. The number of sessions,
+the limits and the rules do not change. After each series the speed of the machines, the sessions that hit the time limit and the jobs that lost their machine
+are reported for each arm.
+
+**Known.** Each job has a machine of its own. In four earlier series the speed of the model did not fall with more jobs at once, up to 10. More than 10 was not measured.

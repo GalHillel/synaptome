@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
+import { sessionFolder } from '../../../scripts/proof/folders';
 import { runTasks } from '../../../scripts/proof/run';
 import { checkTools, sentAnyway, toolProblems } from '../../../scripts/proof/tools-check';
 
@@ -83,6 +84,27 @@ describe('the check of the agent tools before a measurement', () => {
     const options = { folder, model: 'm', context: 65536, minutes: 1, arm: 'plain' };
     await expect(checkTools({ ...options, synaptome }, run)).rejects.toThrow(/task: was sent to the model/);
     await expect(checkTools(options, run)).rejects.not.toThrow(/was sent to the model/);
+  });
+
+  const logged = (o: any, bash: string) => {
+    const at = path.join(o.folder, sessionFolder('tools', o.arm, o.round));
+    const outputs = { read: 'seven copper lamps', glob: 'first.txt', grep: 'first.txt', bash, skill: 'helper-0000', edit: '', write: '' };
+    fs.mkdirSync(at, { recursive: true });
+    fs.writeFileSync(path.join(at, 'agent.log'), Object.entries(outputs).map(([tool, output]) => JSON.stringify({ part: { type: 'tool', tool, state: { status: 'completed', output } } })).join('\n'));
+    return [{ solved: true }] as any;
+  };
+  const withSynaptome = (settings: string[]) => ({ folder, model: 'm', context: 65536, minutes: 1, arm: 'tools', synaptome: { program: 'none', settings } });
+
+  it('works a second time in a new project with what Synaptome learned in the first', async () => {
+    const seeds: unknown[] = [];
+    await checkTools(withSynaptome([]), async (o: any) => { seeds.push(o.synaptome.seed); return logged(o, '42\n54'); });
+    expect(seeds).toEqual([undefined, path.join(folder, 'tools-check', 'tools-tools', 'synaptome')]);
+  });
+
+  it('stops when the process that should stay with the agent is not running there', async () => {
+    const stays = withSynaptome(['SYNAPTOME_PLUGIN_STAYS=on']);
+    await expect(checkTools(stays, async (o) => logged(o, '42\n54'))).rejects.toThrow(/bash: unexpected answer/);
+    await checkTools(stays, async (o) => logged(o, '42\n54\nhook stay'));
   });
 
   it('names a tool that was not used and one that answered something else', () => {

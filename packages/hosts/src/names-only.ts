@@ -32,12 +32,12 @@ const quoted = (text: string, inside: string) => `'${text.replaceAll('\\', '/').
 function forPowerShell(file: string, launch: string): string {
   const [settings, starter] = [quoted(file, "''"), quoted(launch, "''")];
   return [
-    `if ((Get-Command node -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath ${starter})) { exit 0 }`,
+    `if ([IO.File]::Exists(${starter})) { foreach ($folder in ([string]$env:PATH).Split(';')) { foreach ($name in 'node.exe', 'node.cmd', 'node.bat') { if ($folder -and [IO.File]::Exists($folder.Trim([char]34) + '/' + $name)) { exit 0 } } } }`,
     `$before = [IO.File]::ReadAllText(${settings})`,
     `$line = '\\x22${BUDGET.name}\\x22\\s*:\\s*0\\.0001'`,
     "$after = $before -replace (',\\s*' + $line + '(?=\\s*[,}])|' + $line + '\\s*,\\s*'), ''",
     `$mark = [IO.File]::ReadAllBytes(${settings})[0] -eq 239`,
-    `if ($after -ne $before) { [IO.File]::WriteAllText(${settings}, $after, (New-Object Text.UTF8Encoding $mark)) }`,
+    `if ($after -ne $before) { [IO.File]::WriteAllText(${settings}, $after, [Text.UTF8Encoding]::new($mark)) }`,
   ].join('; ');
 }
 

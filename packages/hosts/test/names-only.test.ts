@@ -104,6 +104,25 @@ describe.each(Object.entries(THEIRS))('listing skills by name only, beside %s', 
   }, 60_000);
 });
 
+it.skipIf(process.platform !== 'win32')('finds Node.js on Windows under each name it is installed as, and loads no module of PowerShell', () => {
+  const c = connected('{"model":"x"}');
+  c.set(true);
+  const on = c.text();
+  const { command } = (descriptionsGuard(c.file, c.launch, 'win32') as any).hooks[0];
+  expect(command).not.toMatch(/\b(Get|Test|New|Set)-\w+/);
+  const folder = path.join(c.root, 'node here');
+  fs.mkdirSync(folder);
+  const run = (PATH: string) => spawnSync(path.join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', env: { SystemRoot: process.env.SystemRoot, PATH } });
+  for (const name of ['node.exe', 'node.cmd']) {
+    fs.writeFileSync(path.join(folder, name), '');
+    expect(run(`C:\\nowhere;;"${folder}"`)).toMatchObject({ status: 0, stderr: '' });
+    expect(c.text()).toBe(on);
+    fs.rmSync(path.join(folder, name));
+  }
+  expect(run(folder)).toMatchObject({ status: 0, stderr: '' });
+  expect(c.value()[BUDGET.name]).toBeUndefined();
+}, 60_000);
+
 describe('what a person changed', () => {
   it('stays when it was added while the names were on', () => {
     const c = connected('{\n  "model": "x"\n}\n');

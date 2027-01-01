@@ -118,11 +118,24 @@ jobs:
           sleep 2
           docker run --rm --network proof proof-agent curl -fsS --max-time 10 "http://$ADDRESS:8099"
           kill %1
-      - name: Use every tool of the agent once
-        run: node scripts/proof/run.ts --tools-only --folder "$RUNNER_TEMP/results" --model mock --arm tools $([ -d candidate ] && echo --package candidate/*.tgz) $WITHOUT_RANKING --image proof-agent --network proof --address "$ADDRESS"
+      - name: Use every tool of the agent, with the settings of each arm
+        run: |
+          for settings in $(jq -r '[.jobs[].settings // "none"] + ["none"] | unique[]' scripts/proof/trial-request.json); do
+            echo "settings: $settings"
+            node scripts/proof/run.ts --tools-only --folder "$RUNNER_TEMP/results/$settings" --model mock --arm tools $([ "$settings" = none ] || echo --settings "$settings") $([ -d candidate ] && echo --package candidate/*.tgz) $WITHOUT_RANKING --image proof-agent --network proof --address "$ADDRESS"
+          done
+      - name: Try settings that no arm of this request uses
+        if: needs.package.result == 'success'
+        continue-on-error: true
+        run: |
+          for settings in $(jq -r '.try // [] | .[]' scripts/proof/trial-request.json); do
+            echo "settings: $settings"
+            node scripts/proof/run.ts --tools-only --folder "$RUNNER_TEMP/results/try-$settings" --model mock --arm tools --settings "$settings" --package candidate/*.tgz $WITHOUT_RANKING --image proof-agent --network proof --address "$ADDRESS"
+            echo "works: $settings"
+          done
       - name: Show what the agent did
         if: failure()
-        run: tail -c 6000 "$RUNNER_TEMP"/results/tools-check/*/agent.log
+        run: tail -c 6000 "$RUNNER_TEMP"/results/*/tools-check/*/agent.log
 
   run:
     needs: [plan, skills, package, tools]
@@ -132,7 +145,7 @@ jobs:
     timeout-minutes: 300
     strategy:
       fail-fast: false
-      max-parallel: 7
+      max-parallel: 12
       matrix:
         job: ${{ fromJSON(needs.plan.outputs.request).jobs }}
     env:

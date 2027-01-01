@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { sessionFolder } from './folders.ts';
 import { startMockModel } from './mock-model.ts';
 import type { RunOptions, runTasks } from './run.ts';
 
@@ -44,17 +45,23 @@ export function sentAnyway(folder: string): string[] {
 }
 
 export async function checkTools(o: Omit<RunOptions, 'tasks' | 'server' | 'crowd'>, run: typeof runTasks): Promise<void> {
-  const look = o.synaptome?.settings?.includes('SYNAPTOME_PLUGIN_STAYS=on') ? [...LOOK, STAYS] : LOOK;
-  const mock = await startMockModel({ answers: [{ when: REQUEST, times: 2, tools: look }, { when: FOUND, tools: CHANGE }] });
+  const settings = o.synaptome?.settings ?? [];
+  const look = settings.includes('SYNAPTOME_PLUGIN_STAYS=on') ? [...LOOK, STAYS] : LOOK;
   const folder = path.join(o.folder, 'tools-check');
-  try {
-    const [result] = await run({ ...o, folder, tasks: [task], server: `http://127.0.0.1:${mock.port}`, minutes: 5, crowd: 1, skills: undefined, round: 1 });
-    const session = path.join(folder, `${task.id}-${o.arm}`);
-    const problems = toolProblems(fs.readFileSync(path.join(session, 'agent.log'), 'utf8'), look);
-    if (o.synaptome?.settings?.includes('SYNAPTOME_TOOLS=used')) problems.push(...sentAnyway(path.join(session, 'requests')));
-    if (!result.solved) problems.push(`${result.ended}: ${result.problem}`);
-    if (problems.length) throw new Error(`the tools of the agent do not work here, so nothing was measured:\n${problems.join('\n')}`);
-  } finally {
-    await mock.close();
+  let learned: string | undefined;
+  for (const round of o.synaptome ? [1, 2] : [1]) {
+    const mock = await startMockModel({ answers: [{ when: REQUEST, times: 2, tools: look }, { when: FOUND, tools: CHANGE }] });
+    try {
+      const synaptome = o.synaptome && { ...o.synaptome, seed: learned ?? o.synaptome.seed };
+      const [result] = await run({ ...o, synaptome, folder, tasks: [task], server: `http://127.0.0.1:${mock.port}`, minutes: 5, crowd: 1, skills: undefined, round });
+      const session = path.join(folder, sessionFolder(task.id, o.arm, round));
+      const problems = toolProblems(fs.readFileSync(path.join(session, 'agent.log'), 'utf8'), look);
+      if (settings.includes('SYNAPTOME_TOOLS=used')) problems.push(...sentAnyway(path.join(session, 'requests')));
+      if (!result.solved) problems.push(`${result.ended}: ${result.problem}`);
+      if (problems.length) throw new Error(`the tools of the agent do not work here, so nothing was measured:\n${problems.join('\n')}`);
+      learned = path.join(session, 'synaptome');
+    } finally {
+      await mock.close();
+    }
   }
 }
